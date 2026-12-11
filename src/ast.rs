@@ -206,6 +206,23 @@ pub struct Metric {
     pub line: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct Say {
+    pub text: Vec<Part>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Wait {
+    /// As written: `30s`, `5m`.
+    pub time: String,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
 /// `emit signup_spike(value)`
 #[derive(Debug, Clone)]
 pub struct Emit {
@@ -446,6 +463,14 @@ pub enum Step {
     Ensure(Ensure, usize, usize, u32),
     Return(Expr, usize),
     Yield(Expr, usize),
+    /// `let name = value`: a name for a value, worked out without an agent.
+    Let(String, Expr, usize),
+    /// `say "..."`: a line for whoever follows the run.
+    Say(Say),
+    /// `wait 30s`: nothing happens for that long.
+    Wait(Wait),
+    /// `fail "..."`: the workflow stops here, failed, for this reason.
+    Fail(Vec<Part>, usize),
     /// `emit signal(value)`: tells whoever listens that something happened.
     Emit(Emit),
     /// `post metric = value`: moves one of the team's figures.

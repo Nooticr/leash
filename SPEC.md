@@ -28,6 +28,41 @@ Three rules keep the language simple:
 
 ## 1. A program
 
+```
+spina new hello        # a program to start from
+cd hello
+spina run              # plays its workflow `main`
+spina run name=Ana     # with an input
+```
+
+```
+workflow main(name: Text = "world") -> Text {
+  let greeting = "Hello, {name}!"
+  say greeting
+  return greeting
+}
+```
+
+`spina run [program] [workflow] [name=value …]` runs a program as any language
+does: with no program, the one in this directory; with no workflow, the one
+named `main` (or the first); inputs written `name=value`; as the first role
+that may run it, unless `--as` says who. `--quiet yes` prints only what the
+program says and its result; `--journal file` keeps the run, to follow it,
+answer it or play it again.
+
+A workflow that hands nothing to an agent and asks nobody anything is plain
+computing: it needs no agent, no role, no `ensure`, no failure policy. The
+demands of §4 and §10 begin with the first `task` or `ask`.
+
+Four steps need no agent:
+
+| Step | What it does |
+|---|---|
+| `let name = value` | gives a name to a value |
+| `say "text {x}"` | a line for whoever follows the run; on record, said once |
+| `wait 30s` | nothing happens for that long (an hour at most); a run killed while it waits waits only what is left |
+| `fail "reason"` | the workflow stops there, failed, for that reason |
+
 A program is a directory with an entry file, `main.spina`, that imports as many
 files as it likes. Everything declared, in any file, is visible everywhere:
 there is one namespace.
@@ -221,10 +256,18 @@ refused at compile time, with the fields the type does have. Where a type
 cannot be known before the run (a context value, the answer of a tool), nothing
 is claimed and the run decides.
 
-Expressions are pure and small: comparisons, `&& || !`, `+ - *`, `.len`,
-`.words`, `.exists`, `.host`, `.contains(x)`, `.starts_with(x)`,
-`.ends_with(x)`, `.all(x => …)`, `.any(x => …)`, `Type { ...source, field: v }`.
-Anything heavier is a tool.
+Expressions are pure and small. Anything heavier is a tool.
+
+| On | What there is |
+|---|---|
+| anything | `==  !=`, `&& || !`, `.exists` |
+| numbers | `+ - * / %` (whole numbers: `7 / 2` is 3), `< <= > >=` |
+| text | `.len`, `.words`, `.lower`, `.upper`, `.trim`, `.host`, `.contains(x)`, `.starts_with(x)`, `.ends_with(x)`, `"… {value} …"` |
+| lists | `.len`, `.first`, `.last`, `.at(n)` (from 1), `.sum`, `.contains(x)`, `.all(x => …)`, `.any(x => …)`, `.filter(x => …)`, `.map(x => …)`, `.join(", ")` |
+| types | `Type { ...source, field: v }` |
+
+A text written inside `{…}` cannot itself hold a quoted text: give the value a
+name with `let` first.
 
 ### Rules: a condition with a name
 

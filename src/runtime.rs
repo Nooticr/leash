@@ -287,6 +287,8 @@ pub struct Runtime<'a, 'h> {
     rounds: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
+    /// In a test, time is said, not spent: a `wait` returns at once.
+    pub no_sleep: bool,
     yields: Vec<Vec<Value>>,
     in_hook: bool,
     /// What tells apart the events a hook writes: the event that set it off.
@@ -338,6 +340,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             spawner: None,
             rounds: vec![],
             skew_ms: 0,
+            no_sleep: false,
             yields: vec![],
             in_hook: false,
             trigger: 0,
@@ -444,6 +447,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
             skew_ms: self.skew_ms,
+            no_sleep: self.no_sleep,
             yields: vec![],
             in_hook: false,
             trigger: 0,
@@ -1018,6 +1022,56 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         );
                     }
                     self.refresh_figures();
+                }
+                Step::Let(name, e, _) => {
+                    let v = self.ev(e)?;
+                    self.bind(name, v);
+                }
+                Step::Fail(text, _) => {
+                    let why = self.render(text);
+                    return Err(Stop::Failed(why));
+                }
+                Step::Say(say) => {
+                    let a = format!("{addr}.{}{idx}", say.num);
+                    // Said once: a run played again does not repeat itself.
+                    if self.journal.recorded(&a, "said", 0).is_none() {
+                        let text = self.render(&say.text);
+                        self.emit(
+                            &a,
+                            &format!("{path}/say{idx}"),
+                            "said",
+                            0,
+                            json!({"text": text, "def": say.def}),
+                        );
+                    }
+                }
+                Step::Wait(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let p = format!("{path}/wait{idx}");
+                    if self.journal.recorded(&a, "wait.done", 0).is_none() {
+                        let long = expr::duration_ms(&w.time).unwrap_or(0) as u64;
+                        // The moment it ends is written down when it begins:
+                        // a run killed while it waits waits only what is left.
+                        self.emit(
+                            &a,
+                            &p,
+                            "wait.started",
+                            0,
+                            json!({"for": w.time, "until": now_ms() + self.skew_ms + long, "def": w.def}),
+                        );
+                        let until = self
+                            .journal
+                            .recorded(&a, "wait.started", 0)
+                            .and_then(|e| e["data"]["until"].as_u64())
+                            .unwrap_or(0);
+                        let left = until.saturating_sub(now_ms() + self.skew_ms);
+                        if left > 0 && !self.no_sleep {
+                            std::thread::sleep(std::time::Duration::from_millis(
+                                left.min(3_600_000),
+                            ));
+                        }
+                        self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
+                    }
                 }
                 Step::Emit(em) => {
                     let signal = self

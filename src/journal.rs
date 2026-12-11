@@ -814,6 +814,8 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["value"], 40),
             short(&d["now"], 40)
         ),
+        "said" => s(&d["text"]),
+        "wait.started" => format!("for {}", s(&d["for"])),
         "run.spawned" => format!(
             "{} begun on its own as {}",
             short(&d["workflow"], 40),

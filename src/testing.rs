@@ -243,6 +243,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         }));
         rt.board(board.clone());
         rt.skew_ms = skew;
+        rt.no_sleep = true;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         journal = rt.into_journal();
         called.append(&mut host.called.lock().unwrap());

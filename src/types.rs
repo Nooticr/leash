@@ -192,6 +192,9 @@ impl Typer<'_> {
             ("exists", _) => Some(Type::Bool),
             ("len", Type::List(_) | Type::Text | Type::Url) => Some(Type::Int),
             ("words", Type::Text | Type::Url) => Some(Type::Int),
+            ("lower" | "upper" | "trim", Type::Text | Type::Url) => Some(Type::Text),
+            ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
+            ("sum", Type::List(inner)) if **inner == Type::Int => Some(Type::Int),
             ("host", Type::Url | Type::Text) => Some(Type::Text),
             (_, Type::Named(_)) => None,
             _ => {
@@ -446,6 +449,50 @@ impl Typer<'_> {
                             (None, _) => {}
                         }
                     }
+                    ("map" | "filter", [Arg::Lambda(p, body)]) => {
+                        let item = match &of {
+                            Some(Type::List(inner)) => Some((**inner).clone()),
+                            Some(other) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.{method}` goes through a list, and this is {}",
+                                        article(other)
+                                    ),
+                                );
+                                None
+                            }
+                            None => None,
+                        };
+                        locals.push((p.clone(), item.clone()));
+                        let made = self.expr(body, scopes, locals, line);
+                        locals.pop();
+                        return if method == "map" {
+                            made.map(|t| Type::List(Box::new(t)))
+                        } else {
+                            self.boolean(&made, line, "the condition of `.filter`");
+                            item.map(|t| Type::List(Box::new(t)))
+                        };
+                    }
+                    ("join", [Arg::Expr(x)]) => {
+                        let sep = self.expr(x, scopes, locals, line);
+                        self.fits(
+                            &sep,
+                            &Type::Text,
+                            line,
+                            "what `.join` puts between the items",
+                        );
+                        if let Some(other) = of.as_ref().filter(|t| !matches!(t, Type::List(_))) {
+                            self.err(
+                                line,
+                                format!(
+                                    "`.join` goes through a list, and this is {}",
+                                    article(other)
+                                ),
+                            );
+                        }
+                        return Some(Type::Text);
+                    }
                     ("at", [Arg::Expr(x)]) => {
                         let n = self.expr(x, scopes, locals, line);
                         self.fits(&n, &Type::Int, line, "the number given to `.at`");
@@ -676,6 +723,13 @@ impl Typer<'_> {
                     }
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
+                Step::Let(name, e, line) => {
+                    let got = self.expr(e, scopes, &mut vec![], *line);
+                    scopes.last_mut().unwrap().insert(name.clone(), got);
+                }
+                Step::Say(say) => self.parts(&say.text, scopes, say.line),
+                Step::Wait(_) => {}
+                Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Emit(e) => {
                     let got = self.expr(&e.value, scopes, &mut vec![], e.line);
                     if let Some(sig) = self.f.signal(&e.signal) {

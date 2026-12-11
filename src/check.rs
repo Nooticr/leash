@@ -56,9 +56,12 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 36] = [
+pub const EVENT_KINDS: [&str; 39] = [
     "run.migrated",
     "run.spawned",
+    "said",
+    "wait.started",
+    "wait.done",
     "signal.emitted",
     "metric.posted",
     "branch.taken",
@@ -94,6 +97,17 @@ pub const EVENT_KINDS: [&str; 36] = [
     "handler.failed",
     "budget.exceeded",
 ];
+
+/// Whether these steps hand work to an agent or a question to a person,
+/// here or in what they hold. What does neither needs no `ensure` and no
+/// one to be told: there is nothing whose "done" could be in doubt.
+fn works(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Task(_) | Step::Ask(_) | Step::Run(_) | Step::Emit(_) => true,
+        Step::Workflow(w) => works(&w.body.steps),
+        _ => s.blocks().iter().any(|b| works(b)),
+    })
+}
 
 pub fn check(f: &File) -> Vec<String> {
     let mut c = Checker {
@@ -188,7 +202,9 @@ pub fn check(f: &File) -> Vec<String> {
         }
         let hears = w.body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)))
             || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty());
-        if !hears {
+        // A workflow that hands nothing to an agent and asks nobody is plain
+        // computing: whoever started it sees it end, as with any program.
+        if !hears && works(&w.body.steps) {
             c.err(
                 w.line,
                 format!("workflow `{}`: nobody would hear if it failed: add `on fail` or `access {{ decide: [...] }}`", w.name),
@@ -794,7 +810,11 @@ impl<'a> Checker<'a> {
             if !seen.insert(&t.name) {
                 self.err(t.line, format!("test \"{}\" is declared twice", t.name));
             }
-            self.role(&t.role, t.line);
+            // A test that names no role runs as nobody in particular, as a
+            // program with no roles is run.
+            if !t.role.is_empty() {
+                self.role(&t.role, t.line);
+            }
             match self.f.workflow(&t.workflow) {
                 None => self.err(
                     t.line,
@@ -1107,7 +1127,7 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) {
+        if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) && works(&b.steps) {
             self.err(
                 w.line,
                 format!(
@@ -1234,6 +1254,13 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &a.out_name, a.line);
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
+                Step::Let(name, e, line) => {
+                    self.names(e, scopes, &mut vec![], *line);
+                    self.bind(scopes, name, *line);
+                }
+                Step::Say(say) => self.parts(&say.text, scopes, say.line),
+                Step::Wait(_) => {}
+                Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Emit(e) => {
                     if self.f.signal(&e.signal).is_none() {
                         let hint = near(&e.signal, self.f.signals.iter().map(|s| s.name.as_str()));
@@ -1588,8 +1615,11 @@ impl<'a> Checker<'a> {
                 let lambda = matches!(args.as_slice(), [Arg::Lambda(..)]);
                 let value = matches!(args.as_slice(), [Arg::Expr(_)]);
                 match method.as_str() {
-                    "all" | "any" if lambda => {}
-                    "all" | "any" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
+                    "all" | "any" | "filter" | "map" if lambda => {}
+                    "all" | "any" | "filter" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
+                    "map" => self.err(line, "`.map` takes what each item becomes: `.map(x => ...)`".into()),
+                    "join" if value => {}
+                    "join" => self.err(line, "`.join` takes what goes between the items: `.join(\", \")`".into()),
                     "contains" | "starts_with" | "ends_with" | "at" if value => {}
                     "at" => self.err(line, "`.at` takes a number: `.at(1)` is the first".into()),
                     "contains" | "starts_with" | "ends_with" => {
@@ -1597,7 +1627,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, starts_with, ends_with"),
+                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, starts_with, ends_with, filter, map, join"),
                     ),
                 }
                 self.names(o, scopes, locals, line);

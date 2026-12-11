@@ -588,8 +588,9 @@ impl<'s> Parser<'s> {
             if self.eat_kw("run") {
                 t.workflow = self.ident()?;
                 t.args = self.named_args()?;
-                self.expect_kw("as")?;
-                t.role = self.ident()?;
+                if self.eat_kw("as") {
+                    t.role = self.ident()?;
+                }
             } else if self.eat_kw("given") {
                 let n = self.ident()?;
                 self.expect_sym("=")?;
@@ -1108,6 +1109,55 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 background,
             }))
+        } else if self.is_kw("let")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym("="))
+        {
+            self.bump();
+            let name = self.ident()?;
+            self.expect_sym("=")?;
+            Ok(Step::Let(name, self.expr()?, line))
+        } else if self.is_kw("say")
+            && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
+        {
+            let start = self.pos;
+            self.bump();
+            // A text with values written into it, or any value.
+            let text = if matches!(self.peek(), Tok::Str(_)) {
+                let raw = self.raw_string()?;
+                self.parts(&raw, line)?
+            } else {
+                vec![Part::Expr(self.expr()?)]
+            };
+            Ok(Step::Say(Say {
+                text,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("wait") && matches!(self.peek_n(1), Tok::Dur(_)) {
+            let start = self.pos;
+            self.bump();
+            let Tok::Dur(time) = self.bump() else {
+                unreachable!("checked just above")
+            };
+            // An hour at most: a process is not kept asleep for days. What
+            // must happen later is what `schedule` is for.
+            if !crate::expr::duration_ms(&time).is_some_and(|ms| ms <= 3_600_000) {
+                return Err(format!(
+                    "line {line}: `wait` takes up to an hour (30s, 5m, 1h); for later than that, give the workflow a `schedule`"
+                ));
+            }
+            Ok(Step::Wait(Wait {
+                time,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("fail") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            let raw = self.raw_string()?;
+            Ok(Step::Fail(self.parts(&raw, line)?, line))
         } else if self.is_kw("emit") && matches!(self.peek_n(1), Tok::Ident(_)) {
             let start = self.pos;
             self.bump();
@@ -1652,10 +1702,18 @@ impl<'s> Parser<'s> {
 
     fn mul(&mut self) -> PResult<Expr> {
         let mut left = self.unary()?;
-        while self.eat_sym("*") {
-            left = Expr::Binary(Box::new(left), "*", Box::new(self.unary()?));
+        loop {
+            let op = if self.eat_sym("*") {
+                "*"
+            } else if self.eat_sym("/") {
+                "/"
+            } else if self.eat_sym("%") {
+                "%"
+            } else {
+                return Ok(left);
+            };
+            left = Expr::Binary(Box::new(left), op, Box::new(self.unary()?));
         }
-        Ok(left)
     }
 
     fn unary(&mut self) -> PResult<Expr> {

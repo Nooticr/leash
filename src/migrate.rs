@@ -195,6 +195,18 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     (format!("post {}", po.metric), po.def),
                 );
             }
+            Step::Say(say) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", say.num),
+                    ("say".to_string(), say.def),
+                );
+            }
+            Step::Wait(w) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", w.num),
+                    (format!("wait {}", w.time), w.def),
+                );
+            }
             Step::Workflow(w) => {
                 let a = format!("{addr}.{}{idx}", w.num);
                 out.insert(

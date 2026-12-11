@@ -33,6 +33,12 @@ workflow outreach(segment: Segment, n: Int = 5) -> List<Contact> {
 cargo build
 S=target/debug/spina
 
+$S new hello && cd hello        # a program to start from
+$S run                          # plays its workflow `main`: Hello, world!
+$S run name=Ana --quiet yes     # an input; only what the program says
+cd ..
+$S run examples/hello times=3   # computing and saying, with no agent at all
+
 $S check  examples/outreach     # what the compiler refuses
 $S test   examples/outreach     # plays the tests written in Spina (no model, no network)
 $S plan   examples/outreach     # the plan and its fingerprint

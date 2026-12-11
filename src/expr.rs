@@ -46,6 +46,23 @@ fn field(v: &Value, name: &str) -> Value {
         ("len", Value::Array(a)) => Value::from(a.len()),
         ("len", Value::String(s)) => Value::from(s.chars().count()),
         ("words", Value::String(s)) => Value::from(s.split_whitespace().count()),
+        ("lower", Value::String(s)) => Value::String(s.to_lowercase()),
+        ("upper", Value::String(s)) => Value::String(s.to_uppercase()),
+        ("trim", Value::String(s)) => Value::String(s.trim().to_string()),
+        // Of an empty list there is no first and no last: no value, which
+        // `.exists` and any comparison will say.
+        ("first", Value::Array(a)) => a.first().cloned().unwrap_or(Value::Null),
+        ("last", Value::Array(a)) => a.last().cloned().unwrap_or(Value::Null),
+        ("sum", Value::Array(a)) => {
+            let mut total = 0i64;
+            for x in a {
+                match x.as_i64().and_then(|n| total.checked_add(n)) {
+                    Some(t) => total = t,
+                    None => return Value::Null,
+                }
+            }
+            Value::from(total)
+        }
         ("exists", Value::Null) => Value::Bool(false),
         ("exists", Value::String(s)) => Value::Bool(!s.is_empty()),
         ("exists", Value::Array(a)) => Value::Bool(!a.is_empty()),
@@ -276,6 +293,23 @@ pub fn eval(
                 "==" => Value::Bool(a == b),
                 "!=" => Value::Bool(a != b),
                 "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
+                // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
+                "/" | "%" => {
+                    let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) else {
+                        return Err(format!("`{op}` takes whole numbers, not {a} and {b}"));
+                    };
+                    if y == 0 {
+                        return Err(format!("{x} {op} 0: nothing can be divided by zero"));
+                    }
+                    Value::from(
+                        if *op == "/" {
+                            x.checked_div(y)
+                        } else {
+                            x.checked_rem(y)
+                        }
+                        .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
+                    )
+                }
                 "+" | "-" | "*" => {
                     if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
                         Value::from(
@@ -338,6 +372,34 @@ pub fn eval(
                         (Value::String(s), "ends_with") => s.ends_with(&text(&needle)),
                         _ => false,
                     })
+                }
+                // A list made from another: each item turned into something,
+                // or only the items a condition keeps.
+                ("map" | "filter", [Arg::Lambda(p, body)]) => {
+                    let Value::Array(items) = recv else {
+                        return Err(format!("`.{method}` needs a list"));
+                    };
+                    let mut out = vec![];
+                    for it in items {
+                        locals.push((p.clone(), it.clone()));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        if method == "map" {
+                            out.push(r?);
+                        } else if boolean(r?, "the condition")? {
+                            out.push(it);
+                        }
+                    }
+                    Value::Array(out)
+                }
+                ("join", [Arg::Expr(x)]) => {
+                    let sep = text(&eval(x, env, locals, host)?);
+                    match &recv {
+                        Value::Array(items) => {
+                            Value::String(items.iter().map(text).collect::<Vec<_>>().join(&sep))
+                        }
+                        _ => return Err("`.join` needs a list".into()),
+                    }
                 }
                 // The n-th of a list, the first being 1.
                 ("at", [Arg::Expr(x)]) => {

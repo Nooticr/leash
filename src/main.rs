@@ -7,9 +7,14 @@ const USAGE: &str = "spina: a workflow language for agents
   spina check  <program>                 what the compiler refuses
   spina test   <program>                 play the program's `test` blocks
   spina plan   <program> [--workflow NAME]
-  spina run    <program> --as ROLE [--workflow NAME] [--input JSON]
-                [--context JSON] [--journal RUN.jsonl]      (real agents)
+  spina new    <dir>                     a program to start from
+  spina run    [program] [workflow] [name=value ...]
+                [--as ROLE] [--input JSON] [--context JSON]
+                [--journal RUN.jsonl]  keep the run, to resume or answer it
+                [--quiet yes]          print only what the program says
                 [--background yes]     start it and return at once
+               With no program, the one in this directory; with no workflow,
+               `main`; with no role, the first that may run it.
   spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
   spina status <RUN.jsonl>
@@ -63,6 +68,17 @@ fn real_main() -> i32 {
             i += 1;
         }
     }
+    // `spina run` with no program is the program of this directory, as
+    // `cargo run` or `npm start` would be: `spina run`, `spina run digest`,
+    // `spina run name=Ana`. A first word that is no file or directory is a
+    // workflow or an input, not a program.
+    if pos.first().is_some_and(|c| c == "run")
+        && !pos
+            .get(1)
+            .is_some_and(|p| !p.contains('=') && std::path::Path::new(p).exists())
+    {
+        pos.insert(1, ".".to_string());
+    }
     // Keys, in this order of authority: a file named on the command line,
     // then what the machine already has, then the `.env` beside the program.
     if let Some(file) = flags.get("env-file") {
@@ -106,7 +122,8 @@ fn real_main() -> i32 {
         }),
         Some("test") if pos.len() == 2 => cmd_test(&pos[1]),
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
-        Some("run") if pos.len() == 2 => cmd_run(&pos[1], &flags),
+        Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
+        Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("status") if pos.len() == 2 => cmd_status(&pos[1]),
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
@@ -452,12 +469,79 @@ fn json_flag(flags: &HashMap<String, String>, name: &str) -> Result<Value, Strin
     }
 }
 
-fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+/// `spina new <dir>`: a program that runs as it is, to start from.
+fn cmd_new(dir: &str) -> Result<i32, String> {
+    let main = std::path::Path::new(dir).join("main.spina");
+    if main.exists() {
+        return Err(format!(
+            "{}: there is already a program here",
+            main.display()
+        ));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+    std::fs::write(&main, NEW_PROGRAM).map_err(|e| format!("{}: {e}", main.display()))?;
+    println!("created {}", main.display());
+    println!("  spina run {dir}                 runs it");
+    println!("  spina run {dir} name=Ana        with an input");
+    println!("  spina test {dir}                plays its test");
+    Ok(0)
+}
+
+const NEW_PROGRAM: &str = r#"// A Spina program. `spina run` plays the workflow named `main`.
+//
+// This one asks no agent: it computes and says. To hand work to a model,
+// declare an `agent`, give the workflow tasks, and say what "done" means
+// with `ensure` (see SPEC.md).
+
+workflow main(name: Text = "world") -> Text {
+  let greeting = "Hello, {name}!"
+  say greeting
+  return greeting
+}
+
+test "it greets whoever it is given" {
+  run main(name: "Ana")
+  expect done
+  expect result == "Hello, Ana!"
+}
+"#;
+
+fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Result<i32, String> {
     let program = load(path)?;
-    let role = flags
-        .get("as")
-        .ok_or("--as ROLE is required: who is running this?")?;
-    let (inputs, context) = (json_flag(flags, "input")?, json_flag(flags, "context")?);
+    // After the program: a workflow's name, and inputs written `name=value`.
+    let mut named = flags.get("workflow").cloned();
+    let mut inputs = json_flag(flags, "input")?;
+    for w in words {
+        match w.split_once('=') {
+            Some((k, v)) => {
+                // A number, `true`, a list: read as written; anything else is text.
+                inputs[k] =
+                    serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()));
+            }
+            None if named.is_none() => named = Some(w.clone()),
+            None => {
+                return Err(format!(
+                    "`{w}`: one workflow at a time (inputs are written name=value)"
+                ))
+            }
+        }
+    }
+    let wf = program.workflow(named.as_deref())?;
+    // Who runs it: said with --as, or else the first role allowed to, or
+    // the program's first role. A program with no roles needs none.
+    let role = match flags.get("as") {
+        Some(r) => r.clone(),
+        None => wf
+            .body
+            .access
+            .as_ref()
+            .and_then(|a| a.run.first().cloned())
+            .or_else(|| program.file.roles.first().cloned())
+            .unwrap_or_default(),
+    };
+    let role = &role;
+    let quiet = flags.contains_key("quiet");
+    let context = json_flag(flags, "context")?;
     if let Some(m) = program.missing_keys() {
         return Err(m);
     }
@@ -475,7 +559,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program_path = path.to_string();
     let board = spina::board::FileBoard(beside.join("board.json"));
     let mut engine = Engine::live(&program)
-        .print_events(true)
+        .print_events(!quiet)
+        .on_event(move |ev| {
+            // With --quiet, only what the program says.
+            if quiet && ev["kind"] == "said" {
+                println!("{}", ev["data"]["text"].as_str().unwrap_or(""));
+            }
+        })
         .board(board)
         .on_spawn(move |req| {
             let journal = beside.join(format!("{}.jsonl", req.id));
@@ -503,18 +593,18 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     if let Some(j) = flags.get("journal") {
         engine = engine.journal(j);
     }
-    let run = engine.run(
-        flags.get("workflow").map(String::as_str),
-        &inputs,
-        &context,
-        role,
-    )?;
+    let run = engine.run(Some(&wf.name), &inputs, &context, role)?;
     match run.outcome {
         Outcome::Done(v) => {
-            println!(
-                "-- done\n{}",
-                serde_json::to_string_pretty(&v).unwrap_or_default()
-            );
+            let shown = match &v {
+                Value::String(t) if quiet => t.clone(),
+                other => serde_json::to_string_pretty(other).unwrap_or_default(),
+            };
+            if quiet {
+                println!("{shown}");
+            } else {
+                println!("-- done\n{shown}");
+            }
             Ok(0)
         }
         Outcome::Waiting => {

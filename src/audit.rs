@@ -157,6 +157,19 @@ impl Walker<'_> {
                         .unwrap_or(inner);
                 }
                 Step::Seq(list) => after = self.steps(list, addr, idx, after),
+                Step::Let(..) | Step::Fail(..) => {}
+                Step::Say(say) => {
+                    let a = format!("{addr}.{}{idx}", say.num);
+                    if let Some(pos) = self.step(&a, "say", "said", after) {
+                        after = pos;
+                    }
+                }
+                Step::Wait(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    if let Some(pos) = self.step(&a, "wait", "wait.done", after) {
+                        after = pos;
+                    }
+                }
                 Step::Emit(e) => {
                     let a = format!("{addr}.{}{idx}", e.num);
                     if let Some(pos) = self.step(&a, &e.signal, "signal.emitted", after) {

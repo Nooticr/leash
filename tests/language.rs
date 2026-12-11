@@ -5727,3 +5727,142 @@ fn two_people_answering_one_question_are_served_in_turn() {
         assert_eq!(text.matches("\"ask.answered\"").count(), 1);
     }
 }
+
+// ------------------------------------------ a program like any other
+
+#[test]
+fn a_program_can_compute_and_say_without_any_agent() {
+    // No agent, no role, no `ensure`: what hands nothing to a model has
+    // nothing whose "done" could be in doubt.
+    let src = r#"
+workflow main(n: Int = 7, name: Text = " Ana ") -> Text {
+  let half = n / 2
+  let left = n % 2
+  let evens = [1, 2, 3, 4, 5, 6].filter(x => x % 2 == 0)
+  let shown = evens.map(x => x * 10).join(", ")
+  say "{half} {left} | {shown} | {evens.sum} {evens.first} {evens.last} {evens.at(2)}"
+  say name.trim.upper
+  wait 1h
+  if n > 100 { fail "{n} is too many" }
+  return name.trim.lower
+}
+test "the values are what arithmetic says" {
+  run main()
+  expect done
+  expect result == "ana"
+  expect event said
+  expect event wait.done
+}
+test "it can stop itself" {
+  run main(n: 500)
+  expect failed
+}
+"#;
+    plays(src);
+    let p = accepted(src);
+    let j = scratch("plain.jsonl");
+    // A real run, with no host at all: nothing calls a model.
+    let src_quick = src.replace("wait 1h", "wait 1s");
+    let p_quick = accepted(&src_quick);
+    let began = std::time::Instant::now();
+    let r = Engine::new(&p_quick, spina::host::NoHost)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "ana"),
+        "{:?}",
+        r.outcome
+    );
+    assert!(began.elapsed().as_millis() >= 900, "it did wait");
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        text.contains("3 1 | 20, 40, 60 | 12 2 6 4") && text.contains("\"text\":\"ANA\""),
+        "{text}"
+    );
+    // Played again, it says nothing twice and waits no more.
+    let lines = text.lines().count();
+    let began = std::time::Instant::now();
+    Engine::new(&p_quick, spina::host::NoHost)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "")
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&j).unwrap().lines().count(), lines);
+    assert!(began.elapsed().as_millis() < 500);
+    let a = p_quick.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+    assert!(p.plan_text(None).unwrap().contains("wait"));
+
+    for (from, to, why) in [
+        ("n / 2", "name / 2", "the left of `/`"),
+        ("wait 1h", "wait 3h", "up to an hour"),
+        ("evens.sum", "name.sum", "has no `.sum`"),
+        ("x => x * 10", "x => x.len", "has no `.len`"),
+        (
+            ".join(\", \")",
+            ".join(3)",
+            "what `.join` puts between the items",
+        ),
+        ("let half = n / 2", "let n = 3", "already defined"),
+        ("say name.trim.upper", "say nobody", "`nobody`"),
+    ] {
+        assert!(src.contains(from), "{from}");
+        refused(&src.replace(from, to), why);
+    }
+    // Dividing by zero is said, not hidden.
+    test_fails(
+        "workflow main(n: Int = 0) -> Int {\n  let x = 10 / n\n  return x\n}\ntest \"t\" {\n  run main()\n  expect done\n}\n",
+        "divided by zero",
+    );
+    // As soon as an agent is asked, the usual demands are back.
+    refused(
+        "agent a { provider: http url: \"http://a.invalid\" }\nworkflow main() -> Text {\n  agent: a\n  task t -> out: Text { goal: \"g\" tools: [] ensure out.exists }\n  return out\n}\n",
+        "nobody would hear if it failed",
+    );
+}
+
+#[test]
+fn the_command_line_runs_a_program_as_any_language_would() {
+    use std::process::Command;
+    let bin = env!("CARGO_BIN_EXE_spina");
+    let dir = std::path::PathBuf::from(scratch("cli-new"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = |args: &[&str], cwd: &std::path::Path| {
+        let o = Command::new(bin)
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr),
+        )
+    };
+    let parent = dir.parent().unwrap();
+    assert_eq!(out(&["new", "cli-new"], parent).0, 0);
+    // In its directory, with nothing else said.
+    let (code, text) = out(&["run"], &dir);
+    assert!(code == 0 && text.contains("Hello, world!"), "{text}");
+    // An input, written as people write them; only what the program says.
+    assert_eq!(
+        out(&["run", "name=Ana", "--quiet", "yes"], &dir).1,
+        "Hello, Ana!\nHello, Ana!\n"
+    );
+    // The workflow by its name, and the program by its path from elsewhere.
+    assert_eq!(
+        out(&["run", "main", "name=Bo", "--quiet", "yes"], &dir).1,
+        "Hello, Bo!\nHello, Bo!\n"
+    );
+    let (code, text) = out(&["run", "cli-new", "name=Cy", "--quiet", "yes"], parent);
+    assert!(code == 0 && text.starts_with("Hello, Cy!"), "{text}");
+    let (code, text) = out(&["run", "nope"], &dir);
+    assert!(code == 1 && text.contains("no workflow `nope`"), "{text}");
+    assert_eq!(out(&["test", "."], &dir).0, 0);
+    // It does not write over a program that is there.
+    assert_eq!(out(&["new", "cli-new"], parent).0, 1);
+}

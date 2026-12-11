@@ -142,6 +142,23 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 steps(f, list, addr, depth + 1, idx, out);
             }
             Step::Seq(list) => steps(f, list, addr, depth, idx, out),
+            Step::Let(..) | Step::Fail(..) => {}
+            Step::Say(say) => line(
+                out,
+                &format!("{addr}.{}{idx}", say.num),
+                depth,
+                "say",
+                "say     ",
+                "",
+            ),
+            Step::Wait(w) => line(
+                out,
+                &format!("{addr}.{}{idx}", w.num),
+                depth,
+                "wait",
+                "wait    ",
+                &w.time,
+            ),
             Step::Emit(e) => {
                 let who: Vec<&str> = f
                     .listeners(&e.signal)
