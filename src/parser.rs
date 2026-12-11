@@ -352,9 +352,20 @@ impl<'s> Parser<'s> {
                 "url" => e.url = Some(self.string()?),
                 "key" => e.key = Some(self.ident()?),
                 "use" => e.names = self.ident_list()?,
+                "timeout" => match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
+                        e.timeout = Some(d)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {}: `timeout` takes a duration of a second or more: 30s, 2m",
+                            self.line()
+                        ))
+                    }
+                },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `key` or `use`, not `{key}`",
+                        "line {}: expected `url`, `key`, `use` or `timeout`, not `{key}`",
                         self.line()
                     ))
                 }

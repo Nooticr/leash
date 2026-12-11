@@ -1,0 +1,84 @@
+// Read a page with a tool, quote it word for word, then build a card from it:
+// two tasks side by side, a loop, a repeat and a branch.
+
+agent worker {
+  provider:   anthropic
+  model:      "__MODEL__"
+  key:        ANT_API_KEY
+  max_turns:  6
+  max_tokens: 4000
+  system:     "You do exactly the task you are given, then hand in the result with the submit tool."
+  __AGENT__
+}
+
+tools web { url: "__TOOLS__" use: [fetch_page] }
+use roles { owner }
+
+type Fact { text: Text, quote: Text }
+type Card { company: Text, founded: Int, slogan: Text, tags: List<Text>, notes: List<Text>, size: Text }
+
+workflow main(company: Text) -> Card {
+  agent: worker
+  budget { credits: 80, time: 8m }
+  on fail { retry 2 then notify owner "A task did not get there" then abort }
+
+  task research -> fact: Fact {
+    goal:  "Read https://{company}.example/about with fetch_page, then give one fact about the company and an exact quote, word for word, from the page"
+    tools: [fetch_page]
+    ensure check fetch_page(url: "https://{company}.example/about").contains(fact.quote)
+    ensure fact.quote.words >= 3
+  }
+
+  task year -> founded: Int {
+    goal:  "The year the company began, from this quote or by reading https://{company}.example/about again: {fact.quote}"
+    tools: [fetch_page]
+    ensure founded > 1900 && founded < 2026
+    ensure check fetch_page(url: "https://{company}.example/about").contains("{founded}")
+  }
+
+  parallel {
+    task slogan -> line: Text {
+      goal:  "A slogan for {company}, from this fact: {fact.text}"
+      tools: []
+      ensure line.words <= 5
+      ensure line.ends_with("!")
+    }
+    task tagging -> tags: List<Text> {
+      goal:  "Three one-word tags for this fact: {fact.text}"
+      tools: []
+      ensure tags.len == 3
+      ensure tags.all(t => t.words == 1)
+    }
+  }
+
+  notes = for tag in tags parallel 3 {
+    task note -> text: Text {
+      goal:  "One sentence in English about {company} on the theme: {tag}"
+      tools: []
+      ensure text.contains(tag)
+      ensure text.words <= 20
+    }
+    yield text
+  }
+
+  short = repeat up to 3 until draft.words <= 4 {
+    task shorten -> draft: Text {
+      goal:  "Rewrite this slogan: {line}"
+      tools: []
+      ensure draft.exists
+    }
+    yield draft
+  }
+
+  size = if founded < 2000 { yield "old" } else {
+    task sizing -> label: Text {
+      goal:  "One word, small or large, for a company employing fewer than 100 people"
+      tools: []
+      ensure label == "small" || label == "large"
+    }
+    yield label
+  }
+
+  ensure notes.len == 3 && short.words <= 4
+  return Card { company: company, founded: founded, slogan: short, tags: tags, notes: notes, size: size }
+}

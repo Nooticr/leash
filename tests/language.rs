@@ -3692,3 +3692,234 @@ workflow main() -> Text {{
     let text = std::fs::read_to_string(&j).unwrap();
     assert_eq!(text.matches("\"ensure\":\"judge").count(), 1, "{text}");
 }
+
+/// Asks `fetch` for the same thing three times; the tool fails the first time.
+struct Unlucky(Vec<String>);
+
+impl Host for &mut Unlucky {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let call = |name: &str, args: Value| Turn {
+            calls: vec![ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                args,
+            }],
+            ..Default::default()
+        };
+        Ok(if req.turn < 3 {
+            call("fetch", json!({"url": "u"}))
+        } else {
+            call("submit", json!({"out": "good"}))
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("page"))
+    }
+    fn tool_keyed(&mut self, _: &str, _: &Value, key: &str) -> Result<Value, String> {
+        self.0.push(key.to_string());
+        if self.0.len() == 1 {
+            return Err("the connection was cut".into());
+        }
+        Ok(json!("page"))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_call_that_failed_is_the_same_call_when_asked_again() {
+    // A tool whose answer was lost may have done its work: the model's second
+    // try must carry the same key, or a tool that writes would write twice.
+    let p = accepted(&program(FETCHING));
+    let mut host = Unlucky(vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let k = &host.0;
+    assert_eq!(k.len(), 3);
+    assert_eq!(k[0], k[1], "tried again after a failure: the same call");
+    assert_ne!(k[1], k[2], "asked again after an answer: another call");
+}
+
+// ------------------------------- what a real MCP server found
+
+/// An MCP server over HTTP that answers as the official SDKs do, and forgets
+/// every session after its first tool call, as one that was restarted would.
+fn mcp_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/mcp",
+        listener.local_addr().unwrap().port()
+    );
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        let mut session = 0;
+        let mut calls = 0;
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let (mut length, mut theirs) = (0, String::new());
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let lower = line.to_ascii_lowercase();
+                if let Some(v) = lower.strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if let Some(v) = lower.strip_prefix("mcp-session-id:") {
+                    theirs = v.trim().to_string();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let req: Value = serde_json::from_slice(&body).unwrap();
+            let method = req["method"].as_str().unwrap_or("").to_string();
+            let mut out = &stream;
+            let mut answer = |status: &str, extra: &str, v: Value| {
+                let text = if v.is_null() {
+                    String::new()
+                } else {
+                    v.to_string()
+                };
+                write!(out, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{text}", text.len()).unwrap();
+            };
+            match method.as_str() {
+                "initialize" => {
+                    session += 1;
+                    sink.lock().unwrap().push(format!("hello {session}"));
+                    answer(
+                        "200 OK",
+                        &format!("mcp-session-id: s{session}\r\n"),
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "t", "version": "0"}}}),
+                    );
+                }
+                "notifications/initialized" => answer("202 Accepted", "", Value::Null),
+                _ if theirs != format!("s{session}") => {
+                    sink.lock().unwrap().push("unknown session".into());
+                    answer(
+                        "404 Not Found",
+                        "",
+                        json!({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32001, "message": "Session not found"}}),
+                    );
+                }
+                _ => {
+                    calls += 1;
+                    sink.lock().unwrap().push(format!("call {calls}"));
+                    answer(
+                        "200 OK",
+                        "",
+                        json!({"jsonrpc": "2.0", "id": req["id"], "result": {
+                            "content": [{"type": "text", "text": "the page text"}],
+                            "structuredContent": {"result": "the page text"}, "isError": false}}),
+                    );
+                    // Restarted: nobody's session is known any more.
+                    if calls == 1 {
+                        session += 100;
+                    }
+                }
+            }
+        }
+    });
+    (url, seen)
+}
+
+#[test]
+fn a_real_mcp_server_is_read_right_and_greeted_again_after_a_restart() {
+    let (mcp, seen) = mcp_server();
+    let (model, _) = model_server(vec![
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+        {"id": "c", "type": "function", "function": {"name": "submit", "arguments": "{\"note\": \"a note\"}"}}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}}),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{model}" model: "tiny" }}
+tools web {{ url: "{mcp}" use: [fetch_page] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  ensure check fetch_page(url: "a").contains("page text")
+  ensure check fetch_page(url: "b").ends_with("text")
+  task t -> note: Text {{ goal: "g" tools: [] ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("mcp-real.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    // The SDK's `{"result": text}` envelope is the text; and the second call,
+    // refused for a session the server forgot, is made again after a greeting.
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            "hello 1",
+            "call 1",
+            "unknown session",
+            "hello 102",
+            "call 2"
+        ]
+    );
+}
+
+#[test]
+fn a_tool_server_that_never_answers_does_not_hold_the_run() {
+    // Found on a real server: it took a call and said nothing, and the run
+    // sat there for the ten minutes a model is allowed, three times over.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/mcp",
+        listener.local_addr().unwrap().port()
+    );
+    std::thread::spawn(move || {
+        let mut held = vec![];
+        for stream in listener.incoming().flatten() {
+            held.push(stream); // accepted, never answered
+        }
+    });
+    let src = format!(
+        r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+tools web {{ url: "{url}" use: [fetch_page] timeout: 1s }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  ensure check fetch_page(url: "a").contains("page")
+  task t -> note: Text {{ goal: "g" tools: [] ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    );
+    let p = accepted(&src);
+    let began = std::time::Instant::now();
+    let r = Engine::live(&p)
+        .journal(&scratch("silent-server.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("check fetch_page")),
+        "{:?}",
+        r.outcome
+    );
+    assert!(began.elapsed().as_secs() < 40, "{:?}", began.elapsed());
+    refused(
+        &src.replace("timeout: 1s", "timeout: soon"),
+        "`timeout` takes a duration",
+    );
+}

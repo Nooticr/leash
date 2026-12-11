@@ -1,0 +1,6 @@
+[
+  {"id": "A-101", "item": "chisel set", "quantity": 3, "unit_cents": 4250},
+  {"id": "A-102", "item": "workbench", "quantity": 1, "unit_cents": 38900},
+  {"id": "A-103", "item": "clamp", "quantity": 12, "unit_cents": 899},
+  {"id": "A-104", "item": "hand plane", "quantity": 2, "unit_cents": 11450}
+]

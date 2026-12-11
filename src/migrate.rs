@@ -60,8 +60,16 @@ fn declarations(file: &File) -> u32 {
     for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {
         for e in sets {
             all.push_str(&format!(
-                "{kind} {} {:?} {:?} {:?}\n",
-                e.name, e.url, e.key, e.names
+                "{kind} {} {:?} {:?} {:?}{}\n",
+                e.name,
+                e.url,
+                e.key,
+                e.names,
+                // Only when there is one, as for a price.
+                e.timeout
+                    .as_ref()
+                    .map(|t| format!(" timeout {t}"))
+                    .unwrap_or_default()
             ));
         }
     }

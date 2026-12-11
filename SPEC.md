@@ -124,6 +124,7 @@ tools web {
   url: "https://…/mcp"               // an MCP server
   key: WEB_TOKEN
   use: [fetch_page]
+  timeout: 30s                       // one call; 60s if unset
 }
 
 handlers app {
@@ -134,6 +135,10 @@ handlers app {
 use roles   { owner, admin, member }  // who exists
 use context { quota }                 // values given when a run starts
 ```
+
+A call to a tool server or a handler that gets no answer within its `timeout`
+is tried again, then reported as failed: a silent server never holds a run. A
+server that has forgotten the session (it was restarted) is greeted again.
 
 ## 4. Workflow and task
 
@@ -399,7 +404,8 @@ step, this tool, these arguments. Replayed after a crash or tried again, it is
 the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
 writes can do the thing once. The order in which the arguments are written
 does not change the key; the same call made again within one attempt is
-another call, with a key of its own.
+another call, with a key of its own. A call that failed, or whose answer was
+lost, may have done its work: asked again, it carries the same key.
 
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent

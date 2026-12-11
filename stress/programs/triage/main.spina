@@ -1,0 +1,73 @@
+// Structured results, a judge and a person in the middle. Three tickets are
+// sorted; if one is urgent the owner is asked before an escalation note is
+// written, and the run waits for the answer.
+
+agent worker {
+  provider:   anthropic
+  model:      "__MODEL__"
+  key:        ANT_API_KEY
+  max_turns:  6
+  max_tokens: 4000
+  system:     "You do exactly the task you are given, then hand in the result with the submit tool."
+  __AGENT__
+}
+
+tools desk { url: "__TOOLS__" use: [list_tickets] }
+use roles { owner }
+
+type Ticket { id: Text, text: Text }
+type Sorted { id: Text, kind: Text, urgent: Bool }
+
+workflow main(team: Text) -> Text {
+  agent: worker
+  budget { credits: 80, time: 8m }
+  access { run: [owner] watch: [owner] decide: [owner] }
+  on fail { retry 2 then notify owner "The triage did not get there" then abort }
+
+  task load -> tickets: List<Ticket> {
+    goal:  "List the support tickets with list_tickets, and hand them in as they are"
+    tools: [list_tickets]
+    ensure tickets.len == 3
+    ensure tickets.all(t => t.text.words > 3)
+  }
+
+  sorted = for ticket in tickets {
+    task sort -> s: Sorted {
+      goal:  "Sort this ticket. kind is billing, bug or question. urgent is true only when the customer cannot use the product at all: {ticket.text}"
+      reads: [ticket]
+      tools: []
+      ensure s.id == ticket.id
+      ensure s.kind == "billing" || s.kind == "bug" || s.kind == "question"
+    }
+    yield s
+  }
+
+  ensure sorted.len == 3
+  ensure sorted.any(s => s.urgent) && !sorted.all(s => s.urgent)
+
+  note = if sorted.any(s => s.urgent) {
+    ask owner -> ok: Approval { label: "A ticket is urgent. Escalate it?" show: sorted }
+
+    task escalate -> message: Text {
+      goal:  "A short escalation note to the {team} team about the urgent ticket among these. Name the ticket by its id."
+      reads: [sorted, tickets]
+      tools: []
+      ensure message.words <= 40
+      ensure message.contains("T-")
+      ensure judge "The note is polite and says which ticket is urgent and why"
+    }
+    yield message
+  } else {
+    yield "nothing urgent"
+  }
+
+  task report -> summary: Text {
+    goal:  "One line for the {team} team: how many tickets of each kind, as 'billing: N, bug: N, question: N'"
+    reads: [sorted]
+    tools: []
+    ensure summary.contains("billing:") && summary.contains("bug:") && summary.contains("question:")
+  }
+
+  ensure note.exists && summary.exists
+  return "{summary} | {note}"
+}

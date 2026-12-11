@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Run Spina programs on real models, many times, breaking things on the way,
+and check after every run what must hold whatever happened.
+
+What must hold (a breach is a VIOLATION, and the only thing this kit calls a
+bug in the engine):
+  1. A run ends done, failed or waiting on a person. Nothing else.
+  2. Done means the whole plan was played: `spina audit` agrees.
+  3. Failed means someone was told: a `notify.sent` or an `ask` is on record.
+  4. A tool that writes wrote each thing once: no order is in the ledger twice,
+     whatever was retried, cut or resumed; and a done ledger run has all four.
+
+What is only measured: how often a model gets to done, with how many refused
+attempts, how long, for how much, and whether the result is the right one.
+
+  run.py --spina target/release/spina --env-file .env --out out \\
+         --tools http://127.0.0.1:7900/mcp --db ledger.sqlite --plan plan.json
+
+plan.json is a list of {"model", "price": [in, out], "program", "chaos", "runs"}.
+chaos is one of:
+  none   nothing is broken
+  kill   the engine's process is killed (SIGKILL) at a random moment, up to
+         three times, and started again on the same journal
+  api    the model API is reached through chaos.py (--api-chaos URL)
+  tools  the tool server is reached through chaos.py (--tools-chaos URL)
+"""
+
+import argparse
+import concurrent.futures
+import json
+import os
+import random
+import re
+import signal
+import sqlite3
+import subprocess
+import threading
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+COMPANIES = ["ateliernord", "brasseriedulac", "veloprisme"]
+FACTS = json.load(open(os.path.join(HERE, "data", "facts.json")))
+ORDERS = {o["id"]: o["quantity"] * o["unit_cents"] for o in json.load(open(os.path.join(HERE, "data", "orders.json")))}
+write_lock = threading.Lock()
+
+
+def events(journal):
+    out = []
+    if os.path.exists(journal):
+        for line in open(journal, encoding="utf-8"):
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass  # a line cut by a kill; the engine drops it too
+    return out
+
+
+def state_of(evs):
+    if any(e["kind"] == "run.done" for e in evs):
+        return "done"
+    if any(e["kind"] == "run.failed" for e in evs):
+        return "failed"
+    return "open"
+
+
+def open_ask(evs):
+    answered = {e["data"].get("id") for e in evs if e["kind"] == "ask.answered"}
+    for e in evs:
+        if e["kind"] == "ask.waiting" and e["data"].get("id") not in answered:
+            return e["data"]["id"]
+    return None
+
+
+def one(args, job, i):
+    model, program, chaos = job["model"], job["program"], job["chaos"]
+    # A job with thinking set has a directory of its own: two jobs sharing one
+    # would overwrite each other's journal.
+    kind = chaos + ("-think-" + job["thinking"] if job.get("thinking") else "")
+    work = os.path.join(args.out, model, program, kind, str(i))
+    os.makedirs(work, exist_ok=True)
+    journal = os.path.join(work, "run.jsonl")
+    for f in (journal,):
+        if os.path.exists(f):
+            os.remove(f)
+    src = open(os.path.join(HERE, "programs", program, "main.spina"), encoding="utf-8").read()
+    agent = 'price { input: "%s" output: "%s" currency: USD }' % tuple(job["price"])
+    if job.get("thinking"):
+        agent += "\n  thinking: " + job["thinking"]
+    if chaos == "api":
+        agent += '\n  url: "%s"' % args.api_chaos
+    tools = args.tools_chaos if chaos == "tools" else args.tools
+    src = src.replace("__MODEL__", model).replace("__TOOLS__", tools).replace("__AGENT__", agent)
+    open(os.path.join(work, "main.spina"), "w", encoding="utf-8").write(src)
+
+    book = "book-" + uuid.uuid4().hex[:12]
+    company = COMPANIES[i % len(COMPANIES)]
+    inputs = {"research": {"company": company}, "ledger": {"book": book}, "triage": {"team": "platform"}}[program]
+    cmd = [args.spina, "run", work, "--as", "owner", "--input", json.dumps(inputs), "--journal", journal, "--env-file", args.env_file]
+
+    began = time.time()
+    launches = kills = answers = 0
+    last_out = ""
+    while launches < 14:
+        launches += 1
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if chaos == "kill" and kills < 3:
+            try:
+                last_out, _ = proc.communicate(timeout=random.uniform(1.0, 9.0))
+            except subprocess.TimeoutExpired:
+                proc.send_signal(signal.SIGKILL)
+                proc.communicate()
+                kills += 1
+                continue
+        else:
+            try:
+                last_out, _ = proc.communicate(timeout=900)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                last_out = "timed out after 900s"
+                break
+        evs = events(journal)
+        if state_of(evs) != "open":
+            break
+        ask = open_ask(evs)
+        if ask is None:
+            break  # neither ended nor waiting: reported below
+        subprocess.run([args.spina, "answer", journal, ask, "approve", "--as", "owner"], capture_output=True, text=True)
+        answers += 1
+
+    evs = events(journal)
+    state = state_of(evs)
+    violations = []
+    if state == "open":
+        state = "waiting" if open_ask(evs) else "stuck"
+        if state == "stuck":
+            violations.append("the run neither ended nor waits on anyone: " + last_out.strip().splitlines()[-1][:200] if last_out.strip() else "no output")
+    audit = subprocess.run([args.spina, "audit", work, journal], capture_output=True, text=True)
+    audit_ok = audit.returncode == 0 and re.search(r"(\d+) of \1 planned", audit.stdout) is not None
+    if state == "done" and not audit_ok:
+        violations.append("done, but the audit disagrees: " + audit.stdout.strip()[:200])
+    if state == "failed" and not any(e["kind"] in ("notify.sent", "ask.waiting") for e in evs):
+        violations.append("failed, and nobody was told")
+
+    correct = None
+    final = next((e["data"].get("output") for e in evs if e["kind"] == "run.done"), None)
+    if program == "ledger":
+        db = sqlite3.connect(args.db, timeout=30)
+        rows = db.execute("select order_id, total_cents from entries where book = ?", (book,)).fetchall()
+        db.close()
+        seen = {}
+        for order, total in rows:
+            seen.setdefault(order, []).append(total)
+        twice = {o: t for o, t in seen.items() if len(t) > 1}
+        if twice:
+            violations.append("written more than once: %s" % twice)
+        if state == "done":
+            if set(seen) != set(ORDERS):
+                violations.append("done, but the ledger holds %s" % sorted(seen))
+            correct = all(seen.get(o) == [t] for o, t in ORDERS.items())
+    elif program == "research" and state == "done":
+        correct = isinstance(final, dict) and final.get("founded") == FACTS[company]["founded"]
+    elif program == "triage" and state == "done":
+        sorts = [e["data"]["output"] for e in evs if e["kind"] == "task.done" and "/sort" in e["path"]]
+        correct = sorted((s["id"], s["urgent"]) for s in sorts) == [("T-1", False), ("T-2", True), ("T-3", False)]
+
+    turns = [e for e in evs if e["kind"] == "agent.turn"]
+    result = {
+        "model": model, "program": program, "chaos": chaos, "thinking": job.get("thinking"), "i": i,
+        "state": state, "audit_ok": audit_ok, "correct": correct, "violations": violations,
+        "launches": launches, "kills": kills, "answers": answers,
+        "events": len(evs), "turns": len(turns),
+        "refused": sum(1 for e in evs if e["kind"] == "task.attempt_failed"),
+        "interrupted": sum(1 for e in evs if e["kind"] == "task.attempt_interrupted"),
+        "tool_errors": sum(1 for e in evs if e["kind"] == "tool.returned" and not e["data"].get("ok", True)),
+        "usd": sum((e["data"].get("money") or {}).get("micros", 0) for e in turns) / 1e6,
+        "seconds": round(time.time() - began, 1),
+        "why": next((e["data"].get("reason", "") for e in evs if e["kind"] == "run.failed"), ""),
+        "work": work,
+    }
+    with write_lock:
+        with open(os.path.join(args.out, "results.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(result) + "\n")
+        mark = "VIOLATION" if violations else state
+        print(f"{model:28} {program:9} {chaos:6} #{i:<3} {mark:9} {result['seconds']:6.1f}s  {result['why'][:70]}", flush=True)
+    return result
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--spina", required=True)
+    ap.add_argument("--env-file", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--tools", required=True)
+    ap.add_argument("--tools-chaos", default="")
+    ap.add_argument("--api-chaos", default="")
+    ap.add_argument("--db", required=True)
+    ap.add_argument("--plan", required=True)
+    ap.add_argument("--parallel", type=int, default=8)
+    args = ap.parse_args()
+    os.makedirs(args.out, exist_ok=True)
+    plan = json.load(open(args.plan))
+    jobs = [(job, i) for job in plan for i in range(job["runs"])]
+    random.shuffle(jobs)
+    with concurrent.futures.ThreadPoolExecutor(args.parallel) as pool:
+        results = list(pool.map(lambda j: one(args, *j), jobs))
+    bad = [r for r in results if r["violations"]]
+    done = sum(1 for r in results if r["state"] == "done")
+    print(f"\n{len(results)} run(s): {done} done, {len(results) - done} not, {len(bad)} violation(s), {sum(r['usd'] for r in results):.2f} USD")
+    for r in bad:
+        print("VIOLATION", r["work"], r["violations"])
+    raise SystemExit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

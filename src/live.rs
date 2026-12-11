@@ -62,6 +62,20 @@ impl LiveHost {
     }
 
     fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Reply, String> {
+        self.post_within(url, headers, body, None)
+    }
+
+    /// `limit` bounds one try, connection and answer together. A tool server
+    /// that accepts a call and never answers must not hold a run for the ten
+    /// minutes a model is allowed: found on a real server, one call in 1143
+    /// runs, which kept its run from ending.
+    fn post_within(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        limit: Option<Duration>,
+    ) -> Result<Reply, String> {
         let host = url
             .split("://")
             .nth(1)
@@ -75,6 +89,9 @@ impl LiveHost {
             &self.http
         };
         let mut req = agent.post(url).set("content-type", "application/json");
+        if let Some(limit) = limit {
+            req = req.timeout(limit);
+        }
         for (k, v) in headers {
             req = req.set(k, v);
         }
@@ -436,7 +453,19 @@ impl LiveHost {
 
     // ---- tools: MCP over HTTP ----
 
+    /// One MCP call. A server that no longer knows our session (it was
+    /// restarted, or our greeting never reached it) is greeted again, once.
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
+        match self.rpc_once(set, method, params.clone()) {
+            Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
+                self.sessions.remove(set);
+                self.rpc_once(set, method, params)
+            }
+            other => other,
+        }
+    }
+
+    fn rpc_once(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         let ep = self
             .tools
             .get(set)
@@ -445,6 +474,7 @@ impl LiveHost {
             .url
             .clone()
             .ok_or_else(|| format!("tools `{set}` has no `url`"))?;
+        let limit = Some(call_limit(ep));
         let mut headers = vec![("accept", "application/json, text/event-stream".to_string())];
         if let Some(k) = key_of(&ep.key, "") {
             headers.push(("authorization", format!("Bearer {k}")));
@@ -455,15 +485,16 @@ impl LiveHost {
             let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {},
                 "clientInfo": {"name": "spina", "version": env!("CARGO_PKG_VERSION")}}});
-            if let Ok(r) = self.post(&url, &headers, &hello) {
+            if let Ok(r) = self.post_within(&url, &headers, &hello, limit) {
                 let mut h = headers.clone();
                 if let Some(s) = &r.session {
                     h.push(("mcp-session-id", s.clone()));
                 }
-                let _ = self.post(
+                let _ = self.post_within(
                     &url,
                     &h,
                     &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                    limit,
                 );
                 self.sessions.insert(set.to_string(), r.session);
             }
@@ -474,7 +505,7 @@ impl LiveHost {
         self.next_id += 1;
         let body =
             json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
-        let r = self.post(&url, &headers, &body)?;
+        let r = self.post_within(&url, &headers, &body, limit)?;
         let v: Value = if r.ctype.contains("text/event-stream") {
             r.body
                 .lines()
@@ -558,8 +589,14 @@ impl Host for LiveHost {
         if r["isError"] == true {
             return Err(text.join("\n"));
         }
-        if !r["structuredContent"].is_null() {
-            return Ok(r["structuredContent"].clone());
+        // A server built on the official SDKs wraps a tool that returns a
+        // plain value as `{"result": value}`: the value is what the tool said.
+        match &r["structuredContent"] {
+            Value::Null => {}
+            Value::Object(m) if m.len() == 1 && m.contains_key("result") => {
+                return Ok(m["result"].clone())
+            }
+            other => return Ok(other.clone()),
         }
         Ok(Value::String(text.join("\n")))
     }
@@ -624,7 +661,8 @@ impl Host for LiveHost {
             "handler": call.handler, "hook": call.hook, "addr": call.addr, "path": call.path,
             "status": call.status, "reason": call.reason, "output": call.output, "scope": call.scope,
         });
-        self.post(url, &headers, &body).map(|_| ())
+        self.post_within(url, &headers, &body, Some(call_limit(ep)))
+            .map(|_| ())
     }
 }
 
@@ -634,4 +672,14 @@ fn thinks_by_budget(model: &str) -> bool {
     ["claude-3", "-4-0", "-4-1", "-4-5", "sonnet-4-2", "opus-4-2"]
         .iter()
         .any(|old| model.contains(old))
+}
+
+/// How long one call to a tool server or a handler may take.
+fn call_limit(ep: &Endpoint) -> Duration {
+    let ms = ep
+        .timeout
+        .as_deref()
+        .and_then(crate::expr::duration_ms)
+        .unwrap_or(60_000);
+    Duration::from_millis(ms.max(1000) as u64)
 }

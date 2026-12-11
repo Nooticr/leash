@@ -370,6 +370,8 @@ pub struct Endpoint {
     pub url: Option<String>,
     pub key: Option<String>,
     pub names: Vec<String>,
+    /// How long one call may take, as written (`30s`). 60 seconds if unset.
+    pub timeout: Option<String>,
     pub line: usize,
 }
 

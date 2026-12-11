@@ -1676,7 +1676,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // again, it is the same key, so a tool that writes can do
                 // the thing once.
                 let same = format!("{full} {}", canonical(&call.args));
-                let nth = *asked.entry(same).and_modify(|n| *n += 1).or_insert(0);
+                // Counted among the calls that came back: one that failed, or
+                // whose answer was lost on the way, may have done its work, so
+                // asking again is the same call and carries the same key.
+                let nth = asked.get(&same).copied().unwrap_or(0);
                 let key = call_key(&self.run_id, a, &full, &call.args, nth);
                 self.emit(
                     a,
@@ -1690,6 +1693,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Ok(v) => (expr::text(&v), false),
                     Err(m) => (m, true),
                 };
+                if !is_error {
+                    *asked.entry(same).or_insert(0) += 1;
+                }
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
                 self.emit(

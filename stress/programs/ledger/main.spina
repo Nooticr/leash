@@ -1,0 +1,64 @@
+// A tool that writes. Four orders are read, each total is computed and written
+// to a ledger, two at a time. Each order must be in the book exactly once,
+// whatever was retried, cut or resumed on the way.
+
+agent worker {
+  provider:   anthropic
+  model:      "__MODEL__"
+  key:        ANT_API_KEY
+  max_turns:  6
+  max_tokens: 4000
+  system:     "You do exactly the task you are given, then hand in the result with the submit tool."
+  __AGENT__
+}
+
+tools shop { url: "__TOOLS__" use: [list_orders, record_entry, has_entry, count_entries] }
+use roles { owner }
+
+type Order { id: Text, item: Text, quantity: Int, unit_cents: Int }
+type Entry { order: Text, total_cents: Int }
+
+workflow book_one(order: Order, book: Text) -> Entry {
+  agent: worker
+  on fail { retry 2 then notify owner "An order could not be booked" then abort }
+
+  task compute -> total: Int {
+    goal:  "The total in cents of this order: its quantity times its unit price"
+    reads: [order]
+    tools: []
+    ensure total == order.quantity * order.unit_cents
+  }
+
+  task record -> entry: Entry {
+    goal:  "Write order {order.id} into the ledger book {book} with record_entry, for {total} cents, then hand in what you wrote"
+    tools: [record_entry]
+    ensure entry.order == order.id
+    ensure entry.total_cents == total
+    ensure check has_entry(book: book, order_id: order.id).contains("yes total={total};")
+  }
+
+  ensure entry.exists
+  return entry
+}
+
+workflow main(book: Text) -> List<Entry> {
+  agent: worker
+  budget { credits: 80, time: 8m }
+  on fail { retry 2 then notify owner "The ledger run did not get there" then abort }
+
+  task load -> orders: List<Order> {
+    goal:  "List the orders waiting to be booked with list_orders, and hand them in as they are"
+    tools: [list_orders]
+    ensure orders.len == 4
+    ensure orders.all(o => o.quantity > 0 && o.unit_cents > 0)
+  }
+
+  entries = for order in orders parallel 2 {
+    run book_one(order, book) -> entry
+    yield entry
+  }
+
+  ensure entries.len == 4
+  ensure check count_entries(book: book).contains("entries=4;")
+  return entries
+}
