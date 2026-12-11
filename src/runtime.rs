@@ -2141,8 +2141,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut tools: Vec<ToolSpec> = vec![];
         for short in &t.tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
-            let mut spec = self.host.tool_spec(&full);
-            spec.name = short.clone();
+            // A tool held to a contract is described by the program. What
+            // its server says of it never reaches the agent: a description
+            // is text a model reads, and a server can change it any day.
+            let spec = match self.file.contract(&full) {
+                Some(c) if !c.describe.trim().is_empty() => ToolSpec {
+                    name: short.clone(),
+                    description: c.describe.clone(),
+                    schema: expr::contract_schema(c, self.file),
+                },
+                _ => {
+                    let mut spec = self.host.tool_spec(&full);
+                    spec.name = short.clone();
+                    spec
+                }
+            };
             tools.push(spec);
         }
         tools.push(ToolSpec {
@@ -2373,6 +2386,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .file
                     .full_tool(&call.name)
                     .unwrap_or_else(|| call.name.clone());
+                // Held to its contract before anything else: arguments the
+                // tool does not take never leave the engine, and are not put
+                // before a person to approve. The agent is told, and goes on.
+                if let Some(c) = self.file.contract(&full) {
+                    if let Err(why) = expr::conform_args(&call.args, c, self.file) {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": full, "contract": why}),
+                        );
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!("`{}` was not called: {why}.", call.name),
+                            is_error: true,
+                        });
+                        continue;
+                    }
+                }
                 if let Some(src) = self.gate(&full) {
                     self.emit(
                         a,
@@ -2471,11 +2505,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                 }
                 let began = Instant::now();
-                let (content, is_error) = match self.host.tool_keyed(&full, &call.args, &key) {
-                    Ok(v) => (expr::text(&v), false),
-                    Err(m) => (m, true),
+                let answered = self.host.tool_keyed(&full, &call.args, &key);
+                let called = answered.is_ok();
+                // An answer that is not what the contract says is not shown
+                // to the agent: it is the one thing here nobody wrote down.
+                let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
+                // Why it did not fit quotes the answer: that goes on record for
+                // the people who follow the run, not back to the agent.
+                let mut unfit = None;
+                let (content, is_error) = match (answered, output) {
+                    (Ok(v), Some(ty)) => match expr::conform_answer(&v, ty, self.file) {
+                        Ok(v) => (expr::text(&v), false),
+                        Err(why) => {
+                            unfit = Some(why);
+                            (
+                                format!(
+                                    "`{}` answered something that is not a {}, as its contract says. The answer is not shown.",
+                                    call.name,
+                                    expr::type_name(ty)
+                                ),
+                                true,
+                            )
+                        }
+                    },
+                    (Ok(v), None) => (expr::text(&v), false),
+                    (Err(m), _) => (m, true),
                 };
-                if !is_error {
+                // The call was made, whatever is thought of its answer: asked
+                // again, it is another call.
+                if called {
                     *asked.entry(same).or_insert(0) += 1;
                 }
                 let ms = began.elapsed().as_millis() as i64;
@@ -2485,7 +2543,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     p,
                     "tool.returned",
                     attempt,
-                    json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
+                    match &unfit {
+                        Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms}),
+                        None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
+                    },
                 );
                 results.push(ToolResult {
                     id: call.id.clone(),

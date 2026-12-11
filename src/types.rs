@@ -836,12 +836,7 @@ impl Typer<'_> {
                 Step::Call(c) => {
                     // An api's tool says what it takes: held to it here,
                     // not on the wire.
-                    let declared = self
-                        .f
-                        .tools
-                        .iter()
-                        .flat_map(|e| &e.apis)
-                        .find(|t| t.name == c.tool);
+                    let declared = self.f.contract(&c.tool);
                     for (name, x) in &c.args {
                         let got = self.expr(x, scopes, &mut vec![], c.line);
                         if let Some((_, want)) =

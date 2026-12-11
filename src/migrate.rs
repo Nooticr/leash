@@ -75,6 +75,11 @@ fn declarations(file: &File) -> u32 {
                     } else {
                         format!(" api {:?} {:?}", e.header, e.apis)
                     }
+                    + &if e.contracts.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" contracts {:?}", e.contracts)
+                    }
             ));
         }
     }

@@ -133,8 +133,9 @@ is never mistaken for success.
 
 ## The language at a glance
 
-Every snippet below comes from [`examples/tour`](examples/tour/main.spina),
-which the test suite keeps compiling. [`SPEC.md`](SPEC.md) is the reference.
+Every snippet below comes from [`examples/tour`](examples/tour/main.spina) or
+[`examples/verified`](examples/verified/main.spina), which the test suite
+keeps compiling. [`SPEC.md`](SPEC.md) is the reference.
 
 **Agents, tools and types** (SPEC §2, §3). An agent is a model behind one of
 three doors: `anthropic`, `openai` (any compatible server, local models
@@ -216,6 +217,22 @@ policy {
 }
 ```
 
+**Verified tools** (SPEC §3, §8, [`examples/verified`](examples/verified/main.spina)).
+A tool gets a contract in the program: the agent reads the program's words for
+it, never the server's, and arguments and answers are held to its types.
+`spina tools lock` records what each MCP server says of its tools; a run does
+not begin if that changed. With `tools verified only`, the compiler refuses
+any tool without a contract, a test and a lock entry.
+
+```
+tools web {
+  url: "http://127.0.0.1:7900/mcp"
+  tool fetch_page { describe: "Read one page of a company's site." input { url: Text } output: Text }
+}
+
+policy { tools verified only }
+```
+
 **Time and background work** (SPEC §6). A workflow can start on a schedule,
 beside another step, or as a run of its own.
 
@@ -272,6 +289,8 @@ missing.
 | `spina migrate <program> <journal>` | carries a run over to a changed program, when that is safe |
 | `spina fmt <program>` | one layout for every program |
 | `spina doctor <program>` | the keys this machine must hold |
+| `spina tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
+| `spina tools check <program>` | whether a locked tool has changed on its server |
 
 **The server** (SPEC §12). An application starts runs, follows them and answers
 their questions over HTTP. Set `SPINA_TOKEN` to require a token.
@@ -347,6 +366,7 @@ SPEC §14 has the full list.
 | [`examples/hello`](examples/hello/) | computing and printing, no agent |
 | [`examples/welcome`](examples/welcome/) | a first agent, with its test |
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
+| [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
 | [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |

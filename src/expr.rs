@@ -593,6 +593,65 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     }
 }
 
+/// How a tool held to a contract is described to a model: the program's
+/// words and the program's arguments, whatever its server says of it.
+pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
+    let mut props = Map::new();
+    for (name, ty) in &t.inputs {
+        props.insert(name.clone(), schema(ty, f));
+    }
+    let names: Vec<&String> = t.inputs.iter().map(|(n, _)| n).collect();
+    serde_json::json!({"type": "object", "properties": props, "required": names, "additionalProperties": false})
+}
+
+/// The arguments of a call, held to the tool's contract: all of them, each
+/// of its type, and nothing else.
+pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(), String> {
+    let takes = || {
+        let all: Vec<String> = t
+            .inputs
+            .iter()
+            .map(|(n, ty)| format!("{n}: {}", type_name(ty)))
+            .collect();
+        if all.is_empty() {
+            "it takes nothing".to_string()
+        } else {
+            format!("it takes {}", all.join(", "))
+        }
+    };
+    let empty = Map::new();
+    let given = match args {
+        Value::Object(m) => m,
+        Value::Null => &empty,
+        _ => return Err(format!("its arguments are not an object ({})", takes())),
+    };
+    for (name, ty) in &t.inputs {
+        match given.get(name) {
+            Some(v) => conform(v, ty, f).map_err(|m| format!("`{name}`: {m} ({})", takes()))?,
+            None => return Err(format!("`{name}` is missing ({})", takes())),
+        }
+    }
+    if let Some(extra) = given
+        .keys()
+        .find(|k| !t.inputs.iter().any(|(n, _)| n == *k))
+    {
+        return Err(format!("it takes no `{extra}` ({})", takes()));
+    }
+    Ok(())
+}
+
+/// A tool's answer, read as the type its contract gives it. A tool answers
+/// in text: held to another type, the text is read as the value it spells.
+pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, String> {
+    let value = match (ty, answer) {
+        (Type::Text | Type::Url, v) => Value::String(text(v)),
+        (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
+        _ => answer.clone(),
+    };
+    conform(&value, ty, f)?;
+    Ok(value)
+}
+
 /// The JSON Schema a model is given for an output of this type.
 pub fn schema(t: &Type, f: &File) -> Value {
     use serde_json::json;

@@ -1,0 +1,29 @@
+agent worker { provider: anthropic model: "claude-haiku-5-5" key: ANTHROPIC_API_KEY }
+
+tools web {
+  url: "http://127.0.0.1:7900/mcp"
+  tool fetch_page { describe: "Read one page of a company's site." input { url: Text } output: Text }
+}
+
+use roles { owner }
+
+policy { tools verified only }
+
+workflow main(company: Text) -> Text {
+  agent: worker
+  on fail { retry 1 then notify owner "It did not get there" then abort }
+  task read -> fact: Text {
+    goal:  "Read https://{company}.example/about with fetch_page and give one sentence about the company"
+    tools: [fetch_page]
+    ensure fact.words <= 40
+  }
+  ensure fact.exists
+  return fact
+}
+
+test "it reads the page" {
+  run main(company: "ateliernord") as owner
+  tool fetch_page returns "Founded in 2019."
+  task read calls fetch_page(url: "https://ateliernord.example/about") returns "Founded in 2019."
+  expect done
+}

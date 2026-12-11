@@ -22,6 +22,7 @@ pub mod runtime;
 pub mod schedule;
 pub mod serve;
 pub mod testing;
+pub mod tools_lock;
 pub mod types;
 
 pub use host::{Call, Host};
@@ -46,6 +47,8 @@ pub struct Program {
     pub plan: String,
     /// The files it was read from, the entry first.
     pub files: Vec<String>,
+    /// The directory the program lives in: where its `tools.lock` is.
+    pub root: PathBuf,
 }
 
 fn locate(err: &str, files: &[String]) -> String {
@@ -89,11 +92,22 @@ impl Program {
             file,
             plan: plan::plan_hash(src),
             files: vec![],
+            root: PathBuf::new(),
         })
     }
 
     /// A file, or a directory holding a `main.spina`, with everything it imports.
     pub fn load(path: &str) -> Result<Program, Vec<String>> {
+        Program::load_with(path, false)
+    }
+
+    /// The same, for writing `tools.lock`: `tools verified only` does not
+    /// ask for the lock that is about to be written.
+    pub fn load_locking(path: &str) -> Result<Program, Vec<String>> {
+        Program::load_with(path, true)
+    }
+
+    fn load_with(path: &str, locking: bool) -> Result<Program, Vec<String>> {
         let entry = if Path::new(path).is_dir() {
             Path::new(path).join("main.spina")
         } else {
@@ -188,6 +202,8 @@ impl Program {
         merged.roles.dedup();
         merged.context.sort();
         merged.context.dedup();
+        merged.locking = locking;
+        merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
         let mut errs = check::check(&merged);
         // Types are worked out on a program whose names all resolve.
         if errs.is_empty() {
@@ -213,6 +229,7 @@ impl Program {
                 &text_sources.iter().map(String::as_str).collect::<Vec<_>>(),
             ),
             files,
+            root,
         })
     }
 
@@ -360,6 +377,7 @@ impl<'a> Engine<'a> {
         role: &str,
     ) -> Result<Run, String> {
         let wf = self.program.workflow(workflow)?;
+        self.host.preflight()?;
         let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();

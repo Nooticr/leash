@@ -22,6 +22,8 @@ pub struct LiveHost {
     next_id: u64,
     /// What the last judge's turn took.
     judged: (u64, u64),
+    /// The program, for its lock.
+    file: File,
 }
 
 struct Reply {
@@ -86,6 +88,7 @@ impl LiveHost {
                 .build(),
             next_id: 0,
             judged: (0, 0),
+            file: file.clone(),
         }
     }
 
@@ -623,6 +626,12 @@ impl LiveHost {
 
     /// One MCP call. A server that no longer knows our session (it was
     /// restarted, or our greeting never reached it) is greeted again, once.
+    /// The tools an MCP server lists, as it lists them.
+    pub fn listed(&mut self, set: &str) -> Result<Vec<Value>, String> {
+        let list = self.rpc(set, "tools/list", json!({}))?;
+        Ok(list["tools"].as_array().cloned().unwrap_or_default())
+    }
+
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
         match self.rpc_once(set, method, params.clone()) {
             Err(e) if e.contains("HTTP 404 ") || e.contains("HTTP 400 ") => {
@@ -698,6 +707,23 @@ impl Host for LiveHost {
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         // Its own connections and its own tool sessions; nothing is shared.
         Some(Box::new(self.clone()))
+    }
+
+    /// A program with a `tools.lock` does not run on tools that are no
+    /// longer the ones that were locked.
+    fn preflight(&mut self) -> Result<(), String> {
+        if self.file.lock.as_ref().is_none_or(|l| l.is_empty()) {
+            return Ok(());
+        }
+        let drift = crate::tools_lock::drift(&self.file)?;
+        if drift.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "the run did not begin: {} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`spina tools check`), then `spina tools lock` to accept it.",
+            drift.len(),
+            drift.join("\n  ")
+        ))
     }
 
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {

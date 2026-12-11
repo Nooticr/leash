@@ -204,6 +204,61 @@ The key goes in `Authorization: Bearer`, or in the header named by `header:
 answer in JSON is read as the value it is; a refusal by the service (a 4xx, a
 5xx after it was tried again) is the tool's failure, with what it said.
 
+### What the program says of a tool
+
+A tool on an MCP server is described by its server, and what a server says is
+text a model reads: it can be wrong, it can change, and it can be written to
+tell the model something. So the program can say what the tool is, and hold
+the tool to it.
+
+```
+tools web {
+  url: "https://…/mcp"
+  tool fetch_page {
+    describe: "Read one page of a company's site."
+    input  { url: Text }
+    output: Text
+  }
+}
+```
+
+This is the tool's **contract**. A tool with one needs no place in `use:`.
+An `api` tool has had one all along (its `describe` and `input`); `output:`
+is new to both.
+
+- **The agent reads the program's words.** For a tool with a contract, the
+  description and the arguments the agent is given are the contract's. What
+  the server says of the tool never reaches a model.
+- **Arguments are held to `input`** before the call leaves the engine, and
+  before a person is asked to approve it: all of them, each of its type, and
+  nothing else. A call that does not fit is not made; the agent is told why
+  and the attempt goes on (`tool.denied`, with the reason under `contract`).
+- **The answer is held to `output`.** An answer that is not of that type is
+  not shown to the agent: it is told the tool answered something else, and
+  the reason, which quotes the answer, goes on record for the people who
+  follow the run.
+
+### The lock: the tool that was read is the tool that runs
+
+```
+spina tools lock  <program>     # writes tools.lock beside the program
+spina tools check <program>     # has anything changed since?
+```
+
+`tools.lock` holds, for each MCP tool the program lets in, a fingerprint of
+its name, description and arguments as its server lists them, with the
+description in words for whoever reads the file's history. Writing it is a
+person's yes: `lock` prints what each server says so that it is read first,
+and writes nothing if a tool is missing from its server or if a contract and
+the server disagree on the arguments (one the server does not take, or one it
+needs and the contract leaves out).
+
+A program with a lock asks each server again before a run begins or is picked
+up. If a locked tool is no longer what was locked, the run does not begin:
+no journal, no model called. A person reads what changed and locks again.
+The lock is committed with the program. An `api` has no entry in it: its
+tools are the program's own words, and the plan's fingerprint covers them.
+
 A call to a tool server or a handler that gets no answer within its `timeout`
 is tried again, then reported as failed: a silent server never holds a run. A
 server that has forgotten the session (it was restarted) is greeted again.
@@ -531,6 +586,7 @@ policy {
   limit turns 300                                        // model turns per run
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
+  tools verified only                                    // no tool that was not verified
 }
 ```
 
@@ -539,6 +595,14 @@ once, at the level of the file, and stands over every workflow and every task
 of every run, whatever they say. A program has one policy; files that are
 imported add their lines to it.
 
+- **`tools verified only`**: the compiler refuses the program while one of the
+  tools it lets in is not verified, and names each with what it lacks. A tool
+  is verified when it has a contract with a `describe` and an `output`, when
+  a test of the program calls it (`tool name returns …`, or a scripted
+  `calls name(…)`), and, on an MCP server, when it is in `tools.lock`. It
+  says the tool is the one a person read and that its shape is held; it does
+  not say the service behind it is honest. That is what `approve`, `limit`
+  and each task's `ensure` are for.
 - **`approve`**: no such call goes out before a person of that role has said
   yes to that very call, tool and arguments. The run waits, and while it waits
   no model is called. On a yes the agent is told which call was let through
@@ -734,7 +798,10 @@ test "a spike begins the campaign, from where the team stands" {
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
-- `explore` without `pick`, or with fewer than 2 or more than 8 candidates.
+- `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
+- a tool of an MCP server given a contract with no `describe` or no `input`;
+  a `call` that does not give a tool what its contract takes;
+- under `tools verified only`, a tool with no contract, no test or no lock.
 
 Errors show the line and, for a misspelt name, the closest one.
 
@@ -878,6 +945,7 @@ the one the calling application announces: it is the one that knows its users.
 | `spina schedule` | when each scheduled workflow begins next |
 | `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
 | `spina emit <signal>` | says from outside that something happened |
+| `spina tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:
@@ -908,6 +976,11 @@ come, in order of authority, from:
   that began it is not told.
 - **An open task** fails if one candidate cannot meet the task's checks: all N
   must get there for one to be picked.
+- **A tool's contract** holds the calls agents make and `call` steps; a
+  `check` in an `ensure` is not held to it. Types of the contract and of the
+  server's own schema are not compared, only the names of the arguments.
+- **The lock** covers what a server says of a tool, not what the tool does;
+  and a server that cannot be reached stops a locked program from running.
 - **`approve`** covers the calls agents make, not the `check`s the engine makes
   in an `ensure`.
 - **In a test**, a workflow begun by a `spawn` or a signal is put on record and

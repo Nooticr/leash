@@ -1,0 +1,200 @@
+//! `tools.lock`: what each MCP tool's server said of it the day a person
+//! looked and said yes.
+//!
+//! A tool on an MCP server is described by the server, and the server can
+//! change that any day: another argument, or a description rewritten to say
+//! something to the model. The lock holds a fingerprint of each tool's name,
+//! description and arguments as served. A run does not begin while a locked
+//! tool no longer matches: a person reads what changed and locks again.
+
+use crate::ast::{ApiTool, File};
+use crate::live::LiveHost;
+use crate::Program;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub const FILE: &str = "tools.lock";
+
+/// The lock beside a program, if it has one.
+pub fn read(root: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
+    let path = root.join(FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let v: Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: not JSON: {e}", path.display()))?;
+    let Some(tools) = v["tools"].as_object() else {
+        return Err(format!(
+            "{}: no `tools`: write it again with `spina tools lock`",
+            path.display()
+        ));
+    };
+    let mut lock = BTreeMap::new();
+    for (name, entry) in tools {
+        let Some(sha) = entry["sha256"].as_str() else {
+            return Err(format!(
+                "{}: `{name}` has no fingerprint: write it again with `spina tools lock`",
+                path.display()
+            ));
+        };
+        lock.insert(name.clone(), sha.to_string());
+    }
+    Ok(Some(lock))
+}
+
+/// Keys in order at every depth, so the same tool has the same fingerprint
+/// however its server happens to write it.
+fn canonical(v: &Value) -> String {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            let fields: Vec<String> = keys
+                .iter()
+                .map(|k| format!("{}:{}", Value::from(k.as_str()), canonical(&m[*k])))
+                .collect();
+            format!("{{{}}}", fields.join(","))
+        }
+        Value::Array(items) => {
+            let all: Vec<String> = items.iter().map(canonical).collect();
+            format!("[{}]", all.join(","))
+        }
+        other => other.to_string(),
+    }
+}
+
+/// A tool as its server lists it, reduced to what a model is told of it.
+pub fn fingerprint(tool: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let told = json!({
+        "name": tool["name"],
+        "description": tool["description"],
+        "inputSchema": tool["inputSchema"],
+    });
+    let mut h = Sha256::new();
+    h.update(canonical(&told).as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Where a contract and what the server lists do not say the same thing
+/// about a tool's arguments. Types are not compared: the two are written in
+/// different languages, and the engine holds each call to the contract.
+fn disagreement(contract: &ApiTool, served: &Value) -> Option<String> {
+    let props = served["inputSchema"]["properties"].as_object();
+    let has = |n: &str| props.is_some_and(|p| p.contains_key(n));
+    if let Some((name, _)) = contract.inputs.iter().find(|(n, _)| !has(n)) {
+        return Some(format!(
+            "the program gives it `{name}`, which the server's tool does not take"
+        ));
+    }
+    let required = served["inputSchema"]["required"].as_array();
+    let missing = required
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|r| !contract.inputs.iter().any(|(n, _)| n == r));
+    missing
+        .map(|r| format!("the server's tool needs `{r}`, which the program's `input` leaves out"))
+}
+
+/// One MCP tool the program lets in, as found on its server.
+#[derive(Debug)]
+pub struct Seen {
+    pub full: String,
+    pub sha: String,
+    pub description: String,
+    /// What is wrong with it, when something is.
+    pub problem: Option<String>,
+    /// The fingerprint in the lock, when it has one.
+    pub locked: Option<String>,
+}
+
+/// Every MCP tool the program lets in, asked of its server now.
+pub fn look(file: &File) -> Result<Vec<Seen>, String> {
+    let mut host = LiveHost::new(file);
+    let mut seen = vec![];
+    for e in file
+        .tools
+        .iter()
+        .filter(|e| e.apis.is_empty() && e.header.is_none())
+    {
+        if e.names.is_empty() {
+            continue;
+        }
+        let listed = host
+            .listed(&e.name)
+            .map_err(|m| format!("tools `{}`: its server could not be asked: {m}", e.name))?;
+        for name in &e.names {
+            let full = format!("{}.{name}", e.name);
+            let locked = file.lock.as_ref().and_then(|l| l.get(&full).cloned());
+            let Some(tool) = listed.iter().find(|t| t["name"] == name.as_str()) else {
+                seen.push(Seen {
+                    full,
+                    sha: String::new(),
+                    description: String::new(),
+                    problem: Some("its server has no tool of that name".into()),
+                    locked,
+                });
+                continue;
+            };
+            let contract = e.contracts.iter().find(|t| &t.name == name);
+            seen.push(Seen {
+                full,
+                sha: fingerprint(tool),
+                description: tool["description"].as_str().unwrap_or("").to_string(),
+                problem: contract.and_then(|c| disagreement(c, tool)),
+                locked,
+            });
+        }
+    }
+    Ok(seen)
+}
+
+/// Writes the lock: every MCP tool the program lets in, as served now.
+/// Nothing is written if one of them is missing or disagrees with its
+/// contract.
+pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
+    let seen = look(&program.file)?;
+    let wrong: Vec<String> = seen
+        .iter()
+        .filter_map(|s| s.problem.as_ref().map(|p| format!("`{}`: {p}", s.full)))
+        .collect();
+    if !wrong.is_empty() {
+        return Err(format!("nothing was locked:\n  {}", wrong.join("\n  ")));
+    }
+    let mut tools = serde_json::Map::new();
+    let mut sorted: Vec<&Seen> = seen.iter().collect();
+    sorted.sort_by(|a, b| a.full.cmp(&b.full));
+    for s in sorted {
+        // The description is kept beside the fingerprint for the person who
+        // reads the diff of this file: it is what changed, in words.
+        tools.insert(
+            s.full.clone(),
+            json!({"sha256": s.sha, "description": s.description}),
+        );
+    }
+    let path = program.root.join(FILE);
+    let text = serde_json::to_string_pretty(&json!({"version": 1, "tools": tools}))
+        .map_err(|e| e.to_string())?;
+    std::fs::write(&path, text + "\n").map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(seen)
+}
+
+/// The locked tools that are no longer what was locked, each with why.
+pub fn drift(file: &File) -> Result<Vec<String>, String> {
+    let seen = look(file)?;
+    Ok(seen
+        .iter()
+        .filter_map(|s| match (&s.problem, &s.locked) {
+            (Some(p), Some(_)) => Some(format!("`{}`: {p}", s.full)),
+            (None, Some(l)) if l != &s.sha => Some(format!(
+                "`{}` is not the tool that was locked: its server now describes it differently",
+                s.full
+            )),
+            _ => None,
+        })
+        .collect())
+}

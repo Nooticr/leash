@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "tools": {
+    "web.fetch_page": {
+      "sha256": "a0300f17f055e1ee92b46267b02e2bb11a2aa171997163675b354bfa26366602",
+      "description": "Fetch a web page as text."
+    }
+  }
+}

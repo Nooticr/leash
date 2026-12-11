@@ -271,6 +271,9 @@ pub enum Policy {
     /// `limit money "2.00" USD`: millionths of the currency, per run; or,
     /// with `per day`, for every run of the program together, each day.
     LimitMoney(i64, String, String, bool, usize),
+    /// `tools verified only`: every tool the program lets in has a contract,
+    /// a test that calls it and, on an MCP server, an entry in `tools.lock`.
+    VerifiedOnly(usize),
 }
 
 /// Whether a tool's full name (`set.tool`) is one a pattern speaks of.
@@ -577,6 +580,10 @@ pub struct Endpoint {
     /// For an `api`: its tools, each one request. Empty for an MCP server,
     /// which describes its own.
     pub apis: Vec<ApiTool>,
+    /// For an MCP server: the tools the program holds to a contract, written
+    /// as `tool name { describe: "..." input { ... } output: Type }`. Their
+    /// `method` is empty: the server makes the request, not the engine.
+    pub contracts: Vec<ApiTool>,
     pub line: usize,
 }
 
@@ -590,6 +597,11 @@ pub struct ApiTool {
     pub path: String,
     pub describe: String,
     pub inputs: Vec<(String, Type)>,
+    /// `input { ... }` was written, even empty: the tool's arguments are
+    /// these and no other.
+    pub has_input: bool,
+    /// `output: Type`: what the tool's answer is held to.
+    pub output: Option<Type>,
     pub line: usize,
 }
 
@@ -661,6 +673,12 @@ pub struct File {
     pub policy_gate_lines: Vec<usize>,
     pub workflows: Vec<Workflow>,
     pub tests: Vec<TestDecl>,
+    /// `tools.lock`, read from beside the program: for each MCP tool that was
+    /// locked, the fingerprint of what its server said of it that day. None:
+    /// the program has no lock file.
+    pub lock: Option<std::collections::BTreeMap<String, String>>,
+    /// The lock is being written: `tools verified only` does not ask for it.
+    pub locking: bool,
     /// A fingerprint of everything declared outside workflows: agents, tools,
     /// handlers, roles, context, types and imported texts.
     pub decl: u32,
@@ -698,6 +716,20 @@ impl File {
         self.agents.iter().find(|a| a.name == name)
     }
     /// `search_people` -> `linkedin.search_people`.
+    /// What the program says of a tool, by its short or full name: an api's
+    /// tool, or an MCP tool held to a contract.
+    pub fn contract(&self, name: &str) -> Option<&ApiTool> {
+        let short = name.rsplit('.').next().unwrap_or(name);
+        self.tools
+            .iter()
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .find(|t| t.name == short)
+    }
+    pub fn verified_only(&self) -> bool {
+        self.policy
+            .iter()
+            .any(|r| matches!(r, Policy::VerifiedOnly(_)))
+    }
     pub fn full_tool(&self, short: &str) -> Option<String> {
         self.tools
             .iter()

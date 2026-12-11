@@ -22,6 +22,8 @@ const USAGE: &str = "spina: a workflow language for agents
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys this machine must hold
+  spina tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
+  spina tools check <program>            has a locked tool changed on its server?
   spina schedule <program>               when each scheduled workflow begins next
   spina team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   spina emit   <program> <signal> --as ROLE [--value JSON] [--runs DIR]
@@ -103,7 +105,11 @@ fn real_main() -> i32 {
                 | "emit"
         )
     );
-    if let (true, Some(program)) = (takes_program, pos.get(1)) {
+    let tools_cmd = pos.first().is_some_and(|c| c == "tools");
+    if let (true, Some(program)) = (
+        takes_program || tools_cmd,
+        pos.get(if tools_cmd { 2 } else { 1 }),
+    ) {
         if let Err(e) = spina::load_dotenv(program) {
             eprintln!("{e}");
             return 1;
@@ -130,6 +136,8 @@ fn real_main() -> i32 {
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
+        Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
@@ -157,6 +165,71 @@ fn load(path: &str) -> Result<Program, String> {
             errs.len()
         )
     })
+}
+
+/// Writes `tools.lock`. A person runs this after reading what each tool's
+/// server says of it: the lock is their yes.
+fn cmd_tools_lock(program: &str) -> Result<i32, String> {
+    let program = Program::load_locking(program).map_err(|errs| {
+        let shown: Vec<String> = errs.iter().map(|e| spina::with_source(e)).collect();
+        format!(
+            "{}\n{} error(s): nothing was locked",
+            shown.join("\n"),
+            errs.len()
+        )
+    })?;
+    let seen = spina::tools_lock::lock(&program)?;
+    if seen.is_empty() {
+        println!("no tool of an MCP server to lock (an api's tools are the program's own words)");
+        return Ok(0);
+    }
+    for s in &seen {
+        let what = match &s.locked {
+            Some(old) if old == &s.sha => "unchanged",
+            Some(_) => "CHANGED, now locked as it is",
+            None => "locked",
+        };
+        println!("{:<28} {}  {what}", s.full, &s.sha[..12]);
+        println!(
+            "    the server says: {}",
+            spina::expr::short(&s.description.clone().into(), 200)
+        );
+    }
+    println!(
+        "{} tool(s) in {}",
+        seen.len(),
+        program.root.join(spina::tools_lock::FILE).display()
+    );
+    Ok(0)
+}
+
+fn cmd_tools_check(program: &str) -> Result<i32, String> {
+    let program = load(program)?;
+    if program.file.lock.is_none() {
+        println!("no tools.lock: nothing is locked (`spina tools lock` writes it)");
+        return Ok(1);
+    }
+    let seen = spina::tools_lock::look(&program.file)?;
+    let mut bad = 0;
+    for s in &seen {
+        let state = match (&s.problem, &s.locked) {
+            (Some(p), _) => {
+                bad += 1;
+                p.clone()
+            }
+            (None, Some(l)) if l == &s.sha => "as locked".to_string(),
+            (None, Some(_)) => {
+                bad += 1;
+                format!(
+                    "CHANGED since it was locked. The server now says: {}",
+                    spina::expr::short(&s.description.clone().into(), 200)
+                )
+            }
+            (None, None) => "not locked".to_string(),
+        };
+        println!("{:<28} {state}", s.full);
+    }
+    Ok(if bad == 0 { 0 } else { 1 })
 }
 
 fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {

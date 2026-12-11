@@ -95,6 +95,12 @@ pub trait Host: Send {
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         None
     }
+    /// Asked once before a run is played or picked up again: is the outside
+    /// world still the one the program was written against? An error here
+    /// stops the run before anything is done.
+    fn preflight(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
     /// How a tool is described to a model. `full` is `set.tool`.

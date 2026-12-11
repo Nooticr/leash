@@ -69,3 +69,22 @@ fn the_welcome_example_passes_its_own_test() {
 fn the_tour_the_readme_quotes_still_compiles() {
     spina::Program::load("examples/tour").unwrap_or_else(|e| panic!("{}", e.join("\n")));
 }
+
+/// Its `tools.lock` is committed: without it, `tools verified only` refuses
+/// the program.
+#[test]
+fn the_verified_tools_example_passes_its_own_test() {
+    let program =
+        spina::Program::load("examples/verified").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(program.file.verified_only());
+    let reports = program.test();
+    assert_eq!(reports.len(), 1);
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}

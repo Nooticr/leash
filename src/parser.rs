@@ -344,6 +344,13 @@ impl<'s> Parser<'s> {
                         self.expect_sym("}")?;
                         f.policy_gates.push(Hook::Gate(pattern, e, src));
                         f.policy_gate_lines.push(line);
+                    } else if self.is_kw("tools")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
+                    {
+                        self.bump();
+                        self.bump();
+                        self.expect_kw("only")?;
+                        f.policy.push(Policy::VerifiedOnly(line));
                     } else if self.eat_kw("limit") {
                         if self.eat_kw("tool_call") {
                             let pattern = self.dotted()?;
@@ -555,39 +562,7 @@ impl<'s> Parser<'s> {
                     }
                 }
             } else if self.eat_kw("tool") {
-                let mut t = ApiTool {
-                    name: self.ident()?,
-                    line,
-                    ..Default::default()
-                };
-                self.expect_sym("{")?;
-                while !self.is_sym("}") {
-                    if self.setting("describe")? {
-                        t.describe = self.label()?;
-                    } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
-                        self.bump();
-                        self.bump();
-                        while !self.is_sym("}") {
-                            let name = self.ident()?;
-                            self.expect_sym(":")?;
-                            t.inputs.push((name, self.ty()?));
-                            self.eat_sym(",");
-                        }
-                        self.expect_sym("}")?;
-                    } else if matches!(self.peek(), Tok::Ident(_))
-                        && matches!(self.peek_n(1), Tok::Str(_))
-                    {
-                        t.method = self.ident()?;
-                        t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
-                    } else {
-                        return Err(format!(
-                            "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"` and `input {{ name: Type }}`",
-                            self.line()
-                        ));
-                    }
-                    self.eat_sym(",");
-                }
-                self.expect_sym("}")?;
+                let t = self.tool_contract(line, true)?;
                 e.names.push(t.name.clone());
                 e.apis.push(t);
             } else {
@@ -601,6 +576,54 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `name { get "/path" describe: "..." input { a: Type } output: Type }`:
+    /// what the program says of a tool. Only an api's tool has a request.
+    fn tool_contract(&mut self, line: usize, api: bool) -> PResult<ApiTool> {
+        let mut t = ApiTool {
+            name: self.ident()?,
+            line,
+            ..Default::default()
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            if self.setting("describe")? {
+                t.describe = self.label()?;
+            } else if self.setting("output")? {
+                t.output = Some(self.ty()?);
+            } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.bump();
+                self.bump();
+                t.has_input = true;
+                while !self.is_sym("}") {
+                    let name = self.ident()?;
+                    self.expect_sym(":")?;
+                    t.inputs.push((name, self.ty()?));
+                    self.eat_sym(",");
+                }
+                self.expect_sym("}")?;
+            } else if api
+                && matches!(self.peek(), Tok::Ident(_))
+                && matches!(self.peek_n(1), Tok::Str(_))
+            {
+                t.method = self.ident()?;
+                t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+            } else if api {
+                return Err(format!(
+                    "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}` and `output: Type`",
+                    self.line()
+                ));
+            } else {
+                return Err(format!(
+                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}` and `output: Type`; its request is the server's",
+                    self.line()
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(t)
+    }
+
     fn endpoint(&mut self) -> PResult<Endpoint> {
         let mut e = Endpoint {
             line: self.line(),
@@ -609,12 +632,30 @@ impl<'s> Parser<'s> {
         e.name = self.ident()?;
         self.expect_sym("{")?;
         while !self.is_sym("}") {
+            if self.is_kw("tool") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                let line = self.line();
+                self.bump();
+                let t = self.tool_contract(line, false)?;
+                // A tool held to a contract is let in: no need to name it twice.
+                if !e.names.contains(&t.name) {
+                    e.names.push(t.name.clone());
+                }
+                e.contracts.push(t);
+                self.eat_sym(",");
+                continue;
+            }
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
                 "url" => e.url = Some(self.string()?),
                 "key" => e.key = Some(self.ident()?),
-                "use" => e.names = self.ident_list()?,
+                "use" => {
+                    for n in self.ident_list()? {
+                        if !e.names.contains(&n) {
+                            e.names.push(n);
+                        }
+                    }
+                }
                 "timeout" => match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
                         e.timeout = Some(d)
@@ -628,7 +669,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `key`, `use` or `timeout`, not `{key}`",
+                        "line {}: expected `url`, `key`, `use`, `timeout` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }

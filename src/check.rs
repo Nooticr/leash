@@ -167,6 +167,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.rules();
     c.team();
     c.apis();
+    c.contracts();
     let mut seen = HashSet::new();
     for w in &f.workflows {
         if !seen.insert(&w.name) {
@@ -263,6 +264,7 @@ impl<'a> Checker<'a> {
         }
         for rule in &self.f.policy {
             match rule {
+                Policy::VerifiedOnly(_) => {}
                 Policy::Approve(pattern, role, _, line) => {
                     if !known(self, pattern) {
                         self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
@@ -377,6 +379,119 @@ impl<'a> Checker<'a> {
             if circular {
                 self.err(r.line, format!("rule `{}` asks itself", r.name));
             }
+        }
+    }
+
+    /// What the program says of its tools, and, under `tools verified only`,
+    /// that it says it of every one of them.
+    fn contracts(&mut self) {
+        for e in &self.f.tools {
+            let mut names = HashSet::new();
+            for t in &e.contracts {
+                if !names.insert(&t.name) {
+                    self.err(
+                        t.line,
+                        format!("tools `{}` has two tools named `{}`", e.name, t.name),
+                    );
+                }
+                // The agent is shown the program's words for the tool, never
+                // the server's: so the words must be there.
+                if t.describe.trim().is_empty() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` has no `describe: \"...\"`: it is what the agent is told of it, in place of what the server says",
+                            t.name
+                        ),
+                    );
+                }
+                if !t.has_input {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}` has no `input {{ ... }}`: what it takes, and nothing else (`input {{}}` for a tool that takes nothing)",
+                            t.name
+                        ),
+                    );
+                }
+            }
+            for t in e.apis.iter().chain(&e.contracts) {
+                for (_, ty) in &t.inputs {
+                    self.ty(ty, t.line);
+                }
+                if let Some(ty) = &t.output {
+                    self.ty(ty, t.line);
+                }
+            }
+        }
+        let Some(line) = self.f.policy.iter().find_map(|r| match r {
+            Policy::VerifiedOnly(line) => Some(*line),
+            _ => None,
+        }) else {
+            return;
+        };
+        // A test calls a tool when it says what the tool answers, or scripts
+        // an agent calling it.
+        let tested: HashSet<&str> = self
+            .f
+            .tests
+            .iter()
+            .flat_map(|t| &t.steps)
+            .flat_map(|s| match s {
+                TestStep::Tool(n, _) => vec![n.as_str()],
+                TestStep::Task(_, attempts) => attempts
+                    .iter()
+                    .flat_map(|a| a.calls.iter().map(|(n, _)| n.as_str()))
+                    .collect(),
+                _ => vec![],
+            })
+            .collect();
+        let mut missing = vec![];
+        for e in &self.f.tools {
+            let api = !e.apis.is_empty();
+            for name in &e.names {
+                let full = format!("{}.{name}", e.name);
+                let contract = e.apis.iter().chain(&e.contracts).find(|t| &t.name == name);
+                let mut lacks = vec![];
+                match contract {
+                    None => lacks.push(
+                        "a contract (`tool name { describe: \"...\" input { ... } output: Type }`)"
+                            .to_string(),
+                    ),
+                    Some(t) => {
+                        if t.describe.trim().is_empty() {
+                            lacks.push("a `describe`".to_string());
+                        }
+                        if t.output.is_none() {
+                            lacks.push("an `output` type".to_string());
+                        }
+                    }
+                }
+                if !api
+                    && !self.f.locking
+                    && !self.f.lock.as_ref().is_some_and(|l| l.contains_key(&full))
+                {
+                    lacks.push("an entry in tools.lock (`spina tools lock`)".to_string());
+                }
+                if !tested.contains(name.as_str()) {
+                    lacks.push(format!(
+                        "a test that calls it (`tool {name} returns ...` in a test)"
+                    ));
+                }
+                if !lacks.is_empty() {
+                    missing.push(format!("`{full}` lacks {}", lacks.join(", ")));
+                }
+            }
+        }
+        if !missing.is_empty() {
+            self.err(
+                line,
+                format!(
+                    "policy `tools verified only`: {} tool(s) are not verified:\n    {}",
+                    missing.len(),
+                    missing.join("\n    ")
+                ),
+            );
         }
     }
 
@@ -1376,13 +1491,7 @@ impl<'a> Checker<'a> {
                     // An api's tool says what it takes: all of it, and
                     // nothing else. (An MCP server's tools say so themselves,
                     // when they are called.)
-                    if let Some(t) = self
-                        .f
-                        .tools
-                        .iter()
-                        .flat_map(|e| &e.apis)
-                        .find(|t| t.name == c.tool)
-                    {
+                    if let Some(t) = self.f.contract(&c.tool) {
                         for (name, _) in &t.inputs {
                             if !c.args.iter().any(|(n, _)| n == name) {
                                 self.err(c.line, format!("`call {}` needs `{name}`", c.tool));
