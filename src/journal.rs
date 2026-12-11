@@ -57,7 +57,18 @@ fn machine() -> String {
 fn alive(pid: u32) -> bool {
     let proc = std::path::Path::new("/proc");
     if proc.is_dir() {
-        return proc.join(pid.to_string()).exists();
+        // A process that was killed stays listed until its parent has
+        // collected it: there, but dead. Found on a real run, killed and
+        // started again at once, which was refused for its own corpse.
+        return match std::fs::read_to_string(proc.join(pid.to_string()).join("stat")) {
+            // "123 (name) S ...": the state follows the name's closing bracket.
+            Ok(stat) => !matches!(
+                stat.rsplit_once(')')
+                    .and_then(|(_, rest)| rest.trim_start().chars().next()),
+                Some('Z' | 'X') | None
+            ),
+            Err(_) => false,
+        };
     }
     std::process::Command::new("kill")
         .args(["-0", &pid.to_string()])

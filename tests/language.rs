@@ -6319,3 +6319,45 @@ workflow other(word: Text = "x") -> Text {
     let (code, text) = out(&["run", "main", "--journal", "r.jsonl"]);
     assert!(code == 1 && text.contains("this run is `other`"), "{text}");
 }
+
+#[test]
+fn a_killed_process_does_not_hold_its_run() {
+    use std::process::{Command, Stdio};
+    // Found on a real run: killed and started again at once, it was refused,
+    // because a killed process is still listed until its parent collects it.
+    let bin = env!("CARGO_BIN_EXE_spina");
+    let dir = std::path::PathBuf::from(scratch("cli-killed"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.spina"),
+        "workflow main() -> Text {\n  say \"before\"\n  wait 4s\n  say \"after\"\n  return \"waited\"\n}\n",
+    )
+    .unwrap();
+    let began = std::time::Instant::now();
+    let mut child = Command::new(bin)
+        .args(["run", "--journal", "r.jsonl"])
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    child.kill().unwrap();
+    // Not collected yet: it is a corpse, listed and dead.
+    let o = Command::new(bin)
+        .args(["run", "--journal", "r.jsonl", "--quiet", "yes"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let _ = child.wait();
+    let text = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{text}");
+    // It said "before" once, in its first life, and waited only what was left.
+    assert_eq!(text, "after\nwaited\n");
+    let took = began.elapsed().as_millis();
+    assert!(
+        (3800..6500).contains(&took),
+        "the whole wait took {took} ms"
+    );
+    assert!(!dir.join("r.jsonl.playing").exists());
+}

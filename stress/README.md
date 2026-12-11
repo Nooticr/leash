@@ -226,3 +226,19 @@ What these runs found, each fixed and under a test:
 What this does not show: one small model, one day; `schedule cron` and `at`
 fired by no server; `wait` longer than a second; the `header:` of an `api`
 and a real third-party API.
+
+## What was still untried, tried (11 December 2026)
+
+| What was tried | What happened |
+|---|---|
+| `spina serve` with `schedule cron "38 22 * * *" zone "Europe/Paris"` and `schedule at "…T22:39"`, set for the next two minutes | each began its run at its minute, once; afterwards the cron's next moment was the day after and the one-time schedule had none |
+| `wait 20s`, the process killed at 7 seconds and started again at once | the second life waited 13 seconds: 20 in all, each line said once |
+| Two public services called as plain HTTP (`api`), one with `header: "X-Api-Key"` | the service saw the key in that header and no `Authorization`; the `Idempotency-Key` travelled; a record was read into its type |
+| A Claude Haiku 5.5 agent given a third-party `api` tool, twice | it called the tool, handed in the title, which matched what the engine's own `call` had read |
+
+What the second of these found: a process that was just killed is still
+listed until its parent collects it, and the engine took that for a living
+holder of the run. Started again at once, the run was refused. A killed
+process is now seen as gone, with a test that kills and restarts without
+waiting. (The kit's own kill runs had never met this: it waits for the dead
+process before starting the next.)
