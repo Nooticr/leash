@@ -177,6 +177,8 @@ pub struct Runtime<'a, 'h> {
     decide: Vec<Vec<String>>,
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
+    /// What the tasks inside a `repeat` are told about it, innermost last.
+    rounds: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
     yields: Vec<Vec<Value>>,
@@ -209,6 +211,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             budgets: vec![],
+            rounds: vec![],
             skew_ms: 0,
             yields: vec![],
             in_hook: false,
@@ -728,7 +731,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.scopes
                             .push(HashMap::from([("round".to_string(), json!(round + 1))]));
                         self.yields.push(vec![]);
+                        // An agent cannot aim at a condition it was never shown.
+                        let mut note = format!(
+                            "This step is repeated until this holds: {}. This is round {} of {}.",
+                            r.src,
+                            round + 1,
+                            r.max
+                        );
+                        if round > 0 {
+                            note.push_str(&format!(
+                                " The previous round did not meet it; it produced: {}",
+                                expr::short(&last, 600)
+                            ));
+                        }
+                        self.rounds.push(note);
                         let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
+                        self.rounds.pop();
                         let verdict = match &body {
                             Ok(_) => Some(self.eval(&r.until)),
                             Err(_) => None,
@@ -823,6 +841,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 autonomy: self.autonomy.clone(),
                                 decide: self.decide.clone(),
                                 budgets: self.budgets.clone(),
+                                rounds: self.rounds.clone(),
                                 skew_ms: self.skew_ms,
                                 yields: vec![],
                                 in_hook: false,
@@ -1178,6 +1197,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             serde_json::to_string_pretty(&inputs).unwrap_or_default(),
             t.out_name
         );
+        for note in &self.rounds {
+            prompt.push_str("\n\n");
+            prompt.push_str(note);
+        }
         if attempt > 1 {
             // The runtime's own verdict on the last try is the best brief for the next.
             prompt.push_str(&format!(

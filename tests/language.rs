@@ -1694,3 +1694,79 @@ workflow main() -> Text {
         "eight items rush for four credits: four turns, not one more"
     );
 }
+
+/// Records what each turn was told, and hands in the next value of a list.
+struct Listening(Vec<&'static str>, Vec<String>);
+
+impl Host for &mut Listening {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if let Some(aether::host::Msg::User(text)) = req.messages.first() {
+            self.1.push(text.clone());
+        }
+        let v = self.0[(self.1.len() - 1).min(self.0.len() - 1)];
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .unwrap()
+            .schema["required"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({out: v}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("page"))
+    }
+    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_agent_inside_a_repeat_is_told_what_the_loop_is_aiming_for() {
+    // Found with a real model: asked three times for a slogan and never told
+    // it had to be short, it never made it short.
+    let p = accepted(&program(
+        r#"
+  final = repeat up to 3 until draft.words <= 2 {
+    task write -> draft: Text { goal: "a slogan" tools: [] ensure draft.exists }
+    yield draft
+  }
+  ensure final.exists
+  return final"#,
+    ));
+    let mut host = Listening(vec!["far too many words here", "two words"], vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "two words"),
+        "{:?}",
+        r.outcome
+    );
+    assert!(
+        host.1[0].contains("repeated until this holds: draft.words <= 2")
+            && host.1[0].contains("round 1 of 3"),
+        "{}",
+        host.1[0]
+    );
+    assert!(
+        host.1[1].contains("round 2 of 3") && host.1[1].contains("far too many words here"),
+        "{}",
+        host.1[1]
+    );
+}
