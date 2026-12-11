@@ -256,6 +256,65 @@ parallel {
 
 There is no `while` and no recursion: the plan stays finite.
 
+### Not waiting: `start`, `await` and `spawn`
+
+```
+start enrich(lead) -> job          // begins now; what follows goes on beside it
+task draft -> note: Text { … }
+await job -> profile               // waits here; its result is `profile`
+
+spawn archive(note) -> child       // a run of its own; this one does not wait
+```
+
+- **`start … await`** runs a workflow of the file *asynchronously*, inside
+  this run. Everything written between the two goes on at the same time. It is
+  a `parallel` of the workflow and of what follows it, so it is on the plan,
+  in the journal and in the audit like any other step. A `start` with no
+  `await` in the same block does not compile: nothing begun is left behind.
+  What is started last is awaited first, and the result cannot be read before
+  its `await`.
+- **`spawn`** begins a run *in the background*: a separate run, with its own
+  id, journal and audit, started as the same role. This run records
+  `run.spawned` and goes on; the name it binds is the child's id (a `Text`).
+  The id is the same each time that step of that run asks, so a run played
+  again from its journal begins no second child. Who begins it is up to what
+  embeds the engine: `spina run` starts a process on a journal beside its own,
+  `spina serve` a run on the same server, a Rust program gives
+  `Engine::on_spawn`. With nothing to begin it the step fails and says so. A
+  workflow cannot spawn itself, directly or not.
+
+From the command line, `spina run … --journal run.jsonl --background yes`
+begins a run and returns at once; `spina status run.jsonl` follows it. Over
+HTTP a run is always begun that way: `POST /runs` answers with its id.
+
+### Starting on its own: `schedule`
+
+```
+workflow digest(topic: Text = "the week") -> Text {
+  schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner   // weekdays at nine
+  schedule every 6h as owner                                 // 00:00, 06:00, 12:00, 18:00
+  schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner // once
+  …
+}
+```
+
+- `cron` takes the five usual fields (minute, hour, day of month, month, day
+  of week), with lists, ranges, steps and names (`mon`, `jan`). `every` is
+  counted from the round hour in UTC, not from when the server woke. `at`
+  happens once. `zone` is an IANA time zone, UTC if unset; an hour the clocks
+  skip does not happen, one they repeat happens once.
+- A schedule belongs to a workflow of the file and starts a whole run as the
+  role it names. Nobody is there to give it anything, so the compiler wants a
+  default for every input, a role that may run the workflow, and a program
+  that reads no context.
+- `spina serve` is what begins them, from the moment it starts: what was due
+  while it was down is not made up for. The run's id is made from the workflow
+  and the moment, so a server started again begins that moment once.
+- While the last run a schedule began has not ended (it may be waiting on a
+  person), the next moment is skipped and the server says so. Add
+  `overlap allow` to begin it anyway.
+- `spina schedule <program>` and `GET /schedules` give the next moments.
+
 ## 7. Hooks
 
 ```
@@ -469,6 +528,7 @@ not exist does not create it.
 spina serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
 
 GET  /workflows                 what the program can start
+GET  /schedules                 the scheduled workflows and when each begins next
 GET  /runs?as=role&state=       the runs this role may watch
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
@@ -493,6 +553,8 @@ the one the calling application announces: it is the one that knows its users.
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina migrate` | carries a waiting run over to a changed program |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
+| `spina run … --background yes` | begins the run and returns at once |
+| `spina schedule` | when each scheduled workflow begins next |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:

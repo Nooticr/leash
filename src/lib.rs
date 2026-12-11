@@ -18,6 +18,7 @@ pub mod migrate;
 pub mod parser;
 pub mod plan;
 pub mod runtime;
+pub mod schedule;
 pub mod serve;
 pub mod testing;
 pub mod types;

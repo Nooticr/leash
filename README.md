@@ -67,6 +67,23 @@ $S audit examples/outreach runs/r….jsonl             # was the whole plan play
 `spina run <program> --as owner --input '{…}'` does the same without a server,
 for a quick try.
 
+A workflow can also start on its own, and run without being waited for
+(SPEC.md §6):
+
+```
+schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner   // begun by `spina serve`
+
+start enrich(lead) -> job      // asynchronous: goes on beside what follows
+await job -> profile
+spawn archive(note) -> child   // background: a run of its own
+```
+
+`spina run … --journal run.jsonl --background yes` begins a run and returns at
+once; `spina schedule <program>` says when each schedule fires next.
+
+How far this was pushed on real models, and how to do it again, is in
+[`stress/`](stress/README.md).
+
 A model running on your own machine works too: `provider: openai`, the `url` of
 its server and, for small models, `tool_calls: json` (SPEC.md §2).
 

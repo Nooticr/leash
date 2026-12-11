@@ -4116,3 +4116,122 @@ test "the spawn is on record" {
         "a Text has no `.text`",
     );
 }
+
+fn scheduled(line: &str) -> String {
+    format!(
+        "{HEAD}\nworkflow main(n: Int = 1) -> Text {{\n  agent: a\n  {line}\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{TASK}\n}}\n"
+    )
+}
+
+#[test]
+fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
+    use spina::schedule::{next_after, run_id, show};
+    let at = |text: &str| {
+        chrono::DateTime::parse_from_rfc3339(text)
+            .unwrap()
+            .timestamp_millis()
+    };
+    let first = |line: &str| accepted(&scheduled(line)).file.workflows[0].body.schedules[0].clone();
+
+    // Weekdays at nine, Paris time: Friday 11 December 2026, 17:00 UTC, is
+    // followed by Monday 14 at 09:00 in Paris, which is 08:00 UTC.
+    let s = first(r#"schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner"#);
+    let next = next_after(&s, at("2026-12-11T17:00:00Z")).unwrap();
+    assert_eq!(next, at("2026-12-14T08:00:00Z"));
+    assert_eq!(show(&s, next), "2026-12-14 09:00 CET");
+    // In summer the same nine o'clock is 07:00 UTC.
+    assert_eq!(
+        next_after(&s, at("2027-07-05T00:00:00Z")).unwrap(),
+        at("2027-07-05T07:00:00Z")
+    );
+    // Strictly after: asked at the moment itself, the answer is the next one.
+    assert_eq!(next_after(&s, next).unwrap(), at("2026-12-15T08:00:00Z"));
+
+    // The hour the clocks skip does not happen; the one they repeat happens once.
+    let s = first(r#"schedule cron "30 2 * * *" zone "Europe/Paris" as owner"#);
+    assert_eq!(
+        next_after(&s, at("2027-03-27T12:00:00Z")).unwrap(),
+        at("2027-03-29T00:30:00Z"),
+        "02:30 on 28 March 2027 does not exist in Paris"
+    );
+    let after = next_after(&s, at("2027-10-30T12:00:00Z")).unwrap();
+    assert_eq!(after, at("2027-10-31T00:30:00Z"));
+    assert_eq!(next_after(&s, after).unwrap(), at("2027-11-01T01:30:00Z"));
+
+    // Lists, steps and names; with a day of month and a day of week both
+    // written, either is enough, as cron has always done.
+    let s = first(r#"schedule cron "*/15 8-9 1 jan,jul mon" as owner"#);
+    assert_eq!(
+        next_after(&s, at("2027-01-01T08:50:00Z")).unwrap(),
+        at("2027-01-01T09:00:00Z")
+    );
+    assert_eq!(
+        next_after(&s, at("2027-01-01T09:45:00Z")).unwrap(),
+        at("2027-01-04T08:00:00Z"),
+        "the first Monday of January"
+    );
+
+    // `every` is counted from the round hour, not from when the server woke.
+    let s = first("schedule every 15m as owner");
+    assert_eq!(
+        next_after(&s, at("2026-12-11T17:07:31Z")).unwrap(),
+        at("2026-12-11T17:15:00Z")
+    );
+    // `at` happens once.
+    let s = first(r#"schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner overlap allow"#);
+    assert!(s.overlap);
+    assert_eq!(next_after(&s, 0).unwrap(), at("2027-01-04T08:00:00Z"));
+    assert_eq!(next_after(&s, at("2027-01-04T08:00:00Z")), None);
+
+    // The same moment is the same run, so a server started again begins it once.
+    assert_eq!(run_id("main", 0, next), "sched-main-0-20261214T0800");
+
+    for (line, why) in [
+        (r#"schedule cron "0 9 * *" as owner"#, "five fields"),
+        (r#"schedule cron "61 9 * * *" as owner"#, "is not a minute"),
+        (r#"schedule cron "0 0 31 2 *" as owner"#, "never comes"),
+        (
+            r#"schedule cron "0 9 * * *" zone "Paris" as owner"#,
+            "is not a time zone",
+        ),
+        (
+            r#"schedule cron "0 9 * * *" as nobody"#,
+            "role `nobody` is not declared",
+        ),
+        (
+            r#"schedule cron "0 9 * * *""#,
+            "says who the run is started as",
+        ),
+        ("schedule every 10s as owner", "a minute at least"),
+        (
+            r#"schedule at "tomorrow" as owner"#,
+            "is not a date and time",
+        ),
+    ] {
+        refused(&scheduled(line), why);
+    }
+    // Nobody is there to give an input, or to be someone the workflow refuses.
+    refused(
+        &scheduled("schedule every 1h as owner").replace("n: Int = 1", "n: Int"),
+        "give every input a default",
+    );
+    refused(
+        &scheduled(
+            "schedule every 1h as member\n  access { run: [owner] watch: [owner] decide: [owner] }",
+        ),
+        "`member` may not run `main`",
+    );
+    refused(
+        &program(
+            r#"
+  workflow inner -> o: Text {
+    schedule every 1h as owner
+    task t -> o: Text { goal: "g" tools: [] ensure o.exists }
+    ensure o.exists
+  }
+  ensure o.exists
+  return o"#,
+        ),
+        "not in one nested in another",
+    );
+}

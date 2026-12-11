@@ -123,6 +123,7 @@ pub fn check(f: &File) -> Vec<String> {
     }
     c.agents();
     c.tests();
+    c.schedules();
     for t in &f.types {
         if !c.types.insert(&t.name) {
             c.errs.push(format!(
@@ -196,6 +197,75 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 impl<'a> Checker<'a> {
+    /// A schedule starts a whole run with nobody there: it belongs to a
+    /// workflow of the file, one that needs nothing it is not given.
+    fn schedules(&mut self) {
+        fn nested<'b>(steps: &'b [Step], out: &mut Vec<&'b Schedule>) {
+            for s in steps {
+                if let Step::Workflow(w) = s {
+                    out.extend(&w.body.schedules);
+                    nested(&w.body.steps, out);
+                }
+                for b in s.blocks() {
+                    nested(b, out);
+                }
+            }
+        }
+        for w in &self.f.workflows {
+            let mut inner = vec![];
+            nested(&w.body.steps, &mut inner);
+            for s in inner {
+                self.err(
+                    s.line,
+                    "a schedule starts a run: it goes in a workflow of the file, not in one nested in another".into(),
+                );
+            }
+            for s in &w.body.schedules {
+                if let Err(m) = crate::schedule::validate(s) {
+                    self.err(s.line, format!("schedule: {m}"));
+                }
+                if !self.f.roles.contains(&s.role) {
+                    let hint = near(&s.role, self.f.roles.iter().map(|r| r.as_str()));
+                    self.err(
+                        s.line,
+                        format!("schedule: role `{}` is not declared{hint}", s.role),
+                    );
+                } else if w
+                    .body
+                    .access
+                    .as_ref()
+                    .is_some_and(|a| !a.run.is_empty() && !a.run.contains(&s.role))
+                {
+                    self.err(
+                        s.line,
+                        format!(
+                            "schedule: `{}` may not run `{}` (see its `access`)",
+                            s.role, w.name
+                        ),
+                    );
+                }
+                if let Some(p) = w.params.iter().find(|p| p.default.is_none()) {
+                    self.err(
+                        s.line,
+                        format!(
+                            "schedule: nobody is there to give `{}` when `{}` starts on its own: give every input a default",
+                            p.name, w.name
+                        ),
+                    );
+                }
+                if !self.f.context.is_empty() {
+                    self.err(
+                        s.line,
+                        format!(
+                            "schedule: a run that starts on its own is given no context, and this program uses `{}`",
+                            self.f.context.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn err(&mut self, line: usize, msg: String) {
         self.errs.push(format!("line {line}: {msg}"));
     }

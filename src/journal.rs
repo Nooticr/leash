@@ -494,7 +494,11 @@ pub fn fmt_event(ev: &Value) -> String {
         "run.done" => short(&d["output"], 70),
         "task.started" => format!("attempt {}  agent {}", d["attempt"], s(&d["agent"])),
         "tool.called" => format!("{}({})", s(&d["tool"]), short(&d["args"], 50)),
-        "run.spawned" => format!("{} begun on its own as {}", short(&d["workflow"], 40), short(&d["child"], 60)),
+        "run.spawned" => format!(
+            "{} begun on its own as {}",
+            short(&d["workflow"], 40),
+            short(&d["child"], 60)
+        ),
         "agent.turn" if d["judge"] == true => {
             format!("judge: {}  ({})", short(&d["text"], 40), d["verdict"])
         }

@@ -7,4 +7,6 @@ description = "Spina: a workflow language for agents, with a fixed plan, verifie
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+chrono-tz = "0.10"
 ureq = { version = "2", features = ["json", "native-certs"] }

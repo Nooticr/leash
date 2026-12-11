@@ -156,10 +156,52 @@ pub struct Body {
     pub access: Option<Access>,
     pub autonomy: Option<Autonomy>,
     pub hooks: Vec<Hook>,
+    /// When the workflow begins on its own, with nobody starting it.
+    pub schedules: Vec<Schedule>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner`
+#[derive(Debug, Clone)]
+pub struct Schedule {
+    pub when: When,
+    /// An IANA time zone; UTC if unset.
+    pub zone: Option<String>,
+    /// The role the run is started as.
+    pub role: String,
+    /// Whether a new run may begin while the last one this schedule began
+    /// has not ended. By default it may not: the moment is skipped.
+    pub overlap: bool,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum When {
+    /// Five fields: minute, hour, day of month, month, day of week.
+    Cron(String),
+    /// A duration, counted from the hour: `every 15m` is :00, :15, :30, :45.
+    Every(String),
+    /// Once, at a date and time.
+    At(String),
+}
+
+impl Schedule {
+    pub fn src(&self) -> String {
+        let when = match &self.when {
+            When::Cron(c) => format!("cron \"{c}\""),
+            When::Every(d) => format!("every {d}"),
+            When::At(t) => format!("at \"{t}\""),
+        };
+        let zone = self
+            .zone
+            .as_ref()
+            .map(|z| format!(" zone \"{z}\""))
+            .unwrap_or_default();
+        format!("{when}{zone} as {}", self.role)
+    }
 }
 
 #[derive(Debug, Clone)]

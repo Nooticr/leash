@@ -81,6 +81,53 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
             }
         }
     });
+    // The clock: every scheduled workflow begins at its moments, from the
+    // moment the server started. What was due while it was down is not made
+    // up for; a moment it has already begun (same id) is not begun twice.
+    let clock = server.clone();
+    std::thread::spawn(move || {
+        let now = || chrono::Utc::now().timestamp_millis();
+        let mut last: std::collections::HashMap<(String, usize), i64> = Default::default();
+        let mut previous: std::collections::HashMap<(String, usize), String> = Default::default();
+        let began = now();
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            for w in &clock.program.file.workflows {
+                for (i, s) in w.body.schedules.iter().enumerate() {
+                    let key = (w.name.clone(), i);
+                    let from = *last.get(&key).unwrap_or(&began);
+                    let Some(at) = crate::schedule::next_after(s, from) else {
+                        continue;
+                    };
+                    if at > now() {
+                        continue;
+                    }
+                    last.insert(key.clone(), at);
+                    let id = crate::schedule::run_id(&w.name, i, at);
+                    let busy = previous.get(&key).is_some_and(|p| {
+                        let path = format!("{}/{p}.jsonl", clock.runs);
+                        crate::status(&path)
+                            .is_ok_and(|st| st["state"] != "done" && st["state"] != "failed")
+                    });
+                    if busy && !s.overlap {
+                        eprintln!(
+                            "spina: schedule of `{}` skipped at {}: its last run has not ended",
+                            w.name,
+                            crate::schedule::show(s, at)
+                        );
+                        continue;
+                    }
+                    match begin(&clock, &id, &w.name, json!({}), json!({}), &s.role) {
+                        Ok(()) => {
+                            eprintln!("spina: schedule began `{}` as run {id}", w.name);
+                            previous.insert(key, id);
+                        }
+                        Err(m) => eprintln!("spina: schedule of `{}`: {m}", w.name),
+                    }
+                }
+            }
+        }
+    });
     for stream in listener.incoming().flatten() {
         let server = server.clone();
         std::thread::spawn(move || {
@@ -198,6 +245,20 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
                 }));
             }
             respond(&stream, 200, &json!({"runs": list}))
+        }
+        ("GET", ["schedules"]) => {
+            let now = chrono::Utc::now().timestamp_millis();
+            let mut list = vec![];
+            for w in &server.program.file.workflows {
+                for s in &w.body.schedules {
+                    let next = crate::schedule::next_after(s, now);
+                    list.push(json!({
+                        "workflow": w.name, "schedule": s.src(), "as": s.role, "overlap": s.overlap,
+                        "next": next.map(|t| crate::schedule::show(s, t)), "next_ms": next,
+                    }));
+                }
+            }
+            respond(&stream, 200, &json!({"schedules": list}))
         }
         ("GET", ["workflows"]) => {
             let list: Vec<Value> = server

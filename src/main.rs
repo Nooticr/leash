@@ -17,6 +17,7 @@ const USAGE: &str = "spina: a workflow language for agents
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys this machine must hold
+  spina schedule <program>               when each scheduled workflow begins next
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
 Keys come from the environment, from a `.env` beside the program (lines of
@@ -69,7 +70,17 @@ fn real_main() -> i32 {
     }
     let takes_program = matches!(
         pos.first().map(String::as_str),
-        Some("check" | "test" | "plan" | "run" | "serve" | "doctor" | "migrate" | "audit")
+        Some(
+            "check"
+                | "test"
+                | "plan"
+                | "run"
+                | "serve"
+                | "doctor"
+                | "migrate"
+                | "audit"
+                | "schedule"
+        )
     );
     if let (true, Some(program)) = (takes_program, pos.get(1)) {
         if let Err(e) = spina::load_dotenv(program) {
@@ -97,6 +108,7 @@ fn real_main() -> i32 {
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         _ => {
             eprintln!("{USAGE}");
@@ -135,6 +147,37 @@ fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
             problems.join("\n  ")
         )),
     }
+}
+
+/// When each scheduled workflow begins next. `spina serve` is what begins them.
+fn cmd_schedule(path: &str) -> Result<i32, String> {
+    let program = load(path)?;
+    let mut any = false;
+    for w in &program.file.workflows {
+        for s in &w.body.schedules {
+            any = true;
+            println!("{}   schedule {}", w.name, s.src());
+            let mut at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            for _ in 0..3 {
+                match spina::schedule::next_after(s, at) {
+                    Some(next) => {
+                        println!("    {}", spina::schedule::show(s, next));
+                        at = next;
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    if any {
+        println!("\nThese begin while `spina serve` is running on this program.");
+    } else {
+        println!("no workflow of this program has a schedule");
+    }
+    Ok(0)
 }
 
 fn cmd_doctor(path: &str) -> Result<i32, String> {

@@ -616,6 +616,51 @@ impl<'s> Parser<'s> {
         })
     }
 
+    fn schedule(&mut self) -> PResult<Schedule> {
+        let line = self.line();
+        self.bump();
+        let when = match self.ident()?.as_str() {
+            "cron" => When::Cron(self.string()?),
+            "at" => When::At(self.string()?),
+            _ => match self.bump() {
+                Tok::Dur(d) => When::Every(d),
+                _ => {
+                    return Err(format!(
+                        "line {line}: `schedule every` takes a duration: 15m, 6h, 1d"
+                    ))
+                }
+            },
+        };
+        let (mut zone, mut role, mut overlap) = (None, None, false);
+        loop {
+            if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
+                self.bump();
+                zone = Some(self.string()?);
+            } else if self.is_kw("as") && role.is_none() {
+                self.bump();
+                role = Some(self.ident()?);
+            } else if self.is_kw("overlap")
+                && matches!(self.peek_n(1), Tok::Ident(k) if k == "allow")
+            {
+                self.bump();
+                self.bump();
+                overlap = true;
+            } else {
+                break;
+            }
+        }
+        let role = role.ok_or(format!(
+            "line {line}: a schedule says who the run is started as: `schedule ... as owner`"
+        ))?;
+        Ok(Schedule {
+            when,
+            zone,
+            role,
+            overlap,
+            line,
+        })
+    }
+
     fn body(&mut self) -> PResult<Body> {
         let mut b = Body::default();
         let mut n = 0usize;
@@ -634,6 +679,10 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("budget") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.bump();
                 b.budget = Some(self.budget()?);
+            } else if self.is_kw("schedule")
+                && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at"))
+            {
+                b.schedules.push(self.schedule()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.access = Some(self.access()?);
             } else if self.is_kw("before") || self.is_kw("after") {
