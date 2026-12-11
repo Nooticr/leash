@@ -163,8 +163,22 @@ impl LiveHost {
         // Depth is an effort level; the model decides when to think. `off`
         // and unset both leave the model's own default in place.
         if let Some(level) = a.thinking.as_deref().filter(|l| *l != "off") {
-            body["thinking"] = json!({"type": "adaptive"});
-            body["output_config"] = json!({"effort": level});
+            if thinks_by_budget(&a.model) {
+                // The models from before adaptive thinking take a number of
+                // tokens, which must stay under `max_tokens`.
+                let budget: u64 = match level {
+                    "low" => 1024,
+                    "medium" => 4000,
+                    "high" => 10000,
+                    _ => 16000,
+                };
+                body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+                let room = a.max_tokens.unwrap_or(16000) as u64;
+                body["max_tokens"] = json!(room.max(budget + 2000));
+            } else {
+                body["thinking"] = json!({"type": "adaptive"});
+                body["output_config"] = json!({"effort": level});
+            }
         }
         let base = a
             .url
@@ -612,4 +626,12 @@ impl Host for LiveHost {
         });
         self.post(url, &headers, &body).map(|_| ())
     }
+}
+
+/// Whether a Claude model sets its thinking by a token budget: the ones
+/// released before adaptive thinking, which refuse the newer form.
+fn thinks_by_budget(model: &str) -> bool {
+    ["claude-3", "-4-0", "-4-1", "-4-5", "sonnet-4-2", "opus-4-2"]
+        .iter()
+        .any(|old| model.contains(old))
 }

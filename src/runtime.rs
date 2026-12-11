@@ -981,22 +981,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Repeat(r) => {
                     let mut met = false;
                     let mut last = Value::Null;
+                    // Every round so far, not the last alone: shown only the
+                    // last, a model hands the one before it in again.
+                    let mut tried: Vec<String> = vec![];
                     for round in 0..r.max.max(0) as usize {
                         self.scopes
                             .push(HashMap::from([("round".to_string(), json!(round + 1))]));
                         self.yields.push(vec![]);
                         // An agent cannot aim at a condition it was never shown.
                         let mut note = format!(
-                            "This step is repeated until this holds: {}. This is round {} of {}.",
+                            "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {} of {}.",
+                            r.src,
                             r.src,
                             round + 1,
                             r.max
                         );
-                        if round > 0 {
-                            note.push_str(&format!(
-                                " The previous round did not meet it; it produced: {}",
-                                expr::short(&last, 600)
-                            ));
+                        if !tried.is_empty() {
+                            note.push_str(" No round so far met it. They produced:");
+                            for t in &tried {
+                                note.push_str(&format!("\n- {t}"));
+                            }
+                            note.push_str(
+                                "\nHand in something different from all of these, that does make it hold.",
+                            );
                         }
                         self.rounds.push(note);
                         let mut aims = vec![];
@@ -1014,6 +1021,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             (Ok(_), Some(ev)) => Some(Ok(ev["data"]["met"].clone())),
                             (Ok(_), None) => Some(self.eval(&r.until)),
                         };
+                        let was = self.measured(&r.until);
                         self.scopes.pop();
                         let out = self.yields.pop().unwrap();
                         body?;
@@ -1040,6 +1048,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if let Some(v) = out.into_iter().last() {
                             last = v;
                         }
+                        tried.push(format!(
+                            "round {}: {}{was}",
+                            round + 1,
+                            expr::short(&last, 300)
+                        ));
                         if met {
                             break;
                         }
@@ -1226,6 +1239,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"tool": tool, "ok": ok, "result": expr::short(&Value::from(text), 400), "by": "ensure",
                     "ms": spent}),
             );
+        }
+    }
+
+    /// What the measured sides of a failed condition were, as ` (a.words is 5)`.
+    fn measured(&mut self, e: &Expr) -> String {
+        let mut sides = vec![];
+        expr::measurable(e, &mut sides);
+        let said: Vec<String> = sides
+            .iter()
+            .filter_map(|(name, x)| {
+                let v = self.eval(x).ok()?;
+                // Only what is short enough to help: a number, a flag, a few words.
+                let v = match &v {
+                    Value::String(_) => format!("\"{}\"", expr::short(&v, 80)),
+                    _ => expr::short(&v, 80),
+                };
+                Some(format!("{name} is {v}"))
+            })
+            .collect();
+        let mut said = said;
+        if expr::matches_text(e) {
+            said.push("text is matched exactly, capital letters included".into());
+        }
+        if said.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", said.join(", "))
         }
     }
 
@@ -1496,12 +1536,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             prompt.push_str("\n\n");
             prompt.push_str(note);
         }
-        if attempt > 1 {
-            // The runtime's own verdict on the last try is the best brief for the next.
+        // The contract is no secret: found with real models, every one of
+        // which, the strongest included, failed a task whose rules it had to
+        // discover one refusal at a time.
+        if !t.ensures.is_empty() {
             prompt.push_str(&format!(
-                "\n\nYour previous attempt was rejected: {}",
-                self.journal.last_error(a)
+                "\n\n`{}` is accepted only if every one of these holds:",
+                t.out_name
             ));
+            for en in &t.ensures {
+                prompt.push_str(&format!("\n- {}", en.src()));
+            }
+        }
+        // Every refusal so far, not the last alone: told only the last, an
+        // agent mends one rule and breaks the one it had mended before.
+        let refused = self.journal.errors(a);
+        if !refused.is_empty() {
+            prompt.push_str("\n\nYour earlier attempts at this task were rejected:");
+            for (i, why) in refused.iter().enumerate() {
+                prompt.push_str(&format!("\n- attempt {}: {why}", i + 1));
+            }
+            prompt.push_str("\nThe result must get past all of these at once.");
         }
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.
@@ -1700,8 +1755,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
-        let mut res = Ok(());
+        // All that fails is said at once. After a first failure, what costs a
+        // tool call or a model turn is no longer asked: it would be paid for
+        // on a result already refused.
+        let mut failed: Vec<String> = vec![];
         for en in &t.ensures {
+            let costly = match en {
+                Ensure::Judge(..) => true,
+                Ensure::Expr(e, _) => expr::has_check(e),
+            };
+            if costly && !failed.is_empty() {
+                continue;
+            }
             let (ok, why) = self.verdict(en, agent, &t.name, v);
             self.flush_checks(a, p, n);
             for turn in std::mem::take(&mut self.judge_turns) {
@@ -1717,12 +1782,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"ensure": en.src(), "why": why, "credits": paid}),
             );
             if !ok {
-                res = Err(format!("ensure failed: {}", en.src()));
-                break;
+                let was = match en {
+                    Ensure::Expr(e, _) if !expr::has_check(e) => self.measured(e),
+                    _ => String::new(),
+                };
+                failed.push(format!("ensure failed: {}{was}", en.src()));
             }
         }
         self.scopes.pop();
-        res
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(failed.join("; "))
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

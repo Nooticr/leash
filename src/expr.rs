@@ -408,3 +408,60 @@ pub fn short(v: &Value, max: usize) -> String {
         format!("{}…", s.chars().take(max).collect::<String>())
     }
 }
+
+/// A name or a path of fields, written as in the source: what a refusal can
+/// name when it says what a value was. Anything else has no short name.
+fn named(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Var(n) => Some(n.clone()),
+        Expr::Field(o, f) => Some(format!("{}.{f}", named(o)?)),
+        _ => None,
+    }
+}
+
+/// The sides of the comparisons in a condition that did not hold: the ones
+/// that are measured, not written. `words <= 4` alone does not tell a model
+/// that cannot count that it wrote five.
+pub fn measurable(e: &Expr, out: &mut Vec<(String, Expr)>) {
+    // `text.contains(tag)`: what it was looked for is worth saying.
+    if let Expr::Call(_, _, args) = e {
+        for arg in args {
+            if let Arg::Expr(x) = arg {
+                if let Some(name) = named(x) {
+                    if !out.iter().any(|(n, _)| *n == name) {
+                        out.push((name, x.clone()));
+                    }
+                }
+            }
+        }
+    }
+    if let Expr::Binary(l, op, r) = e {
+        match *op {
+            "&&" | "||" => {
+                measurable(l, out);
+                measurable(r, out);
+            }
+            "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+                for side in [l, r] {
+                    if let Some(name) = named(side) {
+                        if !out.iter().any(|(n, _)| *n == name) {
+                            out.push((name, (**side).clone()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether a condition matches text against text, where a capital letter or
+/// a full stop is enough to fail.
+pub fn matches_text(e: &Expr) -> bool {
+    match e {
+        Expr::Call(_, m, _) => matches!(m.as_str(), "contains" | "starts_with" | "ends_with"),
+        Expr::Binary(l, op, r) if matches!(*op, "&&" | "||") => matches_text(l) || matches_text(r),
+        Expr::Not(o) => matches_text(o),
+        _ => false,
+    }
+}

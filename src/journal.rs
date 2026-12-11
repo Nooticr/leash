@@ -29,6 +29,8 @@ pub struct Journal {
     ms: HashMap<String, i64>,
     answers: HashMap<String, Vec<Value>>,
     last_err: HashMap<String, String>,
+    /// Every reason an attempt at a step was refused, oldest first.
+    errs: HashMap<String, Vec<String>>,
     pub events: Vec<Value>,
     pub loaded: usize,
     pub print: bool,
@@ -52,6 +54,7 @@ impl Journal {
             ms: HashMap::new(),
             answers: HashMap::new(),
             last_err: HashMap::new(),
+            errs: HashMap::new(),
             events: vec![],
             loaded: 0,
             print,
@@ -145,8 +148,12 @@ impl Journal {
             "task.attempt_failed" => {
                 *self.failed.entry(addr.clone()).or_default() += 1;
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
-                self.last_err
-                    .insert(addr, d["reason"].as_str().unwrap_or("").to_string());
+                let reason = d["reason"].as_str().unwrap_or("").to_string();
+                self.errs
+                    .entry(addr.clone())
+                    .or_default()
+                    .push(reason.clone());
+                self.last_err.insert(addr, reason);
             }
             "ask.answered" => {
                 let id = d["id"].as_str().unwrap_or("").to_string();
@@ -294,6 +301,10 @@ impl Journal {
         self.last_err.get(addr).cloned().unwrap_or_default()
     }
 
+    pub fn errors(&self, addr: &str) -> Vec<String> {
+        self.errs.get(addr).cloned().unwrap_or_default()
+    }
+
     /// Forget how far this process has walked: the next walk of the plan
     /// starts from the top and must meet the same events again.
     pub fn rewind(&mut self) {
@@ -431,6 +442,9 @@ impl Shared {
     }
     pub fn last_error(&self, addr: &str) -> String {
         self.with(|j| j.last_error(addr))
+    }
+    pub fn errors(&self, addr: &str) -> Vec<String> {
+        self.with(|j| j.errors(addr))
     }
     pub fn waiting_since(&self, id: &str) -> Option<u64> {
         self.with(|j| j.waiting_since(id))

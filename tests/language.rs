@@ -1774,13 +1774,17 @@ fn an_agent_inside_a_repeat_is_told_what_the_loop_is_aiming_for() {
         r.outcome
     );
     assert!(
-        host.1[0].contains("repeated until this holds: draft.words <= 2")
+        host.1[0].contains("Your result must make this hold: draft.words <= 2.")
+            && host.1[0].contains("repeated until this holds: draft.words <= 2")
             && host.1[0].contains("round 1 of 3"),
         "{}",
         host.1[0]
     );
     assert!(
-        host.1[1].contains("round 2 of 3") && host.1[1].contains("far too many words here"),
+        host.1[1].contains("round 2 of 3")
+            && host.1[1].contains("far too many words here")
+            // What it measured, for a model that cannot count its own words.
+            && host.1[1].contains("- round 1: far too many words here (draft.words is 5)"),
         "{}",
         host.1[1]
     );
@@ -3609,4 +3613,82 @@ fn only_the_journal_of_a_run_is_read_as_one() {
     assert!(spina::status(&j)
         .unwrap_err()
         .contains("not the journal of a run"));
+}
+
+// ------------------------- what running every Anthropic model found
+
+#[test]
+fn an_agent_knows_its_checks_and_every_refusal_so_far() {
+    // Fourteen real models, the strongest included, failed a task with two
+    // rules its goal did not state: each was told only its last refusal,
+    // mended that rule and broke the other again.
+    let p = accepted(&format!(
+        r#"{HEAD}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 2 then notify owner "x" then abort }}
+  task t -> line: Text {{
+    goal: "a slogan"
+    tools: []
+    ensure line.words <= 3
+    ensure line.ends_with("!")
+    ensure judge "is it kind?"
+  }}
+  ensure line.exists
+  return line
+}}"#
+    ));
+    let j = scratch("refusals.jsonl");
+    let mut host = Listening(
+        vec![
+            "far too many words in this one",
+            "three words only",
+            "Short one!",
+        ],
+        vec![],
+    );
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "Short one!"),
+        "{:?}",
+        r.outcome
+    );
+    let told = &host.1;
+    assert!(
+        told[0].contains("is accepted only if every one of these holds:")
+            && told[0].contains("- line.words <= 3")
+            && told[0].contains("- line.ends_with(\"!\")")
+            && told[0].contains("- judge \"is it kind?\""),
+        "{}",
+        told[0]
+    );
+    // Both rules it broke are said after the first attempt, not one of them.
+    assert!(
+        told[1].contains(
+            "- attempt 1: ensure failed: line.words <= 3 (line.words is 7); ensure failed: line.ends_with(\"!\")"
+        ),
+        "{}",
+        told[1]
+    );
+    // A text that did not match is told what was looked for, and that
+    // capitals count: a small model wrote "founded" for "Founded" three times.
+    assert!(
+        told[2].contains("- attempt 2: ensure failed: line.ends_with(\"!\") (text is matched exactly, capital letters included)"),
+        "{}",
+        told[2]
+    );
+    // And the third attempt still knows what the first one was refused for.
+    assert!(
+        told[2].contains("- attempt 1: ensure failed: line.words <= 3")
+            && told[2].contains("- attempt 2: ensure failed: line.ends_with(\"!\")")
+            && told[2].contains("all of these at once"),
+        "{}",
+        told[2]
+    );
+    // A judge is not paid to look at a result already refused.
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert_eq!(text.matches("\"ensure\":\"judge").count(), 1, "{text}");
 }

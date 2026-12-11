@@ -69,6 +69,7 @@ agent writer {
   provider:   anthropic              // anthropic | openai | http
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
+                                     // (a token budget on Claude models before 4.6)
   system:     "You write plainly."   // or: system: writer_voice
   tool_calls: native                 // native | json (see below)
   price { input: "4.00" output: "20.00" currency: USD }   // per million tokens
@@ -244,8 +245,9 @@ parallel {
   What a branch produces stays inside it and comes out through `yield`.
 - **`repeat up to N until …`**: at most N rounds. The condition is read at the
   end of each round. If it still does not hold after the N-th, the workflow
-  fails. Each round's tasks are told the condition, the round number and what
-  the previous round produced.
+  fails. Each round's tasks are told the condition, that their result must make
+  it hold, the round number, and what every earlier round produced with what
+  the condition measured on it (`draft.words is 5`).
 
 There is no `while` and no recursion: the plan stays finite.
 
@@ -374,14 +376,23 @@ Errors show the line and, for a misspelt name, the closest one.
 model turn at a time.
 
 1. The engine sends the model the system prompt, the goal, what the task may
-   read, and the task's tools only, plus `submit` to hand in the result.
+   read, every `ensure` the result will be held to, and the task's tools only,
+   plus `submit` to hand in the result.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
 3. The model calls `submit`. The engine compares the output with its type, then
-   evaluates each `ensure`.
+   evaluates each `ensure`. All that fails is reported at once, with what was
+   measured (`line.words is 7`, `tag is "Founded"`); once one has failed, a
+   `check` or a `judge` is no longer paid for.
 4. Everything passes: `task.done`. Otherwise `task.attempt_failed`: the next
-   attempt is given the reason, then the failure policy applies.
+   attempt is given every refusal so far, not the last alone, then the failure
+   policy applies.
+
+The contract is told, not discovered. Run on fourteen Claude models, from Haiku
+4.5 to the largest, a task whose rules had to be found one refusal at a time
+failed on every one of them; told its checks, what it measured and all it had
+been refused for, the same program finished on all of them.
 
 Every tool call an agent makes carries a key that names it: this run, this
 step, this tool, these arguments. Replayed after a crash or tried again, it is
