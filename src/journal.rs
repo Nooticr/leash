@@ -17,6 +17,11 @@ pub struct Journal {
     ord: HashMap<String, u32>,
     done: HashMap<String, Value>,
     failed: HashMap<String, u32>,
+    /// Attempts begun, and attempts a dead process left unfinished.
+    started: HashMap<String, u32>,
+    interrupted: HashMap<String, u32>,
+    /// Set when a line could not be written: a run must not go on unrecorded.
+    pub broken: Option<String>,
     cost: HashMap<String, i64>,
     answers: HashMap<String, Vec<Value>>,
     last_err: HashMap<String, String>,
@@ -35,6 +40,9 @@ impl Journal {
             ord: HashMap::new(),
             done: HashMap::new(),
             failed: HashMap::new(),
+            started: HashMap::new(),
+            interrupted: HashMap::new(),
+            broken: None,
             cost: HashMap::new(),
             answers: HashMap::new(),
             last_err: HashMap::new(),
@@ -44,9 +52,28 @@ impl Journal {
         };
         if let Some(p) = path {
             if let Ok(text) = std::fs::read_to_string(p) {
-                for line in text.lines().filter(|l| !l.trim().is_empty()) {
-                    let ev: Value = serde_json::from_str(line).map_err(|e| format!("{p}: {e}"))?;
-                    j.seq = j.seq.max(ev["seq"].as_u64().unwrap_or(0));
+                // A process killed mid-write leaves half a last line. It was
+                // never a recorded event: cut it off, or the next line would
+                // be glued to it and the run could not be read again.
+                let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
+                if complete < text.len() {
+                    let file = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(p)
+                        .map_err(|e| format!("{p}: {e}"))?;
+                    file.set_len(complete as u64)
+                        .map_err(|e| format!("{p}: {e}"))?;
+                }
+                for (n, line) in text[..complete].lines().enumerate() {
+                    if line.trim().is_empty() {
+                        continue;
+                    }
+                    let mut ev: Value = serde_json::from_str(line)
+                        .map_err(|e| format!("{p}: line {}: not an event ({e})", n + 1))?;
+                    // The order of the lines is the order of the run: an
+                    // event's number is its place in the file.
+                    j.seq += 1;
+                    ev["seq"] = json!(j.seq);
                     if let Some(k) = ev["k"].as_str() {
                         j.seen.insert(k.to_string());
                     }
@@ -80,6 +107,8 @@ impl Journal {
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
                 self.done.insert(addr, d["output"].clone());
             }
+            "task.started" => *self.started.entry(addr).or_default() += 1,
+            "task.attempt_interrupted" => *self.interrupted.entry(addr).or_default() += 1,
             "task.attempt_failed" => {
                 *self.failed.entry(addr.clone()).or_default() += 1;
                 *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
@@ -109,13 +138,16 @@ impl Journal {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let ev = json!({
-            "seq": self.seq, "ts": ts, "plan": self.plan,
+        let mut ev = json!({
+            "ts": ts, "plan": self.plan,
             "addr": addr, "path": path, "kind": kind, "k": key, "data": data,
         });
         if let Some(f) = &mut self.out {
-            let _ = writeln!(f, "{ev}");
+            if let Err(e) = writeln!(f, "{ev}") {
+                self.broken = Some(format!("the journal cannot be written: {e}"));
+            }
         }
+        ev["seq"] = json!(self.seq);
         if self.print {
             println!("{}", fmt_event(&ev));
         }
@@ -130,6 +162,12 @@ impl Journal {
     }
     pub fn failed(&self, addr: &str) -> u32 {
         self.failed.get(addr).copied().unwrap_or(0)
+    }
+    pub fn started(&self, addr: &str) -> u32 {
+        self.started.get(addr).copied().unwrap_or(0)
+    }
+    pub fn interrupted(&self, addr: &str) -> u32 {
+        self.interrupted.get(addr).copied().unwrap_or(0)
     }
     pub fn cost(&self, addr: &str) -> i64 {
         self.cost.get(addr).copied().unwrap_or(0)
@@ -255,6 +293,9 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["result"], 50)
         ),
         "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
+        "task.attempt_interrupted" => {
+            format!("attempt {} was cut short: it is run again", d["attempt"])
+        }
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
         "ensure.passed" => s(&d["ensure"]),

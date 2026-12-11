@@ -12,6 +12,7 @@ const USAGE: &str = "aether: a workflow language for agents
   aether answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
   aether status <RUN.jsonl>
+  aether audit  <program> <RUN.jsonl>     was the whole plan played?
   aether serve  <program> [--port 7700] [--runs DIR]
 
 <program> is a .aether file, or a directory holding a main.aether.
@@ -54,6 +55,7 @@ fn real_main() -> i32 {
         Some("run") if pos.len() == 2 => cmd_run(&pos[1], &flags),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("status") if pos.len() == 2 => cmd_status(&pos[1]),
+        Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         _ => {
             eprintln!("{USAGE}");
@@ -200,7 +202,7 @@ fn cmd_status(path: &str) -> Result<i32, String> {
     let s = aether::status(path)?;
     println!(
         "plan {}   run: {}   {} event(s)",
-        &s["plan"].as_str().unwrap_or("")[..12],
+        s["plan"].as_str().unwrap_or("").get(..12).unwrap_or(""),
         s["state"].as_str().unwrap_or(""),
         s["events"]
     );
@@ -227,6 +229,23 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         print_ask(d);
     }
     Ok(0)
+}
+
+fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
+    let program = load(program)?;
+    let a = program.audit(journal)?;
+    println!("{} of {} planned step(s) played", a.done, a.planned);
+    for r in &a.remaining {
+        println!("  not played yet: {r}");
+    }
+    for p in &a.problems {
+        println!("  PROBLEM: {p}");
+    }
+    Ok(if a.problems.is_empty() && a.remaining.is_empty() {
+        0
+    } else {
+        1
+    })
 }
 
 fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {

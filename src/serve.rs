@@ -56,6 +56,7 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
         token,
         counter: AtomicU64::new(0),
     });
+    resume_unfinished(&server);
     for stream in listener.incoming().flatten() {
         let server = server.clone();
         std::thread::spawn(move || {
@@ -243,30 +244,42 @@ fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, St
     Ok(path)
 }
 
+/// A server that stopped mid-run left runs with no one working on them.
+/// Each is picked up where its journal ends.
+fn resume_unfinished(server: &Arc<Server>) {
+    let Ok(dir) = std::fs::read_dir(&server.runs) else {
+        return;
+    };
+    for entry in dir.flatten() {
+        let path = entry.path();
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+            continue;
+        };
+        if path.extension().is_none_or(|x| x != "jsonl") {
+            continue;
+        }
+        let state = crate::status(&path.to_string_lossy()).ok();
+        if state.is_some_and(|s| s["state"] == "running") {
+            println!("aether: resuming run {id}");
+            spawn_run(server, id, None);
+        }
+    }
+}
+
 fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Result<()> {
     let b = &req.body;
+    if !b.is_object() {
+        return respond(
+            stream,
+            400,
+            &json!({"error": "the body must be a JSON object: {workflow, inputs, context, as}"}),
+        );
+    }
     let wf = match server.program.workflow(b["workflow"].as_str()) {
         Ok(w) => w,
         Err(m) => return respond(stream, 400, &json!({"error": m})),
     };
     let role = b["as"].as_str().unwrap_or("").to_string();
-    if let Some(acc) = &wf.body.access {
-        if !acc.run.is_empty() && !acc.run.contains(&role) {
-            return respond(
-                stream,
-                403,
-                &json!({"error": format!("role `{role}` may not run `{}`", wf.name)}),
-            );
-        }
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let id = format!(
-        "r{now:x}{:03x}",
-        server.counter.fetch_add(1, Ordering::SeqCst) % 4096
-    );
     let inputs = if b["inputs"].is_null() {
         json!({})
     } else {
@@ -277,6 +290,27 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
     } else {
         b["context"].clone()
     };
+    // Refused here, while the caller is still listening, not inside the run.
+    if let Err(m) = crate::runtime::preflight(&server.program.file, wf, &inputs, &context, &role) {
+        let code = if m.contains("may not run") { 403 } else { 400 };
+        return respond(stream, code, &json!({"error": m}));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let id = format!(
+        "r{now:x}{:03x}",
+        server.counter.fetch_add(1, Ordering::SeqCst) % 4096
+    );
+    // The journal exists from this moment: the run can be read at once.
+    if let Err(e) = std::fs::File::create(format!("{}/{id}.jsonl", server.runs)) {
+        return respond(
+            stream,
+            500,
+            &json!({"error": format!("cannot create the run's journal: {e}")}),
+        );
+    }
     spawn_run(
         server,
         id.clone(),
@@ -319,18 +353,24 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     &context,
                     &role,
                 );
-                match run {
-                    // An answer can land while the run is still walking: if
-                    // nothing is left open, there is more to do.
-                    Ok(r) if matches!(r.outcome, Outcome::Waiting) && r.pending.is_empty() => {
-                        continue
-                    }
+                let waiting_on = match run {
+                    Ok(r) if matches!(r.outcome, Outcome::Waiting) => r.pending.len(),
                     Ok(_) => break,
                     Err(m) => {
                         eprintln!("aether: run {id}: {m}");
                         break;
                     }
+                };
+                // An answer can land while the run is still walking. It is in
+                // the file, not in this walk's memory: read the file, and let
+                // go of the run only under the lock the answerer also takes.
+                let mut active = server.active.lock().unwrap();
+                let open = crate::pending(&path).map(|p| p.len()).unwrap_or(waiting_on);
+                if open < waiting_on {
+                    continue;
                 }
+                active.remove(&id);
+                return;
             }
         }
         server.active.lock().unwrap().remove(&id);
@@ -347,8 +387,9 @@ fn events(mut stream: &TcpStream, path: &str) -> std::io::Result<()> {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         let mut ended = false;
-        for line in lines.iter().skip(sent) {
-            write!(stream, "data: {line}\n\n")?;
+        for (n, line) in lines.iter().enumerate().skip(sent) {
+            // The id is the event's place in the run: a reader can resume from it.
+            write!(stream, "id: {}\ndata: {line}\n\n", n + 1)?;
             ended |=
                 line.contains("\"kind\":\"run.done\"") || line.contains("\"kind\":\"run.failed\"");
         }

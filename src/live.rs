@@ -74,14 +74,31 @@ impl LiveHost {
         for (k, v) in headers {
             req = req.set(k, v);
         }
-        let resp = match req.send_string(&body.to_string()) {
-            Ok(r) => r,
-            Err(ureq::Error::Status(code, r)) => {
-                let text = r.into_string().unwrap_or_default();
-                let short: String = text.chars().take(300).collect();
-                return Err(format!("HTTP {code} from {url}: {short}"));
-            }
-            Err(e) => return Err(format!("{url}: {e}")),
+        // A busy or briefly unreachable service is not a failed attempt:
+        // wait and ask again before the runtime ever hears of it.
+        let text = body.to_string();
+        let mut tries = 0;
+        let resp = loop {
+            tries += 1;
+            let again = match req.clone().send_string(&text) {
+                Ok(r) => break r,
+                Err(ureq::Error::Status(code, r)) => {
+                    let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
+                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 4 {
+                        wait.unwrap_or(tries * 2).min(20)
+                    } else {
+                        let text = r.into_string().unwrap_or_default();
+                        let short: String = text.chars().take(300).collect();
+                        return Err(format!("HTTP {code} from {url}: {short}"));
+                    }
+                }
+                Err(e) if tries < 3 => {
+                    let _ = e;
+                    tries * 2
+                }
+                Err(e) => return Err(format!("{url}: {e}")),
+            };
+            std::thread::sleep(Duration::from_secs(again));
         };
         let ctype = resp.header("content-type").unwrap_or("").to_string();
         let session = resp.header("mcp-session-id").map(String::from);
@@ -113,6 +130,10 @@ impl LiveHost {
             .map(|m| match m {
                 Msg::User(t) => json!({"role": "user", "content": t}),
                 // The model's own blocks, reasoning included, go back unchanged.
+                // An assistant turn with nothing in it is refused on replay.
+                Msg::Assistant { raw, .. } if raw.as_array().is_none_or(|a| a.is_empty()) => {
+                    json!({"role": "assistant", "content": [{"type": "text", "text": "(nothing)"}]})
+                }
                 Msg::Assistant { raw, .. } => json!({"role": "assistant", "content": raw}),
                 Msg::ToolResults(rs) => json!({"role": "user", "content": rs.iter().map(|r| json!({
                     "type": "tool_result", "tool_use_id": r.id, "content": r.content, "is_error": r.is_error,

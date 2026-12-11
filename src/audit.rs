@@ -1,0 +1,173 @@
+//! The proof that a run played its whole plan. The runtime walks the plan by
+//! construction; this reads the journal back against the plan and refuses a
+//! `done` that is missing a step, has one out of order, or has one the plan
+//! never held. It is what turns "the engine is deterministic" from a property
+//! of the code into something a run can show.
+
+use crate::ast::*;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+pub struct Audit {
+    /// Steps the plan holds for this run, loops unfolded.
+    pub planned: usize,
+    pub done: usize,
+    pub problems: Vec<String>,
+    /// Addresses of steps not finished yet, in plan order.
+    pub remaining: Vec<String>,
+}
+
+struct Walker<'a> {
+    file: &'a File,
+    /// (address, kind) -> position of the first such event in the journal.
+    at: HashMap<(String, String), usize>,
+    /// Keys of the events, for the checks that are told apart by line.
+    keys: HashSet<String>,
+    loops: HashMap<String, usize>,
+    expected: HashSet<String>,
+    audit: Audit,
+}
+
+pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
+    let mut w = Walker {
+        file,
+        at: HashMap::new(),
+        keys: HashSet::new(),
+        loops: HashMap::new(),
+        expected: HashSet::new(),
+        audit: Audit {
+            planned: 0,
+            done: 0,
+            problems: vec![],
+            remaining: vec![],
+        },
+    };
+    for (i, ev) in events.iter().enumerate() {
+        let addr = ev["addr"].as_str().unwrap_or("").to_string();
+        let kind = ev["kind"].as_str().unwrap_or("").to_string();
+        if let Some(k) = ev["k"].as_str() {
+            w.keys.insert(k.to_string());
+            if kind == "loop.expanded" {
+                // The key carries the line of the `for`: `addr|loop.expanded|line|0`.
+                let base = k.rsplit_once('|').map(|(b, _)| b).unwrap_or(k);
+                w.loops.insert(
+                    base.to_string(),
+                    ev["data"]["count"].as_u64().unwrap_or(0) as usize,
+                );
+            }
+        }
+        w.at.entry((addr, kind)).or_insert(i);
+    }
+    w.step("1", &root.name, "workflow.done", 0);
+    w.steps(&root.body.steps, "1", "", 0);
+    // Nothing may be done that the plan does not hold.
+    for ev in events {
+        let kind = ev["kind"].as_str().unwrap_or("");
+        let addr = ev["addr"].as_str().unwrap_or("");
+        if matches!(kind, "task.done" | "ask.done" | "workflow.done") && !w.expected.contains(addr)
+        {
+            w.audit
+                .problems
+                .push(format!("`{addr}` was done but is not in the plan"));
+        }
+    }
+    w.audit
+}
+
+impl Walker<'_> {
+    /// Counts a planned step. Returns where it finished, if it did.
+    fn step(&mut self, addr: &str, name: &str, kind: &str, after: usize) -> Option<usize> {
+        self.audit.planned += 1;
+        self.expected.insert(addr.to_string());
+        match self.at.get(&(addr.to_string(), kind.to_string())) {
+            Some(&pos) => {
+                self.audit.done += 1;
+                // A container (`workflow.done`) closes after its content; a
+                // step must finish after the one before it.
+                if kind != "workflow.done" && pos < after {
+                    self.audit.problems.push(format!(
+                        "`{name}` ({addr}) finished before the step ahead of it"
+                    ));
+                }
+                Some(pos)
+            }
+            None => {
+                self.audit.remaining.push(format!("{addr} {name}"));
+                None
+            }
+        }
+    }
+
+    /// Walks steps in plan order. `after` is where the previous step ended.
+    fn steps(&mut self, steps: &[Step], addr: &str, idx: &str, mut after: usize) -> usize {
+        for s in steps {
+            match s {
+                Step::Task(t) => {
+                    let a = format!("{addr}.{}{idx}", t.num);
+                    after = self.step(&a, &t.name, "task.done", after).unwrap_or(after);
+                }
+                Step::Ask(k) => {
+                    let a = format!("{addr}.{}{idx}", k.num);
+                    after = self
+                        .step(&a, &k.out_name, "ask.done", after)
+                        .unwrap_or(after);
+                }
+                Step::Workflow(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let inner = self.steps(&w.body.steps, &a, "", after);
+                    after = self
+                        .step(&a, &w.name, "workflow.done", after)
+                        .unwrap_or(inner);
+                }
+                Step::Run(r) => {
+                    let a = format!("{addr}.{}{idx}", r.num);
+                    let Some(target) = self.file.workflow(&r.target) else {
+                        continue;
+                    };
+                    let inner = self.steps(&target.body.steps, &a, "", after);
+                    after = self
+                        .step(&a, &r.target, "workflow.done", after)
+                        .unwrap_or(inner);
+                }
+                Step::For(f) => {
+                    let key = format!("{addr}{idx}|loop.expanded|{}", f.line);
+                    match self.loops.get(&key).copied() {
+                        Some(count) => {
+                            // Items may run side by side: each starts where
+                            // the loop started, and the loop ends with the last.
+                            let mut end = after;
+                            for i in 0..count {
+                                end = end.max(self.steps(
+                                    &f.steps,
+                                    addr,
+                                    &format!("{idx}[{i}]"),
+                                    after,
+                                ));
+                            }
+                            after = end;
+                        }
+                        None => {
+                            self.audit.planned += 1;
+                            self.audit
+                                .remaining
+                                .push(format!("{addr}{idx} for {} (not unfolded yet)", f.var));
+                        }
+                    }
+                }
+                Step::Ensure(en, line) => {
+                    self.audit.planned += 1;
+                    let key = format!("{addr}{idx}|ensure.passed|{line}|0");
+                    if self.keys.contains(&key) {
+                        self.audit.done += 1;
+                    } else {
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} ensure {}", en.src()));
+                    }
+                }
+                Step::Return(..) | Step::Yield(..) => {}
+            }
+        }
+        after
+    }
+}

@@ -23,23 +23,28 @@ const SYMS: [&str; 26] = [
     ".", "<", ">", "=", "!", "+", "-", "*", "|",
 ];
 
+/// Stand-ins for `\{` and `\}` inside a string, so the parser can tell a
+/// literal brace from the start of an interpolation.
+pub const OPEN: char = '\u{E000}';
+pub const CLOSE: char = '\u{E001}';
+
 pub fn lex(src: &str) -> Result<Vec<Token>, String> {
     let b = src.as_bytes();
     let mut i = 0;
     let mut line = 1;
     let mut out = Vec::new();
     'outer: while i < b.len() {
-        let c = b[i];
-        if c == b'\n' {
+        let c = src[i..].chars().next().unwrap();
+        if c == '\n' {
             line += 1;
             i += 1;
             continue;
         }
-        if c.is_ascii_whitespace() {
-            i += 1;
+        if c.is_whitespace() {
+            i += c.len_utf8();
             continue;
         }
-        if c == b'/' && b.get(i + 1) == Some(&b'/') {
+        if c == '/' && b.get(i + 1) == Some(&b'/') {
             while i < b.len() && b[i] != b'\n' {
                 i += 1;
             }
@@ -47,9 +52,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         }
         let start = i;
         let start_line = line;
-        if c.is_ascii_alphabetic() || c == b'_' {
-            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
-                i += 1;
+        // Names are for people: any alphabet's letters, so `rédacteur` works.
+        if c.is_alphabetic() || c == '_' {
+            while let Some(ch) = src[i..].chars().next() {
+                if !(ch.is_alphanumeric() || ch == '_') {
+                    break;
+                }
+                i += ch.len_utf8();
             }
             out.push(Token {
                 tok: Tok::Ident(src[start..i].to_string()),
@@ -62,6 +71,11 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         if c.is_ascii_digit() {
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
+            }
+            if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) {
+                return Err(format!(
+                    "line {line}: decimal numbers are not part of the language: use whole numbers"
+                ));
             }
             let num_end = i;
             while i < b.len() && b[i].is_ascii_alphabetic() {
@@ -84,7 +98,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             });
             continue;
         }
-        if c == b'"' {
+        if c == '"' {
             i += 1;
             let mut s = String::new();
             loop {
@@ -101,7 +115,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                             Some(b'n') => s.push('\n'),
                             Some(b'"') => s.push('"'),
                             Some(b'\\') => s.push('\\'),
-                            _ => return Err(format!("line {line}: unknown escape in string")),
+                            Some(b'{') => s.push(OPEN),
+                            Some(b'}') => s.push(CLOSE),
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: unknown escape in string (use \\n, \\\", \\\\, \\{{ or \\}})"
+                                ))
+                            }
                         }
                         i += 2;
                     }
@@ -135,10 +155,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                 continue 'outer;
             }
         }
-        return Err(format!(
-            "line {line}: unexpected character {:?}",
-            src[i..].chars().next().unwrap()
-        ));
+        return Err(format!("line {line}: unexpected character {c:?}"));
     }
     out.push(Token {
         tok: Tok::Eof,

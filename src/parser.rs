@@ -1,5 +1,5 @@
 use crate::ast::*;
-use crate::lexer::{lex, Tok, Token};
+use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
 
 pub type PResult<T> = Result<T, String>;
@@ -37,6 +37,10 @@ fn shift(err: &str, off: usize) -> String {
         },
         None => err.to_string(),
     }
+}
+
+fn plain(s: &str) -> String {
+    s.replace(OPEN, "{").replace(CLOSE, "}")
 }
 
 fn describe(t: &Tok) -> String {
@@ -122,7 +126,9 @@ impl<'s> Parser<'s> {
             _ => self.err("expected a name"),
         }
     }
-    fn string(&mut self) -> PResult<String> {
+    /// A string as written, with `\{` still marked: for text that is
+    /// interpolated next.
+    fn raw_string(&mut self) -> PResult<String> {
         match self.peek().clone() {
             Tok::Str(s) => {
                 self.bump();
@@ -130,6 +136,9 @@ impl<'s> Parser<'s> {
             }
             _ => self.err("expected a string"),
         }
+    }
+    fn string(&mut self) -> PResult<String> {
+        self.raw_string().map(|s| plain(&s))
     }
     fn int(&mut self) -> PResult<i64> {
         match self.peek().clone() {
@@ -478,7 +487,7 @@ impl<'s> Parser<'s> {
                 b.agent = Some(self.ident()?);
             } else if self.setting("system")? {
                 let l = self.line();
-                let s = self.string()?;
+                let s = self.raw_string()?;
                 b.system = Some(self.parts(&s, l)?);
             } else if self.setting("autonomy")? {
                 b.autonomy = Some(self.autonomy()?);
@@ -616,7 +625,7 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("notify") {
                 let role = self.ident()?;
                 let msg = if matches!(self.peek(), Tok::Str(_)) {
-                    let s = self.string()?;
+                    let s = self.raw_string()?;
                     self.parts(&s, line)?
                 } else {
                     vec![]
@@ -626,7 +635,7 @@ impl<'s> Parser<'s> {
                 v.push(Action::Retry(self.int()? as u32));
             } else if self.eat_kw("ask") {
                 let role = self.ident()?;
-                let s = self.string()?;
+                let s = self.raw_string()?;
                 let msg = self.parts(&s, line)?;
                 self.expect_sym("{")?;
                 let mut choices = vec![];
@@ -778,10 +787,10 @@ impl<'s> Parser<'s> {
             } else if self.setting("by")? {
                 t.by = Some(self.ident()?);
             } else if self.setting("system")? {
-                let s = self.string()?;
+                let s = self.raw_string()?;
                 t.system = Some(self.parts(&s, l)?);
             } else if self.setting("goal")? {
-                let s = self.string()?;
+                let s = self.raw_string()?;
                 t.goal = self.parts(&s, l)?;
             } else if self.setting("tools")? {
                 t.tools = self.ident_list()?;
@@ -845,8 +854,8 @@ impl<'s> Parser<'s> {
         self.expect_kw("ensure")?;
         if self.is_kw("judge") && matches!(self.peek_n(1), Tok::Str(_)) {
             self.bump();
-            let s = self.string()?;
-            return Ok(Ensure::Judge(self.parts(&s, line)?, s));
+            let s = self.raw_string()?;
+            return Ok(Ensure::Judge(self.parts(&s, line)?, plain(&s)));
         }
         let (e, src) = self.expr_src()?;
         Ok(Ensure::Expr(e, src))
@@ -998,7 +1007,7 @@ impl<'s> Parser<'s> {
                     _ => {}
                 }
                 // A capitalised name followed by `{` builds a value of that type.
-                let upper = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+                let upper = name.chars().next().is_some_and(|c| c.is_uppercase());
                 if upper && self.is_sym("{") {
                     self.bump();
                     let mut items = vec![];
@@ -1048,14 +1057,14 @@ impl<'s> Parser<'s> {
                 return Err(format!("line {line}: cannot read `{{{inner}}}` in string"));
             }
             if !lit.is_empty() {
-                out.push(Part::Lit(std::mem::take(&mut lit)));
+                out.push(Part::Lit(plain(&std::mem::take(&mut lit))));
             }
             out.push(Part::Expr(e));
             rest = &rest[i + j + 1..];
         }
         lit.push_str(rest);
         if !lit.is_empty() {
-            out.push(Part::Lit(lit));
+            out.push(Part::Lit(plain(&lit)));
         }
         Ok(out)
     }

@@ -6,6 +6,7 @@
 //! ([`serve::serve`]).
 
 pub mod ast;
+pub mod audit;
 pub mod check;
 pub mod expr;
 pub mod host;
@@ -157,6 +158,18 @@ impl Program {
         Ok(plan::render(&self.file, self.workflow(workflow)?))
     }
 
+    /// Reads a run's journal back against the plan: what was played, what is
+    /// left, and anything that should not be there.
+    pub fn audit(&self, journal: &str) -> Result<audit::Audit, String> {
+        let j = Journal::open(Some(journal), "", false)?;
+        let name = j
+            .events
+            .first()
+            .and_then(|e| e["data"]["workflow"].as_str());
+        let wf = self.workflow(name)?;
+        Ok(audit::audit(&self.file, wf, &j.events))
+    }
+
     /// Plays every `test` block. Nothing leaves the process.
     pub fn test(&self) -> Vec<TestReport> {
         self.file
@@ -285,9 +298,11 @@ pub fn answer(
 pub fn status(journal: &str) -> Result<Value, String> {
     use serde_json::json;
     let j = Journal::open(Some(journal), "", false)?;
-    let plan = j
-        .first_plan()
-        .ok_or_else(|| format!("{journal}: no run in this journal"))?;
+    // A run accepted a moment ago has a journal and nothing in it yet.
+    if j.events.is_empty() {
+        return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));
+    }
+    let plan = j.first_plan().unwrap_or_default();
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
     let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
@@ -311,10 +326,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
             "ask.waiting" => "waiting",
             _ => continue,
         };
-        if !state.contains_key(&p) {
-            order.push(p.clone());
+        // By address: two steps can share a name (the same workflow run
+        // twice), never an address.
+        let addr = ev["addr"].as_str().unwrap_or("").to_string();
+        if !state.contains_key(&addr) {
+            order.push(addr.clone());
         }
-        state.insert(p, (s, ev["addr"].as_str().unwrap_or("").to_string()));
+        state.insert(addr, (s, p));
     }
     let pending: Vec<Value> = j.pending().iter().map(|e| e["data"].clone()).collect();
     if run == "running" && !pending.is_empty() {
@@ -322,7 +340,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     }
     let steps: Vec<Value> = order
         .iter()
-        .map(|p| json!({"addr": state[p].1, "path": p, "state": state[p].0}))
+        .map(|a| json!({"addr": a, "path": state[a].1, "state": state[a].0}))
         .collect();
     Ok(json!({
         "plan": plan, "state": run, "events": j.events.len(),

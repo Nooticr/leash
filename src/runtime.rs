@@ -30,6 +30,68 @@ enum Fault {
     Budget,
 }
 
+/// Whether a run may start at all: the role, the context, the inputs. Checked
+/// before anything is written, so a refused launch leaves no half-run behind.
+pub fn preflight(
+    file: &File,
+    wf: &Workflow,
+    inputs: &Value,
+    context: &Value,
+    role: &str,
+) -> Result<(), String> {
+    if let Some(acc) = &wf.body.access {
+        if !acc.run.is_empty() && !acc.run.iter().any(|r| r == role) {
+            return Err(format!("role `{role}` may not run `{}`", wf.name));
+        }
+    }
+    for name in &file.context {
+        if context.get(name).is_none() {
+            return Err(format!("context value `{name}` is missing"));
+        }
+    }
+    if !inputs.is_object() {
+        return Err("inputs must be an object: one entry per input".into());
+    }
+    for (name, _) in inputs.as_object().into_iter().flatten() {
+        if !wf.params.iter().any(|p| &p.name == name) {
+            let known: Vec<&str> = wf.params.iter().map(|p| p.name.as_str()).collect();
+            return Err(format!(
+                "`{}` has no input `{name}` (it takes: {})",
+                wf.name,
+                known.join(", ")
+            ));
+        }
+    }
+    for p in &wf.params {
+        match inputs.get(&p.name) {
+            Some(v) => conform(v, &p.ty, file).map_err(|m| format!("input `{}`: {m}", p.name))?,
+            None if p.default.is_none() => return Err(format!("input `{}` is missing", p.name)),
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Who is told when a run fails and nothing on the way told anyone.
+fn heard_roles(wf: &Workflow) -> Vec<String> {
+    if let Some(acc) = wf.body.access.as_ref().filter(|a| !a.decide.is_empty()) {
+        return acc.decide.clone();
+    }
+    let mut roles = vec![];
+    for h in &wf.body.hooks {
+        if let Hook::OnFail(acts, _) = h {
+            for a in acts {
+                if let Action::Notify(r, _) | Action::Ask(r, _, _) = a {
+                    if !roles.contains(r) {
+                        roles.push(r.clone());
+                    }
+                }
+            }
+        }
+    }
+    roles
+}
+
 enum Flow {
     Next,
     Return(Value),
@@ -58,6 +120,8 @@ pub struct Runtime<'a> {
     budgets: Vec<(i64, i64)>,
     yields: Vec<Vec<Value>>,
     in_hook: bool,
+    /// Whether a person has been told or asked about this run going wrong.
+    told: bool,
 }
 
 impl<'a> Runtime<'a> {
@@ -82,6 +146,7 @@ impl<'a> Runtime<'a> {
             budgets: vec![],
             yields: vec![],
             in_hook: false,
+            told: false,
         }
     }
 
@@ -96,18 +161,11 @@ impl<'a> Runtime<'a> {
         context: &Value,
         role: &str,
     ) -> Outcome {
-        for name in &self.file.context {
-            match context.get(name) {
-                Some(v) => {
-                    self.globals.insert(name.clone(), v.clone());
-                }
-                None => return Outcome::Failed(format!("context value `{name}` is missing")),
-            }
+        if let Err(m) = preflight(self.file, wf, inputs, context, role) {
+            return Outcome::Failed(m);
         }
-        if let Some(acc) = &wf.body.access {
-            if !acc.run.is_empty() && !acc.run.iter().any(|r| r == role) {
-                return Outcome::Failed(format!("role `{role}` may not run `{}`", wf.name));
-            }
+        for name in &self.file.context {
+            self.globals.insert(name.clone(), context[name].clone());
         }
         let mut scope = HashMap::new();
         for p in &wf.params {
@@ -117,7 +175,7 @@ impl<'a> Runtime<'a> {
                     Ok(v) => v,
                     Err(m) => return Outcome::Failed(m),
                 },
-                (None, None) => return Outcome::Failed(format!("input `{}` is missing", p.name)),
+                (None, None) => Value::Null,
             };
             if let Err(m) = conform(&v, &p.ty, self.file) {
                 return Outcome::Failed(format!("input `{}`: {m}", p.name));
@@ -132,13 +190,43 @@ impl<'a> Runtime<'a> {
             json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role}),
         );
         self.scopes = vec![scope];
-        match self.workflow(wf, "1", &wf.name) {
-            Ok(v) => {
-                self.emit("1", &wf.name, "run.done", 0, json!({"output": v}));
+        let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
+            // "Done" is claimed only once the journal shows the whole plan played.
+            let check = crate::audit::audit(self.file, wf, &self.journal.events);
+            if check.problems.is_empty() && check.remaining.is_empty() {
+                Ok((v, check.planned))
+            } else {
+                let mut what = check.problems;
+                what.extend(check.remaining.iter().map(|r| format!("not played: {r}")));
+                Err(Stop::Failed(format!(
+                    "the run did not play its whole plan: {}",
+                    what.join("; ")
+                )))
+            }
+        });
+        if let Some(m) = self.journal.broken.clone() {
+            return Outcome::Failed(m);
+        }
+        match result {
+            Ok((v, steps)) => {
+                self.emit(
+                    "1",
+                    &wf.name,
+                    "run.done",
+                    0,
+                    json!({"output": v, "steps": steps}),
+                );
                 Outcome::Done(v)
             }
             Err(Stop::Waiting) => Outcome::Waiting,
             Err(Stop::Failed(m)) => {
+                // No failure is silent: if no hook or question reached a
+                // person on the way, the run tells one now.
+                if !self.told {
+                    for role in heard_roles(wf) {
+                        self.note("1", &wf.name, &role, &format!("`{}` failed: {m}", wf.name));
+                    }
+                }
                 self.emit("1", &wf.name, "run.failed", 0, json!({"reason": m}));
                 Outcome::Failed(m)
             }
@@ -268,6 +356,7 @@ impl<'a> Runtime<'a> {
     }
 
     fn note(&mut self, addr: &str, path: &str, to: &str, message: &str) {
+        self.told = true;
         self.emit(
             addr,
             path,
@@ -319,6 +408,8 @@ impl<'a> Runtime<'a> {
         choices: &[&str],
         context: Value,
     ) -> R<Value> {
+        // Asking is telling: whoever answers, or is yet to, knows.
+        self.told = true;
         if let Some(a) = self.journal.answer(id, idx) {
             return Ok(a);
         }
@@ -608,7 +699,24 @@ impl<'a> Runtime<'a> {
         let mut asked = 0u32;
         let mut notified = false;
 
+        // An attempt that began and never ended was cut by a dead process.
+        // It is recorded as such and run again under a new number, so its
+        // second life is written in full; it does not count as a failure.
+        let begun = self.journal.started(&a);
+        if begun > self.journal.failed(&a) + self.journal.interrupted(&a) {
+            self.emit(
+                &a,
+                &p,
+                "task.attempt_interrupted",
+                begun,
+                json!({"attempt": begun}),
+            );
+        }
+
         loop {
+            if let Some(m) = self.journal.broken.clone() {
+                return Err(Stop::Failed(m));
+            }
             let failed = self.journal.failed(&a);
             if failed > retries + granted {
                 // Out of attempts: from here a human hears about it.
@@ -660,7 +768,7 @@ impl<'a> Runtime<'a> {
                 continue;
             }
 
-            let attempt = failed + 1;
+            let attempt = failed + self.journal.interrupted(&a) + 1;
             match self.attempt(t, agent, &a, &p, attempt) {
                 Ok((output, turns)) => {
                     self.finish(t, &a, &p, output, attempt, turns, &agent.name, level);
@@ -984,10 +1092,14 @@ impl<'a> Runtime<'a> {
             } else {
                 ans["value"].clone()
             };
-            if conform(&value, &s.out_type, self.file).is_ok() {
-                self.emit(&a, &p, "ask.done", 0, json!({}));
-                self.bind(&s.out_name, value);
-                return Ok(());
+            match conform(&value, &s.out_type, self.file) {
+                Ok(()) => {
+                    self.emit(&a, &p, "ask.done", 0, json!({}));
+                    self.bind(&s.out_name, value);
+                    return Ok(());
+                }
+                // Asked again, and the journal says why.
+                Err(m) => self.emit(&a, &p, "output.rejected", asked, json!({"reason": m})),
             }
         }
     }

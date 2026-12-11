@@ -23,6 +23,40 @@ struct Checker<'a> {
 
 type Scopes = Vec<HashSet<String>>;
 
+/// Every kind of event a run can write. A hook or a test that names another
+/// would wait for something that never happens.
+pub const EVENT_KINDS: [&str; 29] = [
+    "run.started",
+    "run.done",
+    "run.failed",
+    "workflow.started",
+    "workflow.done",
+    "workflow.failed",
+    "task.started",
+    "task.attempt_failed",
+    "task.attempt_interrupted",
+    "task.done",
+    "task.failed",
+    "agent.turn",
+    "tool.called",
+    "tool.returned",
+    "tool.denied",
+    "gate.blocked",
+    "output.rejected",
+    "ensure.passed",
+    "ensure.failed",
+    "loop.expanded",
+    "ask.waiting",
+    "ask.answered",
+    "ask.done",
+    "ask.rejected",
+    "notify.sent",
+    "hook.fired",
+    "handler.called",
+    "handler.failed",
+    "budget.exceeded",
+];
+
 pub fn check(f: &File) -> Vec<String> {
     let mut c = Checker {
         f,
@@ -52,10 +86,18 @@ pub fn check(f: &File) -> Vec<String> {
         }
     }
     for t in &f.types {
-        for (_, ty) in &t.fields {
+        let mut fields = HashSet::new();
+        for (name, ty) in &t.fields {
             c.ty(ty, t.line);
+            if !fields.insert(name) {
+                c.err(
+                    t.line,
+                    format!("type `{}` has two fields named `{name}`", t.name),
+                );
+            }
         }
     }
+    c.recursive_types();
     let mut seen = HashSet::new();
     for w in &f.workflows {
         if !seen.insert(&w.name) {
@@ -66,8 +108,27 @@ pub fn check(f: &File) -> Vec<String> {
         }
         let mut scopes: Scopes = vec![f.context.iter().cloned().collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
+        let mut params = HashSet::new();
         for p in &w.params {
             c.ty(&p.ty, w.line);
+            if !params.insert(&p.name) {
+                c.err(
+                    w.line,
+                    format!("workflow `{}` has two inputs named `{}`", w.name, p.name),
+                );
+            }
+            // A default is a plain value: it cannot read what does not exist yet.
+            if let Some(d) = &p.default {
+                c.names(d, &vec![], &mut vec![], w.line);
+            }
+        }
+        let hears = w.body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)))
+            || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty());
+        if !hears {
+            c.err(
+                w.line,
+                format!("workflow `{}`: nobody would hear if it failed: add `on fail` or `access {{ decide: [...] }}`", w.name),
+            );
         }
         let inh = Inherited {
             has_agent: false,
@@ -112,6 +173,42 @@ impl<'a> Checker<'a> {
                 line,
                 format!("`{name}` is already defined in this workflow"),
             );
+        }
+    }
+
+    fn event_kind(&mut self, kind: &str, line: usize) {
+        if !EVENT_KINDS.contains(&kind) {
+            self.err(line, format!("`{kind}` is not an event a run writes"));
+        }
+    }
+
+    /// A type that contains itself has no finite value to hand an agent.
+    fn recursive_types(&mut self) {
+        fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
+            match t {
+                Type::List(inner) => named(inner, out),
+                Type::Named(n) => out.push(n),
+                _ => {}
+            }
+        }
+        fn reaches(f: &File, from: &str, goal: &str, seen: &mut HashSet<String>) -> bool {
+            let Some(decl) = f.type_decl(from) else {
+                return false;
+            };
+            let mut next = vec![];
+            for (_, ty) in &decl.fields {
+                named(ty, &mut next);
+            }
+            next.iter()
+                .any(|n| *n == goal || (seen.insert(n.to_string()) && reaches(f, n, goal, seen)))
+        }
+        for t in &self.f.types {
+            if reaches(self.f, &t.name, &t.name, &mut HashSet::new()) {
+                self.errs.push(format!(
+                    "line {}: type `{}` contains itself",
+                    t.line, t.name
+                ));
+            }
         }
     }
 
@@ -240,10 +337,12 @@ impl<'a> Checker<'a> {
                             Expectation::Called(h) if !self.f.handlers.contains(h) => {
                                 self.err(*line, format!("`expect called {h}`: no such handler"))
                             }
-                            Expectation::Outcome(_)
-                            | Expectation::Called(_)
-                            | Expectation::Event(..)
-                            | Expectation::Expr(..) => {}
+                            Expectation::Event(kind, _) => self.event_kind(kind, *line),
+                            Expectation::Expr(x, _) => {
+                                let scopes = vec![HashSet::from(["result".to_string()])];
+                                self.names(x, &scopes, &mut vec![], *line);
+                            }
+                            Expectation::Outcome(_) | Expectation::Called(_) => {}
                         }
                     }
                     _ => {}
@@ -375,10 +474,49 @@ impl<'a> Checker<'a> {
                 }
                 Hook::Before(_, acts) => self.observers(acts, "before"),
                 Hook::After(_, acts) => self.observers(acts, "after"),
-                Hook::OnEvent(_, acts) => self.observers(acts, "on event"),
+                Hook::OnEvent(kind, acts) => {
+                    self.event_kind(kind, w.line);
+                    self.observers(acts, "on event")
+                }
                 Hook::OnError(acts) => self.observers(acts, "on error"),
                 Hook::OnFinalize(acts) => self.observers(acts, "on finalize"),
-                Hook::Gate(..) => {}
+                Hook::Gate(pattern, ..) => {
+                    let hit = self.f.tools.iter().any(|e| {
+                        e.names.iter().any(|n| {
+                            let full = format!("{}.{n}", e.name);
+                            match pattern.strip_suffix('*') {
+                                Some(prefix) => full.starts_with(prefix),
+                                None => *pattern == full,
+                            }
+                        })
+                    });
+                    if !hit {
+                        self.err(w.line, format!("gate `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
+                    }
+                }
+            }
+        }
+        // One name, one step: the live view, the tests and people all go by name.
+        let mut names = HashSet::new();
+        fn collect<'s>(steps: &'s [Step], out: &mut Vec<(&'s str, usize)>) {
+            for s in steps {
+                match s {
+                    Step::Task(t) => out.push((&t.name, t.line)),
+                    Step::Workflow(w) => out.push((&w.name, w.line)),
+                    Step::Ask(a) => out.push((&a.out_name, a.line)),
+                    Step::For(f) => collect(&f.steps, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut found = vec![];
+        collect(&b.steps, &mut found);
+        for (name, line) in found {
+            if !names.insert(name) {
+                self.err(
+                    line,
+                    format!("workflow `{}` has two steps named `{name}`", w.name),
+                );
             }
         }
         if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) {
@@ -406,6 +544,15 @@ impl<'a> Checker<'a> {
     }
 
     fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, inh: &Inherited<'a>, in_for: bool) {
+        // Every step written is a step played: nothing may sit after the end.
+        if let Some(i) = steps.iter().position(|s| matches!(s, Step::Return(..))) {
+            if let (Step::Return(_, line), true) = (&steps[i], i + 1 < steps.len()) {
+                self.err(
+                    *line,
+                    "`return` ends the workflow: the steps after it would never be played".into(),
+                );
+            }
+        }
         for s in steps {
             match s {
                 Step::Task(t) => self.task(t, scopes, inh),
@@ -631,7 +778,21 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            Expr::Call(o, _, args) => {
+            Expr::Call(o, method, args) => {
+                let lambda = matches!(args.as_slice(), [Arg::Lambda(..)]);
+                let value = matches!(args.as_slice(), [Arg::Expr(_)]);
+                match method.as_str() {
+                    "all" | "any" if lambda => {}
+                    "all" | "any" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
+                    "contains" | "starts_with" | "ends_with" if value => {}
+                    "contains" | "starts_with" | "ends_with" => {
+                        self.err(line, format!("`.{method}` takes one value"))
+                    }
+                    _ => self.err(
+                        line,
+                        format!("`.{method}(...)` does not exist: there is all, any, contains, starts_with, ends_with"),
+                    ),
+                }
                 self.names(o, scopes, locals, line);
                 for a in args {
                     match a {
