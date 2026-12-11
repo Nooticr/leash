@@ -21,6 +21,8 @@ struct TestHost<'a> {
     file: &'a File,
     test: &'a TestDecl,
     called: Vec<String>,
+    /// Tasks that ran although the test says nothing of them.
+    unscripted: Vec<String>,
 }
 
 fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
@@ -48,7 +50,12 @@ impl Host for TestHost<'_> {
                 TestStep::Task(n, a) if n == req.task => Some(a),
                 _ => None,
             })
-            .ok_or_else(|| format!("this test does not say what task `{}` does", req.task))?;
+            .ok_or_else(|| {
+                if !self.unscripted.contains(&req.task.to_string()) {
+                    self.unscripted.push(req.task.to_string());
+                }
+                format!("this test does not say what task `{}` does", req.task)
+            })?;
         let script = &attempts[(req.attempt as usize - 1).min(attempts.len() - 1)];
         // First the scripted tool calls, then the result on the next turn.
         if req.turn == 0 && !script.calls.is_empty() {
@@ -165,8 +172,12 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     }
     let (inputs, context) = (Value::Object(inputs), Value::Object(context));
 
+    // A launch the runtime refuses (role, inputs, context) is its own outcome:
+    // it must not pass for a run that started and failed.
+    let refusal = crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err();
     let mut journal = Journal::open(None, plan, false).expect("an in-memory journal");
     let mut called = vec![];
+    let mut unscripted: Vec<String> = vec![];
     let mut used = vec![false; test.steps.len()];
     let mut outcome;
     // Run, answer what the test answers, resume: as a real run would be.
@@ -175,11 +186,17 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             file,
             test,
             called: vec![],
+            unscripted: vec![],
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         journal = rt.into_journal();
         called.append(&mut host.called);
+        for t in host.unscripted.drain(..) {
+            if !unscripted.contains(&t) {
+                unscripted.push(t);
+            }
+        }
         if !matches!(outcome, Outcome::Waiting) {
             break;
         }
@@ -216,11 +233,25 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     }
     report.events = journal.events.len();
 
-    let (state, result, reason) = match &outcome {
-        Outcome::Done(v) => ("done", v.clone(), String::new()),
-        Outcome::Waiting => ("waiting", Value::Null, String::new()),
-        Outcome::Failed(m) => ("failed", Value::Null, m.clone()),
+    let (state, result, reason) = match (&refusal, &outcome) {
+        (Some(m), _) => ("refused", Value::Null, m.clone()),
+        (None, Outcome::Done(v)) => ("done", v.clone(), String::new()),
+        (None, Outcome::Waiting) => ("waiting", Value::Null, String::new()),
+        (None, Outcome::Failed(m)) => ("failed", Value::Null, m.clone()),
     };
+    // What the test wrote and the run never met would let it pass by accident.
+    for t in &unscripted {
+        report.failures.push(format!(
+            "task `{t}` ran, but the test does not say what it does"
+        ));
+    }
+    for (i, s) in test.steps.iter().enumerate() {
+        if let (TestStep::Answer(name, choice, _), false) = (s, used[i]) {
+            report
+                .failures
+                .push(format!("`answer {name} with {choice}` was never asked for"));
+        }
+    }
     for s in &test.steps {
         let TestStep::Expect(e, line) = s else {
             continue;

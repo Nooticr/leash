@@ -98,7 +98,8 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
             ),
             Step::For(l) => {
                 // One letter per nesting level: [i], then [i][j].
-                let letter = (b'i' + idx.matches('[').count() as u8) as char;
+                let letter =
+                    (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char;
                 steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), out);
             }
             _ => {}

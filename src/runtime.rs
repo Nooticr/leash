@@ -6,7 +6,7 @@
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
 use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
-use crate::journal::Journal;
+use crate::journal::{key_of, Journal};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -28,6 +28,43 @@ enum Fault {
     /// A reason, and the model turns it cost.
     Attempt(String, i64),
     Budget,
+}
+
+/// The host as an `ensure` sees it: tools only, behind the gates, on record.
+struct Guard<'g> {
+    inner: &'g mut dyn Host,
+    blocked: &'g HashMap<String, String>,
+    log: &'g mut Vec<(String, Value, Result<String, String>, bool)>,
+}
+
+impl Host for Guard<'_> {
+    fn turn(&mut self, _: &TurnRequest) -> Result<crate::host::Turn, String> {
+        Err("an `ensure` cannot call an agent".into())
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        self.inner.tool_spec(full)
+    }
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        if let Some(src) = self.blocked.get(full) {
+            self.log
+                .push((full.to_string(), args.clone(), Err(src.clone()), true));
+            return Err(format!("`{full}` blocked by gate: {src}"));
+        }
+        let r = self.inner.tool(full, args);
+        let shown = match &r {
+            Ok(v) => Ok(expr::text(v)),
+            Err(m) => Err(m.clone()),
+        };
+        self.log
+            .push((full.to_string(), args.clone(), shown, false));
+        r
+    }
+    fn judge(&mut self, a: &AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
+        self.inner.judge(a, t, p, o)
+    }
+    fn handler(&mut self, c: &Call) -> Result<(), String> {
+        self.inner.handler(c)
+    }
 }
 
 /// Whether a run may start at all: the role, the context, the inputs. Checked
@@ -120,6 +157,10 @@ pub struct Runtime<'a> {
     budgets: Vec<(i64, i64)>,
     yields: Vec<Vec<Value>>,
     in_hook: bool,
+    /// What tells apart the events a hook writes: the event that set it off.
+    trigger: u32,
+    /// Tool calls made by `check` in the `ensure` being evaluated.
+    checks: Vec<(String, Value, Result<String, String>, bool)>,
     /// Whether a person has been told or asked about this run going wrong.
     told: bool,
 }
@@ -146,6 +187,8 @@ impl<'a> Runtime<'a> {
             budgets: vec![],
             yields: vec![],
             in_hook: false,
+            trigger: 0,
+            checks: vec![],
             told: false,
         }
     }
@@ -244,6 +287,34 @@ impl<'a> Runtime<'a> {
         expr::eval(e, &env, &mut Vec::new(), self.host)
     }
 
+    /// Evaluates an `ensure`. A `check tool(...)` in it is a tool call like
+    /// any other: the gates apply, and what was called is kept for the journal.
+    fn eval_checked(&mut self, e: &Expr) -> Result<Value, String> {
+        if !expr::has_check(e) {
+            return self.eval(e);
+        }
+        let mut blocked = HashMap::new();
+        for set in &self.file.tools {
+            for name in &set.names {
+                let full = format!("{}.{name}", set.name);
+                if let Some(src) = self.gate(&full) {
+                    blocked.insert(full, src);
+                }
+            }
+        }
+        let env = Env {
+            file: self.file,
+            globals: &self.globals,
+            scopes: &self.scopes,
+        };
+        let mut guard = Guard {
+            inner: &mut *self.host,
+            blocked: &blocked,
+            log: &mut self.checks,
+        };
+        expr::eval(e, &env, &mut Vec::new(), &mut guard)
+    }
+
     fn ev(&mut self, e: &Expr) -> R<Value> {
         self.eval(e).map_err(Stop::Failed)
     }
@@ -297,6 +368,13 @@ impl<'a> Runtime<'a> {
             }
         }
         if new && !self.in_hook {
+            let key = self
+                .journal
+                .events
+                .last()
+                .and_then(|e| e["k"].as_str())
+                .unwrap_or("");
+            let was = std::mem::replace(&mut self.trigger, key_of(&[key]));
             for h in self.hooks.clone() {
                 if let Hook::OnEvent(k, acts) = h {
                     if k == kind {
@@ -304,6 +382,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
+            self.trigger = was;
         }
         new
     }
@@ -316,7 +395,7 @@ impl<'a> Runtime<'a> {
                     addr,
                     path,
                     "hook.fired",
-                    0,
+                    self.trigger ^ key_of(&[origin, name]),
                     json!({"hook": origin, "log": name}),
                 ),
                 Action::Notify(role, msg) => {
@@ -327,7 +406,8 @@ impl<'a> Runtime<'a> {
                     let data = json!({"handler": name, "hook": origin, "status": end["status"], "reason": end["reason"]});
                     // Journal first: a handler runs at most once per run,
                     // even if the process dies right after it.
-                    if self.emit_new(addr, path, "handler.called", 0, data) {
+                    let n = self.trigger ^ key_of(&[origin, name]);
+                    if self.emit_new(addr, path, "handler.called", n, data) {
                         let call = Call {
                             handler: name.clone(),
                             hook: origin.to_string(),
@@ -343,7 +423,7 @@ impl<'a> Runtime<'a> {
                                 addr,
                                 path,
                                 "handler.failed",
-                                0,
+                                n,
                                 json!({"handler": name, "reason": m}),
                             );
                         }
@@ -361,7 +441,7 @@ impl<'a> Runtime<'a> {
             addr,
             path,
             "notify.sent",
-            0,
+            self.trigger ^ key_of(&[to, message]),
             json!({"to": to, "message": message}),
         );
     }
@@ -417,7 +497,7 @@ impl<'a> Runtime<'a> {
             addr,
             path,
             "ask.waiting",
-            idx,
+            key_of(&[id]).wrapping_add(idx),
             json!({"id": id, "n": idx, "roles": roles, "message": message, "choices": choices, "context": context}),
         );
         Err(Stop::Waiting)
@@ -599,6 +679,7 @@ impl<'a> Runtime<'a> {
                 Step::Ensure(en, line) => {
                     let a = format!("{addr}{idx}");
                     let (ok, why) = self.verdict(en, None, "", &Value::Null);
+                    self.flush_checks(&a, path, *line as u32);
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
                     self.emit(
                         &a,
@@ -623,6 +704,40 @@ impl<'a> Runtime<'a> {
         Ok(Flow::Next)
     }
 
+    /// Writes down the tool calls an `ensure` made through `check`.
+    fn flush_checks(&mut self, addr: &str, path: &str, n: u32) {
+        for (tool, args, result, blocked) in std::mem::take(&mut self.checks) {
+            if blocked {
+                self.emit(
+                    addr,
+                    path,
+                    "gate.blocked",
+                    n,
+                    json!({"tool": tool, "require": result.unwrap_err(), "by": "ensure"}),
+                );
+                continue;
+            }
+            self.emit(
+                addr,
+                path,
+                "tool.called",
+                n,
+                json!({"tool": tool, "args": args, "by": "ensure"}),
+            );
+            let (ok, text) = match result {
+                Ok(t) => (true, t),
+                Err(t) => (false, t),
+            };
+            self.emit(
+                addr,
+                path,
+                "tool.returned",
+                n,
+                json!({"tool": tool, "ok": ok, "result": expr::short(&Value::from(text), 400), "by": "ensure"}),
+            );
+        }
+    }
+
     fn verdict(
         &mut self,
         en: &Ensure,
@@ -631,7 +746,7 @@ impl<'a> Runtime<'a> {
         output: &Value,
     ) -> (bool, String) {
         match en {
-            Ensure::Expr(e, _) => match self.eval(e) {
+            Ensure::Expr(e, _) => match self.eval_checked(e) {
                 Ok(Value::Bool(b)) => (b, String::new()),
                 Ok(v) => (false, format!("the condition is {v}, not true or false")),
                 Err(m) => (false, m),
@@ -861,6 +976,10 @@ impl<'a> Runtime<'a> {
         let mut turns = 0i64;
 
         for turn in 0..max_turns {
+            // A turn is paid for before it is taken: a spent budget calls no model.
+            if self.budgets.iter().any(|b| b.1 + 1 > b.0) {
+                return Err(Fault::Budget);
+            }
             let reply = self
                 .host
                 .turn(&TurnRequest {
@@ -876,9 +995,7 @@ impl<'a> Runtime<'a> {
                 })
                 .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns))?;
             turns += 1;
-            if !self.charge(1) {
-                return Err(Fault::Budget);
-            }
+            self.charge(1);
             let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
             self.emit(
                 a,
@@ -1006,6 +1123,7 @@ impl<'a> Runtime<'a> {
         let mut res = Ok(());
         for en in &t.ensures {
             let (ok, why) = self.verdict(en, agent, &t.name, v);
+            self.flush_checks(a, p, n);
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
             self.emit(a, p, kind, n, json!({"ensure": en.src(), "why": why}));
             if !ok {

@@ -16,6 +16,9 @@ A=target/debug/aether
 $A check examples/prospection     # ce que le compilateur refuse
 $A test  examples/prospection     # joue les tests écrits en Aether (sans modèle ni réseau)
 $A plan  examples/prospection     # le plan et son empreinte
+$A audit examples/prospection run.jsonl   # tout le plan a-t-il été joué ?
+
+cargo test                        # les tests de l'exemple et les cas limites du langage
 ```
 
 ## Faire tourner de vrais agents

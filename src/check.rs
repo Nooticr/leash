@@ -15,6 +15,8 @@ struct Inherited<'a> {
 }
 
 struct Checker<'a> {
+    /// Set while reading an `ensure`, the one place a `check` may stand.
+    in_ensure: bool,
     f: &'a File,
     errs: Vec<String>,
     tools: HashSet<&'a str>,
@@ -59,6 +61,7 @@ pub const EVENT_KINDS: [&str; 29] = [
 
 pub fn check(f: &File) -> Vec<String> {
     let mut c = Checker {
+        in_ensure: false,
         f,
         errs: vec![],
         tools: HashSet::new(),
@@ -182,6 +185,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A hook lives inside a workflow: it cannot see the run begin or end
+    /// around it, an answer recorded from outside, or what hooks themselves do.
+    fn hookable(&mut self, kind: &str, line: usize) {
+        self.event_kind(kind, line);
+        let hint = match kind {
+            "run.started" => "use `before workflow`",
+            "run.done" => "use `on finalize`",
+            "run.failed" => "use `on error`",
+            "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" => {
+                "no hook can see it"
+            }
+            _ => return,
+        };
+        self.err(line, format!("`on event {kind}` would never fire: {hint}"));
+    }
+
     /// A type that contains itself has no finite value to hand an agent.
     fn recursive_types(&mut self) {
         fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
@@ -266,6 +285,22 @@ impl<'a> Checker<'a> {
     /// A test may only script what exists: a typo in a task name would
     /// otherwise make a test pass for the wrong reason.
     fn tests(&mut self) {
+        fn flow_names<'s>(steps: &'s [Step], out: &mut HashSet<&'s str>) {
+            for s in steps {
+                match s {
+                    Step::Workflow(w) => {
+                        out.insert(&w.name);
+                        flow_names(&w.body.steps, out);
+                    }
+                    Step::For(f) => flow_names(&f.steps, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut flows: HashSet<&str> = self.f.workflows.iter().map(|w| w.name.as_str()).collect();
+        for w in &self.f.workflows {
+            flow_names(&w.body.steps, &mut flows);
+        }
         fn names<'s>(steps: &'s [Step], tasks: &mut HashSet<&'s str>, asks: &mut HashSet<&'s str>) {
             for s in steps {
                 match s {
@@ -337,7 +372,22 @@ impl<'a> Checker<'a> {
                             Expectation::Called(h) if !self.f.handlers.contains(h) => {
                                 self.err(*line, format!("`expect called {h}`: no such handler"))
                             }
-                            Expectation::Event(kind, _) => self.event_kind(kind, *line),
+                            Expectation::Event(kind, step) => {
+                                self.event_kind(kind, *line);
+                                if let Some(st) = step {
+                                    if !tasks.contains(st.as_str())
+                                        && !asks.contains(st.as_str())
+                                        && !flows.contains(st.as_str())
+                                    {
+                                        self.err(
+                                            *line,
+                                            format!(
+                                                "`expect event {kind} in {st}`: no step `{st}`"
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
                             Expectation::Expr(x, _) => {
                                 let scopes = vec![HashSet::from(["result".to_string()])];
                                 self.names(x, &scopes, &mut vec![], *line);
@@ -357,23 +407,59 @@ impl<'a> Checker<'a> {
     /// A failure policy must end with a human hearing about it.
     fn policy(&mut self, acts: &[Action], line: usize) {
         let mut heard = false;
+        // The order written is the order played: retries, then who is told,
+        // then the question or the stop. 0 = retry, 1 = notify, 2 = the end.
+        let mut stage = 0;
         for a in acts {
+            let (this, name) = match a {
+                Action::Retry(_) => (0, "retry"),
+                Action::Notify(..) => (1, "notify"),
+                Action::Ask(..) => (2, "ask"),
+                Action::Abort => (2, "abort"),
+                Action::Log(_) => {
+                    self.err(line, "`log` does not belong in `on fail`".into());
+                    continue;
+                }
+                Action::Call(_) => {
+                    self.err(
+                        line,
+                        "`call` does not belong in `on fail`: use `on error` or `on finalize`"
+                            .into(),
+                    );
+                    continue;
+                }
+            };
+            if this < stage || (this == 2 && stage == 2) || (this == 0 && stage == 0 && heard) {
+                self.err(
+                    line,
+                    format!("`on fail` is played in this order: `retry`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),
+                );
+            }
+            stage = this.max(stage);
+            if this == 0 {
+                // A second `retry` is as out of place as a late one.
+                if acts
+                    .iter()
+                    .filter(|x| matches!(x, Action::Retry(_)))
+                    .count()
+                    > 1
+                {
+                    self.err(line, "`on fail` takes one `retry`".into());
+                }
+            }
             match a {
-                Action::Notify(r, _) | Action::Ask(r, _, _) => {
+                Action::Notify(r, _) => {
                     heard = true;
                     self.role(r, line);
                 }
-                Action::Log(_) => self.err(line, "`log` does not belong in `on fail`".into()),
-                Action::Call(_) => self.err(
-                    line,
-                    "`call` does not belong in `on fail`: use `on error` or `on finalize`".into(),
-                ),
-                _ => {}
-            }
-            if let Action::Ask(_, _, choices) = a {
-                if choices.is_empty() {
-                    self.err(line, "an `ask` needs at least one choice".into());
+                Action::Ask(r, _, choices) => {
+                    heard = true;
+                    self.role(r, line);
+                    if choices.is_empty() {
+                        self.err(line, "an `ask` needs at least one choice".into());
+                    }
                 }
+                _ => {}
             }
         }
         if !heard {
@@ -475,12 +561,14 @@ impl<'a> Checker<'a> {
                 Hook::Before(_, acts) => self.observers(acts, "before"),
                 Hook::After(_, acts) => self.observers(acts, "after"),
                 Hook::OnEvent(kind, acts) => {
-                    self.event_kind(kind, w.line);
+                    self.hookable(kind, w.line);
                     self.observers(acts, "on event")
                 }
                 Hook::OnError(acts) => self.observers(acts, "on error"),
                 Hook::OnFinalize(acts) => self.observers(acts, "on finalize"),
-                Hook::Gate(pattern, ..) => {
+                Hook::Gate(pattern, cond, _) => {
+                    // Read at every tool call below: only what exists here.
+                    self.names(cond, scopes, &mut vec![], w.line);
                     let hit = self.f.tools.iter().any(|e| {
                         e.names.iter().any(|n| {
                             let full = format!("{}.{n}", e.name);
@@ -583,6 +671,28 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    // Whoever may start this workflow reaches the one it runs:
+                    // the callee's own limit on who may run it still holds.
+                    if let Some(limit) = self
+                        .f
+                        .workflow(&r.target)
+                        .and_then(|t| t.body.access.as_ref())
+                        .filter(|a| !a.run.is_empty())
+                    {
+                        let mine = inh.access.map(|a| a.run.as_slice()).unwrap_or(&[]);
+                        let outside = mine.iter().find(|role| !limit.run.contains(role));
+                        if mine.is_empty() || outside.is_some() {
+                            self.err(
+                                r.line,
+                                format!(
+                                    "`run {}`: only {} may run it, but this workflow can be started by {}",
+                                    r.target,
+                                    limit.run.join(", "),
+                                    outside.map(String::as_str).unwrap_or("anyone")
+                                ),
+                            );
+                        }
+                    }
                     for a in &r.args {
                         self.names(a, scopes, &mut vec![], r.line);
                     }
@@ -617,7 +727,12 @@ impl<'a> Checker<'a> {
                         self.bind(scopes, b, f.line);
                     }
                 }
-                Step::Ensure(en, line) => self.ensure(en, scopes, *line),
+                Step::Ensure(en, line) => {
+                    if matches!(en, Ensure::Judge(..)) {
+                        self.err(*line, "`ensure judge` belongs inside a task: a workflow has no agent to judge with".into());
+                    }
+                    self.ensure(en, scopes, *line)
+                }
                 Step::Return(e, line) => {
                     self.names(e, scopes, &mut vec![], *line);
                     if in_for {
@@ -636,7 +751,11 @@ impl<'a> Checker<'a> {
 
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
-            Ensure::Expr(e, _) => self.names(e, scopes, &mut vec![], line),
+            Ensure::Expr(e, _) => {
+                self.in_ensure = true;
+                self.names(e, scopes, &mut vec![], line);
+                self.in_ensure = false;
+            }
             Ensure::Judge(parts, _) => self.parts(parts, scopes, line),
         }
     }
@@ -760,6 +879,12 @@ impl<'a> Checker<'a> {
                 .iter()
                 .for_each(|x| self.names(x, scopes, locals, line)),
             Expr::Check(tool, args) => {
+                if !self.in_ensure {
+                    self.err(
+                        line,
+                        format!("`check {tool}(...)` calls a tool: it belongs in an `ensure`"),
+                    );
+                }
                 if !self.tools.contains(tool.as_str()) {
                     self.err(line, format!("`check {tool}`: tool is not imported"));
                 }

@@ -1,4 +1,4 @@
-# Aether — spécification v0.2
+# Aether — spécification v0.3
 
 Aether est un langage pour décrire le travail d'agents, écrit pour être lu et
 complété par des personnes. Un programme dit quels agents travaillent, quoi
@@ -8,6 +8,8 @@ prévenu quand ça coince et qui a le droit de décider.
 Le langage garantit quatre choses :
 
 1. **Ordre.** Le plan est figé avant l'exécution. Seul le moteur y avance.
+   Tout ce qui est écrit est joué : en fin de run, le moteur relit le journal
+   contre le plan et ne dit « terminé » que si chaque étape y figure, dans l'ordre.
 2. **Complétion.** Rien n'est `done` sans que sa sortie ait le bon type et que
    chaque `ensure` ait passé. C'est le moteur qui vérifie, jamais l'agent.
 3. **Aucun silence.** Tout échec aboutit à un humain prévenu ou interrogé.
@@ -38,6 +40,9 @@ agent redacteur { … }
 tools web { … }
 use roles { owner, admin, member }
 ```
+
+Les noms acceptent tous les alphabets (`rédacteur`, `société`). Dans une
+chaîne, `{nom}` insère une valeur ; `\{` et `\}` écrivent une accolade.
 
 L'usage : `main.aether` porte ce que tout le monde partage (agents, outils,
 rôles) ; chaque workflow vit dans son fichier. Lancer un programme sans nommer
@@ -129,7 +134,13 @@ ensure check fetch_page(url: fact.source).contains(fact.quote) // le moteur appe
 ensure judge "la note ne promet rien"                          // un modèle juge
 ```
 
-`judge` est le plus faible : une tâche ne peut pas reposer sur lui seul.
+`judge` est le plus faible : une tâche ne peut pas reposer sur lui seul, et il
+n'existe que dans une tâche. `check` est un appel d'outil comme un autre : les
+`gate` s'y appliquent et l'appel est écrit au journal. Il n'a sa place que dans
+un `ensure`.
+
+Comparer une valeur qui n'existe pas (un champ mal orthographié) est une erreur,
+pas une égalité : l'`ensure` échoue et dit pourquoi.
 
 Les expressions sont pures et réduites : comparaisons, `&& || !`, `+ - *`,
 `.len`, `.words`, `.exists`, `.host`, `.contains(x)`, `.starts_with(x)`,
@@ -161,6 +172,13 @@ gate tool_call linkedin.* { require quota.week < 400 } // bloque
 on error    { notify owner "Échec" call alert_ops }    // ce workflow finit failed
 on finalize { call archive_run }                       // ce workflow finit, done ou failed
 ```
+
+`on fail` s'écrit dans l'ordre où il se joue : `retry` (un seul), puis les
+`notify`, puis un `ask` ou un `abort`. Tout autre ordre est refusé.
+
+`on event` écoute ce qui se passe dans le workflow. Il ne voit pas le run
+commencer ou finir autour de lui (`before workflow`, `on finalize`, `on error`
+sont là pour ça), ni ce que les hooks font eux-mêmes.
 
 `before`, `after`, `on event`, `on fail` et `gate` valent pour tout ce que le
 workflow contient. `on error` et `on finalize` ne valent que pour le workflow
@@ -197,7 +215,12 @@ ask owner -> ok: Approval {
 }
 ```
 
+Un workflow imbriqué peut restreindre l'accès de son parent, jamais
+l'élargir. Un workflow qui en lance un autre par `run` ne peut pas être lancé
+par un rôle que celui-ci n'autorise pas. Un `label` est un texte fixe.
+
 Il n'y a pas d'état « sauté » : une étape finit `done`, `waiting` ou `failed`.
+Un run terminé ne laisse aucune question ouverte.
 
 ## 9. Les tests : vérifier toute la boucle dans le langage
 
@@ -218,15 +241,20 @@ test "une note trop longue remonte au owner" {
   answer write with provide "Bonjour Louis Garnier" // ce que répond l'humain
   answer ok with approve
 
-  expect done                                       // done | failed | waiting
+  expect done                                       // done | failed | waiting | refused
   expect result.len == 1
   expect called archive_run
   expect event tool.denied in research
 }
 ```
 
-`aether test` les lance tous. Un test qui nomme une tâche, un outil ou une
-entrée qui n'existe pas est refusé à la compilation.
+`aether test` les lance tous. Un test ne peut pas passer par accident :
+
+- il est refusé à la compilation s'il nomme une tâche, un outil, une entrée, une
+  étape ou un événement qui n'existe pas ;
+- il échoue si une tâche a tourné sans qu'il dise ce qu'elle fait, ou si une de
+  ses réponses n'a jamais été demandée ;
+- un lancement refusé (rôle, entrées, contexte) est `refused`, pas `failed`.
 
 ## 10. Ce que le compilateur refuse
 
@@ -237,6 +265,11 @@ entrée qui n'existe pas est refusé à la compilation.
 - un nom lu avant d'être produit ;
 - une autonomie plus souple que celle du parent, un accès plus large ;
 - un workflow qui se lance lui-même ; un workflow qui ne produit pas sa sortie ;
+- une étape écrite après `return` (elle ne serait jamais jouée) ;
+- deux étapes du même nom dans un workflow ; un type qui se contient lui-même ;
+- une méthode qui n'existe pas (`.size(…)`), un événement qui n'existe pas
+  (`on event task.finished`), une `gate` qui ne vise aucun outil déclaré ;
+- un workflow racine dont personne n'entendrait l'échec ;
 - un test qui parle de ce qui n'existe pas, ou qui n'attend rien.
 
 ## 11. Comment une tâche s'exécute
@@ -254,7 +287,9 @@ un tour de modèle à la fois.
 4. Tout passe : `task.done`. Sinon `task.attempt_failed` : la tentative suivante
    reçoit la raison du refus, puis la conduite d'échec s'applique.
 
-Un crédit de `budget` est un tour de modèle.
+Un crédit de `budget` est un tour de modèle. Une erreur passagère du service
+(429, 5xx, coupure réseau) est réessayée par le moteur avant de compter comme
+une tentative échouée.
 
 ### Le plan et le journal
 
@@ -262,10 +297,29 @@ Un crédit de `budget` est un tour de modèle.
 programme a une empreinte ; un run la porte et refuse de reprendre sous une
 autre : il finit sur le plan où il a commencé.
 
+### La preuve que tout a été joué
+
+Avant d'écrire `run.done`, le moteur parcourt le plan (boucles dépliées) et
+exige dans le journal, pour chaque étape, sa trace de fin : `task.done`,
+`ask.done`, `workflow.done`, et un `ensure.passed` par `ensure` de workflow.
+Il refuse aussi une étape finie avant celle qui la précède, ou une étape finie
+qui n'est pas dans le plan. S'il manque quoi que ce soit, le run finit `failed`
+avec la liste. `aether audit <programme> <journal>` refait ce contrôle à tout
+moment et, pour un run en cours, liste ce qui reste à jouer.
+
 Chaque changement d'état est une ligne JSON ajoutée au journal du run. Le suivi
 en direct, l'historique, l'audit et la reprise lisent les mêmes lignes. Relancer
 un run reparcourt le plan : ce qui est fait n'est pas rejoué, rien n'est écrit
-deux fois.
+deux fois. Une tentative coupée par l'arrêt du processus est notée
+(`task.attempt_interrupted`) et rejouée en entier, sans compter comme un échec.
+Une dernière ligne écrite à moitié est retirée à la reprise.
+
+Aucun échec n'est muet : si rien n'a prévenu personne en chemin, le run prévient
+en finissant ceux qui décident, ou à défaut ceux que nomme son `on fail`.
+
+**Reprendre un run.** Un run appartient à ce avec quoi il a été lancé : le
+reprendre avec d'autres entrées ou un autre rôle est refusé. Lire ou répondre à
+un run qui n'existe pas ne le crée pas.
 
 ## 12. Le serveur
 
@@ -279,8 +333,10 @@ GET  /runs/{id}/events?as=role  le suivi en direct (server-sent events)
 POST /runs/{id}/answers         {ask, answer, value, as}
 ```
 
-Les runs sont les journaux du dossier `--runs` : le serveur redémarre sans rien
-perdre. Si `AETHER_TOKEN` est défini, chaque appel doit le porter. Le rôle
+Les runs sont les journaux du dossier `--runs`. Au démarrage, le serveur
+reprend ceux qui étaient en cours. Un lancement invalide (workflow, entrée ou
+contexte inconnu, mauvais type, rôle sans droit) est refusé tout de suite, avant
+qu'un run n'existe. Si `AETHER_TOKEN` est défini, chaque appel doit le porter. Le rôle
 (`as`) est celui que l'application appelante annonce : c'est elle qui connaît
 ses utilisateurs.
 

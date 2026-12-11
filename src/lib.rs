@@ -161,7 +161,7 @@ impl Program {
     /// Reads a run's journal back against the plan: what was played, what is
     /// left, and anything that should not be there.
     pub fn audit(&self, journal: &str) -> Result<audit::Audit, String> {
-        let j = Journal::open(Some(journal), "", false)?;
+        let j = Journal::existing(journal)?;
         let name = j
             .events
             .first()
@@ -262,6 +262,38 @@ impl<'a> Engine<'a> {
             }
         }
         let resumed_from = journal.loaded;
+        // A run belongs to what it was started with. Resuming it under other
+        // inputs or another role would play a different run on the same record.
+        let recorded = journal.events.first().map(|e| e["data"].clone());
+        let (wf, inputs, context, role) = match &recorded {
+            Some(d) => {
+                let same =
+                    |given: &Value, kept: &Value| given == kept || given == &serde_json::json!({});
+                if !same(inputs, &d["inputs"]) || !same(context, &d["context"]) {
+                    return Err("this run was started with other inputs: resume it without any, or start a new run".into());
+                }
+                if d["by"] != role {
+                    return Err(format!(
+                        "this run was started by `{}`: resume it as that role",
+                        d["by"].as_str().unwrap_or("")
+                    ));
+                }
+                if workflow.is_some_and(|w| d["workflow"] != w) {
+                    return Err(format!(
+                        "this run is `{}`, not `{}`",
+                        d["workflow"].as_str().unwrap_or(""),
+                        workflow.unwrap_or("")
+                    ));
+                }
+                (
+                    self.program.workflow(d["workflow"].as_str())?,
+                    &d["inputs"],
+                    &d["context"],
+                    d["by"].as_str().unwrap_or(role),
+                )
+            }
+            None => (wf, inputs, context, role),
+        };
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
         let outcome = rt.launch(wf, inputs, context, role);
         Ok(Run {
@@ -274,7 +306,7 @@ impl<'a> Engine<'a> {
 
 /// The questions a run is waiting on, read from its journal alone.
 pub fn pending(journal: &str) -> Result<Vec<Value>, String> {
-    Ok(Journal::open(Some(journal), "", false)?.pending())
+    Ok(Journal::existing(journal)?.pending())
 }
 
 /// Records a human's answer in the journal. The run picks it up when it is
@@ -286,10 +318,10 @@ pub fn answer(
     value: Option<Value>,
     role: &str,
 ) -> Result<(), String> {
-    let mut j = Journal::open(Some(journal), "", false)?;
-    j.plan = j
-        .first_plan()
-        .ok_or_else(|| format!("{journal}: no run in this journal"))?;
+    let mut j = Journal::existing(journal)?;
+    if j.events.is_empty() {
+        return Err(format!("{journal}: no run in this journal"));
+    }
     j.record_answer(id, answer, value, role)
 }
 
@@ -297,7 +329,7 @@ pub fn answer(
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
     use serde_json::json;
-    let j = Journal::open(Some(journal), "", false)?;
+    let j = Journal::existing(journal)?;
     // A run accepted a moment ago has a journal and nothing in it yet.
     if j.events.is_empty() {
         return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));

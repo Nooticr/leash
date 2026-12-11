@@ -96,5 +96,5 @@ test "le quota LinkedIn bloque l'appel avant qu'il parte" {
 test "un membre ne peut pas lancer la prospection" {
   run prospection(segment: Segment { name: "PME" }, n: 1) as member
   given quota = { week: 0 }
-  expect failed
+  expect refused
 }

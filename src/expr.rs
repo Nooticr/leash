@@ -52,7 +52,10 @@ fn field(v: &Value, name: &str) -> Value {
         ("exists", _) => Value::Bool(true),
         ("host", Value::String(s)) => {
             let rest = s.split_once("://").map(|(_, r)| r).unwrap_or(s);
-            Value::String(rest.split(['/', '?', '#']).next().unwrap_or("").to_string())
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            // Without the `user@` in front and the `:port` behind.
+            let host = authority.rsplit('@').next().unwrap_or("");
+            Value::String(host.split(':').next().unwrap_or("").to_string())
         }
         _ => Value::Null,
     }
@@ -65,6 +68,29 @@ fn boolean(v: Value, what: &str) -> Result<bool, String> {
 
 fn number(v: &Value) -> Result<f64, String> {
     v.as_f64().ok_or_else(|| format!("{v} is not a number"))
+}
+
+/// Does the expression call a tool (`check ...`)?
+pub fn has_check(e: &Expr) -> bool {
+    match e {
+        Expr::Check(..) => true,
+        Expr::Lit(_) | Expr::Var(_) => false,
+        Expr::Str(parts) => parts
+            .iter()
+            .any(|p| matches!(p, Part::Expr(x) if has_check(x))),
+        Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => has_check(o),
+        Expr::Binary(l, _, r) => has_check(l) || has_check(r),
+        Expr::List(items) => items.iter().any(has_check),
+        Expr::Struct(_, items) => items.iter().any(|i| match i {
+            StructItem::Spread(x) | StructItem::Field(_, x) => has_check(x),
+        }),
+        Expr::Call(o, _, args) => {
+            has_check(o)
+                || args.iter().any(|a| match a {
+                    Arg::Expr(x) | Arg::Lambda(_, x) => has_check(x),
+                })
+        }
+    }
 }
 
 pub fn eval(
@@ -154,16 +180,27 @@ pub fn eval(
             let a = eval(l, env, locals, host)?;
             let b = eval(r, env, locals, host)?;
             match *op {
+                // Two values that do not exist are not "equal": a misspelt
+                // field on both sides must not make a check pass.
+                "==" | "!=" if a.is_null() || b.is_null() => {
+                    return Err(
+                        "one side of the comparison has no value (a field that does not exist?)"
+                            .into(),
+                    )
+                }
                 "==" => Value::Bool(a == b),
                 "!=" => Value::Bool(a != b),
                 "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
                 "+" | "-" | "*" => {
                     if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
-                        Value::from(match *op {
-                            "+" => x + y,
-                            "-" => x - y,
-                            _ => x * y,
-                        })
+                        Value::from(
+                            match *op {
+                                "+" => x.checked_add(y),
+                                "-" => x.checked_sub(y),
+                                _ => x.checked_mul(y),
+                            }
+                            .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
+                        )
                     } else {
                         let (x, y) = (number(&a)?, number(&b)?);
                         Value::from(match *op {

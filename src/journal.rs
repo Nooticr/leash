@@ -92,6 +92,17 @@ impl Journal {
         Ok(j)
     }
 
+    /// Opens a run that must already exist: reading or answering a run never
+    /// creates one.
+    pub fn existing(path: &str) -> Result<Journal, String> {
+        if !std::path::Path::new(path).is_file() {
+            return Err(format!("{path}: no such run"));
+        }
+        let mut j = Journal::open(Some(path), "", false)?;
+        j.plan = j.first_plan().unwrap_or_default();
+        Ok(j)
+    }
+
     pub fn first_plan(&self) -> Option<String> {
         self.events
             .first()
@@ -233,7 +244,7 @@ impl Journal {
             return Err("`provide` needs a value".into());
         }
         // An approval and a failure question can share a step and an index.
-        let n = d["n"].as_u64().unwrap_or(0) as u32 + if id.contains('#') { 1000 } else { 0 };
+        let n = key_of(&[id]).wrapping_add(d["n"].as_u64().unwrap_or(0) as u32);
         let (addr, path) = (
             ask["addr"].as_str().unwrap_or("").to_string(),
             ask["path"].as_str().unwrap_or("").to_string(),
@@ -252,6 +263,14 @@ impl Journal {
 
     /// The asks nobody has answered yet.
     pub fn pending(&self) -> Vec<Value> {
+        // A run that has ended asks nothing more, whatever was open when it did.
+        if self
+            .events
+            .iter()
+            .any(|e| e["kind"] == "run.done" || e["kind"] == "run.failed")
+        {
+            return vec![];
+        }
         self.events
             .iter()
             .filter(|e| e["kind"] == "ask.waiting")
@@ -263,6 +282,19 @@ impl Journal {
             .cloned()
             .collect()
     }
+}
+
+/// A number that stands for these words in an event's key. Events are told
+/// apart by what they are about, never by how many a process happened to write
+/// before them: a resumed run does not walk the same road as the first.
+pub fn key_of(parts: &[&str]) -> u32 {
+    let mut h: u32 = 2166136261;
+    for part in parts {
+        for b in part.bytes().chain([0]) {
+            h = (h ^ b as u32).wrapping_mul(16777619);
+        }
+    }
+    h
 }
 
 pub fn fmt_event(ev: &Value) -> String {

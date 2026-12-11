@@ -720,3 +720,453 @@ fn a_run_refuses_another_plan_and_bad_inputs() {
         assert_eq!(host.1, 0, "nothing runs on a refused launch");
     }
 }
+
+// ------------------------------------------------- resumes that fooled v0.2
+
+#[test]
+fn a_failure_question_is_still_asked_after_an_approval_on_the_same_task() {
+    plays(
+        &(program(
+            r#"
+  access { decide: [owner] }
+  task t -> out: Text { goal: "g" tools: [] autonomy: ask ensure out == "good" }
+  ensure out.exists
+  return out"#,
+        ) + r#"
+test "approve, fail twice, then the owner provides" {
+  run main() as owner
+  task t returns "bad"
+  answer t with approve
+  answer t with provide "good"
+  expect done
+  expect result == "good"
+}
+"#),
+    );
+}
+
+/// Hands in the next value of a list at each turn.
+struct Seq(Vec<&'static str>, usize, Vec<String>);
+
+impl Host for &mut Seq {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let v = self.0[self.1.min(self.0.len() - 1)];
+        self.1 += 1;
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .unwrap()
+            .schema["required"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({out: v}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("page"))
+    }
+    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, c: &Call) -> Result<(), String> {
+        self.2.push(format!("{}@{}", c.handler, c.hook));
+        Ok(())
+    }
+}
+
+#[test]
+fn a_hook_on_an_event_fires_for_every_such_event_across_resumes() {
+    let p = accepted(&program(
+        r#"
+  on event task.started { call on_end  log seen }
+  task t -> out: Text { goal: "g" tools: [] ensure out == "good" }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("hooks.jsonl");
+    let mut host = Seq(vec!["bad", "bad", "bad", "good"], 0, vec![]);
+    // Attempts 1 and 2 fail (retry 1), the owner is asked.
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Waiting));
+    aether::answer(&j, "1.1", "retry", None, "owner").unwrap();
+    // Attempt 3 fails in a new walk of the plan, the owner is asked again.
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(r.pending.len(), 1, "the second question is on record");
+    aether::answer(&j, "1.1", "retry", None, "owner").unwrap();
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+
+    let k = kinds(&j);
+    let count = |kind: &str| k.iter().filter(|x| *x == kind).count();
+    assert_eq!(count("task.started"), 4);
+    assert_eq!(
+        count("handler.called"),
+        4,
+        "one call per attempt started, in whichever process"
+    );
+    assert_eq!(count("hook.fired"), 4);
+    assert_eq!(host.2.len(), 4);
+    assert_eq!(count("ask.waiting"), 2);
+}
+
+// ---------------------------------------- found by an independent review
+
+/// The program's test blocks must fail, and for this reason.
+fn test_fails(src: &str, why: &str) {
+    let p = accepted(src);
+    let all: Vec<String> = p.test().into_iter().flat_map(|r| r.failures).collect();
+    assert!(
+        all.iter().any(|f| f.contains(why)),
+        "expected a failure about `{why}`, got: {all:?}"
+    );
+}
+
+#[test]
+fn hooks_survive_a_pause_for_a_human() {
+    plays(
+        &(program(
+            r#"
+  on event workflow.started { call on_err }
+  on event task.done { call on_end }
+  on finalize { call on_end }
+  task t -> out: Text { goal: "g" tools: [] ensure out == "good" }
+  ask owner -> ok: Approval { label: "ok ?" }
+  ensure out.exists
+  return out"#,
+        )
+        .replace("retry 1", "retry 0")
+            + r#"
+test "a retry granted by a human, then an approval" {
+  run main() as owner
+  task t returns "bad" then returns "good"
+  answer t with retry
+  answer ok with approve
+  expect done
+  expect called on_err
+  expect called on_end
+  expect event handler.called in t
+  expect event handler.called in main
+}
+"#),
+    );
+}
+
+#[test]
+fn a_check_in_an_ensure_obeys_the_gates_and_is_on_record() {
+    let body = r#"
+  gate tool_call web.* { require n < 1 }
+  task t -> out: Text { goal: "g" tools: [] ensure check fetch(url: "u").contains("page") }
+  ensure out.exists
+  return out"#;
+    plays(
+        &(program(body)
+            + r#"
+test "the gate stops the check" {
+  run main(n: 1) as owner
+  tool fetch returns "a page"
+  task t returns "x"
+  expect waiting
+  expect event gate.blocked in t
+}
+test "an open gate lets it through, and the call is written down" {
+  run main(n: 0) as owner
+  tool fetch returns "a page"
+  task t returns "x"
+  expect done
+  expect event tool.called in t
+  expect event tool.returned in t
+}
+"#),
+    );
+    refused(
+        &program(
+            r#"
+  task t -> out: Text { goal: "{check fetch(url: 1)}" tools: [] ensure out.exists }
+  ensure out.exists
+  return out"#,
+        ),
+        "belongs in an `ensure`",
+    );
+}
+
+#[test]
+fn arithmetic_and_comparisons_do_not_lie() {
+    plays(
+        &(program(
+            r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure n + 1 > 0
+  return out"#,
+        ) + r#"
+test "a number too large is an error, not a crash" {
+  run main(n: 9223372036854775807) as owner
+  task t returns "x"
+  expect failed
+  expect event ensure.failed
+}
+"#),
+    );
+    plays(
+        &(format!(
+            "type Pair {{ a: Text, b: Text }}\n{}",
+            program(
+                r#"
+  task t -> out: Pair { goal: "g" tools: [] ensure out.aa == out.bb }
+  ensure out.exists
+  return "x""#
+            )
+            .replace(
+                "retry 1 then ask owner \"help\" { retry | provide | abort }",
+                "retry 0 then notify owner \"x\" then abort"
+            )
+        ) + r#"
+test "two misspelt fields are not equal" {
+  run main() as owner
+  task t returns Pair { a: "1", b: "2" }
+  expect failed
+  expect event ensure.failed in t
+}
+"#),
+    );
+    plays(
+        &(program(
+            r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out.host == "ex.com" }
+  ensure out.exists
+  return out"#,
+        ) + r#"
+test "host is the host" {
+  run main() as owner
+  task t returns "https://user@ex.com:8443/p?q#f"
+  expect done
+}
+"#),
+    );
+}
+
+#[test]
+fn more_that_the_compiler_refuses() {
+    let cases: &[(&str, &str)] = &[
+        (
+            r#"  on event run.done { log x }
+  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+            "would never fire: use `on finalize`",
+        ),
+        (
+            r#"  on event handler.called { log x }
+  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+            "would never fire",
+        ),
+        (
+            r#"  gate tool_call web.* { require nosuch.week < 400 }
+  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+            "`nosuch` is read before",
+        ),
+        (
+            r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
+  ensure judge "it is fine"
+  return out"#,
+            "belongs inside a task",
+        ),
+        (
+            r#"  task t -> out: Text { label: "Lab {n}" goal: "g" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+            "a label is plain text",
+        ),
+        (
+            r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0
+    on fail { notify owner "first" then retry 1 then ask owner "q" { abort } } }
+  ensure out.exists
+  return out"#,
+            "`retry` is out of place",
+        ),
+        (
+            r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0
+    on fail { retry 1 then ask owner "q" { abort } then notify owner "late" } }
+  ensure out.exists
+  return out"#,
+            "`notify` is out of place",
+        ),
+        (
+            r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0
+    on fail { retry 1 then retry 2 then notify owner "x" } }
+  ensure out.exists
+  return out"#,
+            "one `retry`",
+        ),
+        (
+            r#"  run vault() -> v
+  ensure v.exists
+  return v"#,
+            "only owner may run it",
+        ),
+    ];
+    let vault = r#"
+workflow vault() -> Text {
+  agent: a
+  access { run: [owner] decide: [owner] }
+  task s -> x: Text { goal: "g" tools: [] ensure x.exists on fail { retry 0 then notify owner "x" then abort } }
+  ensure x.exists
+  return x
+}"#;
+    for (body, why) in cases {
+        refused(&(program(body) + vault), why);
+    }
+    let base = program(TASK);
+    refused(&format!("{base}\ntest \"t\" {{ run main() as owner task t returns \"x\" expect event task.done in nowhere }}"), "no step `nowhere`");
+}
+
+#[test]
+fn a_test_cannot_pass_by_accident() {
+    let body = r#"
+  task first -> a: Text { goal: "g" tools: [] ensure a.exists }
+  task second -> b: Text { goal: "g" tools: [] ensure b.exists }
+  ensure b.exists
+  return b"#;
+    test_fails(
+        &(program(body)
+            + r#"
+test "forgot the second task" { run main() as owner  task first returns "x"  expect waiting }"#),
+        "task `second` ran, but the test does not say",
+    );
+    test_fails(
+        &(program(body)
+            + r#"
+test "an answer nobody asked for" {
+  run main() as owner  task first returns "x"  task second returns "y"
+  answer second with retry
+  expect done
+}"#),
+        "was never asked for",
+    );
+    test_fails(
+        &(program(body)
+            + r#"
+test "a refused launch is not a failed run" { run main() as member expect failed }"#)
+            .replace(
+                "  agent: a\n",
+                "  agent: a\n  access { run: [owner] decide: [owner] }\n",
+            ),
+        "expected failed, the run is refused",
+    );
+}
+
+#[test]
+fn a_failed_run_leaves_no_question_open_and_a_spent_budget_calls_no_model() {
+    let p = accepted(
+        &(HEAD.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then ask owner "stuck" { retry | abort } }
+  xs = for who in ["a", "b"] parallel 2 {
+    task t -> out: Text { goal: "{who}" tools: [] ensure out == "good" }
+    yield out
+  }
+  ensure xs.len == 2
+  return "x"
+}
+workflow broke() -> Text {
+  agent: a
+  budget { credits: 0 }
+  on fail { retry 0 then notify owner "x" then abort }
+  task t2 -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out
+}"#),
+    );
+    let j = scratch("open.jsonl");
+    let mut host = Seq(vec!["bad"], 0, vec![]);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(Some("main"), &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert_eq!(r.pending.len(), 2, "both items wait");
+    aether::answer(&j, "1.1[0]", "abort", None, "owner").unwrap();
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Failed(_)));
+    assert!(r.pending.is_empty(), "a run that ended asks nothing");
+    assert!(aether::answer(&j, "1.1[1]", "retry", None, "owner").is_err());
+    assert_eq!(aether::status(&j).unwrap()["pending"], json!([]));
+
+    let mut host = Seq(vec!["x"], 0, vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(Some("broke"), &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Failed(_)));
+    assert_eq!(host.1, 0, "credits: 0 pays for no turn");
+}
+
+#[test]
+fn a_run_resumes_as_it_was_started_and_reading_creates_nothing() {
+    let p = accepted(&program(
+        r#"
+  xs = for i in [1] { task t -> out: Int { goal: "{n}" tools: [] ensure out == n } yield out }
+  ensure xs.len == 1
+  return "ok""#,
+    ));
+    let j = scratch("same.jsonl");
+    let mut host = Fixed(json!(2), 0);
+    let first = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({"n": 2}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(first.outcome, Outcome::Done(_)));
+    for (inputs, role, why) in [
+        (json!({"n": 3}), "owner", "other inputs"),
+        (json!({}), "member", "started by `owner`"),
+    ] {
+        let mut host = Fixed(json!(2), 0);
+        let err = Engine::new(&p, &mut host)
+            .journal(&j)
+            .run(None, &inputs, &json!({}), role)
+            .unwrap_err();
+        assert!(err.contains(why), "{err}");
+    }
+    // With nothing given, the run is resumed with what it recorded.
+    let mut host = Fixed(json!(2), 0);
+    let again = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(again.outcome, Outcome::Done(_)));
+
+    let ghost = scratch("ghost.jsonl");
+    assert!(aether::status(&ghost).is_err());
+    assert!(aether::answer(&ghost, "1.1", "retry", None, "owner").is_err());
+    assert!(
+        !std::path::Path::new(&ghost).exists(),
+        "asking about a run does not create it"
+    );
+}

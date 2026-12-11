@@ -137,6 +137,17 @@ impl<'s> Parser<'s> {
             _ => self.err("expected a string"),
         }
     }
+    /// A label is a name shown to people, the same on every run.
+    fn label(&mut self) -> PResult<String> {
+        let line = self.line();
+        let raw = self.raw_string()?;
+        if raw.contains('{') {
+            return Err(format!(
+                "line {line}: a label is plain text: it cannot hold `{{...}}` (put values in `goal` or `show`)"
+            ));
+        }
+        Ok(plain(&raw))
+    }
     fn string(&mut self) -> PResult<String> {
         self.raw_string().map(|s| plain(&s))
     }
@@ -336,7 +347,11 @@ impl<'s> Parser<'s> {
                 };
                 t.steps.push(TestStep::Answer(n, choice, value));
             } else if self.eat_kw("expect") {
-                let e = if self.is_kw("done") || self.is_kw("failed") || self.is_kw("waiting") {
+                let e = if self.is_kw("done")
+                    || self.is_kw("failed")
+                    || self.is_kw("waiting")
+                    || self.is_kw("refused")
+                {
                     Expectation::Outcome(self.ident()?)
                 } else if self.eat_kw("called") {
                     Expectation::Called(self.ident()?)
@@ -482,7 +497,7 @@ impl<'s> Parser<'s> {
         let mut n = 0usize;
         while !self.is_sym("}") {
             if self.setting("label")? {
-                b.label = Some(self.string()?);
+                b.label = Some(self.label()?);
             } else if self.setting("agent")? {
                 b.agent = Some(self.ident()?);
             } else if self.setting("system")? {
@@ -783,7 +798,7 @@ impl<'s> Parser<'s> {
         while !self.is_sym("}") {
             let l = self.line();
             if self.setting("label")? {
-                t.label = Some(self.string()?);
+                t.label = Some(self.label()?);
             } else if self.setting("by")? {
                 t.by = Some(self.ident()?);
             } else if self.setting("system")? {
@@ -832,7 +847,7 @@ impl<'s> Parser<'s> {
         };
         while !self.is_sym("}") {
             if self.setting("label")? {
-                a.label = Some(self.string()?);
+                a.label = Some(self.label()?);
             } else if self.setting("show")? {
                 a.show = Some(self.expr()?);
             } else if self.eat_kw("timeout") {
