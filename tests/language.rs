@@ -5102,3 +5102,105 @@ workflow alarm() -> Text {
     assert!(matches!(calm(&mut host), Outcome::Done(_)));
     assert_eq!(host.sent, 1);
 }
+
+// ------------------------------------ what a second look at the day found
+
+#[test]
+fn one_process_plays_a_run_at_a_time() {
+    // Nothing stopped two processes from walking the same plan on the same
+    // file: a run killed right after a spawn began its child a second time,
+    // on a journal the first child was still writing.
+    let p = two_tasks();
+    let j = scratch("held.jsonl");
+    let mark = format!("{j}.playing");
+    // Process 1 is always there: the run is taken.
+    std::fs::write(&mark, "1").unwrap();
+    let mut host = Fixed(json!("v"), 0);
+    let taken = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner");
+    assert!(
+        taken
+            .as_ref()
+            .err()
+            .is_some_and(|m| m.contains("is being played by another process (1)")),
+        "{:?}",
+        taken.err()
+    );
+    assert_eq!(host.1, 0, "no model was called");
+    // A mark left by a process that is gone does not hold the run for ever.
+    std::fs::write(&mark, "4000000").unwrap();
+    assert!(matches!(run(&p, &j, "v").0, Outcome::Done(_)));
+    assert!(
+        !std::path::Path::new(&mark).exists(),
+        "the mark goes when the engine stops"
+    );
+    // Reading and answering take no mark.
+    std::fs::write(&mark, "1").unwrap();
+    assert!(spina::status(&j).is_ok());
+    std::fs::remove_file(&mark).unwrap();
+}
+
+#[test]
+fn a_shut_gate_is_not_knocked_on_again() {
+    // Seen with a real model: three attempts against a gate that could not
+    // open, before the task gave up.
+    let p = accepted(
+        &governed("  gate tool_call mail.* { require quota < 3 }").replace("retry 1", "retry 5"),
+    );
+    let j = scratch("shut-gate.jsonl");
+    let mut host = mailer(&["a@example.org"]);
+    let r = play(&p, &j, &mut host);
+    assert!(
+        matches!(r, Outcome::Failed(ref m) if m.contains("blocked by gate")),
+        "{r:?}"
+    );
+    assert_eq!(kinds(&j).iter().filter(|k| *k == "gate.blocked").count(), 1);
+    assert_eq!(host.turns, 1);
+    // The same for a limit that is reached.
+    let p = accepted(&governed("  limit tool_call mail.* to 0").replace("retry 1", "retry 5"));
+    let mut host = mailer(&["a@example.org"]);
+    assert!(matches!(
+        play(&p, &scratch("shut-limit.jsonl"), &mut host),
+        Outcome::Failed(_)
+    ));
+    assert_eq!(host.turns, 1);
+}
+
+#[test]
+fn a_yes_the_policy_asks_for_does_not_wait_for_ever() {
+    plays(
+        &(governed("  approve tool_call mail.* by owner timeout 24h")
+            + r#"
+test "no answer in a day is a no" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  task t calls send(to: "ana@example.org") returns "done"
+  later 25h
+  expect failed
+  expect event ask.answered in t
+}
+test "an hour is not a day" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  task t calls send(to: "ana@example.org") returns "done"
+  later 1h
+  expect waiting
+}
+test "answered in time, it goes out" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  task t calls send(to: "ana@example.org") returns "done"
+  answer t with approve
+  expect done
+}
+"#),
+    );
+    refused(
+        &governed("  approve tool_call mail.* by owner timeout 5s"),
+        "a minute or more",
+    );
+}

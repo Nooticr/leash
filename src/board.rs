@@ -10,6 +10,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// How many posts back a board remembers having applied.
+const KEPT: usize = 20_000;
+
 pub trait Board: Send + Sync {
     /// Every figure anyone has posted, as it stands now.
     fn read(&self) -> Result<Map<String, Value>, String>;
@@ -136,6 +139,12 @@ impl Board for FileBoard {
             doc["values"][metric] = now.clone();
             let mut applied = applied;
             applied.push(json!(key));
+            // The keys only guard a step played again soon after. Kept for
+            // ever, the file would grow with every post ever made.
+            if applied.len() > KEPT {
+                let extra = applied.len() - KEPT;
+                applied.drain(..extra);
+            }
             doc["applied"] = Value::Array(applied);
             // Written whole, then moved into place: a reader never sees half.
             let tmp = self.0.with_extension("tmp");

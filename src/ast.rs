@@ -231,8 +231,9 @@ pub struct Post {
 /// workflow, whatever the tasks say.
 #[derive(Debug, Clone)]
 pub enum Policy {
-    /// `approve tool_call mail.* by owner`: a person says yes to each call.
-    Approve(String, String, usize),
+    /// `approve tool_call mail.* by owner timeout 24h`: a person says yes to
+    /// each call; with a timeout, no answer in that time is a no.
+    Approve(String, String, Option<String>, usize),
     /// `limit tool_call mail.* to 20`: calls per run.
     LimitCalls(String, i64, usize),
     /// `limit turns 300`: model turns per run.

@@ -7,7 +7,48 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 
+/// A tool call a person was asked about, under the policy.
+#[derive(Debug, Clone)]
+pub struct Approval {
+    pub id: String,
+    pub tool: String,
+    pub args: Value,
+    pub answer: Option<String>,
+    pub timed_out: bool,
+    /// When the question was put, in milliseconds since 1970.
+    pub at: u64,
+}
+
+/// The mark that one process is playing a run: a file beside the journal,
+/// holding that process's number, taken away when it stops.
+struct Held(std::path::PathBuf);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Whether a process of this machine is still there.
+fn alive(pid: u32) -> bool {
+    if pid == std::process::id() {
+        return true;
+    }
+    let proc = std::path::Path::new("/proc");
+    if proc.is_dir() {
+        return proc.join(pid.to_string()).exists();
+    }
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 pub struct Journal {
+    /// Held while this process plays the run; see `play`.
+    held: Option<Held>,
     out: Option<std::fs::File>,
     pub plan: String,
     seq: u64,
@@ -39,6 +80,7 @@ pub struct Journal {
 impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
+            held: None,
             out: None,
             plan: plan.to_string(),
             seq: 0,
@@ -99,6 +141,59 @@ impl Journal {
                 .map_err(|e| format!("{p}: {e}"))?;
             j.out = Some(f);
         }
+        Ok(j)
+    }
+
+    /// Opens a run to play it: one process at a time. Two walking the same
+    /// plan on the same file would each write the steps the other is on, and
+    /// a tool that writes would be called by both. A process that died
+    /// leaves its mark behind; a mark whose process is gone is taken over.
+    /// Reading a run, or answering one of its questions, takes no mark: an
+    /// answer is one line, added while the run walks or waits.
+    pub fn play(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
+        let Some(p) = path else {
+            return Journal::open(None, plan, print);
+        };
+        let mark = std::path::PathBuf::from(format!("{p}.playing"));
+        let mut tries = 0;
+        let held = loop {
+            tries += 1;
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&mark)
+            {
+                Ok(mut f) => {
+                    let _ = write!(f, "{}", std::process::id());
+                    break Held(mark);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 20 => {
+                    let owner = std::fs::read_to_string(&mark)
+                        .ok()
+                        .and_then(|t| t.trim().parse::<u32>().ok());
+                    match owner {
+                        Some(pid) if pid != std::process::id() && alive(pid) => {
+                            return Err(format!(
+                                "{p}: this run is being played by another process ({pid}). \
+                                 One process plays a run at a time; `spina status` shows where it is."
+                            ));
+                        }
+                        // Just created and not yet written: look again.
+                        None if tries < 5 => {
+                            std::thread::sleep(std::time::Duration::from_millis(20))
+                        }
+                        // Its process is gone (or it is ours, from an engine
+                        // that ended without cleaning up): the run is free.
+                        _ => {
+                            let _ = std::fs::remove_file(&mark);
+                        }
+                    }
+                }
+                Err(e) => return Err(format!("{}: {e}", mark.display())),
+            }
+        };
+        let mut j = Journal::open(Some(p), plan, print)?;
+        j.held = Some(held);
         Ok(j)
     }
 
@@ -329,7 +424,7 @@ impl Journal {
 
     /// The tool calls of a step that a person was asked about, with the
     /// answer when there is one: (tool, arguments, answer).
-    pub fn approvals(&self, addr: &str) -> Vec<(String, Value, Option<String>)> {
+    pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         let prefix = format!("{addr}!");
         let mut out = vec![];
         for e in self.events.iter().filter(|e| e["kind"] == "ask.waiting") {
@@ -337,16 +432,40 @@ impl Journal {
             let Some(id) = d["id"].as_str().filter(|i| i.starts_with(&prefix)) else {
                 continue;
             };
-            let answer = self
-                .answer(id, 0)
-                .and_then(|a| a["answer"].as_str().map(String::from));
-            out.push((
-                d["context"]["tool"].as_str().unwrap_or("").to_string(),
-                d["context"]["args"].clone(),
-                answer,
-            ));
+            let answered = self.answer(id, 0);
+            out.push(Approval {
+                id: id.to_string(),
+                tool: d["context"]["tool"].as_str().unwrap_or("").to_string(),
+                args: d["context"]["args"].clone(),
+                answer: answered
+                    .as_ref()
+                    .and_then(|a| a["answer"].as_str().map(String::from)),
+                // Nobody answered in time: the engine said no in their place.
+                timed_out: answered.is_some_and(|a| a["by"] == "timeout"),
+                at: d["at"].as_u64().unwrap_or(0),
+            });
         }
         out
+    }
+
+    /// Says no to a question nobody answered in time, in the engine's name.
+    pub fn time_out(&mut self, id: &str) {
+        let Some(ask) = self.pending().into_iter().find(|e| e["data"]["id"] == id) else {
+            return;
+        };
+        let n = key_of(&[id]).wrapping_add(ask["data"]["n"].as_u64().unwrap_or(0) as u32);
+        let (addr, path) = (
+            ask["addr"].as_str().unwrap_or("").to_string(),
+            ask["path"].as_str().unwrap_or("").to_string(),
+        );
+        self.ord.remove(&format!("{addr}|ask.answered|{n}"));
+        self.emit(
+            &addr,
+            &path,
+            "ask.answered",
+            n,
+            json!({"id": id, "answer": "reject", "value": Value::Null, "by": "timeout"}),
+        );
     }
 
     /// Forget how far this process has walked: the next walk of the plan
@@ -496,8 +615,11 @@ impl Shared {
     pub fn calls_to(&self, pattern: &str) -> i64 {
         self.with(|j| j.calls_to(pattern))
     }
-    pub fn approvals(&self, addr: &str) -> Vec<(String, Value, Option<String>)> {
+    pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         self.with(|j| j.approvals(addr))
+    }
+    pub fn time_out(&self, id: &str) {
+        self.with(|j| j.time_out(id))
     }
     pub fn waiting_since(&self, id: &str) -> Option<u64> {
         self.with(|j| j.waiting_since(id))

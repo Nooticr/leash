@@ -314,7 +314,20 @@ impl<'s> Parser<'s> {
                         self.expect_kw("tool_call")?;
                         let pattern = self.dotted()?;
                         self.expect_kw("by")?;
-                        f.policy.push(Policy::Approve(pattern, self.ident()?, line));
+                        let role = self.ident()?;
+                        let limit = if self.eat_kw("timeout") {
+                            match self.bump() {
+                                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => Some(d),
+                                _ => {
+                                    return Err(format!(
+                                        "line {line}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
+                                    ))
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        f.policy.push(Policy::Approve(pattern, role, limit, line));
                     } else if self.eat_kw("gate") {
                         self.expect_kw("tool_call")?;
                         let pattern = self.dotted()?;

@@ -1682,14 +1682,42 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A person said no to a call of this task: trying again would
             // only ask the model to get round them. Found with a real model,
             // which spent four attempts explaining that it could not.
-            let refused: Vec<String> = self
-                .journal
-                .approvals(&a)
-                .into_iter()
-                .filter(|(_, _, answer)| answer.as_deref() == Some("reject"))
-                .map(|(tool, _, _)| tool)
+            // A question of the policy left unanswered past its `timeout` is
+            // a no: a run does not wait on a person for ever.
+            for ap in self.journal.approvals(&a) {
+                let limit = self.file.policy.iter().find_map(|rule| match rule {
+                    Policy::Approve(pattern, _, Some(d), _) if tool_matches(pattern, &ap.tool) => {
+                        expr::duration_ms(d)
+                    }
+                    _ => None,
+                });
+                let waited = (now_ms() + self.skew_ms).saturating_sub(ap.at);
+                if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
+                    self.journal.time_out(&ap.id);
+                }
+            }
+            let calls = self.journal.approvals(&a);
+            let refused: Vec<String> = calls
+                .iter()
+                .filter(|ap| ap.answer.as_deref() == Some("reject"))
+                .map(|ap| {
+                    if ap.timed_out {
+                        format!("{} (nobody answered in time)", ap.tool)
+                    } else {
+                        ap.tool.clone()
+                    }
+                })
                 .collect();
-            let retries = if refused.is_empty() { retries } else { 0 };
+            // A gate that is shut, or a limit that is reached, will not give
+            // way because the same call is made again.
+            let last = self.journal.last_error(&a);
+            let shut =
+                last.contains("blocked by gate") || last.contains("blocked: the policy allows");
+            let retries = if refused.is_empty() && !shut {
+                retries
+            } else {
+                0
+            };
             // The answer came while the run waited: the task fails on it
             // without a model being called to hear the same no.
             if !refused.is_empty() && failed == 0 && granted == 0 {
@@ -1755,12 +1783,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
             // A call waiting for a person's yes: nothing is tried, and no
             // model is called, until the answer is in the journal.
-            if self
-                .journal
-                .approvals(&a)
-                .iter()
-                .any(|(_, _, answer)| answer.is_none())
-            {
+            if calls.iter().any(|ap| ap.answer.is_none()) {
                 return Err(Stop::Waiting);
             }
             let attempt = failed + self.journal.interrupted(&a) + 1;
@@ -1946,8 +1969,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         ] {
             let lines: Vec<String> = decided
                 .iter()
-                .filter(|(_, _, answer)| answer.as_deref() == Some(verdict))
-                .map(|(tool, args, _)| format!("- {tool} {args}"))
+                .filter(|ap| ap.answer.as_deref() == Some(verdict))
+                .map(|ap| format!("- {} {}", ap.tool, ap.args))
                 .collect();
             if !lines.is_empty() {
                 prompt.push_str(&format!("\n\n{head}\n{}", lines.join("\n")));
@@ -2117,7 +2140,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 let approver = self.file.policy.iter().find_map(|rule| match rule {
-                    Policy::Approve(pattern, role, _) if tool_matches(pattern, &full) => {
+                    Policy::Approve(pattern, role, _, _) if tool_matches(pattern, &full) => {
                         Some(role.clone())
                     }
                     _ => None,

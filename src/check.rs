@@ -243,7 +243,7 @@ impl<'a> Checker<'a> {
         }
         for rule in &self.f.policy {
             match rule {
-                Policy::Approve(pattern, role, line) => {
+                Policy::Approve(pattern, role, _, line) => {
                     if !known(self, pattern) {
                         self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
                     }

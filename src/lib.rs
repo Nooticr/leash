@@ -350,7 +350,7 @@ impl<'a> Engine<'a> {
         role: &str,
     ) -> Result<Run, String> {
         let wf = self.program.workflow(workflow)?;
-        let journal = Journal::open(self.journal.as_deref(), &self.program.plan, self.print)?;
+        let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();
             if old != self.program.plan {
