@@ -1,0 +1,581 @@
+//! The types of expressions, worked out before anything runs. A field that
+//! does not exist, a number compared with a text, a result of the wrong
+//! shape: each would otherwise be found by a run, at the cost of an agent's
+//! attempt, or not found at all. Where a type cannot be known (a context
+//! value, the answer of a tool), nothing is claimed and the run decides.
+
+use crate::ast::*;
+use crate::expr::type_name;
+use std::collections::HashMap;
+
+/// A type, or "not known before the run".
+type Ty = Option<Type>;
+type Scopes = Vec<HashMap<String, Ty>>;
+
+struct Typer<'a> {
+    f: &'a File,
+    errs: Vec<String>,
+    /// What the `yield`s of each open block hand out.
+    yields: Vec<Vec<Ty>>,
+}
+
+pub fn check(f: &File) -> Vec<String> {
+    let mut t = Typer {
+        f,
+        errs: vec![],
+        yields: vec![],
+    };
+    for w in &f.workflows {
+        let mut globals: HashMap<String, Ty> =
+            f.context.iter().map(|c| (c.clone(), None)).collect();
+        globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+        let mut scopes: Scopes = vec![globals, HashMap::new()];
+        for p in &w.params {
+            if let Some(d) = &p.default {
+                let got = t.expr(d, &scopes, &mut vec![], w.line);
+                t.fits(&got, &p.ty, w.line, &format!("the default of `{}`", p.name));
+            }
+            scopes
+                .last_mut()
+                .unwrap()
+                .insert(p.name.clone(), Some(p.ty.clone()));
+        }
+        t.workflow(w, &mut scopes);
+    }
+    t.errs
+}
+
+fn plain(t: &Type) -> &Type {
+    // An approval is a yes or a no.
+    if *t == Type::Approval {
+        &Type::Bool
+    } else {
+        t
+    }
+}
+
+/// Can a value of this type stand where that one is expected?
+fn compatible(a: &Type, b: &Type) -> bool {
+    match (plain(a), plain(b)) {
+        // An address is a text, and a text may turn out to be an address.
+        (Type::Text | Type::Url, Type::Text | Type::Url) => true,
+        (Type::List(x), Type::List(y)) => compatible(x, y),
+        (x, y) => x == y,
+    }
+}
+
+fn article(t: &Type) -> String {
+    let n = type_name(t);
+    if n.starts_with(['A', 'I', 'U']) {
+        format!("an {n}")
+    } else {
+        format!("a {n}")
+    }
+}
+
+impl Typer<'_> {
+    fn err(&mut self, line: usize, msg: String) {
+        let e = format!("line {line}: {msg}");
+        if !self.errs.contains(&e) {
+            self.errs.push(e);
+        }
+    }
+
+    fn fits(&mut self, got: &Ty, want: &Type, line: usize, what: &str) {
+        if let Some(g) = got {
+            if !compatible(g, want) {
+                self.err(
+                    line,
+                    format!(
+                        "{what} is {}, where {} is expected",
+                        article(g),
+                        article(want)
+                    ),
+                );
+            }
+        }
+    }
+
+    fn boolean(&mut self, got: &Ty, line: usize, what: &str) {
+        if let Some(g) = got {
+            if *plain(g) != Type::Bool {
+                self.err(
+                    line,
+                    format!("{what} is {}: it must be true or false", article(g)),
+                );
+            }
+        }
+    }
+
+    fn lookup(scopes: &Scopes, locals: &[(String, Ty)], name: &str) -> Ty {
+        if let Some((_, t)) = locals.iter().rev().find(|(n, _)| n == name) {
+            return t.clone();
+        }
+        scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get(name))
+            .cloned()
+            .flatten()
+    }
+
+    fn parts(&mut self, parts: &[Part], scopes: &Scopes, line: usize) {
+        for p in parts {
+            if let Part::Expr(e) = p {
+                self.expr(e, scopes, &mut vec![], line);
+            }
+        }
+    }
+
+    fn field(&mut self, of: &Ty, name: &str, line: usize) -> Ty {
+        let Some(t) = of else { return None };
+        if let Type::Named(n) = t {
+            if let Some(decl) = self.f.type_decl(n) {
+                if let Some((_, ty)) = decl.fields.iter().find(|(f, _)| f == name) {
+                    return Some(ty.clone());
+                }
+                if name != "exists" {
+                    let known: Vec<&str> = decl.fields.iter().map(|(f, _)| f.as_str()).collect();
+                    self.err(
+                        line,
+                        format!("{n} has no field `{name}` (it has: {})", known.join(", ")),
+                    );
+                    return None;
+                }
+            }
+        }
+        match (name, plain(t)) {
+            ("exists", _) => Some(Type::Bool),
+            ("len", Type::List(_) | Type::Text | Type::Url) => Some(Type::Int),
+            ("words", Type::Text) => Some(Type::Int),
+            ("host", Type::Url | Type::Text) => Some(Type::Text),
+            (_, Type::Named(_)) => None,
+            _ => {
+                self.err(line, format!("{} has no `.{name}`", article(t)));
+                None
+            }
+        }
+    }
+
+    fn expr(
+        &mut self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        match e {
+            Expr::Lit(v) => match v {
+                serde_json::Value::Bool(_) => Some(Type::Bool),
+                serde_json::Value::Number(_) => Some(Type::Int),
+                serde_json::Value::String(_) => Some(Type::Text),
+                _ => None,
+            },
+            Expr::Str(parts) => {
+                for p in parts {
+                    if let Part::Expr(x) = p {
+                        self.expr(x, scopes, locals, line);
+                    }
+                }
+                Some(Type::Text)
+            }
+            Expr::Var(n) => Self::lookup(scopes, locals, n),
+            Expr::Field(o, name) => {
+                let of = self.expr(o, scopes, locals, line);
+                self.field(&of, name, line)
+            }
+            Expr::Not(x) => {
+                let t = self.expr(x, scopes, locals, line);
+                self.boolean(&t, line, "what follows `!`");
+                Some(Type::Bool)
+            }
+            Expr::Neg(x) => {
+                let t = self.expr(x, scopes, locals, line);
+                self.fits(&t, &Type::Int, line, "what follows `-`");
+                Some(Type::Int)
+            }
+            Expr::List(items) => {
+                let types: Vec<Ty> = items
+                    .iter()
+                    .map(|i| self.expr(i, scopes, locals, line))
+                    .collect();
+                // A list of one known kind; anything else is left to the run.
+                match types.first().cloned().flatten() {
+                    Some(first)
+                        if types
+                            .iter()
+                            .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first))) =>
+                    {
+                        Some(Type::List(Box::new(first)))
+                    }
+                    _ => None,
+                }
+            }
+            Expr::Check(_, args) => {
+                for (_, a) in args {
+                    self.expr(a, scopes, locals, line);
+                }
+                None
+            }
+            Expr::Struct(name, items) => {
+                let decl = self.f.type_decl(name);
+                let mut given: Vec<String> = vec![];
+                let mut open = false;
+                for it in items {
+                    match it {
+                        StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
+                            Some(Type::Named(n)) => match self.f.type_decl(&n) {
+                                Some(src) => {
+                                    given.extend(src.fields.iter().map(|(f, _)| f.clone()))
+                                }
+                                None => open = true,
+                            },
+                            _ => open = true,
+                        },
+                        StructItem::Field(fname, x) => {
+                            let got = self.expr(x, scopes, locals, line);
+                            given.push(fname.clone());
+                            if let Some(d) = decl {
+                                match d.fields.iter().find(|(f, _)| f == fname) {
+                                    Some((_, want)) => {
+                                        self.fits(&got, want, line, &format!("`{fname}` of {name}"))
+                                    }
+                                    None => {
+                                        let known: Vec<&str> =
+                                            d.fields.iter().map(|(f, _)| f.as_str()).collect();
+                                        self.err(
+                                            line,
+                                            format!(
+                                                "{name} has no field `{fname}` (it has: {})",
+                                                known.join(", ")
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let d = decl?;
+                if !open {
+                    let missing: Vec<&str> = d
+                        .fields
+                        .iter()
+                        .map(|(f, _)| f.as_str())
+                        .filter(|f| !given.iter().any(|g| g == f))
+                        .collect();
+                    if !missing.is_empty() {
+                        self.err(
+                            line,
+                            format!("this {name} is missing: {}", missing.join(", ")),
+                        );
+                    }
+                }
+                Some(Type::Named(name.clone()))
+            }
+            Expr::Binary(l, op, r) => {
+                let (a, b) = (
+                    self.expr(l, scopes, locals, line),
+                    self.expr(r, scopes, locals, line),
+                );
+                match *op {
+                    "&&" | "||" => {
+                        self.boolean(&a, line, &format!("the left of `{op}`"));
+                        self.boolean(&b, line, &format!("the right of `{op}`"));
+                        Some(Type::Bool)
+                    }
+                    "==" | "!=" => {
+                        if let (Some(x), Some(y)) = (&a, &b) {
+                            if !compatible(x, y) {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`{op}` compares {} with {}: they are never equal",
+                                        article(x),
+                                        article(y)
+                                    ),
+                                );
+                            }
+                        }
+                        Some(Type::Bool)
+                    }
+                    ">" | "<" | ">=" | "<=" => {
+                        self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
+                        self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
+                        Some(Type::Bool)
+                    }
+                    "+" => match (&a, &b) {
+                        (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
+                        (Some(Type::Text | Type::Url), _) | (_, Some(Type::Text | Type::Url)) => {
+                            Some(Type::Text)
+                        }
+                        (Some(x), Some(y)) => {
+                            self.err(
+                                line,
+                                format!("`+` cannot add {} and {}", article(x), article(y)),
+                            );
+                            None
+                        }
+                        _ => None,
+                    },
+                    _ => {
+                        self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
+                        self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
+                        Some(Type::Int)
+                    }
+                }
+            }
+            Expr::Call(o, method, args) => {
+                let of = self.expr(o, scopes, locals, line);
+                match (method.as_str(), args.as_slice()) {
+                    ("all" | "any", [Arg::Lambda(p, body)]) => {
+                        let item = match &of {
+                            Some(Type::List(inner)) => Some((**inner).clone()),
+                            Some(other) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.{method}` goes through a list, and this is {}",
+                                        article(other)
+                                    ),
+                                );
+                                None
+                            }
+                            None => None,
+                        };
+                        locals.push((p.clone(), item));
+                        let cond = self.expr(body, scopes, locals, line);
+                        locals.pop();
+                        self.boolean(&cond, line, &format!("the condition of `.{method}`"));
+                    }
+                    ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
+                        let needle = self.expr(x, scopes, locals, line);
+                        match (&of, method.as_str()) {
+                            (Some(Type::Text | Type::Url), _) => self.fits(
+                                &needle,
+                                &Type::Text,
+                                line,
+                                &format!("what `.{method}` looks for"),
+                            ),
+                            (Some(Type::List(inner)), "contains") => {
+                                let inner = (**inner).clone();
+                                self.fits(&needle, &inner, line, "what `.contains` looks for");
+                            }
+                            (Some(other), _) => self
+                                .err(line, format!("{} has no `.{method}(...)`", article(other))),
+                            (None, _) => {}
+                        }
+                    }
+                    _ => {
+                        for a in args {
+                            if let Arg::Expr(x) = a {
+                                self.expr(x, scopes, locals, line);
+                            }
+                        }
+                    }
+                }
+                Some(Type::Bool)
+            }
+        }
+    }
+
+    fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
+        match en {
+            Ensure::Expr(e, src) => {
+                let t = self.expr(e, scopes, &mut vec![], line);
+                self.boolean(&t, line, &format!("`ensure {src}`"));
+            }
+            Ensure::Judge(parts, _) => self.parts(parts, scopes, line),
+        }
+    }
+
+    fn workflow(&mut self, w: &Workflow, scopes: &mut Scopes) {
+        if let Some(s) = &w.body.system {
+            self.parts(s, scopes, w.line);
+        }
+        for h in &w.body.hooks {
+            if let Hook::Gate(_, cond, src) = h {
+                let t = self.expr(cond, scopes, &mut vec![], w.line);
+                self.boolean(&t, w.line, &format!("`require {src}`"));
+            }
+        }
+        self.steps(&w.body.steps, scopes, &w.out_type, &w.name);
+        // A workflow that hands out a named value hands out one of its type.
+        if let Some(name) = &w.out_name {
+            if !w.body.steps.iter().any(|s| matches!(s, Step::Return(..))) {
+                let got = Self::lookup(scopes, &[], name);
+                self.fits(
+                    &got,
+                    &w.out_type,
+                    w.line,
+                    &format!("`{name}`, the output of `{}`,", w.name),
+                );
+            }
+        }
+    }
+
+    /// The one type a block's `yield`s agree on, if they do.
+    fn yielded(types: Vec<Ty>) -> Ty {
+        let first = types.first().cloned().flatten()?;
+        types
+            .iter()
+            .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first)))
+            .then_some(first)
+    }
+
+    fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
+        for s in steps {
+            match s {
+                Step::Task(t) => {
+                    self.parts(&t.goal, scopes, t.line);
+                    if let Some(sys) = &t.system {
+                        self.parts(sys, scopes, t.line);
+                    }
+                    scopes.push(HashMap::from([(
+                        t.out_name.clone(),
+                        Some(t.out_type.clone()),
+                    )]));
+                    for en in &t.ensures {
+                        self.ensure(en, scopes, t.line);
+                    }
+                    scopes.pop();
+                    scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(t.out_name.clone(), Some(t.out_type.clone()));
+                }
+                Step::Workflow(w) => {
+                    scopes.push(HashMap::new());
+                    self.workflow(w, scopes);
+                    scopes.pop();
+                    if let Some(n) = &w.out_name {
+                        scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(n.clone(), Some(w.out_type.clone()));
+                    }
+                }
+                Step::Run(r) => {
+                    let target = self.f.workflow(&r.target);
+                    for (i, a) in r.args.iter().enumerate() {
+                        let got = self.expr(a, scopes, &mut vec![], r.line);
+                        if let Some(p) = target.and_then(|t| t.params.get(i)) {
+                            self.fits(
+                                &got,
+                                &p.ty,
+                                r.line,
+                                &format!("`{}`, given to `run {}`,", p.name, r.target),
+                            );
+                        }
+                    }
+                    scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(r.out_name.clone(), target.map(|t| t.out_type.clone()));
+                }
+                Step::Ask(a) => {
+                    if let Some(e) = &a.show {
+                        self.expr(e, scopes, &mut vec![], a.line);
+                    }
+                    scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(a.out_name.clone(), Some(a.out_type.clone()));
+                }
+                Step::For(f) => {
+                    let item = match self.expr(&f.iter, scopes, &mut vec![], f.line) {
+                        Some(Type::List(inner)) => Some(*inner),
+                        Some(other) => {
+                            self.err(
+                                f.line,
+                                format!(
+                                    "`for {} in ...` goes through a list, and this is {}",
+                                    f.var,
+                                    article(&other)
+                                ),
+                            );
+                            None
+                        }
+                        None => None,
+                    };
+                    scopes.push(HashMap::from([(f.var.clone(), item)]));
+                    self.yields.push(vec![]);
+                    self.steps(&f.steps, scopes, out, wf);
+                    scopes.pop();
+                    let made = Self::yielded(self.yields.pop().unwrap_or_default())
+                        .map(|t| Type::List(Box::new(t)));
+                    if let Some(b) = &f.bind {
+                        scopes.last_mut().unwrap().insert(b.clone(), made);
+                    }
+                }
+                Step::If(i) => {
+                    let cond = self.expr(&i.cond, scopes, &mut vec![], i.line);
+                    self.boolean(&cond, i.line, &format!("`if {}`", i.src));
+                    self.yields.push(vec![]);
+                    for branch in [&i.then, &i.els] {
+                        scopes.push(HashMap::new());
+                        self.steps(branch, scopes, out, wf);
+                        scopes.pop();
+                    }
+                    let types = self.yields.pop().unwrap_or_default();
+                    // Both branches must hand out the same kind of thing.
+                    let known: Vec<&Type> = types.iter().flatten().collect();
+                    if let Some(first) = known.first() {
+                        if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
+                            self.err(
+                                i.line,
+                                format!(
+                                    "one branch of this `if` yields {}, another {}",
+                                    article(first),
+                                    article(other)
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(b) = &i.bind {
+                        scopes
+                            .last_mut()
+                            .unwrap()
+                            .insert(b.clone(), Self::yielded(types));
+                    }
+                }
+                Step::Repeat(r) => {
+                    scopes.push(HashMap::from([("round".to_string(), Some(Type::Int))]));
+                    self.yields.push(vec![]);
+                    self.steps(&r.steps, scopes, out, wf);
+                    let cond = self.expr(&r.until, scopes, &mut vec![], r.line);
+                    self.boolean(&cond, r.line, &format!("`until {}`", r.src));
+                    scopes.pop();
+                    let made = Self::yielded(self.yields.pop().unwrap_or_default());
+                    if let Some(b) = &r.bind {
+                        scopes.last_mut().unwrap().insert(b.clone(), made);
+                    }
+                }
+                Step::Parallel(list, _) => {
+                    let mut produced: Vec<(String, Ty)> = vec![];
+                    for step in list {
+                        let mut alone = scopes.clone();
+                        self.steps(std::slice::from_ref(step), &mut alone, out, wf);
+                        for (name, ty) in alone.last().unwrap() {
+                            if !scopes.last().unwrap().contains_key(name) {
+                                produced.push((name.clone(), ty.clone()));
+                            }
+                        }
+                    }
+                    scopes.last_mut().unwrap().extend(produced);
+                }
+                Step::Ensure(en, line, _, _) => self.ensure(en, scopes, *line),
+                Step::Return(e, line) => {
+                    let got = self.expr(e, scopes, &mut vec![], *line);
+                    self.fits(&got, out, *line, &format!("what `{wf}` returns"));
+                }
+                Step::Yield(e, line) => {
+                    let got = self.expr(e, scopes, &mut vec![], *line);
+                    if let Some(open) = self.yields.last_mut() {
+                        open.push(got);
+                    }
+                }
+            }
+        }
+    }
+}

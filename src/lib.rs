@@ -20,6 +20,7 @@ pub mod plan;
 pub mod runtime;
 pub mod serve;
 pub mod testing;
+pub mod types;
 
 pub use host::{Call, Host};
 pub use journal::Journal;
@@ -73,7 +74,11 @@ impl Program {
                 i.line
             )]);
         }
-        let errs = check::check(&file);
+        let mut errs = check::check(&file);
+        // Types are worked out on a program whose names all resolve.
+        if errs.is_empty() {
+            errs = types::check(&file);
+        }
         if !errs.is_empty() {
             return Err(errs);
         }
@@ -168,7 +173,11 @@ impl Program {
         merged.roles.dedup();
         merged.context.sort();
         merged.context.dedup();
-        let errs = check::check(&merged);
+        let mut errs = check::check(&merged);
+        // Types are worked out on a program whose names all resolve.
+        if errs.is_empty() {
+            errs = types::check(&merged);
+        }
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
         }

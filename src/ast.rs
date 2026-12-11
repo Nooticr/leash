@@ -286,6 +286,9 @@ pub enum Step {
     For(For),
     If(IfStep),
     Repeat(Repeat),
+    /// `parallel { ... }`: different steps side by side. None reads what
+    /// another produces; all of it is there once the block ends.
+    Parallel(Vec<Step>, usize),
     /// The check, its line, its number among the blocks of its workflow, and
     /// its fingerprint.
     Ensure(Ensure, usize, usize, u32),
@@ -301,6 +304,7 @@ impl Step {
             Step::For(f) => vec![&f.steps],
             Step::If(i) => vec![&i.then, &i.els],
             Step::Repeat(r) => vec![&r.steps],
+            Step::Parallel(steps, _) => vec![steps],
             _ => vec![],
         }
     }

@@ -833,6 +833,21 @@ impl<'s> Parser<'s> {
             Ok(Step::If(self.if_step(None, n)?))
         } else if self.is_kw("repeat") {
             Ok(Step::Repeat(self.repeat(None, n)?))
+        } else if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.bump();
+            let steps = self.block(n)?;
+            if let Some(odd) = steps.iter().find(|s| {
+                !matches!(
+                    s,
+                    Step::Task(_) | Step::Workflow(_) | Step::Run(_) | Step::Ask(_)
+                )
+            }) {
+                let _ = odd;
+                return Err(format!(
+                    "line {line}: a `parallel` block holds steps that stand on their own: `task`, `workflow`, `run`, `ask`"
+                ));
+            }
+            Ok(Step::Parallel(steps, line))
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
             && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat")
@@ -856,7 +871,7 @@ impl<'s> Parser<'s> {
             Ok(Step::Yield(self.expr()?, line))
         } else {
             self.err(
-                "expected a step (`task`, `workflow`, `run`, `ask`, `for`, `if`, `repeat`, `ensure`, `return`)",
+                "expected a step (`task`, `workflow`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`)",
             )
         }
     }

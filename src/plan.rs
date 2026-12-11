@@ -117,6 +117,10 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 "ask     ",
                 &format!("{} decides", a.role),
             ),
+            Step::Parallel(list, _) => {
+                line(out, &format!("{addr}{idx}"), depth, "parallel", "", "");
+                steps(f, list, addr, depth + 1, idx, out);
+            }
             Step::If(i) => {
                 line(
                     out,

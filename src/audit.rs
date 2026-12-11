@@ -150,6 +150,15 @@ impl Walker<'_> {
                         .step(&a, &r.target, "workflow.done", after)
                         .unwrap_or(inner);
                 }
+                Step::Parallel(list, _) => {
+                    // Side by side: each starts where the block starts, and
+                    // the block ends with the last of them.
+                    let mut end = after;
+                    for step in list {
+                        end = end.max(self.steps(std::slice::from_ref(step), addr, idx, after));
+                    }
+                    after = end;
+                }
                 Step::If(i) => {
                     let taken = self
                         .branches

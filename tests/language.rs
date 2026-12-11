@@ -927,8 +927,10 @@ test "a number too large is an error, not a crash" {
 }
 "#),
     );
-    plays(
-        &(format!(
+    // On a typed value the compiler sees it; on a value only known at run
+    // time (a context value) the run does, and fails instead of agreeing.
+    refused(
+        &format!(
             "type Pair {{ a: Text, b: Text }}\n{}",
             program(
                 r#"
@@ -936,14 +938,27 @@ test "a number too large is an error, not a crash" {
   ensure out.exists
   return "x""#
             )
+        ),
+        "Pair has no field `aa` (it has: a, b)",
+    );
+    plays(
+        &(format!(
+            "use context {{ quota }}\n{}",
+            program(
+                r#"
+  task t -> out: Text { goal: "g" tools: [] ensure quota.nme == quota.typo }
+  ensure out.exists
+  return out"#
+            )
             .replace(
                 "retry 1 then ask owner \"help\" { retry | provide | abort }",
                 "retry 0 then notify owner \"x\" then abort"
             )
         ) + r#"
-test "two misspelt fields are not equal" {
+test "two fields that do not exist are not equal" {
   run main() as owner
-  task t returns Pair { a: "1", b: "2" }
+  given quota = { week: 1 }
+  task t returns "x"
   expect failed
   expect event ensure.failed in t
 }
@@ -3002,4 +3017,243 @@ fn a_tool_call_carries_a_key_that_names_it_across_attempts() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert_ne!(other.0[0], host.0[0]);
+}
+
+#[test]
+fn a_parallel_block_runs_different_steps_side_by_side() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let body = r#"
+  parallel {
+    task one -> a: Int { goal: "{n}" tools: [] ensure a >= 0 }
+    task two -> b: Int { goal: "{n}" tools: [] ensure b >= 0 }
+    workflow three -> c: Int {
+      task inner -> c: Int { goal: "{n}" tools: [] ensure c >= 0 }
+      ensure c >= 0
+    }
+  }
+  task after -> total: Int { goal: "{a} {b} {c}" tools: [] ensure total >= 0 }
+  ensure total >= 0
+  return "ok""#;
+    plays(
+        &(program(body)
+            + r#"
+test "all three, then what follows reads them all" {
+  run main() as owner
+  task one returns 1
+  task two returns 2
+  task inner returns 3
+  task after returns a + b + c
+  expect done
+  expect event task.done in after
+}
+"#),
+    );
+    // For real: three turns of 120 ms at the same time, then the fourth.
+    let p = accepted(&program(body));
+    let j = scratch("parblock.jsonl");
+    let host = slow(true);
+    let began = std::time::Instant::now();
+    let r = Engine::new(&p, host.clone())
+        .journal(&j)
+        .run(None, &json!({"n": 0}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.peak.load(SeqCst), 3);
+    assert!(
+        began.elapsed().as_millis() < 420,
+        "took {} ms",
+        began.elapsed().as_millis()
+    );
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+
+    // A step of the block cannot read what its neighbour is producing.
+    refused(
+        &program(
+            r#"
+  parallel {
+    task one -> a: Int { goal: "g" tools: [] ensure a >= 0 }
+    task two -> b: Int { goal: "{a}" tools: [] ensure b >= 0 }
+  }
+  ensure a >= 0
+  return "x""#,
+        ),
+        "`a` is read before",
+    );
+    refused(
+        &program(
+            r#"
+  parallel {
+    task one -> a: Int { goal: "g" tools: [] ensure a >= 0 }
+    ensure a >= 0
+  }
+  return "x""#,
+        ),
+        "stand on their own",
+    );
+    refused(
+        &program(
+            r#"
+  parallel { task one -> a: Int { goal: "g" tools: [] ensure a >= 0 } }
+  ensure a >= 0
+  return "x""#,
+        ),
+        "at least two steps",
+    );
+    refused(
+        &program(
+            r#"
+  parallel {
+    task one -> a: Int { goal: "g" tools: [] ensure a >= 0 }
+    task two -> a: Int { goal: "g" tools: [] ensure a >= 0 }
+  }
+  ensure a >= 0
+  return "x""#,
+        ),
+        "produce `a`",
+    );
+}
+
+#[test]
+fn a_parallel_block_waits_for_its_people_without_holding_the_rest() {
+    plays(
+        &(program(
+            r#"
+  access { decide: [owner] }
+  parallel {
+    ask owner -> ok: Approval { label: "ok ?" }
+    task work -> w: Text { goal: "g" tools: [] ensure w.exists }
+  }
+  ensure w.exists
+  return w"#,
+        ) + r#"
+test "the task is done while the question is open" {
+  run main() as owner
+  task work returns "done meanwhile"
+  expect waiting
+  expect event task.done in work
+}
+test "then the answer ends the block" {
+  run main() as owner
+  task work returns "done meanwhile"
+  answer ok with approve
+  expect done
+  expect result == "done meanwhile"
+}
+"#),
+    );
+}
+
+#[test]
+fn the_types_of_expressions_are_checked_before_anything_runs() {
+    let types =
+        "type Lead { name: Text, site: Url, score: Int }\ntype Card { name: Text, note: Text }\n";
+    let wf = |body: &str| format!("{types}{}", program(body));
+    let ok = wf(r#"
+  task find -> leads: List<Lead> { goal: "g" tools: [] ensure leads.len >= n ensure leads.all(l => l.site.host.len > 0) }
+  cards = for lead in leads {
+    task write -> note: Text { goal: "{lead.name}" tools: [] ensure note.contains(lead.name) ensure note.words <= lead.score + 10 }
+    yield Card { ...lead, note }
+  }
+  label = if cards.len > 3 { yield "many" } else { yield "few" }
+  ensure cards.all(c => c.note.len <= 300) && label.len > 0
+  return label"#);
+    accepted(&ok);
+
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "l.site.host.len > 0",
+            "l.sight.host.len > 0",
+            "Lead has no field `sight` (it has: name, site, score)",
+        ),
+        (
+            "leads.len >= n",
+            "leads.len >= \"three\"",
+            "the right of `>=` is a Text, where an Int is expected",
+        ),
+        (
+            "leads.len >= n",
+            "leads.len",
+            "`ensure leads.len` is an Int: it must be true or false",
+        ),
+        (
+            "note.contains(lead.name)",
+            "note.contains(lead.score)",
+            "what `.contains` looks for is an Int, where a Text is expected",
+        ),
+        (
+            "note.words <= lead.score + 10",
+            "note.words == lead.name",
+            "`==` compares an Int with a Text: they are never equal",
+        ),
+        (
+            "note.words <= lead.score + 10",
+            "lead.score.len > 1",
+            "an Int has no `.len`",
+        ),
+        (
+            "for lead in leads {",
+            "for lead in n {",
+            "goes through a list, and this is an Int",
+        ),
+        (
+            "yield Card { ...lead, note }",
+            "yield Card { name: lead.name }",
+            "this Card is missing: note",
+        ),
+        (
+            "yield Card { ...lead, note }",
+            "yield Card { ...lead, note, colour: \"red\" }",
+            "Card has no field `colour`",
+        ),
+        (
+            "yield Card { ...lead, note }",
+            "yield Card { ...lead, note: lead.score }",
+            "`note` of Card is an Int, where a Text is expected",
+        ),
+        (
+            "yield \"few\"",
+            "yield 3",
+            "one branch of this `if` yields a Text, another an Int",
+        ),
+        (
+            "if cards.len > 3",
+            "if cards.len",
+            "`if cards.len` is an Int: it must be true or false",
+        ),
+        (
+            "c.note.len <= 300",
+            "c.nope.len <= 300",
+            "Card has no field `nope`",
+        ),
+        (
+            "return label",
+            "return cards",
+            "what `main` returns is a List<Card>, where a Text is expected",
+        ),
+        (
+            "leads.all(l =>",
+            "n.all(l =>",
+            "`.all` goes through a list, and this is an Int",
+        ),
+    ];
+    for (from, to, why) in cases {
+        assert!(ok.contains(from), "the base program lost `{from}`");
+        refused(&ok.replace(from, to), why);
+    }
+    // What a workflow is given must be what it takes.
+    refused(&(wf(r#"
+  task t -> out: Int { goal: "g" tools: [] ensure out > 0 }
+  run other(out) -> r
+  ensure r.exists
+  return r"#) + "\nworkflow other(word: Text) -> Text {\n  agent: a\n  on fail { retry 0 then notify owner \"x\" then abort }\n  task u -> o: Text { goal: \"{word}\" tools: [] ensure o.exists }\n  ensure o.exists\n  return o\n}"), "`word`, given to `run other`, is an Int, where a Text is expected");
+    refused(
+        &program(TASK).replace("n: Int = 1", "n: Int = \"one\""),
+        "the default of `n` is a Text",
+    );
 }

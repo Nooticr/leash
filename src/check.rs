@@ -382,7 +382,7 @@ impl<'a> Checker<'a> {
                         out.insert(&w.name);
                         flow_names(&w.body.steps, out);
                     }
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
                         for b in s.blocks() {
                             flow_names(b, out);
                         }
@@ -405,7 +405,7 @@ impl<'a> Checker<'a> {
                         asks.insert(&a.out_name);
                     }
                     Step::Workflow(w) => names(&w.body.steps, tasks, asks),
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
                         for b in s.blocks() {
                             names(b, tasks, asks);
                         }
@@ -698,7 +698,7 @@ impl<'a> Checker<'a> {
                     Step::Task(t) => out.push((&t.name, t.line)),
                     Step::Workflow(w) => out.push((&w.name, w.line)),
                     Step::Ask(a) => out.push((&a.out_name, a.line)),
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
                         for b in s.blocks() {
                             collect(b, out);
                         }
@@ -842,6 +842,32 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.bind(scopes, &a.out_name, a.line);
+                }
+                Step::Parallel(steps, line) => {
+                    if steps.len() < 2 {
+                        self.err(*line, "a `parallel` block needs at least two steps".into());
+                    }
+                    // Each step sees what was there before the block, never
+                    // what its neighbours are producing at the same moment.
+                    let mut produced: Vec<String> = vec![];
+                    for step in steps {
+                        let mut alone = scopes.clone();
+                        self.steps(std::slice::from_ref(step), &mut alone, inh, true);
+                        for name in alone.last().unwrap() {
+                            if !scopes.last().unwrap().contains(name) {
+                                produced.push(name.clone());
+                            }
+                        }
+                    }
+                    produced.sort();
+                    for name in produced {
+                        if !scopes.last_mut().unwrap().insert(name.clone()) {
+                            self.err(
+                                *line,
+                                format!("two steps of this `parallel` block produce `{name}`"),
+                            );
+                        }
+                    }
                 }
                 Step::If(i) => {
                     self.names(&i.cond, scopes, &mut vec![], i.line);
@@ -1152,7 +1178,7 @@ impl<'a> Checker<'a> {
                 match s {
                     Step::Run(r) => out.push(&r.target),
                     Step::Workflow(w) => targets(&w.body.steps, out),
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
                         for b in s.blocks() {
                             targets(b, out);
                         }

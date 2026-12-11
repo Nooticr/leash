@@ -1,4 +1,4 @@
-# Spina: specification v0.5
+# Spina: specification v0.6
 
 Spina is a language for describing the work of agents, written to be read and
 completed by people. A program says which agents work, what to do, in what
@@ -71,6 +71,7 @@ agent writer {
   thinking:   medium                 // off | low | medium | high | xhigh | max
   system:     "You write plainly."   // or: system: writer_voice
   tool_calls: native                 // native | json (see below)
+  price { input: "4.00" output: "20.00" currency: USD }   // per million tokens
   max_turns:  8                      // model turns for one attempt
   max_tokens: 16000
   url:        "https://…"            // for an endpoint other than the default
@@ -148,6 +149,7 @@ task research -> fact: Fact {
   system: "Always quote your source."          // optional
   goal:   "One precise fact about {lead.company}"
   tools:  [fetch_page]                         // an allowlist; [] = no tool
+  reads:  [segment]                            // optional: more for the agent to read
   ensure fact.source.host == lead.company_domain
 }
 ```
@@ -157,6 +159,10 @@ task research -> fact: Fact {
 | root | `workflow name(params) -> Type { … }` | its parameters |
 | nested | `workflow name -> output: Type { … }` inside another | what its parent reads |
 | reused | `run name(args) -> output` | its arguments only |
+
+**What an agent is given to read.** The values its task mentions: the names in
+its `goal`, its own `system` text and its `ensure`s. `reads:` adds others. It
+is not handed everything that happens to exist around it.
 
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
@@ -178,6 +184,13 @@ call is written to the journal. It belongs only in an `ensure`.
 
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
+
+**Types are checked before anything runs.** A field that does not exist
+(`lead.sight`), a number compared with a text, an `ensure` that is not true or
+false, a result of the wrong shape, a value built with a field missing: each is
+refused at compile time, with the fields the type does have. Where a type
+cannot be known before the run (a context value, the answer of a tool), nothing
+is claimed and the run decides.
 
 Expressions are pure and small: comparisons, `&& || !`, `+ - *`, `.len`,
 `.words`, `.exists`, `.host`, `.contains(x)`, `.starts_with(x)`,
@@ -214,6 +227,18 @@ final = repeat up to 3 until draft.len <= 300 {
 }
 ```
 
+```
+parallel {
+  task summary -> s: Text { … }
+  task tags    -> t: List<Text> { … }
+  run enrich(lead) -> extra
+}
+```
+
+- **`parallel { … }`**: different steps side by side (`task`, `workflow`,
+  `run`, `ask`). None reads what another is producing; everything they produced
+  is there once the block ends. A step waiting for a person does not hold the
+  others back.
 - **`if`**: both branches are in the plan. The one played is decided by a
   value and written to the journal (`branch.taken`); the other is not owed.
   What a branch produces stays inside it and comes out through `yield`.
@@ -358,6 +383,11 @@ model turn at a time.
 4. Everything passes: `task.done`. Otherwise `task.attempt_failed`: the next
    attempt is given the reason, then the failure policy applies.
 
+Every tool call an agent makes carries a key that names it: this run, this
+step, this tool, these arguments. Replayed after a crash or tried again, it is
+the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
+writes can do the thing once.
+
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
 in model turns and tool calls, not the wait for a person. A passing error from
@@ -394,7 +424,8 @@ who decide as it ends, or failing that those named in its `on fail`.
 
 **What a run cost** is read from its journal: `spina status` and
 `GET /runs/{id}` give the model turns, the tokens in and out, the tool calls,
-the refused attempts and the busy time.
+the refused attempts and the busy time, and the money spent, per currency, by
+the agents that have a `price`.
 
 **When the program changes while a run waits**, `spina migrate <program>
 <journal>` carries it over to the new version on one condition: what has
@@ -415,9 +446,10 @@ not exist does not create it.
 ## 12. The server
 
 ```
-spina serve my-program/ --port 7700 --runs runs/
+spina serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
 
 GET  /workflows                 what the program can start
+GET  /runs?as=role&state=       the runs this role may watch
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
@@ -454,13 +486,9 @@ come, in order of authority, from:
 
 ## 14. What this version does not do yet
 
-- **Parallelism**: only `for … parallel` loops run side by side.
-- **Cost in money**: the journal counts tokens, not currency.
-- **`migrate`** refuses as soon as a played step moved or was rewritten.
-- **Tool idempotence.** An attempt interrupted in the middle of a call is
-  replayed; tools that write will need an idempotence key.
-- **What a task may read** is sent to the model whole, unsorted.
-- **Server.** No TLS (put it behind a proxy), listens on `127.0.0.1`, no list
-  of runs.
-- **Static typing of expressions.** Names are resolved at compile time; the
-  types of values are checked at run time.
+- **`migrate`** refuses as soon as a played step moved or was rewritten: that
+  is the rule, not a gap.
+- **Server.** No TLS: put it behind a proxy.
+- **Money** is counted and reported; a budget cannot yet be set in money.
+- **Types** of values that come from outside (context, tools, what a model
+  hands in) are checked when they arrive, not before.

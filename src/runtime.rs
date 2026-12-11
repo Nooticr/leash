@@ -279,6 +279,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// A second runtime for work done at the same time as this one's: it
+    /// stands where this one stands and sees what it sees, with a host of
+    /// its own. The journal, the budgets and the people told are shared.
+    fn worker<'w>(&self, host: &'w mut (dyn Host + 'w)) -> Runtime<'a, 'w> {
+        Runtime {
+            file: self.file,
+            host,
+            journal: self.journal.clone(),
+            observers: self.observers.clone(),
+            system: self.system.clone(),
+            agents: self.agents.clone(),
+            globals: self.globals.clone(),
+            scopes: self.scopes.clone(),
+            hooks: self.hooks.clone(),
+            autonomy: self.autonomy.clone(),
+            decide: self.decide.clone(),
+            budgets: self.budgets.clone(),
+            till: self.till.clone(),
+            run_id: self.run_id.clone(),
+            rounds: self.rounds.clone(),
+            skew_ms: self.skew_ms,
+            yields: vec![],
+            in_hook: false,
+            trigger: 0,
+            checks: vec![],
+            check_ms: 0,
+            judged: 0,
+            told: self.told.clone(),
+        }
+    }
+
     pub fn into_journal(self) -> Journal {
         self.journal.into_inner()
     }
@@ -793,6 +824,76 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&r.out_name, v);
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
+                Step::Parallel(list, _) => {
+                    let mut forks: Vec<Box<dyn Host + '_>> = vec![];
+                    for _ in 0..list.len() {
+                        match self.host.fork() {
+                            Some(h) => forks.push(h),
+                            None => {
+                                forks.clear();
+                                break;
+                            }
+                        }
+                    }
+                    // What each step produced, in the order written.
+                    type Made = (R<Flow>, HashMap<String, Value>);
+                    let mut made: Vec<Made> = vec![];
+                    if !forks.is_empty() {
+                        let slots: Vec<Mutex<Option<Made>>> =
+                            list.iter().map(|_| Mutex::new(None)).collect();
+                        let mut workers: Vec<Runtime> =
+                            forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
+                        std::thread::scope(|sc| {
+                            for (i, w) in workers.iter_mut().enumerate() {
+                                let slots = &slots;
+                                sc.spawn(move || {
+                                    w.scopes.push(HashMap::new());
+                                    let r =
+                                        w.steps(std::slice::from_ref(&list[i]), addr, path, idx);
+                                    let produced = w.scopes.pop().unwrap_or_default();
+                                    *slots[i].lock().unwrap() = Some((r, produced));
+                                });
+                            }
+                        });
+                        drop(workers);
+                        drop(forks);
+                        made.extend(
+                            slots
+                                .into_iter()
+                                .filter_map(|s| s.into_inner().unwrap_or(None)),
+                        );
+                    } else {
+                        drop(forks);
+                        for step in list {
+                            // One after the other, yet as blind to each
+                            // other as if they ran together.
+                            self.scopes.push(HashMap::new());
+                            let r = self.steps(std::slice::from_ref(step), addr, path, idx);
+                            let produced = self.scopes.pop().unwrap_or_default();
+                            let failed = matches!(r, Err(Stop::Failed(_)));
+                            made.push((r, produced));
+                            if failed {
+                                break;
+                            }
+                        }
+                    }
+                    let mut waiting = false;
+                    for (r, produced) in made {
+                        match r {
+                            Ok(Flow::Next) => {
+                                for (name, v) in produced {
+                                    self.bind(&name, v);
+                                }
+                            }
+                            // One step waiting on a person does not hold the others back.
+                            Err(Stop::Waiting) => waiting = true,
+                            other => return other,
+                        }
+                    }
+                    if waiting {
+                        return Err(Stop::Waiting);
+                    }
+                }
                 Step::If(i) => {
                     let at = format!("{addr}{idx}");
                     // Decided once. A later look at the run reads the
@@ -948,34 +1049,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
-                        let mut workers: Vec<Runtime> = forks
-                            .iter_mut()
-                            .map(|h| Runtime {
-                                file: self.file,
-                                host: &mut **h,
-                                journal: self.journal.clone(),
-                                observers: self.observers.clone(),
-                                system: self.system.clone(),
-                                agents: self.agents.clone(),
-                                globals: self.globals.clone(),
-                                scopes: self.scopes.clone(),
-                                hooks: self.hooks.clone(),
-                                autonomy: self.autonomy.clone(),
-                                decide: self.decide.clone(),
-                                budgets: self.budgets.clone(),
-                                till: self.till.clone(),
-                                run_id: self.run_id.clone(),
-                                rounds: self.rounds.clone(),
-                                skew_ms: self.skew_ms,
-                                yields: vec![],
-                                in_hook: false,
-                                trigger: 0,
-                                checks: vec![],
-                                check_ms: 0,
-                                judged: 0,
-                                told: self.told.clone(),
-                            })
-                            .collect();
+                        let mut workers: Vec<Runtime> =
+                            forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
                                 let (next, stop, slots) = (&next, &stop, &slots);

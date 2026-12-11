@@ -43,7 +43,7 @@
       "match": "\\b(run|ask|for|in|parallel|if|else|repeat|up|to|until|yield|return|ensure|check|judge|import|use)\\b"
     },
     "setting": {
-      "match": "\\b(label|goal|tools|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|credits|time|decide|watch)(?=\\s*:)",
+      "match": "\\b(label|goal|tools|reads|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|tool_calls|price|input|output|currency|credits|time|decide|watch)(?=\\s*:)",
       "name": "variable.parameter.spina"
     },
     "keyword": {
