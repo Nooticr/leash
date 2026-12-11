@@ -443,11 +443,44 @@ pub fn answer(
     value: Option<Value>,
     role: &str,
 ) -> Result<(), String> {
-    let mut j = Journal::existing(journal)?;
-    if j.events.is_empty() {
-        return Err(format!("{journal}: no run in this journal"));
+    // Reading what is open and writing the answer are one gesture: two
+    // people answering the same question at once are served in turn, and
+    // the second is told the question is no longer open.
+    let turn = std::path::PathBuf::from(format!("{journal}.answering"));
+    let began = std::time::Instant::now();
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&turn)
+        {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = std::fs::metadata(&turn)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(10));
+                if stale {
+                    let _ = std::fs::remove_file(&turn);
+                } else if began.elapsed() > std::time::Duration::from_secs(15) {
+                    return Err(format!("{journal}: someone else is answering; try again"));
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            Err(e) => return Err(format!("{}: {e}", turn.display())),
+        }
     }
-    j.record_answer(id, answer, value, role)
+    let out = (|| {
+        let mut j = Journal::existing(journal)?;
+        if j.events.is_empty() {
+            return Err(format!("{journal}: no run in this journal"));
+        }
+        j.record_answer(id, answer, value, role)
+    })();
+    let _ = std::fs::remove_file(&turn);
+    out
 }
 
 /// Where a run stands, from its journal alone: its state, every step reached
@@ -854,6 +887,14 @@ pub fn signal_from_outside(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
+    // Two signals in the same instant are two signals: the moment alone
+    // does not tell them apart, in one process or in two.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = format!(
+        "p{:x}n{:x}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    );
     let plain = |t: &str| -> String {
         t.chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -864,7 +905,7 @@ pub fn signal_from_outside(
         .listeners(signal)
         .into_iter()
         .map(|(w, listen)| runtime::Spawn {
-            id: format!("sig-{}-{stamp:x}-{}", plain(signal), plain(&w.name)),
+            id: format!("sig-{}-{stamp:x}{unique}-{}", plain(signal), plain(&w.name)),
             workflow: w.name.clone(),
             inputs: serde_json::json!({w.params[0].name.clone(): value}),
             role: listen.role.clone(),

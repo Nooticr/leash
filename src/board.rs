@@ -34,7 +34,15 @@ fn moved(now: Option<&Value>, add: bool, value: &Value, from: &Value) -> Result<
     if !add {
         return Ok(value.clone());
     }
-    let base = now.unwrap_or(from).as_i64().unwrap_or(0);
+    let held = now.unwrap_or(from);
+    let base = held
+        .as_i64()
+        .ok_or_else(|| format!("the figure holds {held}, which is not a number to add to"))?;
+    let value = &Value::from(
+        value
+            .as_i64()
+            .ok_or_else(|| format!("{value} is not a number to add"))?,
+    );
     base.checked_add(value.as_i64().unwrap_or(0))
         .map(Value::from)
         .ok_or_else(|| "the figure is too large to add to".to_string())
@@ -72,16 +80,24 @@ pub struct FileBoard(pub PathBuf);
 
 impl FileBoard {
     fn load(&self) -> Result<Value, String> {
-        match std::fs::read_to_string(&self.0) {
+        let empty = || json!({"values": {}, "applied": []});
+        let doc: Value = match std::fs::read_to_string(&self.0) {
             Ok(t) if !t.trim().is_empty() => {
-                serde_json::from_str(&t).map_err(|e| format!("{}: {e}", self.0.display()))
+                serde_json::from_str(&t).map_err(|e| format!("{}: {e}", self.0.display()))?
             }
-            Ok(_) => Ok(json!({"values": {}, "applied": []})),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok(json!({"values": {}, "applied": []}))
-            }
-            Err(e) => Err(format!("{}: {e}", self.0.display())),
+            Ok(_) => empty(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => empty(),
+            Err(e) => return Err(format!("{}: {e}", self.0.display())),
+        };
+        // Anyone can put a file there: one that is not a board is refused,
+        // not walked into.
+        if !doc["values"].is_object() || !doc["applied"].is_array() {
+            return Err(format!(
+                "{}: not a board (it should hold `values` and `applied`)",
+                self.0.display()
+            ));
         }
+        Ok(doc)
     }
 }
 

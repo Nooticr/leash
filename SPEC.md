@@ -458,9 +458,11 @@ imported add their lines to it.
   is a no, said in the engine's name: a run does not wait on a person for
   ever, and a schedule is not held up by one forgotten question.
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
-  condition reads the context and nothing else.
+  condition reads the context and the team's figures, as they stand at the
+  moment of the call, and nothing else.
 - **`limit tool_call`**: the call one too many is refused to the agent, as a
-  gate would. A gate that is shut, or a limit that is reached, is not tried
+  gate would. A call is counted by its key: made again after a refused
+  attempt or a crash, it is the same call and counts once. A gate that is shut, or a limit that is reached, is not tried
   again: the task fails on it at once.
 - **`limit turns`** and **`limit money`** are looked at before each model
   turn, a judge's included: a turn begun is not cut, the next is not taken.
@@ -688,10 +690,14 @@ counts as a failed attempt.
 ### One process plays a run
 
 While a process plays a run it holds a mark beside the journal
-(`run.jsonl.playing`, with its process number). A second process that tries to
-play the same run is refused and told who holds it; a mark whose process is
-gone is taken over. Reading a run and answering one of its questions take no
-mark. Without it, a run killed right after a `spawn` began its child a second
+(`run.jsonl.playing`, with its process number and its machine's name). A
+second process that tries to play the same run is refused and told who holds
+it; a mark whose process is gone is taken over, by one taker only. A mark from
+another machine counts while it is fresh: the run renews it each time it
+writes. Reading a run changes nothing in it, and an event is written in one
+piece, so a reader never sees half of one. Answers to a run's questions are
+taken one at a time: of two people answering the same question at once, one
+is recorded and the other is told it is no longer open. Without it, a run killed right after a `spawn` began its child a second
 time, on a journal the first was still writing.
 
 ### The plan and the journal

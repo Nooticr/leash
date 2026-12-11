@@ -74,9 +74,14 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
             let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
                 continue;
             };
+            // Journals only: the directory also holds the team's board, the
+            // marks of the runs being played and their output.
+            if path.extension().is_none_or(|x| x != "jsonl") {
+                continue;
+            }
             let waiting =
                 crate::status(&path.to_string_lossy()).is_ok_and(|s| s["state"] == "waiting");
-            if waiting && path.extension().is_some_and(|x| x == "jsonl") {
+            if waiting {
                 spawn_run(&sweeper, id, None);
             }
         }
@@ -103,11 +108,35 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
                         continue;
                     }
                     last.insert(key.clone(), at);
+                    // A moment long past (the machine slept, the process was
+                    // stopped) is not made up for, one tick after another.
+                    if now() - at > 90_000 {
+                        last.insert(key.clone(), now());
+                        eprintln!(
+                            "spina: schedule of `{}`: the moment of {} is past, it is not made up for",
+                            w.name,
+                            crate::schedule::show(s, at)
+                        );
+                        continue;
+                    }
                     let id = crate::schedule::run_id(&w.name, i, at);
-                    let busy = previous.get(&key).is_some_and(|p| {
-                        let path = format!("{}/{p}.jsonl", clock.runs);
-                        crate::status(&path)
-                            .is_ok_and(|st| st["state"] != "done" && st["state"] != "failed")
+                    // Read from the journals, not from memory: a server
+                    // started again still knows its last run has not ended.
+                    let _ = &previous;
+                    let prefix = crate::schedule::run_id(&w.name, i, 0);
+                    let prefix = prefix
+                        .rsplit_once('-')
+                        .map(|(p, _)| format!("{p}-"))
+                        .unwrap_or_default();
+                    let busy = std::fs::read_dir(&clock.runs).is_ok_and(|dir| {
+                        dir.flatten().any(|e| {
+                            let name = e.file_name().to_string_lossy().to_string();
+                            name.starts_with(&prefix)
+                                && name.ends_with(".jsonl")
+                                && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
+                                    st["state"] != "done" && st["state"] != "failed"
+                                })
+                        })
                     });
                     if busy && !s.overlap {
                         eprintln!(
@@ -525,7 +554,20 @@ fn begin(
         .unwrap()
         .insert(id.to_string(), workflow.to_string());
     // The journal exists from this moment: the run can be read at once.
-    std::fs::File::create(&path).map_err(|e| format!("cannot create the run's journal: {e}"))?;
+    // Created, never emptied: if another call got there first, the run is
+    // already begun and this call adds nothing.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            spawn_run(server, id.to_string(), None);
+            return Ok(());
+        }
+        Err(e) => return Err(format!("cannot create the run's journal: {e}")),
+    }
     spawn_run(
         server,
         id.to_string(),

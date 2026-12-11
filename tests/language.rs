@@ -5113,8 +5113,11 @@ fn one_process_plays_a_run_at_a_time() {
     let p = two_tasks();
     let j = scratch("held.jsonl");
     let mark = format!("{j}.playing");
+    let here = std::fs::read_to_string("/etc/hostname")
+        .map(|h| h.trim().to_string())
+        .unwrap_or_default();
     // Process 1 is always there: the run is taken.
-    std::fs::write(&mark, "1").unwrap();
+    std::fs::write(&mark, format!("1\n{here}\n")).unwrap();
     let mut host = Fixed(json!("v"), 0);
     let taken = Engine::new(&p, &mut host)
         .journal(&j)
@@ -5123,20 +5126,28 @@ fn one_process_plays_a_run_at_a_time() {
         taken
             .as_ref()
             .err()
-            .is_some_and(|m| m.contains("is being played by another process (1)")),
+            .is_some_and(|m| m.contains("is being played by another process (process 1")),
         "{:?}",
         taken.err()
     );
     assert_eq!(host.1, 0, "no model was called");
+    // A process of another machine cannot be seen from here: its mark
+    // counts while it is fresh. (Two containers often share a number.)
+    std::fs::write(&mark, format!("{}\nanother-machine\n", std::process::id())).unwrap();
+    let mut host = Fixed(json!("v"), 0);
+    assert!(Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .is_err());
     // A mark left by a process that is gone does not hold the run for ever.
-    std::fs::write(&mark, "4000000").unwrap();
+    std::fs::write(&mark, format!("4000000\n{here}\n")).unwrap();
     assert!(matches!(run(&p, &j, "v").0, Outcome::Done(_)));
     assert!(
         !std::path::Path::new(&mark).exists(),
         "the mark goes when the engine stops"
     );
     // Reading and answering take no mark.
-    std::fs::write(&mark, "1").unwrap();
+    std::fs::write(&mark, format!("1\n{here}\n")).unwrap();
     assert!(spina::status(&j).is_ok());
     std::fs::remove_file(&mark).unwrap();
 }
@@ -5536,4 +5547,183 @@ test "a pick outside the candidates is refused" {
         &program(&OPEN.replace("return text", "return text.at(1)")),
         "`.at` takes from a list",
     );
+}
+
+// ------------------------------------------ what the fifth review found
+
+#[test]
+fn reading_a_run_changes_nothing_in_it() {
+    // `spina serve` looked at every file of its directory every half minute,
+    // and looking cut a file back to its last newline: the team's board,
+    // written without one, was emptied each time.
+    let p = two_tasks();
+    let j = scratch("read-only.jsonl");
+    run(&p, &j, "v");
+    // Half a line, as a process still writing (or one that died) leaves.
+    let whole = std::fs::read_to_string(&j).unwrap();
+    std::fs::write(&j, format!("{whole}{{\"ts\":1,\"kind\":\"task.sta")).unwrap();
+    let before = std::fs::read(&j).unwrap();
+    assert!(spina::status(&j).is_ok());
+    assert!(spina::pending(&j).is_ok());
+    assert!(p.audit(&j).is_ok());
+    assert_eq!(
+        std::fs::read(&j).unwrap(),
+        before,
+        "a reader cut the journal"
+    );
+    // A file that is no journal is left as it is, too.
+    let board = scratch("read-only-board.json");
+    std::fs::write(&board, "{\"values\":{\"n\":41},\"applied\":[\"k1\"]}").unwrap();
+    let _ = spina::status(&board);
+    assert_eq!(
+        std::fs::read_to_string(&board).unwrap(),
+        "{\"values\":{\"n\":41},\"applied\":[\"k1\"]}"
+    );
+    // Whoever plays the run cuts the half line, and goes on.
+    assert!(matches!(run(&p, &j, "v").0, Outcome::Done(_)));
+    assert_eq!(std::fs::read_to_string(&j).unwrap(), whole);
+    // A line added after half a line starts on a line of its own.
+    let k = scratch("read-only-2.jsonl");
+    let asks = accepted(&program(
+        r#"
+  ask owner -> ok: Approval { label: "go?" }
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out"#,
+    ));
+    assert!(matches!(run(&asks, &k, "v").0, Outcome::Waiting));
+    let whole = std::fs::read_to_string(&k).unwrap();
+    std::fs::write(&k, format!("{whole}{{\"ts\":1,\"kind\":\"half")).unwrap();
+    spina::answer(&k, "1.1", "approve", None, "owner").unwrap();
+    assert!(matches!(run(&asks, &k, "v").0, Outcome::Done(_)));
+}
+
+#[test]
+fn a_failure_is_told_even_after_a_question_was_answered() {
+    // Any question answered earlier in the run counted as "someone was
+    // told", so a later failure that no task's own policy covered reached
+    // nobody.
+    plays(
+        &(program(
+            r#"
+  ask owner -> ok: Approval { label: "go?" }
+  final = repeat up to 2 until draft.words <= 1 {
+    task w -> draft: Text { goal: "g" tools: [] ensure draft.exists }
+    yield draft
+  }
+  ensure final.exists
+  return final"#,
+        ) + r#"
+test "the run fails after its question, and someone hears" {
+  run main() as owner
+  answer ok with approve
+  task w returns "far too many words"
+  expect failed
+  expect event notify.sent
+}
+"#),
+    );
+}
+
+#[test]
+fn small_things_the_fifth_review_found() {
+    // Two signals from outside in the same instant are two signals.
+    let p = accepted(TEAM);
+    let v = json!({"day": "d", "errors": 9});
+    let a = spina::signal_from_outside(&p, "incident", &v, "owner").unwrap();
+    let b = spina::signal_from_outside(&p, "incident", &v, "owner").unwrap();
+    assert_ne!(a[0].id, b[0].id);
+    assert!(spina::serve::safe_id(&a[0].id));
+
+    // A file that is not a board fails the run, with its reason: it does
+    // not bring the engine down and leave the run "running" for ever.
+    for junk in [
+        "[]",
+        "{\"values\": 3}",
+        "{\"values\":{\"hits\":\"x\"},\"applied\":[]}",
+    ] {
+        let board = scratch("junk-board.json");
+        std::fs::write(&board, junk).unwrap();
+        let p = accepted(&format!(
+            "team {{ metric hits: Int = 0 }}\n{}",
+            program("  post hits += 1\n  ensure hits > 0\n  return \"ok\"")
+        ));
+        let mut host = Fixed(json!("v"), 0);
+        let r = Engine::new(&p, &mut host)
+            .journal(&scratch("junk-board.jsonl"))
+            .board(spina::board::FileBoard(board.into()))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(
+            matches!(r.outcome, Outcome::Failed(_)),
+            "{junk}: {:?}",
+            r.outcome
+        );
+    }
+
+    // A call made again after a refused attempt is the same call: it does
+    // not count twice against `limit tool_call`.
+    plays(
+        &(governed("  limit tool_call mail.* to 1")
+            .replace("retry 1", "retry 2")
+            .replace("ensure out.exists }", "ensure out == \"second\" }")
+            + r#"
+test "the same call, made again, counts once" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  task t calls send(to: "bob") returns "first"
+    then calls send(to: "bob") returns "second"
+  expect done
+}
+"#),
+    );
+
+    // Of two rules that speak of one tool, the first gives both who is
+    // asked and for how long.
+    plays(
+        &(governed("  approve tool_call mail.* by owner\n  approve tool_call mail.send by member timeout 1h")
+            + r#"
+test "the owner's rule has no time limit, and it is the one that applies" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  task t calls send(to: "ana@example.org") returns "done"
+  later 3h
+  expect waiting
+}
+"#),
+    );
+}
+
+#[test]
+fn two_people_answering_one_question_are_served_in_turn() {
+    let p = accepted(&program(
+        r#"
+  ask owner -> ok: Approval { label: "go?" }
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out"#,
+    ));
+    for round in 0..15 {
+        let j = scratch(&format!("two-answers-{round}.jsonl"));
+        assert!(matches!(run(&p, &j, "v").0, Outcome::Waiting));
+        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
+            let hands: Vec<_> = ["approve", "reject"]
+                .into_iter()
+                .map(|a| {
+                    let j = j.clone();
+                    s.spawn(move || spina::answer(&j, "1.1", a, None, "owner"))
+                })
+                .collect();
+            hands.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(
+            results.iter().filter(|r| r.is_ok()).count(),
+            1,
+            "one answer is recorded, the other person is told: {results:?}"
+        );
+        let text = std::fs::read_to_string(&j).unwrap();
+        assert_eq!(text.matches("\"ask.answered\"").count(), 1);
+    }
 }

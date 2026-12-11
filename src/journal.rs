@@ -20,20 +20,41 @@ pub struct Approval {
 }
 
 /// The mark that one process is playing a run: a file beside the journal,
-/// holding that process's number, taken away when it stops.
+/// holding that process's number and its machine's name, taken away when it
+/// stops. Its date is renewed each time the run writes.
 struct Held(std::path::PathBuf);
+
+impl Held {
+    fn beat(&self) {
+        if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&self.0) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
+    }
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
+        OURS.lock().unwrap().retain(|p| *p != self.0);
         let _ = std::fs::remove_file(&self.0);
     }
 }
 
+/// The marks this very process holds: its own number in a mark it does not
+/// hold is someone else's (another machine sharing the directory, where
+/// process numbers repeat), or what an earlier process left.
+static OURS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+fn machine() -> String {
+    std::fs::read_to_string("/etc/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .map(|h| h.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// Whether a process of this machine is still there.
 fn alive(pid: u32) -> bool {
-    if pid == std::process::id() {
-        return true;
-    }
     let proc = std::path::Path::new("/proc");
     if proc.is_dir() {
         return proc.join(pid.to_string()).exists();
@@ -46,9 +67,47 @@ fn alive(pid: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the mark at `path` is held by a process still playing.
+fn held_by_another(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    let pid = lines.next()?.trim().parse::<u32>().ok()?;
+    let host = lines.next().unwrap_or("").trim().to_string();
+    let who = format!(
+        "process {pid}{}",
+        if host.is_empty() {
+            String::new()
+        } else {
+            format!(" on {host}")
+        }
+    );
+    if host != machine() {
+        // Another machine: its processes cannot be seen from here. The mark
+        // counts while it is fresh; a run writes at least every few minutes.
+        let fresh = std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < std::time::Duration::from_secs(15 * 60));
+        return fresh.then_some(who);
+    }
+    if pid == std::process::id() {
+        return OURS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p == path)
+            .then_some(who);
+    }
+    alive(pid).then_some(who)
+}
+
 pub struct Journal {
     /// Held while this process plays the run; see `play`.
     held: Option<Held>,
+    /// The file ends on half a line, left by a crash: the next line written
+    /// starts on a line of its own.
+    ragged: bool,
     out: Option<std::fs::File>,
     pub plan: String,
     seq: u64,
@@ -81,6 +140,7 @@ impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
             held: None,
+            ragged: false,
             out: None,
             plan: plan.to_string(),
             seq: 0,
@@ -104,23 +164,25 @@ impl Journal {
         if let Some(p) = path {
             if let Ok(text) = std::fs::read_to_string(p) {
                 // A process killed mid-write leaves half a last line. It was
-                // never a recorded event: cut it off, or the next line would
-                // be glued to it and the run could not be read again.
+                // never a recorded event, and it is not read as one. It is
+                // not cut off here either: whoever only reads a run changes
+                // nothing in it, and the half line may be one a living
+                // process is still writing. `play` cuts it, under its mark.
                 let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
-                if complete < text.len() {
-                    let file = std::fs::OpenOptions::new()
-                        .write(true)
-                        .open(p)
-                        .map_err(|e| format!("{p}: {e}"))?;
-                    file.set_len(complete as u64)
-                        .map_err(|e| format!("{p}: {e}"))?;
-                }
-                for (n, line) in text[..complete].lines().enumerate() {
+                j.ragged = complete < text.len();
+                for line in text[..complete].lines() {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let mut ev: Value = serde_json::from_str(line)
-                        .map_err(|e| format!("{p}: line {}: not an event ({e})", n + 1))?;
+                    // An event is written whole, in one write. A line that
+                    // is not one is what a crash cut, with a newline added
+                    // after it by a later writer: never a recorded event.
+                    let Ok(mut ev) = serde_json::from_str::<Value>(line) else {
+                        continue;
+                    };
+                    if !ev.is_object() || !ev["kind"].is_string() {
+                        continue;
+                    }
                     // The order of the lines is the order of the run: an
                     // event's number is its place in the file.
                     j.seq += 1;
@@ -155,43 +217,88 @@ impl Journal {
             return Journal::open(None, plan, print);
         };
         let mark = std::path::PathBuf::from(format!("{p}.playing"));
+        let taking = std::path::PathBuf::from(format!("{p}.taking"));
+        let mine = format!("{}\n{}\n", std::process::id(), machine());
         let mut tries = 0;
         let held = loop {
             tries += 1;
+            if tries > 200 {
+                return Err(format!(
+                    "{p}: could not take this run: its mark keeps changing hands"
+                ));
+            }
             match std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&mark)
             {
                 Ok(mut f) => {
-                    let _ = write!(f, "{}", std::process::id());
+                    OURS.lock().unwrap().push(mark.clone());
+                    let _ = f.write_all(mine.as_bytes());
                     break Held(mark);
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 20 => {
-                    let owner = std::fs::read_to_string(&mark)
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // A mark just created is empty for an instant.
+                    let empty = std::fs::metadata(&mark).is_ok_and(|m| m.len() == 0);
+                    let young = std::fs::metadata(&mark)
+                        .and_then(|m| m.modified())
                         .ok()
-                        .and_then(|t| t.trim().parse::<u32>().ok());
-                    match owner {
-                        Some(pid) if pid != std::process::id() && alive(pid) => {
-                            return Err(format!(
-                                "{p}: this run is being played by another process ({pid}). \
-                                 One process plays a run at a time; `spina status` shows where it is."
-                            ));
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age < std::time::Duration::from_secs(2));
+                    if empty && young {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        continue;
+                    }
+                    if let Some(who) = held_by_another(&mark) {
+                        return Err(format!(
+                            "{p}: this run is being played by another process ({who}). \
+                             One process plays a run at a time; `spina status` shows where it is."
+                        ));
+                    }
+                    // Left by a process that is gone. Only one of those who
+                    // see that takes it away: the one that gets `.taking`.
+                    match std::fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&taking)
+                    {
+                        Ok(_) => {
+                            if held_by_another(&mark).is_none() {
+                                let _ = std::fs::remove_file(&mark);
+                            }
+                            let _ = std::fs::remove_file(&taking);
                         }
-                        // Just created and not yet written: look again.
-                        None if tries < 5 => {
-                            std::thread::sleep(std::time::Duration::from_millis(20))
-                        }
-                        // Its process is gone (or it is ours, from an engine
-                        // that ended without cleaning up): the run is free.
-                        _ => {
-                            let _ = std::fs::remove_file(&mark);
+                        Err(_) => {
+                            // Someone else is taking it; a `.taking` left by
+                            // a crash does not block for ever.
+                            let stale = std::fs::metadata(&taking)
+                                .and_then(|m| m.modified())
+                                .ok()
+                                .and_then(|t| t.elapsed().ok())
+                                .is_some_and(|age| age > std::time::Duration::from_secs(5));
+                            if stale {
+                                let _ = std::fs::remove_file(&taking);
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
                         }
                     }
                 }
                 Err(e) => return Err(format!("{}: {e}", mark.display())),
             }
         };
+        // Under the mark, and only there: what a crash left half written is
+        // cut off, so the next line is not glued to it.
+        if let Ok(text) = std::fs::read_to_string(p) {
+            let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
+            if complete < text.len() {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(p)
+                    .map_err(|e| format!("{p}: {e}"))?;
+                file.set_len(complete as u64)
+                    .map_err(|e| format!("{p}: {e}"))?;
+            }
+        }
         let mut j = Journal::open(Some(p), plan, print)?;
         j.held = Some(held);
         Ok(j)
@@ -291,8 +398,18 @@ impl Journal {
             "addr": addr, "path": path, "kind": kind, "k": key, "data": data,
         });
         if let Some(f) = &mut self.out {
-            if let Err(e) = writeln!(f, "{ev}") {
+            // One line, one write: a reader never sees half an event, and a
+            // line added by another process (an answer) cannot land inside it.
+            let lead = if std::mem::take(&mut self.ragged) {
+                "\n"
+            } else {
+                ""
+            };
+            if let Err(e) = f.write_all(format!("{lead}{ev}\n").as_bytes()) {
                 self.broken = Some(format!("the journal cannot be written: {e}"));
+            }
+            if let Some(h) = &self.held {
+                h.beat();
             }
         }
         ev["seq"] = json!(self.seq);
@@ -414,12 +531,19 @@ impl Journal {
     }
 
     /// How many calls agents have made to the tools a pattern speaks of.
-    pub fn calls_to(&self, pattern: &str) -> i64 {
-        self.events
+    /// A call is named by its key: made again after a refused attempt or a
+    /// crash, it is the same call and counts once. `but` is the call being
+    /// weighed now, which is not counted against itself.
+    pub fn calls_to(&self, pattern: &str, but: &str) -> i64 {
+        let keys: HashSet<&str> = self
+            .events
             .iter()
             .filter(|e| e["kind"] == "tool.called" && e["data"]["by"].is_null())
             .filter(|e| crate::ast::tool_matches(pattern, e["data"]["tool"].as_str().unwrap_or("")))
-            .count() as i64
+            .filter_map(|e| e["data"]["key"].as_str())
+            .filter(|k| *k != but)
+            .collect();
+        keys.len() as i64
     }
 
     /// The tool calls of a step that a person was asked about, with the
@@ -612,8 +736,8 @@ impl Shared {
     pub fn spent(&self, currency: &str) -> (i64, i64) {
         self.with(|j| j.spent(currency))
     }
-    pub fn calls_to(&self, pattern: &str) -> i64 {
-        self.with(|j| j.calls_to(pattern))
+    pub fn calls_to(&self, pattern: &str, but: &str) -> i64 {
+        self.with(|j| j.calls_to(pattern, but))
     }
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         self.with(|j| j.approvals(addr))

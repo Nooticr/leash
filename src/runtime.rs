@@ -720,6 +720,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn actions(&mut self, acts: &'a [Action], addr: &str, path: &str, origin: &str, end: &Value) {
+        // What a failure's own hooks say reaches a person about it.
+        if matches!(origin, "on error" | "timeout")
+            && acts
+                .iter()
+                .any(|a| matches!(a, Action::Notify(..) | Action::Ask(..)))
+        {
+            self.heard();
+        }
         let was = std::mem::replace(&mut self.in_hook, true);
         for a in acts {
             match a {
@@ -767,8 +775,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.in_hook = was;
     }
 
-    fn note(&mut self, addr: &str, path: &str, to: &str, message: &str) {
+    /// A person has now heard that this run is going wrong. Not every note
+    /// or question is that: a question answered an hour ago, or a "this is
+    /// done" sent on the way, says nothing of a failure that comes later.
+    /// Found by a review: after any answered question, a failure that no
+    /// task's own policy covered was told to nobody.
+    fn heard(&self) {
         self.told.store(true, Ordering::SeqCst);
+    }
+
+    fn note(&mut self, addr: &str, path: &str, to: &str, message: &str) {
         self.emit(
             addr,
             path,
@@ -781,6 +797,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn note_deciders(&mut self, addr: &str, path: &str, message: &str) {
         for role in self.decide.last().cloned().unwrap_or_default() {
             self.note(addr, path, &role, message);
+            self.heard();
         }
     }
 
@@ -840,8 +857,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
         choices: &[&str],
         context: Value,
     ) -> R<Value> {
-        // Asking is telling: whoever answers, or is yet to, knows.
-        self.told.store(true, Ordering::SeqCst);
         if let Some(a) = self.journal.answer(id, idx) {
             return Ok(a);
         }
@@ -1642,6 +1657,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Value::Null,
             )?;
             if ans["answer"] != "approve" {
+                // The person who said no knows.
+                self.heard();
                 return self.task_failed(&a, &p, "rejected before it ran");
             }
         }
@@ -1694,12 +1711,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A question of the policy left unanswered past its `timeout` is
             // a no: a run does not wait on a person for ever.
             for ap in self.journal.approvals(&a) {
-                let limit = self.file.policy.iter().find_map(|rule| match rule {
-                    Policy::Approve(pattern, _, Some(d), _) if tool_matches(pattern, &ap.tool) => {
-                        expr::duration_ms(d)
-                    }
-                    _ => None,
-                });
+                // The same rule that named who is asked: the first that
+                // speaks of this tool, with a time limit or without one.
+                let limit = self
+                    .file
+                    .policy
+                    .iter()
+                    .find_map(|rule| match rule {
+                        Policy::Approve(pattern, _, d, _) if tool_matches(pattern, &ap.tool) => {
+                            Some(d.as_deref().and_then(expr::duration_ms))
+                        }
+                        _ => None,
+                    })
+                    .flatten();
                 let waited = (now_ms() + self.skew_ms).saturating_sub(ap.at);
                 if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
                     self.journal.time_out(&ap.id);
@@ -1748,6 +1772,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if let Action::Notify(role, msg) = act {
                             let m = self.render(msg);
                             self.note(&a, &p, role, &m);
+                            self.heard();
                         }
                     }
                 }
@@ -1760,6 +1785,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let message = self.render(msg);
                 let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
                 let context = json!({"task": t.name, "last_error": self.journal.last_error(&a)});
+                // Asked about the failure, a person knows of it.
+                self.heard();
                 let ans = self.ask(
                     &a,
                     &a,
@@ -2033,6 +2060,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let ms = began.elapsed().as_millis() as i64;
             self.charge(0, ms);
             let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
+            // The day's total first, the turn's own record after: a process
+            // killed between the two has counted the turn, never missed it.
+            if let Err(why) = self.account(
+                &format!("{a}:{attempt}:{turn}"),
+                &money(agent, reply.input_tokens, reply.output_tokens),
+            ) {
+                self.flying.fetch_sub(1, Ordering::SeqCst);
+                return Err(Fault::Policy(why));
+            }
             self.emit(
                 a,
                 p,
@@ -2041,10 +2077,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
                     "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
                     "money": money(agent, reply.input_tokens, reply.output_tokens)}),
-            );
-            self.account(
-                &format!("{a}:{attempt}:{turn}"),
-                &money(agent, reply.input_tokens, reply.output_tokens),
             );
             self.flying.fetch_sub(1, Ordering::SeqCst);
             messages.push(Msg::Assistant {
@@ -2132,26 +2164,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let key = call_key(&self.run_id, a, &full, &call.args, nth);
                 // The policy: so many calls per run, and for some tools a
                 // person's yes to this very call.
-                for rule in &self.file.policy {
-                    match rule {
-                        Policy::LimitCalls(pattern, most, _)
-                            if tool_matches(pattern, &full)
-                                && self.journal.calls_to(pattern) >= *most =>
-                        {
-                            let why =
-                                format!("the policy allows {most} call(s) to {pattern} per run");
-                            self.emit(
-                                a,
-                                p,
-                                "gate.blocked",
-                                attempt,
-                                json!({"tool": full, "require": why}),
-                            );
-                            return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
-                        }
-                        _ => {}
-                    }
+                if let Some(why) = self.over_calls(&full, &key) {
+                    self.emit(
+                        a,
+                        p,
+                        "gate.blocked",
+                        attempt,
+                        json!({"tool": full, "require": why}),
+                    );
+                    return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
                 }
+                // The first rule that speaks of this tool: its role, its limit.
                 let approver = self.file.policy.iter().find_map(|rule| match rule {
                     Policy::Approve(pattern, role, _, _) if tool_matches(pattern, &full) => {
                         Some(role.clone())
@@ -2188,13 +2211,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(_) => return Err(Fault::Waiting),
                     }
                 }
-                self.emit(
-                    a,
-                    p,
-                    "tool.called",
-                    attempt,
-                    json!({"tool": full, "args": call.args, "key": key}),
-                );
+                {
+                    // Counting and recording are one gesture: two tasks side
+                    // by side cannot both make the last call allowed.
+                    let till = self.till.clone();
+                    let _till = till.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(why) = self.over_calls(&full, &key) {
+                        self.emit(
+                            a,
+                            p,
+                            "gate.blocked",
+                            attempt,
+                            json!({"tool": full, "require": why}),
+                        );
+                        return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
+                    }
+                    self.emit(
+                        a,
+                        p,
+                        "tool.called",
+                        attempt,
+                        json!({"tool": full, "args": call.args, "key": key}),
+                    );
+                }
                 let began = Instant::now();
                 let (content, is_error) = match self.host.tool_keyed(&full, &call.args, &key) {
                     Ok(v) => (expr::text(&v), false),
@@ -2252,24 +2291,41 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Adds what a model turn cost to the day's total, once: `turn` names it.
-    fn account(&self, turn: &str, cost: &Value) {
+    fn account(&self, turn: &str, cost: &Value) -> Result<(), String> {
         if !self.daily_limits() {
-            return;
+            return Ok(());
         }
         let (Some(currency), Some(micros), Some(board)) = (
             cost["currency"].as_str(),
             cost["micros"].as_i64(),
             self.board.as_ref(),
         ) else {
-            return;
+            return Ok(());
         };
-        let _ = board.post(
-            &format!("{}:{turn}", self.run_id),
-            &crate::board::spent_key(currency),
-            true,
-            &Value::from(micros),
-            &Value::from(0),
-        );
+        board
+            .post(
+                &format!("{}:{turn}", self.run_id),
+                &crate::board::spent_key(currency),
+                true,
+                &Value::from(micros),
+                &Value::from(0),
+            )
+            .map(|_| ())
+            .map_err(|m| format!("the day's spending could not be written down: {m}"))
+    }
+
+    /// Whether one more call to a tool would pass a `limit tool_call`.
+    fn over_calls(&self, full: &str, key: &str) -> Option<String> {
+        self.file.policy.iter().find_map(|rule| match rule {
+            Policy::LimitCalls(pattern, most, _)
+                if tool_matches(pattern, full) && self.journal.calls_to(pattern, key) >= *most =>
+            {
+                Some(format!(
+                    "the policy allows {most} call(s) to {pattern} per run"
+                ))
+            }
+            _ => None,
+        })
     }
 
     /// The policy's limits on a whole run, looked at before each model turn.
@@ -2355,10 +2411,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .into_iter()
                 .enumerate()
             {
-                self.account(
+                if let Err(why) = self.account(
                     &format!("{a}:{n}:judge{i}:{}", en.src().len()),
                     &turn["money"],
-                );
+                ) {
+                    failed.push(why);
+                }
                 self.emit(a, p, "agent.turn", n, turn);
             }
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
@@ -2480,6 +2538,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         0,
                         json!({"reason": format!("rejected by {}", s.role)}),
                     );
+                    // The person who said no knows.
+                    self.heard();
                     return Err(Stop::Failed(format!("{p}: rejected by {}", s.role)));
                 }
                 Value::Bool(true)
