@@ -444,7 +444,27 @@ pub fn status(journal: &str) -> Result<Value, String> {
             .sum()
     };
     let count = |kind: &str| j.events.iter().filter(|e| e["kind"] == kind).count();
+    // Money, per currency, for the agents that have a price.
+    let mut money: std::collections::BTreeMap<String, i64> = Default::default();
+    for e in j.events.iter().filter(|e| e["kind"] == "agent.turn") {
+        if let (Some(c), Some(m)) = (
+            e["data"]["money"]["currency"].as_str(),
+            e["data"]["money"]["micros"].as_i64(),
+        ) {
+            *money.entry(c.to_string()).or_default() += m;
+        }
+    }
+    let money: serde_json::Map<String, Value> = money
+        .into_iter()
+        .map(|(c, micros)| {
+            (
+                c,
+                json!(format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000)),
+            )
+        })
+        .collect();
     let cost = json!({
+        "money": money,
         "model_turns": count("agent.turn"),
         "input_tokens": sum("agent.turn", "input_tokens"),
         "output_tokens": sum("agent.turn", "output_tokens"),

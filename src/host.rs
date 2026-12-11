@@ -53,8 +53,11 @@ pub struct TurnRequest<'c> {
     pub system: &'c str,
     pub messages: &'c [Msg],
     pub tools: &'c [ToolSpec],
-    /// Everything the task may read. A scripted host answers from it.
+    /// What the agent is given to read: the values its task mentions.
     pub inputs: &'c Value,
+    /// Everything visible where the task stands. A scripted host answers
+    /// from it; a model is not sent it.
+    pub scope: &'c Value,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -97,6 +100,12 @@ pub trait Host: Send {
     /// How a tool is described to a model. `full` is `set.tool`.
     fn tool_spec(&mut self, full: &str) -> ToolSpec;
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String>;
+    /// A tool called for an agent, with the key that names this very call:
+    /// the same step of the same run asking the same thing. A tool that writes
+    /// can use it to do the thing once, however often it is asked.
+    fn tool_keyed(&mut self, full: &str, args: &Value, _key: &str) -> Result<Value, String> {
+        self.tool(full, args)
+    }
     /// A model's verdict for `ensure judge "..."`. None: no judge answered.
     fn judge(
         &mut self,

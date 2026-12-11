@@ -43,6 +43,24 @@ fn shift(err: &str, off: usize) -> String {
     }
 }
 
+/// `"4.00"` -> 4_000_000: an amount in millionths, with no rounding on the way.
+fn decimal_micros(text: &str) -> Option<i64> {
+    let (whole, frac) = text.trim().split_once('.').unwrap_or((text.trim(), ""));
+    if whole.is_empty()
+        || !whole.chars().all(|c| c.is_ascii_digit())
+        || !frac.chars().all(|c| c.is_ascii_digit())
+        || frac.len() > 6
+    {
+        return None;
+    }
+    let frac = format!("{frac:0<6}");
+    whole
+        .parse::<i64>()
+        .ok()?
+        .checked_mul(1_000_000)?
+        .checked_add(frac.parse().ok()?)
+}
+
 fn plain(s: &str) -> String {
     s.replace(OPEN, "{").replace(CLOSE, "}")
 }
@@ -236,6 +254,10 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             let key = self.ident()?;
+            if key == "price" && self.is_sym("{") {
+                a.price = Some(self.price()?);
+                continue;
+            }
             self.expect_sym(":")?;
             match key.as_str() {
                 "provider" => a.provider = self.ident()?,
@@ -260,6 +282,44 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         Ok(a)
+    }
+
+    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million tokens.
+    fn price(&mut self) -> PResult<(i64, i64, String)> {
+        let line = self.line();
+        self.expect_sym("{")?;
+        let (mut input, mut output, mut currency) = (None, None, "USD".to_string());
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match key.as_str() {
+                "currency" => currency = self.ident()?,
+                "input" | "output" => {
+                    let text = self.string()?;
+                    let micros = decimal_micros(&text).ok_or_else(|| {
+                        format!("line {line}: `{text}` is not an amount: write it like \"4.00\"")
+                    })?;
+                    if key == "input" {
+                        input = Some(micros);
+                    } else {
+                        output = Some(micros);
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "line {line}: a price takes `input`, `output` and `currency`, not `{key}`"
+                    ))
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        match (input, output) {
+            (Some(i), Some(o)) => Ok((i, o, currency)),
+            _ => Err(format!(
+                "line {line}: a price needs both `input` and `output`"
+            )),
+        }
     }
 
     /// `tools web { url: "..." key: WEB_TOKEN use: [fetch_page] }`
@@ -951,6 +1011,7 @@ impl<'s> Parser<'s> {
             by: None,
             system: None,
             tools: vec![],
+            reads: vec![],
             autonomy: None,
             ensures: vec![],
             on_fail: None,
@@ -971,6 +1032,8 @@ impl<'s> Parser<'s> {
                 t.goal = self.parts(&s, l)?;
             } else if self.setting("tools")? {
                 t.tools = self.ident_list()?;
+            } else if self.setting("reads")? {
+                t.reads = self.ident_list()?;
             } else if self.setting("autonomy")? {
                 t.autonomy = Some(self.autonomy()?);
             } else if self.is_kw("ensure") {
@@ -980,7 +1043,7 @@ impl<'s> Parser<'s> {
                 t.on_fail = Some(self.actions_block()?);
             } else {
                 return self.err(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `autonomy`, `ensure` and `on fail`",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `reads`, `autonomy`, `ensure` and `on fail`",
                 );
             }
         }

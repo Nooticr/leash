@@ -80,7 +80,7 @@ impl Host for TestHost<'_> {
             for (i, (tool, args)) in script.calls.iter().enumerate() {
                 let mut obj = Map::new();
                 for (name, e) in args {
-                    obj.insert(name.clone(), eval_in(self.file, e, req.inputs)?);
+                    obj.insert(name.clone(), eval_in(self.file, e, req.scope)?);
                 }
                 calls.push(ToolCall {
                     id: format!("call_{i}"),
@@ -106,7 +106,7 @@ impl Host for TestHost<'_> {
             .and_then(|t| t.schema["required"][0].as_str())
             .unwrap_or("result")
             .to_string();
-        let value = eval_in(self.file, e, req.inputs)?;
+        let value = eval_in(self.file, e, req.scope)?;
         Ok(Turn {
             calls: vec![ToolCall {
                 id: "submit".into(),

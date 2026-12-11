@@ -2765,11 +2765,10 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
         // The result handed in bare, without its name around it.
         said(r#"{"tool": "submit", "args": "a short note"}"#),
     ]);
-    let p = accepted(
-        &LOCAL
-            .replace("URL", &url)
-            .replace("MODE", "tool_calls: json"),
-    );
+    let p = accepted(&LOCAL.replace("URL", &url).replace(
+        "MODE",
+        "tool_calls: json price { input: \"4.00\" output: \"20.00\" currency: EUR }",
+    ));
     let j = scratch("local.jsonl");
     let r = Engine::live(&p)
         .journal(&j)
@@ -2812,6 +2811,20 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
     assert_eq!(
         s["cost"]["input_tokens"], 30,
         "tokens are counted from what the server reports"
+    );
+    // 3 turns of 10 tokens in at 4.00 and 5 out at 20.00 per million.
+    assert_eq!(s["cost"]["money"]["EUR"], "0.000420");
+    refused(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "price { input: \"four\" output: \"1\" }"),
+        "is not an amount",
+    );
+    refused(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "price { input: \"4.00\" }"),
+        "needs both",
     );
 
     refused(
@@ -2857,4 +2870,136 @@ fn the_openai_door_speaks_native_tool_calls() {
     );
     assert_eq!(seen[0]["reasoning_effort"], "low");
     assert!(seen[0].get("response_format").is_none());
+}
+
+// --------------------------------------------- what the spec still owed
+
+#[test]
+fn an_agent_is_given_what_its_task_mentions_and_no_more() {
+    let p = accepted(&program(
+        r#"
+  task a -> secret: Text { goal: "g" tools: [] ensure secret.exists }
+  task b -> public: Text { goal: "g" tools: [] ensure public.exists }
+  task c -> extra: Text { goal: "g" tools: [] ensure extra.exists }
+  task t -> out: Text {
+    goal:  "Write about {public}"
+    reads: [extra]
+    tools: []
+    ensure out.len >= n
+  }
+  ensure out.exists
+  return out"#,
+    ));
+    let mut host = Listening(vec!["value-of-it"], vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let told = &host.1[3];
+    let read = told
+        .split("What you can read:")
+        .nth(1)
+        .unwrap()
+        .split("When `out`")
+        .next()
+        .unwrap();
+    // Mentioned in the goal, named by `reads:`, used by an `ensure`.
+    assert!(
+        read.contains("\"public\"") && read.contains("\"extra\"") && read.contains("\"n\""),
+        "{read}"
+    );
+    assert!(
+        !read.contains("secret"),
+        "a value the task never mentions is not sent: {read}"
+    );
+    refused(
+        &program(
+            r#"
+  task t -> out: Text { goal: "g" reads: [nope] tools: [] ensure out.exists }
+  ensure out.exists
+  return out"#,
+        ),
+        "`reads: nope`: nothing of that name exists here",
+    );
+}
+
+/// Calls its one tool, then hands in "bad" on the first attempt and "good" after.
+struct Keyed(Vec<String>, usize);
+
+impl Host for &mut Keyed {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if req.turn == 0 {
+            return Ok(Turn {
+                calls: vec![ToolCall {
+                    id: "c".into(),
+                    name: "fetch".into(),
+                    args: json!({"url": "u"}),
+                }],
+                ..Default::default()
+            });
+        }
+        self.1 += 1;
+        let v = if req.attempt == 1 { "bad" } else { "good" };
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({"out": v}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("page"))
+    }
+    fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        self.0.push(key.to_string());
+        self.tool(full, args)
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_tool_call_carries_a_key_that_names_it_across_attempts() {
+    let p = accepted(&program(
+        r#"
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out == "good" }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("keys.jsonl");
+    let mut host = Keyed(vec![], 0);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(
+        host.0.len(),
+        2,
+        "the tool was asked twice: once per attempt"
+    );
+    assert!(host.0[0].len() >= 16);
+    assert_eq!(
+        host.0[0], host.0[1],
+        "the same step asking the same thing is the same call"
+    );
+    assert!(std::fs::read_to_string(&j)
+        .unwrap()
+        .contains(&format!("\"key\":\"{}\"", host.0[0])));
+    // Another run of the same program is another run.
+    let mut other = Keyed(vec![], 0);
+    Engine::new(&p, &mut other)
+        .journal(&scratch("keys2.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert_ne!(other.0[0], host.0[0]);
 }

@@ -196,6 +196,8 @@ pub struct Task {
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
     pub tools: Vec<String>,
+    /// Values the agent is given besides those its text mentions.
+    pub reads: Vec<String>,
     pub autonomy: Option<Autonomy>,
     pub ensures: Vec<Ensure>,
     pub on_fail: Option<Vec<Action>>,
@@ -344,6 +346,9 @@ pub struct AgentDecl {
     pub system_ref: Option<String>,
     /// `off`, `low`, `medium`, `high`, `xhigh` or `max`.
     pub thinking: Option<String>,
+    /// What its tokens cost, per million, as (input, output) in millionths
+    /// of the currency, and the currency: `price { input: "4.00" … }`.
+    pub price: Option<(i64, i64, String)>,
     /// How the model asks for a tool: `native` (the provider's own tool
     /// calls) or `json` (one JSON object in its answer, read by the engine),
     /// for small models and servers that have no tool calls of their own.

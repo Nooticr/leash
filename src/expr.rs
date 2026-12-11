@@ -84,6 +84,54 @@ pub fn duration_ms(d: &str) -> Option<i64> {
     n.checked_mul(unit)
 }
 
+/// The names an expression reads from around it.
+pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
+    match e {
+        Expr::Lit(_) => {}
+        Expr::Var(n) => {
+            if !bound.contains(n) && !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        Expr::Str(parts) => parts_read(parts, bound, out),
+        Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => reads(o, bound, out),
+        Expr::Binary(l, _, r) => {
+            reads(l, bound, out);
+            reads(r, bound, out);
+        }
+        Expr::List(items) => items.iter().for_each(|x| reads(x, bound, out)),
+        Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
+        Expr::Struct(_, items) => {
+            for i in items {
+                match i {
+                    StructItem::Spread(x) | StructItem::Field(_, x) => reads(x, bound, out),
+                }
+            }
+        }
+        Expr::Call(o, _, args) => {
+            reads(o, bound, out);
+            for a in args {
+                match a {
+                    Arg::Expr(x) => reads(x, bound, out),
+                    Arg::Lambda(p, body) => {
+                        bound.push(p.clone());
+                        reads(body, bound, out);
+                        bound.pop();
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn parts_read(parts: &[Part], bound: &mut Vec<String>, out: &mut Vec<String>) {
+    for p in parts {
+        if let Part::Expr(x) = p {
+            reads(x, bound, out);
+        }
+    }
+}
+
 /// Does the expression call a tool (`check ...`)?
 pub fn has_check(e: &Expr) -> bool {
     match e {

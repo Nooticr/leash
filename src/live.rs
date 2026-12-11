@@ -521,8 +521,17 @@ impl Host for LiveHost {
     }
 
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        self.tool_keyed(full, args, "")
+    }
+
+    fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
-        let r = self.rpc(set, "tools/call", json!({"name": name, "arguments": args}))?;
+        let mut params = json!({"name": name, "arguments": args});
+        if !key.is_empty() {
+            // Where MCP carries what is about the call and not part of it.
+            params["_meta"] = json!({"idempotencyKey": key});
+        }
+        let r = self.rpc(set, "tools/call", params)?;
         let text: Vec<&str> = r["content"]
             .as_array()
             .into_iter()
@@ -565,6 +574,7 @@ impl Host for LiveHost {
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &Value::Null,
+                scope: &Value::Null,
             })
             .ok()?;
         turn.calls

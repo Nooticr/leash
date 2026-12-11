@@ -13,7 +13,7 @@ const USAGE: &str = "spina: a workflow language for agents
                 --as ROLE [--value JSON]
   spina status <RUN.jsonl>
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
-  spina serve  <program> [--port 7700] [--runs DIR]
+  spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys this machine must hold
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
@@ -361,6 +361,9 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         c["attempts_refused"],
         c["busy_ms"].as_u64().unwrap_or(0) as f64 / 1000.0
     );
+        for (currency, amount) in c["money"].as_object().into_iter().flatten() {
+            println!("      {} {currency}", amount.as_str().unwrap_or(""));
+        }
     }
     for step in s["steps"].as_array().into_iter().flatten() {
         let (state, path) = (
@@ -412,6 +415,8 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     }
     let port = flags.get("port").map(String::as_str).unwrap_or("7700");
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
-    spina::serve::serve(program, runs, &format!("127.0.0.1:{port}"))?;
+    // On this machine only, unless told otherwise.
+    let host = flags.get("host").map(String::as_str).unwrap_or("127.0.0.1");
+    spina::serve::serve(program, runs, &format!("{host}:{port}"))?;
     Ok(0)
 }

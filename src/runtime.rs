@@ -36,6 +36,45 @@ pub struct Spend {
     used_ms: i64,
 }
 
+fn call_key(run: &str, addr: &str, tool: &str, args: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for part in [run, addr, tool, &args.to_string()] {
+        h.update(part.as_bytes());
+        h.update([0]);
+    }
+    h.finalize()
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// What a turn cost in money, when the agent has a price: millionths of the
+/// currency, counted in whole numbers.
+fn money(agent: &AgentDecl, input: u64, output: u64) -> Value {
+    match &agent.price {
+        Some((p_in, p_out, currency)) => {
+            let micros =
+                (input as i128 * *p_in as i128 + output as i128 * *p_out as i128) / 1_000_000;
+            json!({"currency": currency, "micros": micros as i64})
+        }
+        None => Value::Null,
+    }
+}
+
+/// A name for a run that no other run has: the time, the process, and a
+/// count within the process.
+fn new_run_id() -> String {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    format!(
+        "{:x}-{:x}-{:x}",
+        now_ms(),
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::SeqCst)
+    )
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -181,6 +220,8 @@ pub struct Runtime<'a, 'h> {
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
+    /// What names this run in the keys of its tool calls.
+    run_id: String,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
@@ -225,6 +266,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             decide: vec![vec![]],
             budgets: vec![],
             till: Arc::new(Mutex::new(())),
+            run_id: String::new(),
             rounds: vec![],
             skew_ms: 0,
             yields: vec![],
@@ -280,8 +322,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             &wf.name,
             "run.started",
             0,
-            json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl}),
+            json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
+                "id": new_run_id()}),
         );
+        // The id the run was given when it began, in whichever process.
+        self.run_id = self
+            .journal
+            .with(|j| {
+                j.events
+                    .first()
+                    .and_then(|e| e["data"]["id"].as_str().map(String::from))
+            })
+            .unwrap_or_default();
         self.scopes = vec![scope];
         let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
             // "Done" is claimed only once the journal shows the whole plan played.
@@ -912,6 +964,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 decide: self.decide.clone(),
                                 budgets: self.budgets.clone(),
                                 till: self.till.clone(),
+                                run_id: self.run_id.clone(),
                                 rounds: self.rounds.clone(),
                                 skew_ms: self.skew_ms,
                                 yields: vec![],
@@ -1258,7 +1311,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": goal, "tools": t.tools}),
         );
 
-        let inputs = self.snapshot();
+        // The agent is handed what its task speaks of, not the whole room:
+        // the names in its goal, its own system text and its checks, plus
+        // what `reads:` adds.
+        let scope = self.snapshot();
+        let mut wanted: Vec<String> = t.reads.clone();
+        let mut bound = vec![t.out_name.clone()];
+        expr::parts_read(&t.goal, &mut bound, &mut wanted);
+        if let Some(parts) = &t.system {
+            expr::parts_read(parts, &mut bound, &mut wanted);
+        }
+        for en in &t.ensures {
+            match en {
+                Ensure::Expr(e, _) => expr::reads(e, &mut bound, &mut wanted),
+                Ensure::Judge(parts, _) => expr::parts_read(parts, &mut bound, &mut wanted),
+            }
+        }
+        let inputs = Value::Object(
+            wanted
+                .iter()
+                .filter_map(|n| scope.get(n).map(|v| (n.clone(), v.clone())))
+                .collect(),
+        );
         let mut tools: Vec<ToolSpec> = vec![];
         for short in &t.tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
@@ -1317,6 +1391,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     messages: &messages,
                     tools: &tools,
                     inputs: &inputs,
+                    scope: &scope,
                 })
                 .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns))?;
             turns += 1;
@@ -1329,7 +1404,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "agent.turn",
                 attempt,
                 json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
-                    "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens}),
+                    "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
+                    "money": money(agent, reply.input_tokens, reply.output_tokens)}),
             );
             messages.push(Msg::Assistant {
                 raw: reply.raw.clone(),
@@ -1404,15 +1480,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         turns,
                     ));
                 }
+                // The key names this call for good: this run, this step, this
+                // tool, these arguments. Replayed after a crash or tried
+                // again, it is the same key, so a tool that writes can do
+                // the thing once.
+                let key = call_key(&self.run_id, a, &full, &call.args);
                 self.emit(
                     a,
                     p,
                     "tool.called",
                     attempt,
-                    json!({"tool": full, "args": call.args}),
+                    json!({"tool": full, "args": call.args, "key": key}),
                 );
                 let began = Instant::now();
-                let (content, is_error) = match self.host.tool(&full, &call.args) {
+                let (content, is_error) = match self.host.tool_keyed(&full, &call.args, &key) {
                     Ok(v) => (expr::text(&v), false),
                     Err(m) => (m, true),
                 };

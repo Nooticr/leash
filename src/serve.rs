@@ -6,6 +6,7 @@
 //!   GET  /runs/{id}?as=role    where the run stands
 //!   GET  /runs/{id}/events     the live feed (server-sent events)
 //!   POST /runs/{id}/answers    {ask, answer, value?, as}
+//!   GET  /runs?as=role&state=  the runs this role may watch
 //!   GET  /workflows            what this program can run
 
 use crate::{Engine, Outcome, Program};
@@ -161,6 +162,40 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     }
     let segments: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), segments.as_slice()) {
+        ("GET", ["runs"]) => {
+            // Every run this caller may watch, the newest last, optionally
+            // only those in one state.
+            let wanted = query_value(&req.query, "state");
+            let mut ids: Vec<String> = std::fs::read_dir(&server.runs)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let p = e.path();
+                    (p.extension().is_some_and(|x| x == "jsonl"))
+                        .then(|| p.file_stem().and_then(|s| s.to_str()).map(String::from))
+                        .flatten()
+                })
+                .collect();
+            ids.sort();
+            let mut list = vec![];
+            for id in ids {
+                let Ok(path) = readable(server, &id, &req) else {
+                    continue;
+                };
+                let Ok(s) = crate::status(&path) else {
+                    continue;
+                };
+                if wanted.is_some_and(|w| s["state"] != w) {
+                    continue;
+                }
+                list.push(json!({
+                    "id": id, "workflow": s["workflow"], "state": s["state"], "events": s["events"],
+                    "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
+                }));
+            }
+            respond(&stream, 200, &json!({"runs": list}))
+        }
         ("GET", ["workflows"]) => {
             let list: Vec<Value> = server
                 .program

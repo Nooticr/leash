@@ -1026,6 +1026,16 @@ impl<'a> Checker<'a> {
             ),
             None => {}
         }
+        for name in &t.reads {
+            if !scopes.iter().any(|sc| sc.contains(name)) {
+                let known: Vec<&str> = scopes.iter().flatten().map(String::as_str).collect();
+                let hint = near(name, known.into_iter());
+                self.err(
+                    t.line,
+                    format!("`reads: {name}`: nothing of that name exists here{hint}"),
+                );
+            }
+        }
         self.parts(&t.goal, scopes, t.line);
         if let Some(s) = &t.system {
             self.parts(s, scopes, t.line);
