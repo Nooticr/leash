@@ -3,7 +3,7 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
-use crate::ast::{AgentDecl, Endpoint, File};
+use crate::ast::{AgentDecl, ApiTool, Endpoint, File};
 use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -47,7 +47,35 @@ impl LiveHost {
                 .map(|e| (e.name.clone(), e.clone()))
                 .collect(),
             handlers: file.handler_sets.clone(),
-            specs: HashMap::new(),
+            // An api's tools are described in the program, not asked for.
+            specs: file
+                .tools
+                .iter()
+                .filter(|e| !e.apis.is_empty())
+                .map(|e| {
+                    let specs = e
+                        .apis
+                        .iter()
+                        .map(|t| {
+                            let mut props = serde_json::Map::new();
+                            for (name, ty) in &t.inputs {
+                                props.insert(name.clone(), crate::expr::schema(ty, file));
+                            }
+                            let names: Vec<&String> = t.inputs.iter().map(|(n, _)| n).collect();
+                            ToolSpec {
+                                name: t.name.clone(),
+                                description: if t.describe.is_empty() {
+                                    format!("{} {}", t.method.to_uppercase(), t.path)
+                                } else {
+                                    t.describe.clone()
+                                },
+                                schema: json!({"type": "object", "properties": props, "required": names}),
+                            }
+                        })
+                        .collect();
+                    (e.name.clone(), specs)
+                })
+                .collect(),
             sessions: HashMap::new(),
             http: ureq::AgentBuilder::new()
                 .try_proxy_from_env(true)
@@ -58,6 +86,101 @@ impl LiveHost {
                 .build(),
             next_id: 0,
             judged: (0, 0),
+        }
+    }
+
+    /// One request of an `api` tool. What the path names goes into the path;
+    /// the rest goes in the query for `get` and `delete`, in a JSON body
+    /// otherwise. The key that names the call travels as `Idempotency-Key`,
+    /// the header payment and messaging services read to do a thing once.
+    fn request(
+        &self,
+        ep: &Endpoint,
+        tool: &ApiTool,
+        args: &Value,
+        key: &str,
+    ) -> Result<Value, String> {
+        let base = ep.url.as_deref().unwrap_or("").trim_end_matches('/');
+        let mut left = args.as_object().cloned().unwrap_or_default();
+        let mut path = String::new();
+        let mut rest = tool.path.as_str();
+        while let Some(i) = rest.find('{') {
+            let j = rest[i..].find('}').map(|j| i + j).unwrap_or(rest.len());
+            path.push_str(&rest[..i]);
+            let name = &rest[i + 1..j.min(rest.len())];
+            let v = left
+                .remove(name)
+                .ok_or_else(|| format!("`{}` needs `{name}`", tool.name))?;
+            path.push_str(&encoded(&crate::expr::text(&v)));
+            rest = &rest[(j + 1).min(rest.len())..];
+        }
+        path.push_str(rest);
+        let method = tool.method.to_uppercase();
+        let in_query = matches!(method.as_str(), "GET" | "DELETE");
+        let mut url = format!("{base}{path}");
+        if in_query && !left.is_empty() {
+            let q: Vec<String> = left
+                .iter()
+                .map(|(k, v)| format!("{}={}", encoded(k), encoded(&crate::expr::text(v))))
+                .collect();
+            url.push_str(if url.contains('?') { "&" } else { "?" });
+            url.push_str(&q.join("&"));
+        }
+        let host = url
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split(['/', ':'])
+            .next()
+            .unwrap_or("");
+        let agent = if matches!(host, "127.0.0.1" | "localhost") {
+            &self.local
+        } else {
+            &self.http
+        };
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut req = agent
+                .request(&method, &url)
+                .timeout(call_limit(ep))
+                .set("accept", "application/json");
+            if let Some(k) = key_of(&ep.key, "") {
+                req = match &ep.header {
+                    Some(h) => req.set(h, &k),
+                    None => req.set("authorization", &format!("Bearer {k}")),
+                };
+            }
+            if !key.is_empty() {
+                req = req.set("idempotency-key", key);
+            }
+            let sent = if in_query {
+                req.call()
+            } else {
+                req.set("content-type", "application/json")
+                    .send_string(&Value::Object(left.clone()).to_string())
+            };
+            match sent {
+                Ok(r) => {
+                    let text = r.into_string().map_err(|e| format!("{url}: {e}"))?;
+                    // JSON is read as the value it is; anything else is text.
+                    return Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)));
+                }
+                // Busy or briefly down: asked again, under the same key.
+                Err(ureq::Error::Status(code, r))
+                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 4 =>
+                {
+                    let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
+                    std::thread::sleep(Duration::from_secs(wait.unwrap_or(tries * 2).min(20)));
+                }
+                Err(ureq::Error::Status(code, r)) => {
+                    let text = r.into_string().unwrap_or_default();
+                    let short: String = text.chars().take(300).collect();
+                    return Err(format!("HTTP {code} from {method} {url}: {short}"));
+                }
+                Err(_) if tries < 3 => std::thread::sleep(Duration::from_secs(tries * 2)),
+                Err(e) => return Err(format!("{method} {url}: {e}")),
+            }
         }
     }
 
@@ -574,6 +697,14 @@ impl Host for LiveHost {
 
     fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
+        if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
+            let tool = ep
+                .apis
+                .iter()
+                .find(|t| t.name == name)
+                .ok_or_else(|| format!("api `{set}` has no tool `{name}`"))?;
+            return self.request(ep, tool, args, key);
+        }
         let mut params = json!({"name": name, "arguments": args});
         if !key.is_empty() {
             // Where MCP carries what is about the call and not part of it.
@@ -682,4 +813,18 @@ fn call_limit(ep: &Endpoint) -> Duration {
         .and_then(crate::expr::duration_ms)
         .unwrap_or(60_000);
     Duration::from_millis(ms.max(1000) as u64)
+}
+
+/// A text as it may stand in a path or a query.
+fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }

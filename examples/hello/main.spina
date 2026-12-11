@@ -17,6 +17,11 @@ workflow main(name: Text = "world", times: Int = 2) -> Text {
   let shown = evens.map(n => n * times).join(", ")
   say "the even ones, {times} times over: {shown} (their sum was {evens.sum})"
 
+  // ...texts with `split`, `replace`, `lower`; numbers with `range`, `min`, `max`...
+  let words = "one two three".split(" ")
+  let size = if words.len > 5 { yield "long" } else if words.len > 2 { yield "medium" } else { yield "short" }
+  say "{words.len} words is {size}; counting: {range(1, min(times, 5)).sum}; today is {today}"
+
   // ...and a workflow can stop itself, with its reason.
   if times > 100 { fail "{times} is too many times" }
 

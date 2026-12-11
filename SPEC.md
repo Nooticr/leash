@@ -54,11 +54,12 @@ A workflow that hands nothing to an agent and asks nobody anything is plain
 computing: it needs no agent, no role, no `ensure`, no failure policy. The
 demands of §4 and §10 begin with the first `task` or `ask`.
 
-Four steps need no agent:
+Five steps need no agent:
 
 | Step | What it does |
 |---|---|
 | `let name = value` | gives a name to a value |
+| `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type |
 | `say "text {x}"` | a line for whoever follows the run; on record, said once |
 | `wait 30s` | nothing happens for that long (an hour at most); a run killed while it waits waits only what is left |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
@@ -162,6 +163,20 @@ tools web {
   timeout: 30s                       // one call; 60s if unset
 }
 
+api crm {                            // a service with no MCP server: plain requests
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN                     // sent as `Authorization: Bearer …`
+  tool find_contact {
+    get "/contacts/{email}"
+    describe: "Find a contact by its email address"
+    input { email: Text, fields: Text }
+  }
+  tool add_note {
+    post "/contacts/{id}/notes"
+    input { id: Int, body: Text }
+  }
+}
+
 handlers app {
   url: "https://my-app/hooks"        // receives a POST for each `call`
   use: [alert_ops, archive_run]
@@ -170,6 +185,16 @@ handlers app {
 use roles   { owner, admin, member }  // who exists
 use context { quota }                 // values given when a run starts
 ```
+
+A tool of an `api` is one HTTP request, and a tool like any other: an agent is
+offered it in a task's `tools:`, the engine uses it in a `check` or a `call`,
+and the policy's gates, limits and approvals apply to it as `crm.add_note`.
+What its path names (`{email}`) goes into the path; its other inputs go in the
+query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`.
+The key goes in `Authorization: Bearer`, or in the header named by `header:
+"X-Api-Key"`. The key that names the call is sent as `Idempotency-Key`. An
+answer in JSON is read as the value it is; a refusal by the service (a 4xx, a
+5xx after it was tried again) is the tool's failure, with what it said.
 
 A call to a tool server or a handler that gets no answer within its `timeout`
 is tried again, then reported as failed: a silent server never holds a run. A
@@ -266,6 +291,16 @@ Expressions are pure and small. Anything heavier is a tool.
 | lists | `.len`, `.first`, `.last`, `.at(n)` (from 1), `.sum`, `.contains(x)`, `.all(x => …)`, `.any(x => …)`, `.filter(x => …)`, `.map(x => …)`, `.join(", ")` |
 | types | `Type { ...source, field: v }` |
 
+Also: `range(1, 5)` (the numbers 1 to 5), `min(a, b)`, `max(a, b)`, `today`
+and `started` (the day and the moment the run began, the same however often it
+is played).
+
+| On | More |
+|---|---|
+| text | `.split(", ")`, `.replace("a", "b")`, `.lines`, `.int` (the number it spells) |
+| lists | `.sort`, `.unique`, `.reverse`, `.take(n)`, `.skip(n)`, `.count(x => …)`, `a + b` (end to end) |
+| anything | `.or(other)`: the value, or `other` when there is none |
+
 A text written inside `{…}` cannot itself hold a quoted text: give the value a
 name with `let` first.
 
@@ -340,6 +375,7 @@ parallel {
 - **`if`**: both branches are in the plan. The one played is decided by a
   value and written to the journal (`branch.taken`); the other is not owed.
   What a branch produces stays inside it and comes out through `yield`.
+  `else if` chains another choice, made only when the one before said no.
 - **`repeat up to N until …`**: at most N rounds. The condition is read at the
   end of each round. If it still does not hold after the N-th, the workflow
   fails. Each round's tasks are told the condition, that their result must make

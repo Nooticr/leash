@@ -571,6 +571,25 @@ pub struct Endpoint {
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
     pub timeout: Option<String>,
+    /// For an `api`: the header the key goes in, when it is not
+    /// `Authorization: Bearer`.
+    pub header: Option<String>,
+    /// For an `api`: its tools, each one request. Empty for an MCP server,
+    /// which describes its own.
+    pub apis: Vec<ApiTool>,
+    pub line: usize,
+}
+
+/// One tool of an `api`: a request to make, and what it takes.
+#[derive(Debug, Clone, Default)]
+pub struct ApiTool {
+    pub name: String,
+    /// `get`, `post`, `put`, `patch` or `delete`.
+    pub method: String,
+    /// The path after the api's `url`, with `{input}` where one goes in.
+    pub path: String,
+    pub describe: String,
+    pub inputs: Vec<(String, Type)>,
     pub line: usize,
 }
 

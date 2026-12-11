@@ -6,6 +6,7 @@
 use serde_json::json;
 use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
 use spina::{Engine, Outcome, Program, Value};
+use std::collections::HashMap;
 
 const HEAD: &str = r#"
 agent a { provider: http url: "http://agent.invalid" }
@@ -6057,4 +6058,182 @@ test "today is the day the run began" {
         "rule range(a: Int, b: Int) = a < b\nworkflow main() -> Text {\n  return \"ok\"\n}\n",
         "is a function of the language",
     );
+}
+
+// ------------------------------------------- tools that are plain APIs
+
+/// A small HTTP service: answers each request from a list, and keeps what
+/// it was sent (method and path, headers, body).
+type Sent = std::sync::Arc<std::sync::Mutex<Vec<(String, HashMap<String, String>, String)>>>;
+
+fn http_service(replies: Vec<(u16, &'static str)>) -> (String, Sent) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen: Sent = Default::default();
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().flatten().enumerate() {
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut headers = HashMap::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim().is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
+                }
+            }
+            let length = headers
+                .get("content-length")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let request = first
+                .rsplit_once(' ')
+                .map(|(a, _)| a.to_string())
+                .unwrap_or(first);
+            sink.lock().unwrap().push((
+                request,
+                headers,
+                String::from_utf8_lossy(&body).to_string(),
+            ));
+            let (code, reply) = replies[i.min(replies.len() - 1)];
+            let mut out = &stream;
+            write!(out, "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        }
+    });
+    (url, seen)
+}
+
+fn with_api(url: &str, body: &str) -> String {
+    format!(
+        r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+api crm {{
+  url: "{url}/v2/"
+  key: CRM_TOKEN_FOR_TESTS
+  timeout: 5s
+  tool find_contact {{
+    get "/contacts/{{email}}"
+    describe: "Find a contact by its email address"
+    input {{ email: Text, fields: Text }}
+  }}
+  tool add_note {{
+    post "/contacts/{{id}}/notes"
+    input {{ id: Int, body: Text }}
+  }}
+}}
+use roles {{ owner }}
+type Contact {{ id: Int, name: Text }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+{body}
+}}"#
+    )
+}
+
+#[test]
+fn a_tool_can_be_a_plain_http_request() {
+    std::env::set_var("CRM_TOKEN_FOR_TESTS", "s3cret");
+    let (url, seen) = http_service(vec![
+        (200, r#"{"id": 7, "name": "Ana Roy"}"#),
+        (200, r#"{"ok": true}"#),
+    ]);
+    let p = accepted(&with_api(
+        &url,
+        r#"  call find_contact(email: "ana roy@example.org", fields: "id,name") -> who: Contact
+  call add_note(id: who.id, body: "Called {who.name}") -> note: Text
+  ensure note.contains("true")
+  return who.name"#,
+    ));
+    let j = scratch("api.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "Ana Roy"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    // What the path names goes in the path; the rest in the query of a `get`.
+    assert_eq!(
+        seen[0].0,
+        "GET /v2/contacts/ana%20roy%40example.org?fields=id%2Cname"
+    );
+    assert_eq!(seen[0].1["authorization"], "Bearer s3cret");
+    // ...and in the body of a `post`, as JSON; the path's own input is not repeated.
+    assert_eq!(seen[1].0, "POST /v2/contacts/7/notes");
+    assert_eq!(
+        serde_json::from_str::<Value>(&seen[1].2).unwrap(),
+        json!({"body": "Called Ana Roy"})
+    );
+    // The key that names the call travels with it, so the service can do it once.
+    let key = &seen[1].1["idempotency-key"];
+    assert!(key.len() >= 16 && std::fs::read_to_string(&j).unwrap().contains(key.as_str()));
+    drop(seen);
+
+    // An agent is offered the tool as the program describes it.
+    let mut host = spina::live::LiveHost::new(&p.file);
+    let spec = host.tool_spec("crm.find_contact");
+    assert_eq!(spec.description, "Find a contact by its email address");
+    assert_eq!(spec.schema["properties"]["email"]["type"], "string");
+    assert_eq!(spec.schema["required"], json!(["email", "fields"]));
+
+    // A refusal by the service is the tool's failure, with what it said.
+    let (url, _) = http_service(vec![(404, r#"{"error": "no such contact"}"#)]);
+    let p = accepted(&with_api(
+        &url,
+        "  call find_contact(email: \"x\", fields: \"id\") -> who: Contact\n  ensure who.id > 0\n  return who.name",
+    ));
+    let r = Engine::live(&p)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("HTTP 404") && m.contains("no such contact")),
+        "{:?}",
+        r.outcome
+    );
+
+    let ok = with_api(
+        "http://x.invalid",
+        "  call add_note(id: 1, body: \"b\") -> n: Text\n  ensure n.exists\n  return n",
+    );
+    accepted(&ok);
+    for (from, to, why) in [
+        (
+            "get \"/contacts/{email}\"",
+            "fetch \"/contacts/{email}\"",
+            "its request is `get`, `post`",
+        ),
+        (
+            "get \"/contacts/{email}\"",
+            "get \"contacts/{email}\"",
+            "the path starts with `/`",
+        ),
+        (
+            "get \"/contacts/{email}\"",
+            "get \"/contacts/{mail}\"",
+            "which is not one of its inputs",
+        ),
+        (
+            "input { id: Int, body: Text }",
+            "input { id: Contact, body: Text }",
+            "so it is a Text or an Int",
+        ),
+        ("  url: \"http://x.invalid/v2/\"\n", "", "has no `url`"),
+        ("tool add_note {", "tool find_contact {", "declared twice"),
+    ] {
+        assert!(ok.contains(from), "{from}");
+        refused(&ok.replace(from, to), why);
+    }
 }

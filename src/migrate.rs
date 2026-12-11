@@ -70,6 +70,11 @@ fn declarations(file: &File) -> u32 {
                     .as_ref()
                     .map(|t| format!(" timeout {t}"))
                     .unwrap_or_default()
+                    + &if e.apis.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" api {:?} {:?}", e.header, e.apis)
+                    }
             ));
         }
     }

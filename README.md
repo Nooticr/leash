@@ -110,6 +110,20 @@ emit signup_spike(Spike { … })
 on signal signup_spike as marketing           // in another
 ```
 
+A tool does not have to be an MCP server: an `api` block turns plain HTTP
+requests into tools (SPEC.md §3), and `call` uses any tool with no model in
+between.
+
+```
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool find_contact { get "/contacts/{email}" input { email: Text } }
+}
+…
+call find_contact(email: lead.email) -> who: Contact
+```
+
 A task can be left open: several candidates written side by side, one kept
 (SPEC.md §4).
 

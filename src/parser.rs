@@ -415,6 +415,9 @@ impl<'s> Parser<'s> {
                 f.agents.push(self.agent()?);
             } else if self.eat_kw("tools") {
                 f.tools.push(self.endpoint()?);
+            } else if self.is_kw("api") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                self.bump();
+                f.tools.push(self.api()?);
             } else if self.eat_kw("handlers") {
                 let e = self.endpoint()?;
                 f.handlers.extend(e.names.iter().cloned());
@@ -519,6 +522,81 @@ impl<'s> Parser<'s> {
     }
 
     /// `tools web { url: "..." key: WEB_TOKEN use: [fetch_page] }`
+    /// `api name { url: "…" key: VAR  tool x { get "/path/{id}" input { id: Text } } }`:
+    /// tools that are plain HTTP requests, for a service with no MCP server.
+    fn api(&mut self) -> PResult<Endpoint> {
+        let mut e = Endpoint {
+            line: self.line(),
+            ..Default::default()
+        };
+        e.name = self.ident()?;
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let line = self.line();
+            if self.setting("url")? {
+                e.url = Some(self.string()?);
+            } else if self.setting("key")? {
+                e.key = Some(self.ident()?);
+            } else if self.setting("header")? {
+                e.header = Some(self.string()?);
+            } else if self.setting("timeout")? {
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
+                        e.timeout = Some(d)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `timeout` takes a duration of a second or more: 30s, 2m"
+                        ))
+                    }
+                }
+            } else if self.eat_kw("tool") {
+                let mut t = ApiTool {
+                    name: self.ident()?,
+                    line,
+                    ..Default::default()
+                };
+                self.expect_sym("{")?;
+                while !self.is_sym("}") {
+                    if self.setting("describe")? {
+                        t.describe = self.label()?;
+                    } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                        self.bump();
+                        self.bump();
+                        while !self.is_sym("}") {
+                            let name = self.ident()?;
+                            self.expect_sym(":")?;
+                            t.inputs.push((name, self.ty()?));
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym("}")?;
+                    } else if matches!(self.peek(), Tok::Ident(_))
+                        && matches!(self.peek_n(1), Tok::Str(_))
+                    {
+                        t.method = self.ident()?;
+                        t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                    } else {
+                        return Err(format!(
+                            "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"` and `input {{ name: Type }}`",
+                            self.line()
+                        ));
+                    }
+                    self.eat_sym(",");
+                }
+                self.expect_sym("}")?;
+                e.names.push(t.name.clone());
+                e.apis.push(t);
+            } else {
+                return Err(format!(
+                    "line {line}: an api holds `url`, `key`, `header`, `timeout` and its `tool`s"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(e)
+    }
+
     fn endpoint(&mut self) -> PResult<Endpoint> {
         let mut e = Endpoint {
             line: self.line(),

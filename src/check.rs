@@ -166,6 +166,7 @@ pub fn check(f: &File) -> Vec<String> {
     // After the types: a rule may be about one of them.
     c.rules();
     c.team();
+    c.apis();
     let mut seen = HashSet::new();
     for w in &f.workflows {
         if !seen.insert(&w.name) {
@@ -375,6 +376,83 @@ impl<'a> Checker<'a> {
             }
             if circular {
                 self.err(r.line, format!("rule `{}` asks itself", r.name));
+            }
+        }
+    }
+
+    /// An `api` says, for each of its tools, a request that can be made.
+    fn apis(&mut self) {
+        for e in self
+            .f
+            .tools
+            .iter()
+            .filter(|e| !e.apis.is_empty() || e.header.is_some())
+        {
+            if e.url.is_none() {
+                self.err(
+                    e.line,
+                    format!("api `{}` has no `url`: where its requests go", e.name),
+                );
+            }
+            let mut names = HashSet::new();
+            for t in &e.apis {
+                if !names.insert(&t.name) {
+                    self.err(
+                        t.line,
+                        format!("api `{}` has two tools named `{}`", e.name, t.name),
+                    );
+                }
+                if !matches!(
+                    t.method.as_str(),
+                    "get" | "post" | "put" | "patch" | "delete"
+                ) {
+                    self.err(
+                        t.line,
+                        format!(
+                            "tool `{}`: its request is `get`, `post`, `put`, `patch` or `delete` and a path, like `get \"/contacts/{{id}}\"`",
+                            t.name
+                        ),
+                    );
+                } else if !t.path.starts_with('/') {
+                    self.err(
+                        t.line,
+                        format!("tool `{}`: the path starts with `/`", t.name),
+                    );
+                }
+                let mut seen = HashSet::new();
+                for (name, ty) in &t.inputs {
+                    if !seen.insert(name) {
+                        self.err(
+                            t.line,
+                            format!("tool `{}` has two inputs named `{name}`", t.name),
+                        );
+                    }
+                    self.ty(ty, t.line);
+                }
+                // What the path leaves open must be something the tool is given.
+                let mut rest = t.path.as_str();
+                while let Some(i) = rest.find('{') {
+                    let Some(j) = rest[i..].find('}') else {
+                        self.err(
+                            t.line,
+                            format!("tool `{}`: unclosed `{{` in its path", t.name),
+                        );
+                        break;
+                    };
+                    let name = &rest[i + 1..i + j];
+                    match t.inputs.iter().find(|(n, _)| n == name) {
+                        None => self.err(
+                            t.line,
+                            format!("tool `{}`: its path takes `{{{name}}}`, which is not one of its inputs", t.name),
+                        ),
+                        Some((_, ty)) if !matches!(ty, Type::Text | Type::Int | Type::Url) => self.err(
+                            t.line,
+                            format!("tool `{}`: `{{{name}}}` goes in the path, so it is a Text or an Int", t.name),
+                        ),
+                        Some(_) => {}
+                    }
+                    rest = &rest[i + j + 1..];
+                }
             }
         }
     }
