@@ -437,17 +437,41 @@ impl LiveHost {
     fn openai_json(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
         let mut system = String::from(req.system);
-        system.push_str(
-            "\n\nYou act only by replying with ONE JSON object and nothing else:\n\
-             {\"tool\": \"<tool name>\", \"args\": {<arguments>}}\n\
-             You cannot do anything yourself: to read, fetch or look something up, use a tool.\n\
-             The tools you may use:\n",
-        );
-        for t in req.tools {
+        // A task with no tool has one thing to produce, so the model is asked
+        // for that thing and nothing else. Asked to "call submit" instead, a
+        // small model goes looking for a tool to do the work (`search`,
+        // `classify`, `calculator`) and spends every turn on names that do
+        // not exist.
+        let submit = req.tools.iter().find(|t| t.name == "submit");
+        let alone = match submit {
+            Some(t) if req.tools.len() == 1 => t.schema["properties"]
+                .as_object()
+                .and_then(|o| o.iter().next())
+                .map(|(name, schema)| (name.clone(), schema.clone())),
+            _ => None,
+        };
+        if let Some((name, schema)) = &alone {
             system.push_str(&format!(
-                "- {}: {} Arguments: {}\n",
-                t.name, t.description, t.schema
+                "\n\nYou reply with ONE JSON object and nothing else, in exactly this shape:\n\
+                 {{\"{name}\": {}}}\n\
+                 Each <...> is a place for you to fill in; keep the keys as they are.\n\
+                 There are no tools in this task and nothing to look up: \
+                 write the result yourself, from what you are given.\n",
+                shape_of(schema)
             ));
+        } else {
+            system.push_str(
+                "\n\nYou act only by replying with ONE JSON object and nothing else:\n\
+                 {\"tool\": \"<tool name>\", \"args\": {<arguments>}}\n\
+                 You cannot do anything yourself: to read, fetch or look something up, use a tool.\n\
+                 The tools you may use, and no other:\n",
+            );
+            for t in req.tools {
+                system.push_str(&format!(
+                    "- {}: {} Arguments: {}\n",
+                    t.name, t.description, t.schema
+                ));
+            }
         }
         let mut messages = vec![json!({"role": "system", "content": system})];
         for m in req.messages {
@@ -516,12 +540,33 @@ impl LiveHost {
             let args = [&o["args"], &o["arguments"], &o["parameters"]]
                 .into_iter()
                 .find(|x| !x.is_null());
-            // Whatever tool it names, real or not: the engine decides.
-            if let Some(name) = name {
+            let out = submit
+                .and_then(|t| t.schema["properties"].as_object())
+                .and_then(|p| p.keys().next().cloned());
+            let is_result = out
+                .as_deref()
+                .is_some_and(|k| o.get(k).is_some() && o.get("tool").is_none());
+            let id = format!("json_{}", req.turn);
+            if is_result {
+                // The result itself, with no call around it: handed in as it
+                // is, and judged like any other.
                 turn.calls.push(ToolCall {
-                    id: format!("json_{}", req.turn),
+                    id,
+                    name: "submit".into(),
+                    args: o.clone(),
+                });
+            } else if let Some(name) = name {
+                // Whatever tool it names, real or not: the engine decides.
+                turn.calls.push(ToolCall {
+                    id,
                     name: name.to_string(),
                     args: args.cloned().unwrap_or(json!({})),
+                });
+            } else if alone.is_some() {
+                turn.calls.push(ToolCall {
+                    id,
+                    name: "submit".into(),
+                    args: o.clone(),
                 });
             }
         }
@@ -827,4 +872,31 @@ fn encoded(text: &str) -> String {
         }
     }
     out
+}
+
+/// A schema drawn as the value it describes, with a place to fill in for each
+/// leaf. A small model shown `{"type": "string"}` hands in `{"type": "string"}`;
+/// shown `"<text>"`, it writes the text.
+fn shape_of(schema: &Value) -> String {
+    if let Some(options) = schema["enum"].as_array() {
+        let all: Vec<String> = options.iter().map(Value::to_string).collect();
+        return format!("<one of {}>", all.join(", "));
+    }
+    match schema["type"].as_str() {
+        Some("string") => "\"<text>\"".into(),
+        Some("integer") => "<whole number>".into(),
+        Some("number") => "<number>".into(),
+        Some("boolean") => "<true or false>".into(),
+        Some("array") => format!("[{}, ...]", shape_of(&schema["items"])),
+        Some("object") => {
+            let fields: Vec<String> = schema["properties"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| format!("\"{k}\": {}", shape_of(v)))
+                .collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+        _ => "<value>".into(),
+    }
 }

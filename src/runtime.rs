@@ -2308,7 +2308,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut results = vec![];
             let mut submitted = None;
             for call in &reply.calls {
-                if call.name == "submit" {
+                // A small model that has the answer often hands it in under a
+                // name of its own making (`calculator`, `math`, `None`) with
+                // exactly the result's argument. No tool has that name, so it
+                // cannot be a call: it is the result, and it is judged like
+                // any other.
+                let misnamed = call.name != "submit"
+                    && self.file.full_tool(&call.name).is_none()
+                    && call
+                        .args
+                        .as_object()
+                        .is_some_and(|o| o.len() == 1 && o.contains_key(&t.out_name));
+                if call.name == "submit" || misnamed {
                     // Small models often hand the result in bare, without the
                     // name around it. It is still judged by its type and by
                     // every `ensure`: reading it is not accepting it.
@@ -2334,11 +2345,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     results.push(ToolResult {
                         id: call.id.clone(),
                         name: call.name.clone(),
-                        content: format!(
-                            "There is no tool `{}`. You have: {}. When the result is ready, call `submit`.",
-                            call.name,
-                            have.join(", ")
-                        ),
+                        content: if t.tools.is_empty() {
+                            format!(
+                                "There is no tool `{}`, and this task has no tool to look anything up. \
+                                 Write the result yourself and hand it in with `submit`.",
+                                call.name
+                            )
+                        } else {
+                            format!(
+                                "There is no tool `{}`. You have: {}. When the result is ready, call `submit`.",
+                                call.name,
+                                have.join(", ")
+                            )
+                        },
                         is_error: true,
                     });
                     continue;

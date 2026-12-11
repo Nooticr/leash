@@ -1575,12 +1575,14 @@ impl<'s> Parser<'s> {
         );
         let mut candidate = t.clone();
         candidate.goal.push(Part::Lit(
-            "\n\nSeveral candidates are being written side by side and the best one is kept; this is number "
+            // In brackets and addressed to the agent: a small model handed
+            // this as a plain sentence gave the sentence back as its answer.
+            "\n\n(A note to you, not part of the answer: several candidates are being written side by side and the best one is kept; this is number "
                 .to_string(),
         ));
         candidate.goal.push(Part::Expr(Expr::Var(index.clone())));
         candidate.goal.push(Part::Lit(format!(
-            " of {count}. Take an approach of your own rather than the most obvious one."
+            " of {count}. Take an approach of your own rather than the most obvious one.)"
         )));
         let candidates = Step::For(For {
             bind: Some(list.clone()),

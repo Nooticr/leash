@@ -2775,6 +2775,60 @@ workflow main() -> Text {
   return note
 }"#;
 
+/// Qwen2.5 1.5B computed the right total six turns running and handed it in
+/// as `calculator`, `math` and `None`: three attempts lost on a name.
+#[test]
+fn a_result_handed_in_under_an_invented_tool_name_is_still_the_result() {
+    let (url, seen) = model_server(vec![
+        said(r#"{"tool": "calculator", "args": {"fact": {"text": "a fact", "quote": "a quote"}}}"#),
+        said(r#"{"tool": "None", "args": {"note": "a short note"}}"#),
+    ]);
+    let p = accepted(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "tool_calls: json"),
+    );
+    let j = scratch("misnamed.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a short note"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2, "one turn a task");
+    // A task with no tool is told so, and not to go looking.
+    let system = seen.lock().unwrap()[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(system.contains("write the result yourself"), "{system}");
+    assert!(!kinds(&j).iter().any(|x| x == "tool.denied"));
+}
+
+/// It is read as the result, not accepted as one: the checks still decide.
+#[test]
+fn a_misnamed_result_is_still_judged_by_its_checks() {
+    let (url, _) = model_server(vec![
+        said(r#"{"tool": "calculator", "args": {"fact": {"text": "a fact", "quote": "a quote"}}}"#),
+        said(r#"{"tool": "math", "args": {"note": "no"}}"#),
+    ]);
+    let p = accepted(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "tool_calls: json"),
+    );
+    let j = scratch("misnamed-refused.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    assert!(kinds(&j).iter().any(|x| x == "ensure.failed"));
+}
+
 #[test]
 fn a_small_local_model_works_through_one_json_object_per_turn() {
     let (url, seen) = model_server(vec![
@@ -2808,7 +2862,8 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
     assert_eq!(seen[0]["response_format"]["type"], "json_object");
     let system = seen[0]["messages"][0]["content"].as_str().unwrap();
     assert!(
-        system.contains("ONE JSON object") && system.contains("- submit:"),
+        system.contains("ONE JSON object")
+            && system.contains(r#"{"fact": {"text": "<text>", "quote": "<text>"}}"#),
         "{system}"
     );
     // The second request carries the first answer and what the engine said of it.
@@ -2816,7 +2871,7 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
         .as_str()
         .unwrap();
     assert!(
-        back.contains("There is no tool `google`. You have: submit"),
+        back.contains("There is no tool `google`, and this task has no tool to look anything up"),
         "{back}"
     );
 

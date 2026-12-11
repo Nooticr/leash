@@ -22,6 +22,8 @@ attempts, how long, for how much, and whether the result is the right one.
          --tools http://127.0.0.1:7900/mcp --db ledger.sqlite --plan plan.json
 
 plan.json is a list of {"model", "price": [in, out], "program", "chaos", "runs"}.
+A job with "local": "http://127.0.0.1:8090/v1" plays its program on a model
+served on this machine (llama.cpp, Ollama, ...) instead of the Anthropic API.
 chaos is one of:
   none   nothing is broken
   kill   the engine's process is killed (SIGKILL) at a random moment, up to
@@ -99,6 +101,17 @@ def one(args, job, i):
         agent += '\n  url: "%s"' % args.api_chaos
     tools = args.tools_chaos if chaos == "tools" else args.tools
     service = args.service_chaos if chaos == "tools" and args.service_chaos else args.service
+    if job.get("local"):
+        # A model served on this machine: the `openai` door, no key, and tool
+        # calls written as JSON, since small models have none of their own.
+        if chaos == "api":
+            raise SystemExit("chaos `api` breaks the Anthropic API: not for a local model")
+        src = src.replace("provider:   anthropic", "provider:   openai")
+        # A budget's time is the time spent in model turns. On a laptop's
+        # processor a turn takes ten seconds and more, so the time allowed is
+        # the machine's, not the program's: the checks are left as they are.
+        src = re.sub(r"time: \d+m", "time: 90m", src)
+        src = src.replace("key:        ANT_API_KEY", 'url:        "%s"\n  tool_calls: json' % job["local"])
     src = src.replace("__MODEL__", model).replace("__TOOLS__", tools).replace("__AGENT__", agent)
     src = src.replace("__SERVICE__", service)
     open(os.path.join(work, "main.spina"), "w", encoding="utf-8").write(src)
