@@ -4335,3 +4335,234 @@ test "a rule refuses, then lets through" {
         refused(&format!("{rule}\n{}", with_rules(body)), why);
     }
 }
+
+// ------------------------------------------------------------- policy
+
+/// Sends one mail per address it was given, then hands in "done". Counts what
+/// really reached the tool, the turns it took, and keeps what it was told.
+struct Mailer {
+    to: Vec<&'static str>,
+    sent: usize,
+    turns: usize,
+    told: Vec<String>,
+}
+
+impl Host for &mut Mailer {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.turns += 1;
+        if let Some(spina::host::Msg::User(text)) = req.messages.first() {
+            self.told.push(text.clone());
+        }
+        let (name, args) = match self.to.get(req.turn as usize) {
+            Some(to) => ("send", json!({"to": to})),
+            None => ("submit", json!({"out": "done"})),
+        };
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: format!("c{}", req.turn),
+                name: name.into(),
+                args,
+            }],
+            input_tokens: 1000,
+            output_tokens: 1000,
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        self.sent += 1;
+        Ok(json!("sent"))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn mailer(to: &[&'static str]) -> Mailer {
+    Mailer {
+        to: to.to_vec(),
+        sent: 0,
+        turns: 0,
+        told: vec![],
+    }
+}
+
+fn governed(policy: &str) -> String {
+    format!(
+        r#"
+agent a {{ provider: http url: "http://agent.invalid" price {{ input: "1.00" output: "1.00" currency: USD }} }}
+tools mail {{ use: [send] }}
+use roles {{ owner, member }}
+use context {{ quota }}
+policy {{
+{policy}
+}}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 1 then notify owner "x" then abort }}
+  task t -> out: Text {{ goal: "g" tools: [send] ensure out.exists }}
+  ensure out.exists
+  return out
+}}"#
+    )
+}
+
+fn play(p: &Program, j: &str, host: &mut Mailer) -> Outcome {
+    Engine::new(p, host)
+        .journal(j)
+        .run(None, &json!({}), &json!({"quota": 5}), "owner")
+        .unwrap()
+        .outcome
+}
+
+#[test]
+fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
+    let p = accepted(&governed("  approve tool_call mail.* by owner"));
+    let j = scratch("policy-approve.jsonl");
+    let mut host = mailer(&["ana@example.org"]);
+    assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
+    assert_eq!((host.sent, host.turns), (0, 1), "asked for, not sent");
+    // Looked at again while it waits: no model is called, nothing is sent.
+    assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
+    assert_eq!((host.sent, host.turns), (0, 1));
+    let asks = spina::pending(&j).unwrap();
+    assert_eq!(asks.len(), 1);
+    let ask = &asks[0]["data"];
+    assert_eq!(ask["context"]["tool"], "mail.send");
+    assert_eq!(ask["context"]["args"]["to"], "ana@example.org");
+    assert_eq!(ask["roles"][0], "owner");
+    let id = ask["id"].as_str().unwrap().to_string();
+    // Only who the policy names may say yes.
+    assert!(spina::answer(&j, &id, "approve", None, "member").is_err());
+    spina::answer(&j, &id, "approve", None, "owner").unwrap();
+    let done = play(&p, &j, &mut host);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(host.sent, 1, "sent once, after the yes");
+    assert!(
+        host.told
+            .last()
+            .unwrap()
+            .contains("A person approved these calls. Make them exactly as written:\n- mail.send {\"to\":\"ana@example.org\"}"),
+        "{}",
+        host.told.last().unwrap()
+    );
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?}",
+        a.problems
+    );
+
+    // A no is told to the agent and nothing goes out; the task can still end.
+    let j = scratch("policy-reject.jsonl");
+    let mut host = mailer(&["ana@example.org"]);
+    assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
+    let id = spina::pending(&j).unwrap()[0]["data"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    spina::answer(&j, &id, "reject", None, "owner").unwrap();
+    let done = play(&p, &j, &mut host);
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    assert_eq!(host.sent, 0);
+    assert!(host
+        .told
+        .last()
+        .unwrap()
+        .contains("A person refused these calls. Do not make them again:"));
+}
+
+#[test]
+fn the_policy_limits_hold_for_the_whole_run() {
+    // So many calls per run: the one too many is refused, whatever the task.
+    let p = accepted(&governed("  limit tool_call mail.* to 1"));
+    let j = scratch("policy-calls.jsonl");
+    let mut host = mailer(&["a@example.org", "b@example.org"]);
+    let r = play(&p, &j, &mut host);
+    assert!(
+        matches!(r, Outcome::Failed(ref m) if m.contains("the policy allows 1 call(s) to mail.* per run")),
+        "{r:?}"
+    );
+    assert_eq!(host.sent, 1);
+    assert!(kinds(&j).contains(&"gate.blocked".to_string()));
+
+    // So many model turns per run.
+    let p = accepted(&governed("  limit turns 1"));
+    let j = scratch("policy-turns.jsonl");
+    let mut host = mailer(&["a@example.org"]);
+    let r = play(&p, &j, &mut host);
+    assert!(
+        matches!(r, Outcome::Failed(ref m) if m.contains("the policy allows 1 model turn(s) per run")),
+        "{r:?}"
+    );
+    assert_eq!(host.turns, 1);
+    let k = kinds(&j);
+    assert!(k.contains(&"budget.exceeded".to_string()) && k.contains(&"notify.sent".to_string()));
+    // Still spent when the run is looked at again: the count is in the journal.
+    assert!(matches!(play(&p, &j, &mut host), Outcome::Failed(_)));
+    assert_eq!(host.turns, 1);
+
+    // So much money per run: a turn of 1000 tokens in and out at 1.00 per
+    // million costs 0.002, so the second turn is never taken.
+    let p = accepted(&governed("  limit money \"0.002\" USD"));
+    let j = scratch("policy-money.jsonl");
+    let mut host = mailer(&["a@example.org"]);
+    let r = play(&p, &j, &mut host);
+    assert!(
+        matches!(r, Outcome::Failed(ref m) if m.contains("the policy allows 0.002 USD per run")),
+        "{r:?}"
+    );
+    assert_eq!(host.turns, 1);
+    let p = accepted(&governed("  limit money \"1.00\" USD"));
+    let mut host = mailer(&["a@example.org"]);
+    assert!(matches!(
+        play(&p, &scratch("policy-money-ok.jsonl"), &mut host),
+        Outcome::Done(_)
+    ));
+
+    // A gate of the policy stands over every workflow.
+    let p = accepted(&governed("  gate tool_call mail.* { require quota < 3 }"));
+    let j = scratch("policy-gate.jsonl");
+    let mut host = mailer(&["a@example.org"]);
+    let r = play(&p, &j, &mut host);
+    assert!(
+        matches!(r, Outcome::Failed(ref m) if m.contains("blocked by gate: quota < 3")),
+        "{r:?}"
+    );
+    assert_eq!(host.sent, 0);
+
+    for (policy, why) in [
+        (
+            "  approve tool_call sms.* by owner",
+            "`sms.*` matches no declared tool",
+        ),
+        (
+            "  approve tool_call mail.* by boss",
+            "role `boss` is not declared",
+        ),
+        (
+            "  limit money \"2.00\" EUR",
+            "no agent has a `price` in EUR",
+        ),
+        ("  limit money \"lots\" USD", "is not an amount"),
+        ("  limit turns 0", "at least one turn"),
+        ("  gate tool_call mail.* { require out.exists }", "`out`"),
+        ("  gate tool_call mail.* { require 3 }", "`require 3`"),
+        ("  forbid everything", "a policy holds"),
+    ] {
+        refused(&governed(policy), why);
+    }
+    // Money that is not counted cannot be limited.
+    refused(
+        &governed("  limit money \"2.00\" USD").replace(
+            "tools mail",
+            "agent free { provider: http url: \"http://x.invalid\" }\ntools mail",
+        ),
+        "agent `free` has no `price`",
+    );
+}

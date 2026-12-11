@@ -25,6 +25,15 @@ pub fn check(f: &File) -> Vec<String> {
         errs: vec![],
         yields: vec![],
     };
+    for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
+        if let Hook::Gate(_, cond, src) = h {
+            let mut globals: HashMap<String, Ty> =
+                f.context.iter().map(|c| (c.clone(), None)).collect();
+            globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+            let got = t.expr(cond, &vec![globals], &mut vec![], *line);
+            t.boolean(&got, *line, &format!("`require {src}`"));
+        }
+    }
     for r in &f.rules {
         let scopes: Scopes = vec![r
             .params

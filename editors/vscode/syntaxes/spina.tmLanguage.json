@@ -48,7 +48,7 @@
     },
     "keyword": {
       "name": "keyword.other.spina",
-      "match": "\\b(on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
+      "match": "\\b(policy|approve|limit|turns|money|on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
     },
     "constant": {
       "name": "constant.language.spina",

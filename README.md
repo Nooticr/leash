@@ -86,6 +86,15 @@ rule brief(t: Text, most: Int) = t.words <= most
 ensure brief(note, 40)
 ```
 
+What must hold for every run goes in one place, the policy (SPEC.md §8):
+
+```
+policy {
+  approve tool_call mail.* by owner     // never a mail without a person's yes
+  limit money "2.00" USD               // never more than this per run
+}
+```
+
 `spina run … --journal run.jsonl --background yes` begins a run and returns at
 once; `spina schedule <program>` says when each schedule fires next.
 

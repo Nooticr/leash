@@ -73,6 +73,14 @@ fn declarations(file: &File) -> u32 {
             ));
         }
     }
+    for rule in &file.policy {
+        all.push_str(&format!("policy {rule:?}\n"));
+    }
+    for h in &file.policy_gates {
+        if let Hook::Gate(pattern, _, src) = h {
+            all.push_str(&format!("policy gate {pattern} {src}\n"));
+        }
+    }
     for r in &file.rules {
         let params: Vec<String> = r
             .params

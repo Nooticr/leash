@@ -305,6 +305,50 @@ impl Journal {
         self.errs.get(addr).cloned().unwrap_or_default()
     }
 
+    /// What the run has spent so far: model turns, and money in a currency
+    /// (in millionths). Read from the events, so it holds across resumes.
+    pub fn spent(&self, currency: &str) -> (i64, i64) {
+        let (mut turns, mut micros) = (0, 0);
+        for e in self.events.iter().filter(|e| e["kind"] == "agent.turn") {
+            turns += 1;
+            if e["data"]["money"]["currency"] == currency {
+                micros += e["data"]["money"]["micros"].as_i64().unwrap_or(0);
+            }
+        }
+        (turns, micros)
+    }
+
+    /// How many calls agents have made to the tools a pattern speaks of.
+    pub fn calls_to(&self, pattern: &str) -> i64 {
+        self.events
+            .iter()
+            .filter(|e| e["kind"] == "tool.called" && e["data"]["by"].is_null())
+            .filter(|e| crate::ast::tool_matches(pattern, e["data"]["tool"].as_str().unwrap_or("")))
+            .count() as i64
+    }
+
+    /// The tool calls of a step that a person was asked about, with the
+    /// answer when there is one: (tool, arguments, answer).
+    pub fn approvals(&self, addr: &str) -> Vec<(String, Value, Option<String>)> {
+        let prefix = format!("{addr}!");
+        let mut out = vec![];
+        for e in self.events.iter().filter(|e| e["kind"] == "ask.waiting") {
+            let d = &e["data"];
+            let Some(id) = d["id"].as_str().filter(|i| i.starts_with(&prefix)) else {
+                continue;
+            };
+            let answer = self
+                .answer(id, 0)
+                .and_then(|a| a["answer"].as_str().map(String::from));
+            out.push((
+                d["context"]["tool"].as_str().unwrap_or("").to_string(),
+                d["context"]["args"].clone(),
+                answer,
+            ));
+        }
+        out
+    }
+
     /// Forget how far this process has walked: the next walk of the plan
     /// starts from the top and must meet the same events again.
     pub fn rewind(&mut self) {
@@ -445,6 +489,15 @@ impl Shared {
     }
     pub fn errors(&self, addr: &str) -> Vec<String> {
         self.with(|j| j.errors(addr))
+    }
+    pub fn spent(&self, currency: &str) -> (i64, i64) {
+        self.with(|j| j.spent(currency))
+    }
+    pub fn calls_to(&self, pattern: &str) -> i64 {
+        self.with(|j| j.calls_to(pattern))
+    }
+    pub fn approvals(&self, addr: &str) -> Vec<(String, Value, Option<String>)> {
+        self.with(|j| j.approvals(addr))
     }
     pub fn waiting_since(&self, id: &str) -> Option<u64> {
         self.with(|j| j.waiting_since(id))

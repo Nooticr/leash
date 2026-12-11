@@ -111,6 +111,10 @@ enum Fault {
     /// A reason, and the model turns it cost.
     Attempt(String, i64),
     Budget(&'static str),
+    /// A limit of the program's policy is reached.
+    Policy(String),
+    /// A person must say yes to a tool call first: the run waits.
+    Waiting,
 }
 
 /// The host as an `ensure` sees it: tools only, behind the gates, on record.
@@ -381,6 +385,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         role: &str,
     ) -> Outcome {
         self.role = role.to_string();
+        // The policy's gates stand over every workflow of the run.
+        if self.hooks.is_empty() {
+            self.hooks.extend(self.file.policy_gates.iter());
+        }
         // A run that has ended stays ended: looking at it again changes nothing.
         match self.journal.with(|j| j.ended()) {
             Some(Ok(v)) => return Outcome::Done(v),
@@ -1370,6 +1378,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             },
             Ensure::Judge(parts, _) => {
                 let prompt = self.render(parts);
+                if let Some(why) = self.over_limit() {
+                    return (false, why);
+                }
                 // A judge is a model turn like another: it is paid for.
                 if let Err(why) = self.reserve() {
                     return (false, why.to_string());
@@ -1514,6 +1525,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             }
 
+            // A call waiting for a person's yes: nothing is tried, and no
+            // model is called, until the answer is in the journal.
+            if self
+                .journal
+                .approvals(&a)
+                .iter()
+                .any(|(_, _, answer)| answer.is_none())
+            {
+                return Err(Stop::Waiting);
+            }
             let attempt = failed + self.journal.interrupted(&a) + 1;
             match self.attempt(t, agent, &a, &p, attempt) {
                 Ok((output, turns)) => {
@@ -1524,6 +1545,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
                     self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
                     return self.task_failed(&a, &p, "budget exceeded");
+                }
+                Err(Fault::Waiting) => return Err(Stop::Waiting),
+                Err(Fault::Policy(why)) => {
+                    self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
+                    self.note_deciders(
+                        &a,
+                        &p,
+                        &format!("The program's policy stops the run: {why}"),
+                    );
+                    return self.task_failed(&a, &p, &why);
                 }
                 Err(Fault::Attempt(m, turns)) => self.emit(
                     &a,
@@ -1654,6 +1685,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             prompt.push_str("\nThe result must get past all of these at once.");
         }
+        // What a person has already said about this task's calls. The model
+        // starts again from nothing: it must be told which call was let
+        // through, to make that one and not another.
+        let decided = self.journal.approvals(a);
+        for (verdict, head) in [
+            (
+                "approve",
+                "A person approved these calls. Make them exactly as written:",
+            ),
+            (
+                "reject",
+                "A person refused these calls. Do not make them again:",
+            ),
+        ] {
+            let lines: Vec<String> = decided
+                .iter()
+                .filter(|(_, _, answer)| answer.as_deref() == Some(verdict))
+                .map(|(tool, args, _)| format!("- {tool} {args}"))
+                .collect();
+            if !lines.is_empty() {
+                prompt.push_str(&format!("\n\n{head}\n{}", lines.join("\n")));
+            }
+        }
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.
         let mut asked: HashMap<String, u32> = HashMap::new();
@@ -1662,6 +1716,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
         for turn in 0..max_turns {
             // A turn is paid for before it is taken: a spent budget calls no model.
+            if let Some(why) = self.over_limit() {
+                return Err(Fault::Policy(why));
+            }
             if let Err(why) = self.reserve() {
                 return Err(Fault::Budget(why));
             }
@@ -1777,6 +1834,61 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // asking again is the same call and carries the same key.
                 let nth = asked.get(&same).copied().unwrap_or(0);
                 let key = call_key(&self.run_id, a, &full, &call.args, nth);
+                // The policy: so many calls per run, and for some tools a
+                // person's yes to this very call.
+                for rule in &self.file.policy {
+                    match rule {
+                        Policy::LimitCalls(pattern, most, _)
+                            if tool_matches(pattern, &full)
+                                && self.journal.calls_to(pattern) >= *most =>
+                        {
+                            let why =
+                                format!("the policy allows {most} call(s) to {pattern} per run");
+                            self.emit(
+                                a,
+                                p,
+                                "gate.blocked",
+                                attempt,
+                                json!({"tool": full, "require": why}),
+                            );
+                            return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
+                        }
+                        _ => {}
+                    }
+                }
+                let approver = self.file.policy.iter().find_map(|rule| match rule {
+                    Policy::Approve(pattern, role, _) if tool_matches(pattern, &full) => {
+                        Some(role.clone())
+                    }
+                    _ => None,
+                });
+                if let Some(role) = approver {
+                    let id = format!("{a}!{}", &key[..8]);
+                    let message = format!("Allow this call to {full}?");
+                    let context = json!({"tool": full, "args": call.args, "task": t.name});
+                    match self.ask(
+                        &id,
+                        a,
+                        p,
+                        0,
+                        &[role],
+                        &message,
+                        &["approve", "reject"],
+                        context,
+                    ) {
+                        Ok(ans) if ans["answer"] == "approve" => {}
+                        Ok(_) => {
+                            results.push(ToolResult {
+                                id: call.id.clone(),
+                                name: call.name.clone(),
+                                content: "A person refused this call. Do not make it again; finish without it or say that you cannot.".into(),
+                                is_error: true,
+                            });
+                            continue;
+                        }
+                        Err(_) => return Err(Fault::Waiting),
+                    }
+                }
                 self.emit(
                     a,
                     p,
@@ -1820,6 +1932,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
             format!("no result after {max_turns} turns"),
             turns,
         ))
+    }
+
+    /// The policy's limits on a whole run, looked at before each model turn.
+    /// A turn already begun is not cut: the run stops before the next one.
+    fn over_limit(&self) -> Option<String> {
+        for rule in &self.file.policy {
+            match rule {
+                Policy::LimitTurns(most, _) if self.journal.spent("").0 >= *most => {
+                    return Some(format!("the policy allows {most} model turn(s) per run"));
+                }
+                Policy::LimitMoney(most, currency, text, _)
+                    if self.journal.spent(currency).1 >= *most =>
+                {
+                    return Some(format!("the policy allows {text} {currency} per run"));
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     fn gate(&mut self, full: &str) -> Option<String> {

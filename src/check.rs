@@ -125,6 +125,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.tests();
     c.schedules();
     c.rules();
+    c.program_policy();
     for t in &f.types {
         if !c.types.insert(&t.name) {
             c.errs.push(format!(
@@ -198,6 +199,85 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 impl<'a> Checker<'a> {
+    /// The policy speaks of tools, roles and prices that exist: a line that
+    /// could never apply protects nothing and is refused.
+    fn program_policy(&mut self) {
+        let known = |c: &Self, pattern: &str| {
+            c.f.tools.iter().any(|e| {
+                e.names
+                    .iter()
+                    .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
+            })
+        };
+        for (h, line) in self.f.policy_gates.iter().zip(&self.f.policy_gate_lines) {
+            if let Hook::Gate(pattern, cond, _) = h {
+                // Read at every tool call of every workflow: only what
+                // exists everywhere, the context and the imported texts.
+                let scopes: Scopes = vec![self
+                    .f
+                    .context
+                    .iter()
+                    .cloned()
+                    .chain(self.f.texts.iter().map(|t| t.name.clone()))
+                    .collect()];
+                self.names(cond, &scopes, &mut vec![], *line);
+                if !known(self, pattern) {
+                    self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
+                }
+            }
+        }
+        for rule in &self.f.policy {
+            match rule {
+                Policy::Approve(pattern, role, line) => {
+                    if !known(self, pattern) {
+                        self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
+                    }
+                    if !self.f.roles.contains(role) {
+                        let hint = near(role, self.f.roles.iter().map(|r| r.as_str()));
+                        self.err(
+                            *line,
+                            format!("policy: role `{role}` is not declared{hint}"),
+                        );
+                    }
+                }
+                Policy::LimitCalls(pattern, n, line) => {
+                    if !known(self, pattern) {
+                        self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
+                    }
+                    if *n < 0 {
+                        self.err(*line, "policy: a limit is zero or more".into());
+                    }
+                }
+                Policy::LimitTurns(n, line) => {
+                    if *n < 1 {
+                        self.err(*line, "policy: a run needs at least one turn".into());
+                    }
+                }
+                Policy::LimitMoney(_, currency, _, line) => {
+                    let priced: Vec<&str> = self
+                        .f
+                        .agents
+                        .iter()
+                        .filter_map(|a| a.price.as_ref().map(|p| p.2.as_str()))
+                        .collect();
+                    if !priced.contains(&currency.as_str()) {
+                        self.err(
+                            *line,
+                            format!("policy: no agent has a `price` in {currency}, so this limit could never be measured"),
+                        );
+                    }
+                    // Money that is not counted cannot be limited.
+                    if let Some(a) = self.f.agents.iter().find(|a| a.price.is_none()) {
+                        self.err(
+                            *line,
+                            format!("policy: agent `{}` has no `price`: what it spends would escape the limit", a.name),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A rule is a plain condition on what it is given: no tool, no model,
     /// nothing read from around it, and never itself.
     fn rules(&mut self) {

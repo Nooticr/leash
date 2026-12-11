@@ -166,6 +166,28 @@ pub struct Body {
     pub frame: u32,
 }
 
+/// One line of the program's `policy`: what holds for every run, in every
+/// workflow, whatever the tasks say.
+#[derive(Debug, Clone)]
+pub enum Policy {
+    /// `approve tool_call mail.* by owner`: a person says yes to each call.
+    Approve(String, String, usize),
+    /// `limit tool_call mail.* to 20`: calls per run.
+    LimitCalls(String, i64, usize),
+    /// `limit turns 300`: model turns per run.
+    LimitTurns(i64, usize),
+    /// `limit money "2.00" USD`: millionths of the currency, per run.
+    LimitMoney(i64, String, String, usize),
+}
+
+/// Whether a tool's full name (`set.tool`) is one a pattern speaks of.
+pub fn tool_matches(pattern: &str, full: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => full.starts_with(prefix),
+        None => pattern == full,
+    }
+}
+
 /// `rule short(t: Text) = t.words <= 40`: a condition with a name, written
 /// once and asked wherever a condition goes.
 #[derive(Debug, Clone)]
@@ -502,6 +524,11 @@ pub struct File {
     pub context: Vec<String>,
     pub types: Vec<TypeDecl>,
     pub rules: Vec<RuleDecl>,
+    pub policy: Vec<Policy>,
+    /// The `gate` lines of the policy: gates every workflow is under.
+    pub policy_gates: Vec<Hook>,
+    /// Where each of those gates was written.
+    pub policy_gate_lines: Vec<usize>,
     pub workflows: Vec<Workflow>,
     pub tests: Vec<TestDecl>,
     /// A fingerprint of everything declared outside workflows: agents, tools,

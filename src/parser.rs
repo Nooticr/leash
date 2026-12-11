@@ -228,6 +228,53 @@ impl<'s> Parser<'s> {
                 f.imports.push(Import { path, alias, line });
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
+            } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.bump();
+                self.bump();
+                while !self.is_sym("}") {
+                    let line = self.line();
+                    if self.eat_kw("approve") {
+                        self.expect_kw("tool_call")?;
+                        let pattern = self.dotted()?;
+                        self.expect_kw("by")?;
+                        f.policy.push(Policy::Approve(pattern, self.ident()?, line));
+                    } else if self.eat_kw("gate") {
+                        self.expect_kw("tool_call")?;
+                        let pattern = self.dotted()?;
+                        self.expect_sym("{")?;
+                        self.expect_kw("require")?;
+                        let (e, src) = self.expr_src()?;
+                        self.expect_sym("}")?;
+                        f.policy_gates.push(Hook::Gate(pattern, e, src));
+                        f.policy_gate_lines.push(line);
+                    } else if self.eat_kw("limit") {
+                        if self.eat_kw("tool_call") {
+                            let pattern = self.dotted()?;
+                            self.expect_kw("to")?;
+                            f.policy
+                                .push(Policy::LimitCalls(pattern, self.int()?, line));
+                        } else if self.eat_kw("turns") {
+                            f.policy.push(Policy::LimitTurns(self.int()?, line));
+                        } else if self.eat_kw("money") {
+                            let text = self.string()?;
+                            let micros = decimal_micros(&text).ok_or(format!(
+                                "line {line}: `{text}` is not an amount: write \"2.00\""
+                            ))?;
+                            f.policy
+                                .push(Policy::LimitMoney(micros, self.ident()?, text, line));
+                        } else {
+                            return Err(format!(
+                                "line {line}: a limit is on `tool_call set.tool to N`, `turns N` or `money \"2.00\" USD`"
+                            ));
+                        }
+                    } else {
+                        return Err(format!(
+                            "line {line}: a policy holds `approve tool_call ... by role`, `gate tool_call ... {{ require ... }}` and `limit ...`"
+                        ));
+                    }
+                    self.eat_sym(",");
+                }
+                self.expect_sym("}")?;
             } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let line = self.line();
                 self.bump();

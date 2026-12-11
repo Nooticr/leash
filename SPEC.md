@@ -407,6 +407,43 @@ allow. A `label` is fixed text.
 There is no "skipped" state: a step ends `done`, `waiting` or `failed`. A run
 that has ended leaves no question open.
 
+### The policy: what holds for every run
+
+```
+policy {
+  approve tool_call mail.* by owner                     // a person says yes to each call
+  gate tool_call linkedin.* { require quota.week < 400 } // a condition, everywhere
+  limit tool_call mail.* to 20                           // calls per run
+  limit turns 300                                        // model turns per run
+  limit money "2.00" USD                                 // per run
+}
+```
+
+`ensure` and `rule` judge a result. The policy frames behaviour: it is written
+once, at the level of the file, and stands over every workflow and every task
+of every run, whatever they say. A program has one policy; files that are
+imported add their lines to it.
+
+- **`approve`**: no such call goes out before a person of that role has said
+  yes to that very call, tool and arguments. The run waits, and while it waits
+  no model is called. On a yes the agent is told which call was let through
+  and makes it; on a no it is told so, and nothing is sent. Asked again with
+  other arguments, it is another call and another question.
+- **`gate`**: the same as a workflow's gate, for the whole program. Its
+  condition reads the context and nothing else.
+- **`limit tool_call`**: the call one too many is refused to the agent, as a
+  gate would.
+- **`limit turns`** and **`limit money`** are looked at before each model
+  turn, a judge's included: a turn begun is not cut, the next is not taken.
+  The run fails, says why, and tells those who decide. Money can only be
+  limited if it is counted: every agent needs a `price` in that currency.
+
+What is spent is read from the journal, so a limit holds across resumes. A
+spawned or scheduled run is a run of its own, with its own count.
+
+The compiler refuses a line that could never apply: a tool that does not
+exist, a role that is not declared, a currency no agent is priced in.
+
 ## 9. Tests: checking the whole loop inside the language
 
 A `test` plays an entire run. The agents and the people are written in the
@@ -597,6 +634,7 @@ come, in order of authority, from:
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
 - **Server.** No TLS: put it behind a proxy.
-- **Money** is counted and reported; a budget cannot yet be set in money.
+- **Money** is limited per run by the policy; a workflow's own `budget` is still
+  in credits and time.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.

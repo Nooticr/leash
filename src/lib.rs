@@ -168,6 +168,9 @@ impl Program {
             merged.context.extend(f.context);
             merged.types.extend(f.types);
             merged.rules.extend(f.rules);
+            merged.policy.extend(f.policy);
+            merged.policy_gates.extend(f.policy_gates);
+            merged.policy_gate_lines.extend(f.policy_gate_lines);
             merged.workflows.extend(f.workflows);
             merged.tests.extend(f.tests);
         }
