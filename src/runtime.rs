@@ -36,10 +36,34 @@ pub struct Spend {
     used_ms: i64,
 }
 
-fn call_key(run: &str, addr: &str, tool: &str, args: &Value) -> String {
+/// A value written one way only: the entries of every object in the order
+/// of their names. A model that lists the same arguments in another order has
+/// asked for the same thing.
+fn canonical(v: &Value) -> String {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            let parts: Vec<String> = keys
+                .iter()
+                .map(|k| format!("{}:{}", Value::from(k.as_str()), canonical(&m[*k])))
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+        Value::Array(a) => format!(
+            "[{}]",
+            a.iter().map(canonical).collect::<Vec<_>>().join(",")
+        ),
+        other => other.to_string(),
+    }
+}
+
+/// `nth` tells apart the same call made again within one attempt (reading a
+/// second page, asking whether a job is finished): each is its own call.
+fn call_key(run: &str, addr: &str, tool: &str, args: &Value, nth: u32) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
-    for part in [run, addr, tool, &args.to_string()] {
+    for part in [run, addr, tool, &canonical(args), &nth.to_string()] {
         h.update(part.as_bytes());
         h.update([0]);
     }
@@ -222,6 +246,10 @@ pub struct Runtime<'a, 'h> {
     till: Arc<Mutex<()>>,
     /// What names this run in the keys of its tool calls.
     run_id: String,
+    /// The names each enclosing `repeat` condition reads.
+    round_reads: Vec<Vec<String>>,
+    /// A judge's turn, kept until the event that records it can be written.
+    judge_turns: Vec<Value>,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
@@ -265,6 +293,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             budgets: vec![],
+            round_reads: vec![],
+            judge_turns: vec![],
             till: Arc::new(Mutex::new(())),
             run_id: String::new(),
             rounds: vec![],
@@ -299,6 +329,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             till: self.till.clone(),
             run_id: self.run_id.clone(),
             rounds: self.rounds.clone(),
+            round_reads: self.round_reads.clone(),
+            judge_turns: vec![],
             skew_ms: self.skew_ms,
             yields: vec![],
             in_hook: false,
@@ -356,13 +388,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
                 "id": new_run_id()}),
         );
-        // The id the run was given when it began, in whichever process.
+        // The id the run was given when it began, in whichever process. A
+        // run recorded before runs had ids is named by its first line: when
+        // it began and on which plan. Never by nothing, which every such run
+        // would share.
         self.run_id = self
             .journal
             .with(|j| {
-                j.events
-                    .first()
-                    .and_then(|e| e["data"]["id"].as_str().map(String::from))
+                j.events.first().map(|e| match e["data"]["id"].as_str() {
+                    Some(id) => id.to_string(),
+                    None => format!("{}-{}", e["ts"], e["plan"].as_str().unwrap_or("")),
+                })
             })
             .unwrap_or_default();
         self.scopes = vec![scope];
@@ -963,8 +999,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             ));
                         }
                         self.rounds.push(note);
+                        let mut aims = vec![];
+                        expr::reads(&r.until, &mut vec![], &mut aims);
+                        self.round_reads.push(aims);
                         let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
                         self.rounds.pop();
+                        self.round_reads.pop();
                         let at = format!("{addr}{idx}");
                         let key = key_of(&[&r.seq.to_string(), &round.to_string()]);
                         let verdict = match (&body, self.journal.recorded(&at, "repeat.round", key))
@@ -1208,8 +1248,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Err(why) = self.reserve() {
                     return (false, why.to_string());
                 }
-                self.judged += 1;
-                match agent.and_then(|a| self.host.judge(a, task, &prompt, output)) {
+                let began = Instant::now();
+                let said = agent.and_then(|a| self.host.judge(a, task, &prompt, output));
+                let ms = began.elapsed().as_millis() as i64;
+                self.charge(0, ms);
+                // A judge's turn is a model's turn: it is written down as
+                // one, with what it cost.
+                let (input, output_tokens) = self.host.judge_tokens();
+                self.judge_turns.push(json!({
+                    "judge": true, "text": prompt, "calls": [], "ms": ms, "verdict": said,
+                    "input_tokens": input, "output_tokens": output_tokens,
+                    "money": agent.map(|a| money(a, input, output_tokens)).unwrap_or(Value::Null),
+                }));
+                match said {
                     Some(b) => (b, String::new()),
                     None => (false, "no judge answered".into()),
                 }
@@ -1391,11 +1442,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // what `reads:` adds.
         let scope = self.snapshot();
         let mut wanted: Vec<String> = t.reads.clone();
-        let mut bound = vec![t.out_name.clone()];
+        // The goal is written before the output exists: a name in it is the
+        // one from around the task, even when the output takes the same name.
+        let mut bound = vec![];
         expr::parts_read(&t.goal, &mut bound, &mut wanted);
         if let Some(parts) = &t.system {
             expr::parts_read(parts, &mut bound, &mut wanted);
         }
+        // What the `repeat`s around it are aiming for, it is told: so it is
+        // given the values that aim is written with.
+        for names in &self.round_reads {
+            wanted.extend(names.iter().cloned());
+        }
+        let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
             match en {
                 Ensure::Expr(e, _) => expr::reads(e, &mut bound, &mut wanted),
@@ -1445,6 +1504,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ));
         }
         let mut messages = vec![Msg::User(prompt)];
+        // How many times each call has been made in this attempt.
+        let mut asked: HashMap<String, u32> = HashMap::new();
         let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
         let mut turns = 0i64;
 
@@ -1559,7 +1620,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // tool, these arguments. Replayed after a crash or tried
                 // again, it is the same key, so a tool that writes can do
                 // the thing once.
-                let key = call_key(&self.run_id, a, &full, &call.args);
+                let same = format!("{full} {}", canonical(&call.args));
+                let nth = *asked.entry(same).and_modify(|n| *n += 1).or_insert(0);
+                let key = call_key(&self.run_id, a, &full, &call.args, nth);
                 self.emit(
                     a,
                     p,
@@ -1641,6 +1704,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for en in &t.ensures {
             let (ok, why) = self.verdict(en, agent, &t.name, v);
             self.flush_checks(a, p, n);
+            for turn in std::mem::take(&mut self.judge_turns) {
+                self.emit(a, p, "agent.turn", n, turn);
+            }
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
             let paid = std::mem::take(&mut self.judged);
             self.emit(

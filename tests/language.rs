@@ -3257,3 +3257,356 @@ fn the_types_of_expressions_are_checked_before_anything_runs() {
         "the default of `n` is a Text",
     );
 }
+
+// ------------------------------------------ what the fourth review found
+
+/// Calls `fetch` once per set of arguments it was given, then hands in "good".
+struct Asking(Vec<Value>, Vec<String>);
+
+impl Host for &mut Asking {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let calls = if req.turn == 0 {
+            self.0
+                .iter()
+                .enumerate()
+                .map(|(i, args)| ToolCall {
+                    id: format!("c{i}"),
+                    name: "fetch".into(),
+                    args: args.clone(),
+                })
+                .collect()
+        } else {
+            vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({"out": "good"}),
+            }]
+        };
+        Ok(Turn {
+            calls,
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("page"))
+    }
+    fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
+        self.1.push(key.to_string());
+        self.tool(full, args)
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+const FETCHING: &str = r#"
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out == "good" }
+  ensure out.exists
+  return out"#;
+
+#[test]
+fn a_key_names_what_was_asked_not_how_it_was_spelled() {
+    let p = accepted(&program(FETCHING));
+    // The same call twice in one attempt, then the same arguments in another
+    // order: a model does both.
+    let mut host = Asking(
+        vec![
+            json!({"url": "u", "page": 1}),
+            json!({"url": "u", "page": 1}),
+            json!({"page": 1, "url": "u"}),
+            json!({"url": "u", "page": 2}),
+        ],
+        vec![],
+    );
+    let r = Engine::new(&p, &mut host)
+        .journal(&scratch("keys-spelling.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let k = &host.1;
+    assert_eq!(k.len(), 4);
+    assert_ne!(k[0], k[1], "asking again is another call");
+    assert_ne!(k[1], k[2], "and a third time, however it is spelled");
+    assert_ne!(k[0], k[3]);
+
+    // One run, begun once, then played from two copies of its journal.
+    let p = accepted(&program(
+        r#"
+  ask owner -> ok: Approval { label: "go?" }
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out == "good" }
+  ensure out.exists
+  return out"#,
+    ));
+    let base = scratch("keys-order-base.jsonl");
+    let mut idle = Asking(vec![], vec![]);
+    let r = Engine::new(&p, &mut idle)
+        .journal(&base)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    spina::answer(&base, "1.1", "approve", None, "owner").unwrap();
+    // The order of the arguments alone changes nothing.
+    let key_of = |args: Value, name: &str| {
+        let mut h = Asking(vec![args], vec![]);
+        let j = scratch(name);
+        std::fs::copy(&base, &j).unwrap();
+        Engine::new(&p, &mut h)
+            .journal(&j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        h.1[0].clone()
+    };
+    assert_eq!(
+        key_of(
+            json!({"url": "u", "deep": {"a": 1, "b": 2}}),
+            "keys-o1.jsonl"
+        ),
+        key_of(
+            json!({"deep": {"b": 2, "a": 1}, "url": "u"}),
+            "keys-o2.jsonl"
+        ),
+    );
+}
+
+#[test]
+fn a_run_from_before_runs_had_ids_still_has_keys_of_its_own() {
+    let p = accepted(&program(
+        r#"
+  ask owner -> ok: Approval { label: "go?" }
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out == "good" }
+  ensure out.exists
+  return out"#,
+    ));
+    let mut keys = vec![];
+    for (i, name) in ["old-a.jsonl", "old-b.jsonl"].iter().enumerate() {
+        let j = scratch(name);
+        let mut host = Asking(vec![json!({"url": "u"})], vec![]);
+        Engine::new(&p, &mut host)
+            .journal(&j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        // As an older version wrote it: no id, and its own moment.
+        let text = std::fs::read_to_string(&j).unwrap();
+        let mut lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        lines[0]["data"].as_object_mut().unwrap().remove("id");
+        lines[0]["ts"] = json!(1_700_000_000_000u64 + i as u64);
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&j, text).unwrap();
+        spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+        let r = Engine::new(&p, &mut host)
+            .journal(&j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+        keys.push(host.1[0].clone());
+    }
+    assert_ne!(
+        keys[0], keys[1],
+        "two runs never share a key, whichever version began them"
+    );
+}
+
+#[test]
+fn a_run_begun_before_prices_existed_can_still_be_carried_over() {
+    // The journal was written by v0.5, waiting on its question.
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let src = std::fs::read_to_string(format!("{dir}/v05.spina")).unwrap();
+    let j = scratch("v05.jsonl");
+    std::fs::copy(format!("{dir}/v05-waiting.journal"), &j).unwrap();
+    let changed = accepted(&src.replace("goal: \"g\"", "goal: \"another goal\""));
+    let said = spina::migrate::migrate(&changed, &j);
+    assert!(said.is_ok(), "{said:?}");
+    // A price that arrives is still a change to what the run was promised.
+    std::fs::copy(format!("{dir}/v05-waiting.journal"), &j).unwrap();
+    let priced = accepted(
+        &src.replace("goal: \"g\"", "goal: \"another goal\"")
+            .replace(
+                "url: \"http://agent.invalid\"",
+                "url: \"http://agent.invalid\" price { input: \"1\" output: \"2\" }",
+            ),
+    );
+    assert!(spina::migrate::migrate(&priced, &j).unwrap_err()[0].contains("declarations"));
+}
+
+#[test]
+fn a_task_is_sent_what_its_goal_and_its_loop_speak_of() {
+    // The condition of the `repeat` is told to the agent, so its values are
+    // sent too; and a goal that names what the output will shadow reads the
+    // one from outside.
+    let p = accepted(&program(
+        r#"
+  task first -> draft: Text { goal: "g" tools: [] ensure draft.exists }
+  task limit -> cap: Int { goal: "g" tools: [] ensure cap > 0 }
+  final = repeat up to 2 until draft.words <= cap {
+    task write -> draft: Text { goal: "Shorten {draft}" tools: [] ensure draft.exists }
+    yield draft
+  }
+  ensure final.exists
+  return final"#,
+    ));
+    let mut host = Listening(vec!["the first draft", "2", "two words"], vec![]);
+    // `cap` is an Int: the scripted host hands in text, so give it a number.
+    struct Numbers<'a>(&'a mut Listening);
+    impl Host for Numbers<'_> {
+        fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+            let mut inner = &mut *self.0;
+            let mut t = inner.turn(req)?;
+            if req.task == "limit" {
+                t.calls[0].args = json!({"cap": 2});
+            }
+            Ok(t)
+        }
+        fn tool_spec(&mut self, full: &str) -> ToolSpec {
+            open_spec(full)
+        }
+        fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            Ok(json!("page"))
+        }
+        fn judge(
+            &mut self,
+            _: &spina::ast::AgentDecl,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> Option<bool> {
+            Some(true)
+        }
+        fn handler(&mut self, _: &Call) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let r = Engine::new(&p, Numbers(&mut host))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "two words"),
+        "{:?}",
+        r.outcome
+    );
+    let read = host.1[2]
+        .split("What you can read:")
+        .nth(1)
+        .unwrap_or_else(|| panic!("nothing to read in:\n{}", host.1[2]));
+    assert!(
+        read.contains("\"cap\"") && read.contains("the first draft"),
+        "{read}"
+    );
+}
+
+#[test]
+fn a_judge_is_a_model_turn_and_is_paid_like_one() {
+    let call = |name: &str, args: &str, tokens_in: u64, tokens_out: u64| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "c", "type": "function", "function": {"name": name, "arguments": args}}]}}],
+            "usage": {"prompt_tokens": tokens_in, "completion_tokens": tokens_out}})
+    };
+    let (url, seen) = model_server(vec![
+        call("submit", "{\"note\": \"a note\"}", 10, 5),
+        call("verdict", "{\"pass\": true}", 100, 50),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" price {{ input: "4.00" output: "20.00" currency: EUR }} }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> note: Text {{ goal: "g" tools: [] ensure note.exists ensure judge "is it kind?" }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let j = scratch("judge-money.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    let s = spina::status(&j).unwrap();
+    assert_eq!(s["cost"]["model_turns"], 2, "the judge's turn is counted");
+    assert_eq!(s["cost"]["input_tokens"], 110);
+    // 110 tokens in at 4.00 and 55 out at 20.00 per million.
+    assert_eq!(s["cost"]["money"]["EUR"], "0.001540");
+    // Played again from its journal, the judge is not asked or paid twice.
+    Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn more_that_the_types_and_the_prices_refuse() {
+    let types = "type Lead { name: Text, site: Url, score: Int }\ntype Card { name: Text, score: Text }\ntype Topic { title: Text }\n";
+    let wf = |body: &str| format!("{types}{}", program(body));
+    // A Url has words like any text.
+    accepted(&wf(r#"
+  task find -> lead: Lead { goal: "g" tools: [] ensure lead.site.words >= 1 }
+  ensure lead.name.exists
+  return lead.name"#));
+    // What a spread brings must fit; a field written out replaces it.
+    let spread = r#"
+  task find -> lead: Lead { goal: "g" tools: [] ensure lead.name.exists }
+  card = if n > 0 { yield Card { ...lead } } else { yield Card { name: "x", score: "y" } }
+  ensure card.name.exists
+  return card.name"#;
+    refused(&wf(spread), "`score` of Card, brought by `...Lead`,");
+    accepted(&wf(&spread.replace(
+        "Card { ...lead }",
+        "Card { ...lead, score: \"high\" }",
+    )));
+    // What a hook says is typed like any other text.
+    let hook = r#"
+  task find -> topic: Topic { goal: "g" tools: [] ensure topic.title.exists on fail { retry 0 then notify owner "about {n.nope}" then abort } }
+  ensure topic.title.exists
+  return topic.title"#;
+    refused(&wf(hook), "nope");
+    accepted(&wf(&hook.replace("{n.nope}", "{n}")));
+    refused(
+        &wf(r#"
+  after task { notify owner "done {n.nope}" }
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out"#),
+        "nope",
+    );
+
+    let agent = |price: &str| {
+        format!(
+            "agent b {{ provider: http url: \"http://b.invalid\" {price} }}\n{}",
+            program(TASK)
+        )
+    };
+    accepted(&agent("price { input: \"4\" output: \"20.5\" }"));
+    refused(
+        &agent("price { input: \"4\" output: \"2\" } price { input: \"1\" output: \"1\" }"),
+        "has two prices",
+    );
+    refused(
+        &agent("price { input: \"4\" input: \"5\" output: \"2\" }"),
+        "twice",
+    );
+    refused(
+        &agent("price { input: \"4.\" output: \"2\" }"),
+        "is not an amount",
+    );
+}
+
+#[test]
+fn only_the_journal_of_a_run_is_read_as_one() {
+    let j = scratch("not-a-run.jsonl");
+    std::fs::write(&j, "{\"kind\":\"task.done\",\"data\":{}}\n").unwrap();
+    assert!(spina::status(&j)
+        .unwrap_err()
+        .contains("not the journal of a run"));
+}

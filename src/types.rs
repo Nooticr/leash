@@ -147,7 +147,7 @@ impl Typer<'_> {
         match (name, plain(t)) {
             ("exists", _) => Some(Type::Bool),
             ("len", Type::List(_) | Type::Text | Type::Url) => Some(Type::Int),
-            ("words", Type::Text) => Some(Type::Int),
+            ("words", Type::Text | Type::Url) => Some(Type::Int),
             ("host", Type::Url | Type::Text) => Some(Type::Text),
             (_, Type::Named(_)) => None,
             _ => {
@@ -226,6 +226,27 @@ impl Typer<'_> {
                         StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
                             Some(Type::Named(n)) => match self.f.type_decl(&n) {
                                 Some(src) => {
+                                    // What a spread brings must fit where it
+                                    // lands, unless a field written out
+                                    // replaces it.
+                                    for (fname, got) in &src.fields {
+                                        let replaced = items.iter().any(
+                                            |i| matches!(i, StructItem::Field(f, _) if f == fname),
+                                        );
+                                        let want = decl.and_then(|d| {
+                                            d.fields.iter().find(|(f, _)| f == fname)
+                                        });
+                                        if let (false, Some((_, want))) = (replaced, want) {
+                                            self.fits(
+                                                &Some(got.clone()),
+                                                want,
+                                                line,
+                                                &format!(
+                                                    "`{fname}` of {name}, brought by `...{n}`,"
+                                                ),
+                                            );
+                                        }
+                                    }
                                     given.extend(src.fields.iter().map(|(f, _)| f.clone()))
                                 }
                                 None => open = true,
@@ -379,6 +400,15 @@ impl Typer<'_> {
         }
     }
 
+    /// The words a hook says to people, held to the types like any other text.
+    fn actions(&mut self, acts: &[Action], scopes: &Scopes, line: usize) {
+        for a in acts {
+            if let Action::Notify(_, msg) | Action::Ask(_, msg, _) = a {
+                self.parts(msg, scopes, line);
+            }
+        }
+    }
+
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
             Ensure::Expr(e, src) => {
@@ -394,9 +424,17 @@ impl Typer<'_> {
             self.parts(s, scopes, w.line);
         }
         for h in &w.body.hooks {
-            if let Hook::Gate(_, cond, src) = h {
-                let t = self.expr(cond, scopes, &mut vec![], w.line);
-                self.boolean(&t, w.line, &format!("`require {src}`"));
+            match h {
+                Hook::Gate(_, cond, src) => {
+                    let t = self.expr(cond, scopes, &mut vec![], w.line);
+                    self.boolean(&t, w.line, &format!("`require {src}`"));
+                }
+                Hook::Before(_, acts) | Hook::After(_, acts) | Hook::OnEvent(_, acts) => {
+                    self.actions(acts, scopes, w.line)
+                }
+                Hook::OnError(acts) | Hook::OnFinalize(acts) | Hook::OnFail(acts, _) => {
+                    self.actions(acts, scopes, w.line)
+                }
             }
         }
         self.steps(&w.body.steps, scopes, &w.out_type, &w.name);
@@ -430,6 +468,9 @@ impl Typer<'_> {
                     self.parts(&t.goal, scopes, t.line);
                     if let Some(sys) = &t.system {
                         self.parts(sys, scopes, t.line);
+                    }
+                    if let Some(acts) = &t.on_fail {
+                        self.actions(acts, scopes, t.line);
                     }
                     scopes.push(HashMap::from([(
                         t.out_name.clone(),
@@ -476,6 +517,9 @@ impl Typer<'_> {
                 Step::Ask(a) => {
                     if let Some(e) = &a.show {
                         self.expr(e, scopes, &mut vec![], a.line);
+                    }
+                    if let Some((_, acts)) = &a.timeout {
+                        self.actions(acts, scopes, a.line);
                     }
                     scopes
                         .last_mut()

@@ -38,7 +38,7 @@ fn declarations(file: &File) -> u32 {
     let mut all = String::new();
     for a in &file.agents {
         all.push_str(&format!(
-            "agent {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+            "agent {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}{}\n",
             a.name,
             a.provider,
             a.model,
@@ -49,7 +49,12 @@ fn declarations(file: &File) -> u32 {
             a.tool_calls,
             a.max_tokens,
             a.max_turns,
-            a.price,
+            // Only when there is one: a program with no price reads as it
+            // did before prices existed.
+            a.price
+                .as_ref()
+                .map(|p| format!(" price {p:?}"))
+                .unwrap_or_default(),
         ));
     }
     for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {

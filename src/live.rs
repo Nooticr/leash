@@ -20,6 +20,8 @@ pub struct LiveHost {
     /// For this machine's own addresses, which no proxy can reach.
     local: ureq::Agent,
     next_id: u64,
+    /// What the last judge's turn took.
+    judged: (u64, u64),
 }
 
 struct Reply {
@@ -55,6 +57,7 @@ impl LiveHost {
                 .timeout(Duration::from_secs(600))
                 .build(),
             next_id: 0,
+            judged: (0, 0),
         }
     }
 
@@ -577,10 +580,15 @@ impl Host for LiveHost {
                 scope: &Value::Null,
             })
             .ok()?;
+        self.judged = (turn.input_tokens, turn.output_tokens);
         turn.calls
             .iter()
             .find(|c| c.name == "verdict")
             .and_then(|c| c.args["pass"].as_bool())
+    }
+
+    fn judge_tokens(&mut self) -> (u64, u64) {
+        std::mem::take(&mut self.judged)
     }
 
     fn handler(&mut self, call: &Call) -> Result<(), String> {

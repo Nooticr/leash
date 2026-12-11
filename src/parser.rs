@@ -45,7 +45,12 @@ fn shift(err: &str, off: usize) -> String {
 
 /// `"4.00"` -> 4_000_000: an amount in millionths, with no rounding on the way.
 fn decimal_micros(text: &str) -> Option<i64> {
-    let (whole, frac) = text.trim().split_once('.').unwrap_or((text.trim(), ""));
+    let text = text.trim();
+    // "4." is half an amount.
+    if text.ends_with('.') {
+        return None;
+    }
+    let (whole, frac) = text.split_once('.').unwrap_or((text, ""));
     if whole.is_empty()
         || !whole.chars().all(|c| c.is_ascii_digit())
         || !frac.chars().all(|c| c.is_ascii_digit())
@@ -255,6 +260,13 @@ impl<'s> Parser<'s> {
         while !self.is_sym("}") {
             let key = self.ident()?;
             if key == "price" && self.is_sym("{") {
+                if a.price.is_some() {
+                    return Err(format!(
+                        "line {}: agent `{}` has two prices",
+                        self.line(),
+                        a.name
+                    ));
+                }
                 a.price = Some(self.price()?);
                 continue;
             }
@@ -299,10 +311,13 @@ impl<'s> Parser<'s> {
                     let micros = decimal_micros(&text).ok_or_else(|| {
                         format!("line {line}: `{text}` is not an amount: write it like \"4.00\"")
                     })?;
-                    if key == "input" {
-                        input = Some(micros);
+                    let slot = if key == "input" {
+                        &mut input
                     } else {
-                        output = Some(micros);
+                        &mut output
+                    };
+                    if slot.replace(micros).is_some() {
+                        return Err(format!("line {line}: this price gives `{key}` twice"));
                     }
                 }
                 _ => {

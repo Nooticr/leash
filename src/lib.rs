@@ -404,6 +404,9 @@ pub fn status(journal: &str) -> Result<Value, String> {
     if j.events.is_empty() {
         return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));
     }
+    if j.events[0]["kind"] != "run.started" {
+        return Err(format!("{journal}: not the journal of a run"));
+    }
     let plan = j.plan_now();
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();

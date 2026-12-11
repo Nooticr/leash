@@ -1,0 +1,3 @@
+{"ts":1797008307040,"plan":"ba786addc91272ace84a920cf9f105bc52dcfd834efc227d44673986eb9c7dda","addr":"1","path":"main","kind":"run.started","k":"1|run.started|0|0","data":{"workflow":"main","inputs":{},"context":{},"by":"owner","decl":1327665725}}
+{"ts":1797008307040,"plan":"ba786addc91272ace84a920cf9f105bc52dcfd834efc227d44673986eb9c7dda","addr":"1","path":"main","kind":"workflow.started","k":"1|workflow.started|0|0","data":{"label":null,"frame":3597179240}}
+{"ts":1797008307040,"plan":"ba786addc91272ace84a920cf9f105bc52dcfd834efc227d44673986eb9c7dda","addr":"1.1","path":"main/go","kind":"ask.waiting","k":"1.1|ask.waiting|1897166943|0","data":{"id":"1.1","n":0,"roles":["owner"],"message":"go?","choices":["approve","reject"],"context":{"show":null},"at":1797008307040}}

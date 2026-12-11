@@ -1,0 +1,11 @@
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  ask owner -> go: Approval { label: "go?" }
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out
+}

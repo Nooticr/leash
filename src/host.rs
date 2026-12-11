@@ -114,6 +114,11 @@ pub trait Host: Send {
         prompt: &str,
         output: &Value,
     ) -> Option<bool>;
+    /// The tokens the judge just called took, as (input, output), when the
+    /// host knows them.
+    fn judge_tokens(&mut self) -> (u64, u64) {
+        (0, 0)
+    }
     /// The application's code behind a `call name`.
     fn handler(&mut self, call: &Call) -> Result<(), String>;
 }

@@ -386,7 +386,9 @@ model turn at a time.
 Every tool call an agent makes carries a key that names it: this run, this
 step, this tool, these arguments. Replayed after a crash or tried again, it is
 the same key (sent as `_meta.idempotencyKey` to an MCP server), so a tool that
-writes can do the thing once.
+writes can do the thing once. The order in which the arguments are written
+does not change the key; the same call made again within one attempt is
+another call, with a key of its own.
 
 A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
@@ -425,7 +427,8 @@ who decide as it ends, or failing that those named in its `on fail`.
 **What a run cost** is read from its journal: `spina status` and
 `GET /runs/{id}` give the model turns, the tokens in and out, the tool calls,
 the refused attempts and the busy time, and the money spent, per currency, by
-the agents that have a `price`.
+the agents that have a `price`. A `judge` is a model turn like any other: it
+is on record as one and counted in all of these.
 
 **When the program changes while a run waits**, `spina migrate <program>
 <journal>` carries it over to the new version on one condition: what has

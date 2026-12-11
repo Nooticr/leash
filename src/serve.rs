@@ -21,6 +21,8 @@ use std::time::Duration;
 struct Server {
     program: Program,
     runs: String,
+    /// Runs accepted whose journal has no first line yet, with their workflow.
+    starting: Mutex<std::collections::HashMap<String, String>>,
     /// Runs a thread is working on right now.
     active: Mutex<HashSet<String>>,
     /// If set, every call must carry it as a bearer token.
@@ -53,6 +55,7 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
     let server = Arc::new(Server {
         program,
         runs: runs.to_string(),
+        starting: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
         token,
         counter: AtomicU64::new(0),
@@ -274,13 +277,23 @@ fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, St
         .ok()
         .and_then(|t| {
             t.lines()
-                .next()
+                .find(|l| !l.trim().is_empty())
                 .and_then(|l| serde_json::from_str::<Value>(l).ok())
         })
         .unwrap_or(Value::Null);
-    let wf = first["data"]["workflow"]
-        .as_str()
+    // A run just accepted has written nothing yet: the server remembers
+    // which workflow it is. A file with no workflow to its name is not a run
+    // anyone may be shown, whatever role they give.
+    let name = match first["data"]["workflow"].as_str() {
+        Some(n) if first["kind"] == "run.started" => Some(n.to_string()),
+        _ => server.starting.lock().unwrap().get(id).cloned(),
+    };
+    let wf = name
+        .as_deref()
         .and_then(|n| server.program.file.workflow(n));
+    if wf.is_none() {
+        return Err((404, "no such run".to_string()));
+    }
     if let Some(acc) = wf.and_then(|w| w.body.access.as_ref()) {
         let role = query_value(&req.query, "as").unwrap_or("");
         let allowed = acc
@@ -358,6 +371,11 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         "r{now:x}{:03x}",
         server.counter.fetch_add(1, Ordering::SeqCst) % 4096
     );
+    server
+        .starting
+        .lock()
+        .unwrap()
+        .insert(id.clone(), wf.name.clone());
     // The journal exists from this moment: the run can be read at once.
     if let Err(e) = std::fs::File::create(format!("{}/{id}.jsonl", server.runs)) {
         return respond(
