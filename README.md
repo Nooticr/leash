@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo-256.png" alt="Spina" width="128"></p>
+
 # Spina
 
 A language for agent workflows, written to be read by people: agents declared
