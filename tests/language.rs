@@ -4990,3 +4990,37 @@ fn what_the_compiler_refuses_of_a_team() {
         r.outcome
     );
 }
+
+#[test]
+fn a_value_written_into_a_check_is_said_to_the_agent() {
+    // Found with a real model: shown `note.contains("{what.errors}")`, it
+    // wrote the braces into its answer, or the number in letters, and was
+    // refused three times without being told what was looked for.
+    let p = accepted(&program(
+        r#"
+  task t -> note: Text {
+    goal: "a note"
+    tools: []
+    ensure note.contains("{n} errors")
+  }
+  ensure note.exists
+  return note"#,
+    ));
+    let mut host = Listening(vec!["sixty errors", "60 errors today"], vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({"n": 60}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert!(
+        host.1[0]
+            .contains("- note.contains(\"{n} errors\")\n  where \"{n} errors\" is \"60 errors\""),
+        "{}",
+        host.1[0]
+    );
+    assert!(
+        host.1[1].contains("- attempt 1: ensure failed: note.contains(\"{n} errors\")")
+            && host.1[1].contains("\"{n} errors\" is \"60 errors\""),
+        "{}",
+        host.1[1]
+    );
+}

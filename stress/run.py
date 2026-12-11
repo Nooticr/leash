@@ -11,6 +11,9 @@ bug in the engine):
      whatever was retried, cut or resumed; and a done ledger run has all four.
   5. Under a policy that asks a person first, nothing is written unasked; and
      a run that was spawned ends, whole, on its own.
+  6. In a team, a signal begins exactly the workflows that listen to it, the
+     figures on the board are exactly what was posted, and nothing is
+     published twice, unasked, or while an incident is open.
 
 What is only measured: how often a model gets to done, with how many refused
 attempts, how long, for how much, and whether the result is the right one.
@@ -42,6 +45,9 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPANIES = ["ateliernord", "brasseriedulac", "veloprisme"]
+# The hours the watcher of the team program can meet, and what each must lead to.
+HOURS = ["quiet", "busy", "broken", "both"]
+SEEN = {"quiet": (12, 0), "busy": (180, 3), "broken": (40, 55), "both": (150, 60)}
 FACTS = json.load(open(os.path.join(HERE, "data", "facts.json")))
 ORDERS = {o["id"]: o["quantity"] * o["unit_cents"] for o in json.load(open(os.path.join(HERE, "data", "orders.json")))}
 write_lock = threading.Lock()
@@ -102,8 +108,11 @@ def one(args, job, i):
         "ledger": {"book": book},
         "triage": {"team": "platform"},
         "governed": {"book": book},
+        "team": {"site": "%s-%s" % (HOURS[i % len(HOURS)], uuid.uuid4().hex[:10])},
     }[program]
     cmd = [args.spina, "run", work, "--as", "owner", "--input", json.dumps(inputs), "--journal", journal, "--env-file", args.env_file]
+    if program == "team":
+        cmd += ["--workflow", "watch"]
 
     began = time.time()
     launches = kills = answers = 0
@@ -166,6 +175,95 @@ def one(args, job, i):
             if set(seen) != set(ORDERS):
                 violations.append("done, but the ledger holds %s" % sorted(seen))
             correct = all(seen.get(o) == [t] for o, t in ORDERS.items())
+    elif program == "team":
+        # The watcher is one run. What it emitted began other runs, each a
+        # process of its own on a journal beside it: they are followed to
+        # their end here, a person's yes given where the policy asks for one.
+        site = inputs["site"]
+        signups, errors = SEEN[site.split("-")[0]]
+        expected = set()
+        if state == "done":
+            if errors > 20:
+                expected.add("report_incident")
+            if signups > 100:
+                expected.add("celebrate")
+        children = {}
+        deadline = time.time() + 240
+        while time.time() < deadline:
+            pending = False
+            for name in sorted(os.listdir(work)):
+                if not name.endswith(".jsonl") or name == "run.jsonl":
+                    continue
+                cj = os.path.join(work, name)
+                cevs = events(cj)
+                if not cevs:
+                    pending = True
+                    continue
+                wf = cevs[0]["data"]["workflow"]
+                cstate = state_of(cevs)
+                children[wf] = (cj, cstate)
+                if cstate != "open":
+                    continue
+                pending = True
+                ask = open_ask(cevs)
+                # Only once its process has stopped on the question.
+                if ask and not any(e["kind"] == "ask.answered" and e["data"].get("id") == ask for e in cevs):
+                    time.sleep(1.5)
+                    subprocess.run([args.spina, "answer", cj, ask, "approve", "--as", "owner"], capture_output=True, text=True)
+                    answers += 1
+                    subprocess.run([args.spina, "run", work, "--as", "owner", "--journal", cj, "--env-file", args.env_file], capture_output=True, text=True, timeout=600)
+            if set(children) >= expected and not pending:
+                break
+            time.sleep(1)
+        children = {wf: (cj, state_of(events(cj))) for wf, (cj, _) in children.items()}
+        if state == "done" and set(children) != expected:
+            violations.append("the signals began %s, not %s" % (sorted(children), sorted(expected)))
+        for wf, (cj, cstate) in children.items():
+            cevs = events(cj)
+            if cstate == "open":
+                violations.append("`%s`, begun by a signal, never ended" % wf)
+            a = subprocess.run([args.spina, "audit", work, cj], capture_output=True, text=True)
+            if cstate == "done" and not re.search(r"(\d+) of \1 planned", a.stdout):
+                violations.append("`%s` is done, but its audit disagrees" % wf)
+            if cstate == "failed" and not any(e["kind"] in ("notify.sent", "ask.waiting") for e in cevs):
+                violations.append("`%s` failed, and nobody was told" % wf)
+        db = sqlite3.connect(args.db, timeout=30)
+        posts = db.execute("select count(*) from posts where day = ?", (site,)).fetchone()[0]
+        db.close()
+        board = {}
+        if os.path.exists(os.path.join(work, "board.json")):
+            board = json.load(open(os.path.join(work, "board.json")))["values"]
+        celebrated = children.get("celebrate", (None, None))[1]
+        asked = any(
+            e["kind"] == "ask.waiting" and "!" in e["data"].get("id", "")
+            for wf, (cj, _) in children.items() for e in events(cj)
+        )
+        if posts > 1:
+            violations.append("published %d times" % posts)
+        if posts and not asked:
+            violations.append("published, and nobody was asked")
+        if posts and errors > 20:
+            violations.append("published while the platform was down")
+        if celebrated == "done" and errors > 20:
+            violations.append("the campaign ran while an incident was open")
+        if state == "done":
+            want = {"signups_this_week": signups}
+            if errors > 20:
+                want["open_incidents"] = 1
+            if celebrated == "done":
+                want["posts_published"] = 1
+                if posts != 1:
+                    violations.append("the campaign is done and %d post(s) went out" % posts)
+            for k, v in want.items():
+                if board.get(k) != v:
+                    violations.append("the board says %s = %s, it should be %s" % (k, board.get(k), v))
+            # Every listener ended as its hour says it must.
+            ends = {wf: st for wf, (_, st) in children.items()}
+            right = {"report_incident": "done"} if errors > 20 else {}
+            if signups > 100:
+                right["celebrate"] = "failed" if errors > 20 else "done"
+            correct = ends == right
+        evs = events(journal)
     elif program == "governed":
         # The policy asks a person before the ledger is written (this kit
         # says yes), a workflow runs beside the others, and one is spawned.

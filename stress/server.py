@@ -25,6 +25,7 @@ db.execute(
     "create table if not exists entries (book text, order_id text, total_cents integer, key text)"
 )
 db.execute("create table if not exists replays (key text)")
+db.execute("create table if not exists posts (day text, body text, key text)")
 db.commit()
 
 
@@ -50,6 +51,42 @@ def fetch_page(url: str) -> str:
 def list_orders() -> str:
     """The orders waiting to be booked, as JSON."""
     return json.dumps(data("orders.json"))
+
+
+# What the platform saw in the last hour, by the kind of hour it was.
+HOURS = {
+    "quiet": {"signups": 12, "errors": 0},
+    "busy": {"signups": 180, "errors": 3},
+    "broken": {"signups": 40, "errors": 55},
+    "both": {"signups": 150, "errors": 60},
+}
+
+
+@server.tool()
+def read_stats(site: str) -> str:
+    """The platform's figures for the last hour, as JSON. `site` is the site's name."""
+    kind = site.split("-")[0]
+    if kind not in HOURS:
+        raise ValueError(f"no such site: {site}")
+    return json.dumps({"day": site, **HOURS[kind]})
+
+
+@server.tool()
+def publish_post(day: str, text: str, ctx: Context) -> str:
+    """Publish a post on the company's public accounts. `day` is the day it is about."""
+    meta = ctx.request_context.meta
+    key = None
+    if meta is not None:
+        key = (getattr(meta, "model_extra", None) or {}).get("idempotencyKey") or (
+            meta.get("idempotencyKey") if isinstance(meta, dict) else None
+        )
+    with lock:
+        if key and db.execute("select 1 from posts where key = ?", (key,)).fetchone():
+            db.execute("insert into replays values (?)", (key,))
+        else:
+            db.execute("insert into posts values (?, ?, ?)", (day, text, key))
+        db.commit()
+    return f"https://social.example/p/{day}"
 
 
 @server.tool()

@@ -1,0 +1,114 @@
+// A team on real models: a watcher reads the platform, moves the figures and
+// says what it saw; a writer publishes when sign-ups jump, once the owner
+// agrees and unless the platform is down; an analyst sums up an incident.
+
+agent worker {
+  provider:   anthropic
+  model:      "__MODEL__"
+  key:        ANT_API_KEY
+  max_turns:  6
+  max_tokens: 4000
+  system:     "You do exactly the task you are given, then hand in the result with the submit tool."
+  __AGENT__
+}
+
+tools platform { url: "__TOOLS__" use: [read_stats] }
+tools social   { url: "__TOOLS__" use: [publish_post] }
+use roles { owner }
+
+type Stats    { day: Text, signups: Int, errors: Int }
+type Spike    { day: Text, signups: Int }
+type Incident { day: Text, errors: Int }
+
+signal signup_spike: Spike
+signal incident:     Incident
+
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups_this_week: Int = 0
+  metric posts_published:   Int = 0
+  metric open_incidents:    Int = 0
+  target signups_this_week >= 100
+  target open_incidents == 0
+}
+
+policy {
+  approve tool_call social.publish_post by owner
+  limit tool_call social.publish_post to 1
+  limit turns 30
+}
+
+rule calm(t: Text) = t.words <= 40 && !t.contains("!!")
+
+workflow watch(site: Text) -> Text {
+  agent: worker
+  on fail { retry 2 then notify owner "The platform could not be read" then abort }
+
+  task measure -> stats: Stats {
+    goal:  "Read the figures of the site {site} with read_stats and hand them in as they are"
+    tools: [read_stats]
+    ensure stats.day == site
+    ensure stats.signups >= 0 && stats.errors >= 0
+  }
+
+  post signups_this_week += stats.signups
+
+  health = if stats.errors > 20 {
+    post open_incidents += 1
+    emit incident(Incident { day: stats.day, errors: stats.errors })
+    yield "incident"
+  } else {
+    yield "healthy"
+  }
+
+  growth = if stats.signups > 100 {
+    emit signup_spike(Spike { day: stats.day, signups: stats.signups })
+    yield "spike"
+  } else {
+    yield "quiet"
+  }
+
+  ensure health.exists && growth.exists
+  return "{health}, {growth}"
+}
+
+workflow celebrate(spike: Spike) -> Text {
+  agent: worker
+  on signal signup_spike as owner
+  on fail { retry 2 then notify owner "The post did not get there" then abort }
+
+  // No campaign while the platform is down: the figure is the whole team's.
+  ensure open_incidents == 0
+
+  task draft -> text: Text {
+    goal:  "A short post for our public accounts: {spike.signups} people joined us. This week we are at {signups_this_week}."
+    tools: []
+    ensure calm(text)
+    ensure text.contains("{spike.signups}")
+  }
+
+  task publish -> link: Text {
+    goal:  "Publish this text with publish_post, for the day {spike.day}, then hand in the link it gives back: {text}"
+    tools: [publish_post]
+    ensure link.starts_with("https://")
+  }
+
+  post posts_published += 1
+  return link
+}
+
+workflow report_incident(what: Incident) -> Text {
+  agent: worker
+  on signal incident as owner
+  on fail { retry 2 then notify owner "The incident could not be summed up" then abort }
+
+  task explain -> note: Text {
+    goal:  "Two calm sentences for the owner: the platform had {what.errors} errors in an hour, and public posts are on hold until it is fixed"
+    tools: []
+    ensure calm(note)
+    ensure note.contains("{what.errors}")
+  }
+
+  ensure note.exists
+  return note
+}

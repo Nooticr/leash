@@ -570,7 +570,9 @@ model turn at a time.
 
 1. The engine sends the model the system prompt, the goal, what the task may
    read, every `ensure` the result will be held to, and the task's tools only,
-   plus `submit` to hand in the result.
+   plus `submit` to hand in the result. A text with a value written into it
+   is spelled out (`"{what.errors} errors" is "60 errors"`), there and in
+   every refusal: braces alone say nothing to a model.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.

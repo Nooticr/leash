@@ -13,6 +13,9 @@ checks four things that must hold whatever happened:
    whatever was retried, cut or resumed; a `done` ledger run has all four.
 5. Under a policy that asks a person first, nothing is written unasked; and a
    run that was spawned ends, whole, on its own.
+6. In a team, a signal begins exactly the workflows that listen to it, the
+   figures on the board are exactly what was posted, and nothing is published
+   twice, unasked, or while an incident is open.
 
 A breach of one of these is a **violation**: a bug in the engine. A run that
 ends `failed` is not one. A model may fall short; the language promises that
@@ -25,6 +28,7 @@ it never does so silently, and never passes a result its checks refuse.
 | `programs/research` | a tool, an exact quote, two tasks side by side, a loop, a `repeat`, a branch |
 | `programs/ledger` | a tool that writes, a sub-workflow per order, two at a time |
 | `programs/triage` | structured results, a `judge`, and a person asked in the middle |
+| `programs/team` | three workflows as a team: a watcher that posts figures and emits signals, a writer and an analyst begun by them |
 | `programs/governed` | a `policy` (a person's yes before the ledger is written, limits), `rule`s, `start`/`await`, `spawn`, a `schedule` |
 | `server.py` | a real MCP server (official Python SDK, streamable HTTP): reads files, writes a SQLite ledger, honours `_meta.idempotencyKey` |
 | `chaos.py` | a proxy that refuses, drops, slows, or passes a request on and then loses the answer |
@@ -143,3 +147,39 @@ What this does not show: one small model, one day, one program. `overlap
 allow`, `schedule cron` and `schedule at` were fired by no server (their dates
 are unit-tested); `limit tool_call` and the policy's `gate` ran only with a
 scripted agent.
+
+## A team on real models (11 December 2026)
+
+`programs/team` is three workflows: a watcher that reads the platform, posts
+its figures and emits signals; a writer that publishes when sign-ups jump,
+once the owner agrees and unless an incident is open; an analyst that sums an
+incident up. The kit plays the four kinds of hour (quiet, busy, broken, both),
+follows every run the signals begin, and gives the yes the policy asks for.
+
+58 watcher runs (34 on Haiku 5.5, 24 on Haiku 4.5; 20 of them with the engine
+killed, the tool server or the model API broken), 113 runs in all with the
+ones the signals began, 0.14 USD:
+
+| | First pass | After the fix below |
+|---|---|---|
+| Rules broken | 0 | 0 |
+| Watcher runs done | 58 of 58 | 58 of 58 |
+| Every member ended as its hour says | 48 of 58 | 58 of 58 |
+| Attempts refused | 24 | 0 |
+| Results with braces copied in | 14 of 104 | 0 of 116 |
+| Days with two posts | 0 | 0 |
+
+What it found: a check such as `note.contains("{what.errors}")` was shown to
+the agent as written. Haiku 5.5 wrote the braces into its answer, or the
+number in letters, and was refused three times without being told that 60 was
+what was looked for. An agent is now told what such a text comes to (`"{what.
+errors}" is "60"`), before it starts and in every refusal.
+
+On `spina serve`, once: two watchers begun over HTTP, a spike and an incident;
+the writer waited for its yes, given over HTTP; `GET /team` gave 220 sign-ups,
+one post, one open incident; every run's audit whole.
+
+What this does not show: the writer of the first watcher began before the
+second watcher posted its incident, so it published although an incident was
+by then open. That is what the language says (a run sees the figures as they
+stood when it began), not a fault, and it is the limit to know.

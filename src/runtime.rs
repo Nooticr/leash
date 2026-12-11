@@ -1511,6 +1511,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// What the texts with values written into them come to, here and now:
+    /// `"{what.errors}" is "60"`.
+    fn spelled_out(&mut self, e: &Expr) -> Vec<String> {
+        let mut found = vec![];
+        expr::templates(e, &mut found);
+        found
+            .iter()
+            .filter_map(|(text, x)| {
+                let v = self.eval(x).ok()?;
+                Some(format!("\"{text}\" is \"{}\"", expr::short(&v, 200)))
+            })
+            .collect()
+    }
+
     /// What the measured sides of a failed condition were, as ` (a.words is 5)`.
     fn measured(&mut self, e: &Expr) -> String {
         let mut sides = vec![];
@@ -1538,6 +1552,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 said.push(r.meaning());
             }
         }
+        said.extend(self.spelled_out(e));
         if said.is_empty() {
             String::new()
         } else {
@@ -1883,6 +1898,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 prompt.push_str(&format!("\n- {}", en.src()));
                 if let Ensure::Expr(e, _) = en {
                     expr::rules_asked(e, &mut asked);
+                    // The values written into a text are known now: say them,
+                    // or the agent sees only braces.
+                    for line in self.spelled_out(e) {
+                        prompt.push_str(&format!("\n  where {line}"));
+                    }
                 }
             }
             // A rule's name says nothing to an agent: its condition does.
@@ -2254,6 +2274,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !ok {
                 let was = match en {
                     Ensure::Expr(e, _) if !expr::has_check(e) => self.measured(e),
+                    // A check is not measured again, but its texts can be said.
+                    Ensure::Expr(e, _) => match self.spelled_out(e) {
+                        said if said.is_empty() => String::new(),
+                        said => format!(" ({})", said.join(", ")),
+                    },
                     _ => String::new(),
                 };
                 failed.push(format!("ensure failed: {}{was}", en.src()));

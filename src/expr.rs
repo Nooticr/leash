@@ -513,3 +513,43 @@ pub fn rules_asked(e: &Expr, out: &mut Vec<String>) {
         _ => {}
     }
 }
+
+/// The texts with a value written into them (`"{what.errors} errors"`) that a
+/// condition holds, each as it is written. Shown as written, such a text
+/// tells an agent nothing, or worse: found with a real model, which copied
+/// the braces into its answer.
+pub fn templates(e: &Expr, out: &mut Vec<(String, Expr)>) {
+    match e {
+        Expr::Str(parts) if parts.iter().any(|p| matches!(p, Part::Expr(_))) => {
+            let mut text = String::new();
+            for p in parts {
+                match p {
+                    Part::Lit(t) => text.push_str(t),
+                    Part::Expr(x) => match named(x) {
+                        Some(n) => text.push_str(&format!("{{{n}}}")),
+                        // Not a plain name: no short way to show it.
+                        None => return,
+                    },
+                }
+            }
+            if !out.iter().any(|(t, _)| *t == text) {
+                out.push((text, e.clone()));
+            }
+        }
+        Expr::Binary(l, _, r) => {
+            templates(l, out);
+            templates(r, out);
+        }
+        Expr::Not(o) | Expr::Neg(o) | Expr::Field(o, _) => templates(o, out),
+        Expr::Call(o, _, args) => {
+            templates(o, out);
+            for a in args {
+                let (Arg::Lambda(_, x) | Arg::Expr(x)) = a;
+                templates(x, out);
+            }
+        }
+        Expr::Rule(_, args) | Expr::List(args) => args.iter().for_each(|a| templates(a, out)),
+        Expr::Check(_, args) => args.iter().for_each(|(_, a)| templates(a, out)),
+        _ => {}
+    }
+}
