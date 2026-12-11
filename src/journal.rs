@@ -1,0 +1,225 @@
+//! The journal is the run. Every state change is one appended line; the live
+//! view, the history, the audit and the resume after a crash or a human pause
+//! all read these same lines, so they cannot disagree with each other.
+
+use crate::expr::short;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+
+pub struct Journal {
+    out: Option<std::fs::File>,
+    pub plan: String,
+    seq: u64,
+    /// Keys of events already written. A resumed run walks the same plan from
+    /// the top, and this is what stops it writing a step twice.
+    seen: HashSet<String>,
+    ord: HashMap<String, u32>,
+    done: HashMap<String, Value>,
+    failed: HashMap<String, u32>,
+    cost: HashMap<String, i64>,
+    answers: HashMap<String, Vec<Value>>,
+    last_err: HashMap<String, String>,
+    pub events: Vec<Value>,
+    pub loaded: usize,
+    pub print: bool,
+}
+
+impl Journal {
+    pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
+        let mut j = Journal {
+            out: None,
+            plan: plan.to_string(),
+            seq: 0,
+            seen: HashSet::new(),
+            ord: HashMap::new(),
+            done: HashMap::new(),
+            failed: HashMap::new(),
+            cost: HashMap::new(),
+            answers: HashMap::new(),
+            last_err: HashMap::new(),
+            events: vec![],
+            loaded: 0,
+            print,
+        };
+        if let Some(p) = path {
+            if let Ok(text) = std::fs::read_to_string(p) {
+                for line in text.lines().filter(|l| !l.trim().is_empty()) {
+                    let ev: Value = serde_json::from_str(line).map_err(|e| format!("{p}: {e}"))?;
+                    j.seq = j.seq.max(ev["seq"].as_u64().unwrap_or(0));
+                    if let Some(k) = ev["k"].as_str() {
+                        j.seen.insert(k.to_string());
+                    }
+                    j.apply(&ev);
+                    j.events.push(ev);
+                }
+            }
+            j.loaded = j.events.len();
+            let f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .map_err(|e| format!("{p}: {e}"))?;
+            j.out = Some(f);
+        }
+        Ok(j)
+    }
+
+    pub fn first_plan(&self) -> Option<String> {
+        self.events
+            .first()
+            .and_then(|e| e["plan"].as_str())
+            .map(String::from)
+    }
+
+    fn apply(&mut self, ev: &Value) {
+        let addr = ev["addr"].as_str().unwrap_or("").to_string();
+        let d = &ev["data"];
+        match ev["kind"].as_str().unwrap_or("") {
+            "task.done" => {
+                *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
+                self.done.insert(addr, d["output"].clone());
+            }
+            "task.attempt_failed" => {
+                *self.failed.entry(addr.clone()).or_default() += 1;
+                *self.cost.entry(addr.clone()).or_default() += d["cost"].as_i64().unwrap_or(0);
+                self.last_err
+                    .insert(addr, d["reason"].as_str().unwrap_or("").to_string());
+            }
+            "ask.answered" => {
+                let id = d["id"].as_str().unwrap_or("").to_string();
+                self.answers.entry(id).or_default().push(d.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// Appends an event unless this run already holds it. Returns whether it
+    /// was new. `n` tells apart the attempts of a task or the asks of a step.
+    pub fn emit(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
+        let base = format!("{addr}|{kind}|{n}");
+        let ord = self.ord.entry(base.clone()).or_default();
+        let key = format!("{base}|{ord}");
+        *ord += 1;
+        if self.seen.contains(&key) {
+            return false;
+        }
+        self.seq += 1;
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let ev = json!({
+            "seq": self.seq, "ts": ts, "plan": self.plan,
+            "addr": addr, "path": path, "kind": kind, "k": key, "data": data,
+        });
+        if let Some(f) = &mut self.out {
+            let _ = writeln!(f, "{ev}");
+        }
+        if self.print {
+            println!("{}", fmt_event(&ev));
+        }
+        self.seen.insert(key);
+        self.apply(&ev);
+        self.events.push(ev);
+        true
+    }
+
+    pub fn done(&self, addr: &str) -> Option<Value> {
+        self.done.get(addr).cloned()
+    }
+    pub fn failed(&self, addr: &str) -> u32 {
+        self.failed.get(addr).copied().unwrap_or(0)
+    }
+    pub fn cost(&self, addr: &str) -> i64 {
+        self.cost.get(addr).copied().unwrap_or(0)
+    }
+    pub fn answer(&self, id: &str, idx: u32) -> Option<Value> {
+        self.answers
+            .get(id)
+            .and_then(|a| a.get(idx as usize))
+            .cloned()
+    }
+    pub fn answer_count(&self, id: &str) -> usize {
+        self.answers.get(id).map(|a| a.len()).unwrap_or(0)
+    }
+    pub fn last_error(&self, addr: &str) -> String {
+        self.last_err.get(addr).cloned().unwrap_or_default()
+    }
+
+    /// The asks nobody has answered yet.
+    pub fn pending(&self) -> Vec<Value> {
+        self.events
+            .iter()
+            .filter(|e| e["kind"] == "ask.waiting")
+            .filter(|e| {
+                let d = &e["data"];
+                d["n"].as_u64().unwrap_or(0) as usize
+                    >= self.answer_count(d["id"].as_str().unwrap_or(""))
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+pub fn fmt_event(ev: &Value) -> String {
+    let d = &ev["data"];
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let kind = s(&ev["kind"]);
+    let detail = match kind.as_str() {
+        "run.started" => format!(
+            "{} by {}  plan {}",
+            s(&d["workflow"]),
+            s(&d["by"]),
+            short(&ev["plan"], 12)
+        ),
+        "run.done" => short(&d["output"], 70),
+        "task.started" => format!("attempt {}", d["attempt"]),
+        "tool.called" => format!("{}({})", s(&d["tool"]), short(&d["args"], 50)),
+        "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
+        "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
+        "ensure.passed" => s(&d["ensure"]),
+        "ensure.failed" => {
+            let why = s(&d["why"]);
+            if why.is_empty() {
+                s(&d["ensure"])
+            } else {
+                format!("{}  ({why})", s(&d["ensure"]))
+            }
+        }
+        "task.done" => format!("by {}  {}", s(&d["by"]), short(&d["output"], 60)),
+        "ask.waiting" => format!(
+            "{}: {}  [{}]",
+            list(&d["roles"]),
+            s(&d["message"]),
+            list(&d["choices"])
+        ),
+        "ask.answered" => format!("{}: {}", s(&d["by"]), s(&d["answer"])),
+        "notify.sent" => format!("-> {}: {}", s(&d["to"]), s(&d["message"])),
+        "handler.called" => format!("{}: call {}", s(&d["hook"]), s(&d["handler"])),
+        "hook.fired" => format!("{}: log {}", s(&d["hook"]), s(&d["log"])),
+        "loop.expanded" => format!("{} x {}", d["count"], s(&d["over"])),
+        _ => s(&d["reason"]),
+    };
+    let path = s(&ev["path"]);
+    let name = path.rsplit('/').next().unwrap_or("");
+    format!(
+        "#{:<4} {:<13} {:<16} {:<19} {}",
+        ev["seq"].as_u64().unwrap_or(0),
+        s(&ev["addr"]),
+        short(&Value::from(name), 16),
+        kind,
+        detail
+    )
+}
+
+fn list(v: &Value) -> String {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|x| x.as_str().unwrap_or(""))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .unwrap_or_default()
+}

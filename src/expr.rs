@@ -1,0 +1,286 @@
+//! Expressions are pure: comparisons, a few list and text properties, and
+//! `check tool(...)`, the one form that reaches the host. Anything heavier
+//! belongs in a tool, which keeps every `ensure` cheap to evaluate and replay.
+
+use crate::ast::*;
+use crate::host::Host;
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+pub struct Env<'e> {
+    pub file: &'e File,
+    pub globals: &'e HashMap<String, Value>,
+    pub scopes: &'e [HashMap<String, Value>],
+}
+
+type Locals = Vec<(String, Value)>;
+
+impl Env<'_> {
+    fn get(&self, name: &str, locals: &Locals) -> Option<Value> {
+        if let Some((_, v)) = locals.iter().rev().find(|(n, _)| n == name) {
+            return Some(v.clone());
+        }
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get(name))
+            .or_else(|| self.globals.get(name))
+            .cloned()
+    }
+}
+
+pub fn text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn field(v: &Value, name: &str) -> Value {
+    if let Value::Object(m) = v {
+        if let Some(x) = m.get(name) {
+            return x.clone();
+        }
+    }
+    match (name, v) {
+        ("len", Value::Array(a)) => Value::from(a.len()),
+        ("len", Value::String(s)) => Value::from(s.chars().count()),
+        ("words", Value::String(s)) => Value::from(s.split_whitespace().count()),
+        ("exists", Value::Null) => Value::Bool(false),
+        ("exists", Value::String(s)) => Value::Bool(!s.is_empty()),
+        ("exists", Value::Array(a)) => Value::Bool(!a.is_empty()),
+        ("exists", _) => Value::Bool(true),
+        ("host", Value::String(s)) => {
+            let rest = s.split_once("://").map(|(_, r)| r).unwrap_or(s);
+            Value::String(rest.split(['/', '?', '#']).next().unwrap_or("").to_string())
+        }
+        _ => Value::Null,
+    }
+}
+
+fn boolean(v: Value, what: &str) -> Result<bool, String> {
+    v.as_bool()
+        .ok_or_else(|| format!("{what} is {v}, not true or false"))
+}
+
+fn number(v: &Value) -> Result<f64, String> {
+    v.as_f64().ok_or_else(|| format!("{v} is not a number"))
+}
+
+pub fn eval(
+    e: &Expr,
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
+    Ok(match e {
+        Expr::Lit(v) => v.clone(),
+        Expr::Str(parts) => {
+            let mut s = String::new();
+            for p in parts {
+                match p {
+                    Part::Lit(t) => s.push_str(t),
+                    Part::Expr(x) => s.push_str(&text(&eval(x, env, locals, host)?)),
+                }
+            }
+            Value::String(s)
+        }
+        Expr::Var(n) => env
+            .get(n, locals)
+            .ok_or_else(|| format!("`{n}` is not defined here"))?,
+        Expr::Field(o, name) => field(&eval(o, env, locals, host)?, name),
+        Expr::Not(x) => Value::Bool(!boolean(
+            eval(x, env, locals, host)?,
+            "the value after `!`",
+        )?),
+        Expr::Neg(x) => {
+            let v = eval(x, env, locals, host)?;
+            match v.as_i64() {
+                Some(i) => Value::from(-i),
+                None => Value::from(-number(&v)?),
+            }
+        }
+        Expr::List(items) => {
+            let mut out = vec![];
+            for i in items {
+                out.push(eval(i, env, locals, host)?);
+            }
+            Value::Array(out)
+        }
+        Expr::Check(tool, args) => {
+            let mut vals = vec![];
+            for a in args {
+                vals.push(eval(a, env, locals, host)?);
+            }
+            host.tool(tool, &vals)?
+        }
+        Expr::Struct(name, items) => {
+            let mut m = Map::new();
+            for it in items {
+                match it {
+                    StructItem::Spread(x) => {
+                        if let Value::Object(o) = eval(x, env, locals, host)? {
+                            m.extend(o);
+                        }
+                    }
+                    StructItem::Field(f, x) => {
+                        m.insert(f.clone(), eval(x, env, locals, host)?);
+                    }
+                }
+            }
+            // A spread may carry fields the type does not have: keep the type's.
+            match env.file.type_decl(name) {
+                Some(decl) => Value::Object(
+                    decl.fields
+                        .iter()
+                        .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
+                        .collect(),
+                ),
+                None => Value::Object(m),
+            }
+        }
+        Expr::Binary(l, op, r) => {
+            if *op == "&&" || *op == "||" {
+                let a = boolean(eval(l, env, locals, host)?, "the left side")?;
+                if (*op == "&&" && !a) || (*op == "||" && a) {
+                    return Ok(Value::Bool(a));
+                }
+                return Ok(Value::Bool(boolean(
+                    eval(r, env, locals, host)?,
+                    "the right side",
+                )?));
+            }
+            let a = eval(l, env, locals, host)?;
+            let b = eval(r, env, locals, host)?;
+            match *op {
+                "==" => Value::Bool(a == b),
+                "!=" => Value::Bool(a != b),
+                "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
+                "+" | "-" | "*" => {
+                    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+                        Value::from(match *op {
+                            "+" => x + y,
+                            "-" => x - y,
+                            _ => x * y,
+                        })
+                    } else {
+                        let (x, y) = (number(&a)?, number(&b)?);
+                        Value::from(match *op {
+                            "+" => x + y,
+                            "-" => x - y,
+                            _ => x * y,
+                        })
+                    }
+                }
+                _ => {
+                    let (x, y) = (
+                        number(&a).map_err(|m| format!("cannot compare: {m}"))?,
+                        number(&b).map_err(|m| format!("cannot compare: {m}"))?,
+                    );
+                    Value::Bool(match *op {
+                        ">=" => x >= y,
+                        "<=" => x <= y,
+                        ">" => x > y,
+                        _ => x < y,
+                    })
+                }
+            }
+        }
+        Expr::Call(o, method, args) => {
+            let recv = eval(o, env, locals, host)?;
+            match (method.as_str(), args.as_slice()) {
+                ("all" | "any", [Arg::Lambda(p, body)]) => {
+                    let Value::Array(items) = recv else {
+                        return Err(format!("`.{method}` needs a list"));
+                    };
+                    let all = method == "all";
+                    let mut result = all;
+                    for it in items {
+                        locals.push((p.clone(), it));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        if boolean(r?, "the condition")? != all {
+                            result = !all;
+                            break;
+                        }
+                    }
+                    Value::Bool(result)
+                }
+                ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
+                    let needle = eval(x, env, locals, host)?;
+                    Value::Bool(match (&recv, method.as_str()) {
+                        (Value::Array(a), "contains") => a.contains(&needle),
+                        (Value::String(s), "contains") => s.contains(&text(&needle)),
+                        (Value::String(s), "starts_with") => s.starts_with(&text(&needle)),
+                        (Value::String(s), "ends_with") => s.ends_with(&text(&needle)),
+                        _ => false,
+                    })
+                }
+                _ => return Err(format!("unknown method `.{method}`")),
+            }
+        }
+    })
+}
+
+/// Does a value have the declared type? This is what makes an output "typed":
+/// the runtime checks it before any `ensure` reads it.
+pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
+    let ok = match t {
+        Type::Text => v.is_string(),
+        Type::Int => v.is_i64() || v.is_u64(),
+        Type::Bool | Type::Approval => v.is_boolean(),
+        Type::Url => v
+            .as_str()
+            .is_some_and(|s| s.starts_with("http://") || s.starts_with("https://")),
+        Type::List(inner) => {
+            let Value::Array(items) = v else {
+                return Err(format!("expected a list, got {}", short(v, 40)));
+            };
+            for (i, it) in items.iter().enumerate() {
+                conform(it, inner, f).map_err(|m| format!("item {i}: {m}"))?;
+            }
+            true
+        }
+        Type::Named(name) => {
+            let Some(decl) = f.type_decl(name) else {
+                return Ok(());
+            };
+            let Value::Object(m) = v else {
+                return Err(format!("expected a {name}, got {}", short(v, 40)));
+            };
+            for (field, ty) in &decl.fields {
+                match m.get(field) {
+                    Some(x) => conform(x, ty, f).map_err(|e| format!("{name}.{field}: {e}"))?,
+                    None => return Err(format!("{name} has no `{field}`")),
+                }
+            }
+            true
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("expected {}, got {}", type_name(t), short(v, 40)))
+    }
+}
+
+pub fn type_name(t: &Type) -> String {
+    match t {
+        Type::Text => "Text".into(),
+        Type::Int => "Int".into(),
+        Type::Bool => "Bool".into(),
+        Type::Url => "Url".into(),
+        Type::Approval => "Approval".into(),
+        Type::List(i) => format!("List<{}>", type_name(i)),
+        Type::Named(n) => n.clone(),
+    }
+}
+
+pub fn short(v: &Value, max: usize) -> String {
+    let s = text(v);
+    if s.chars().count() <= max {
+        s
+    } else {
+        format!("{}…", s.chars().take(max).collect::<String>())
+    }
+}

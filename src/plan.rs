@@ -1,0 +1,107 @@
+//! The plan: every step of a workflow with the address it will keep for the
+//! whole run. It is known before anything executes, which is what lets a
+//! viewer say "step 2 of 3" without asking an agent where it is.
+
+use crate::ast::*;
+use crate::lexer::{lex, Tok};
+use sha2::{Digest, Sha256};
+
+/// A fingerprint of the program, blind to comments and layout. A run records
+/// it and refuses to resume under a different one.
+pub fn plan_hash(src: &str) -> String {
+    let mut h = Sha256::new();
+    for t in lex(src).unwrap_or_default() {
+        let piece = match t.tok {
+            Tok::Ident(s) | Tok::Dur(s) => s,
+            Tok::Str(s) => format!("{s:?}"),
+            Tok::Int(n) => n.to_string(),
+            Tok::Sym(s) => s.to_string(),
+            Tok::Eof => String::new(),
+        };
+        h.update(piece.as_bytes());
+        h.update([0]);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn render(f: &File, root: &Workflow) -> String {
+    let mut out = String::new();
+    workflow(f, root, "1", 0, "workflow", &mut out);
+    out
+}
+
+fn line(out: &mut String, addr: &str, depth: usize, name: &str, kind: &str, extra: &str) {
+    out.push_str(&format!(
+        "{addr:<16}{}{name:<w$} {kind}  {extra}\n",
+        "  ".repeat(depth),
+        w = 26usize.saturating_sub(depth * 2)
+    ));
+}
+
+fn workflow(f: &File, w: &Workflow, addr: &str, depth: usize, kind: &str, out: &mut String) {
+    let mut extra = vec![];
+    if let Some(a) = w.body.autonomy {
+        extra.push(format!("autonomy={}", a.name()));
+    }
+    if let Some(c) = w.body.budget.as_ref().and_then(|b| b.credits) {
+        extra.push(format!("credits={c}"));
+    }
+    line(out, addr, depth, &w.name, kind, &extra.join(" "));
+    steps(f, &w.body.steps, addr, depth + 1, "", out);
+}
+
+fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut String) {
+    for s in list {
+        match s {
+            Step::Task(t) => {
+                let mut extra =
+                    format!("tools=[{}] ensure x{}", t.tools.join(", "), t.ensures.len());
+                if let Some(a) = t.autonomy {
+                    extra.push_str(&format!(" autonomy={}", a.name()));
+                }
+                line(
+                    out,
+                    &format!("{addr}.{}{idx}", t.num),
+                    depth,
+                    &t.name,
+                    "task    ",
+                    &extra,
+                );
+            }
+            Step::Workflow(w) => workflow(
+                f,
+                w,
+                &format!("{addr}.{}{idx}", w.num),
+                depth,
+                "workflow",
+                out,
+            ),
+            Step::Run(r) => {
+                if let Some(target) = f.workflow(&r.target) {
+                    workflow(
+                        f,
+                        target,
+                        &format!("{addr}.{}{idx}", r.num),
+                        depth,
+                        "workflow (run)",
+                        out,
+                    );
+                }
+            }
+            Step::Ask(a) => line(
+                out,
+                &format!("{addr}.{}{idx}", a.num),
+                depth,
+                &a.out_name,
+                "ask     ",
+                &format!("{} decides", a.role),
+            ),
+            Step::For(l) => {
+                // One letter per nesting level: [i], then [i][j].
+                let letter = (b'i' + idx.matches('[').count() as u8) as char;
+                steps(f, &l.steps, addr, depth, &format!("{idx}[{letter}]"), out);
+            }
+            _ => {}
+        }
+    }
+}

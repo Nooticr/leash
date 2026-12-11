@@ -1,0 +1,857 @@
+use crate::ast::*;
+use crate::lexer::{lex, Tok, Token};
+use serde_json::Value;
+
+pub type PResult<T> = Result<T, String>;
+
+pub struct Parser<'s> {
+    src: &'s str,
+    toks: Vec<Token>,
+    pos: usize,
+    /// Added to token lines when parsing an expression inside a string.
+    line_off: usize,
+}
+
+pub fn parse_file(src: &str) -> PResult<File> {
+    let toks = lex(src)?;
+    let mut p = Parser {
+        src,
+        toks,
+        pos: 0,
+        line_off: 0,
+    };
+    p.file()
+}
+
+fn describe(t: &Tok) -> String {
+    match t {
+        Tok::Ident(s) => format!("`{s}`"),
+        Tok::Int(n) => n.to_string(),
+        Tok::Dur(s) => s.clone(),
+        Tok::Str(_) => "a string".into(),
+        Tok::Sym(s) => format!("`{s}`"),
+        Tok::Eof => "end of file".into(),
+    }
+}
+
+fn next_num(n: &mut usize) -> usize {
+    *n += 1;
+    *n
+}
+
+impl<'s> Parser<'s> {
+    fn peek(&self) -> &Tok {
+        &self.toks[self.pos].tok
+    }
+    fn peek_n(&self, n: usize) -> &Tok {
+        &self.toks[(self.pos + n).min(self.toks.len() - 1)].tok
+    }
+    fn line(&self) -> usize {
+        self.toks[self.pos].line + self.line_off
+    }
+    fn bump(&mut self) -> Tok {
+        let t = self.toks[self.pos].tok.clone();
+        if self.pos < self.toks.len() - 1 {
+            self.pos += 1;
+        }
+        t
+    }
+    fn err<T>(&self, msg: &str) -> PResult<T> {
+        Err(format!(
+            "line {}: {msg}, found {}",
+            self.line(),
+            describe(self.peek())
+        ))
+    }
+    fn is_sym(&self, s: &str) -> bool {
+        matches!(self.peek(), Tok::Sym(x) if *x == s)
+    }
+    fn eat_sym(&mut self, s: &str) -> bool {
+        let hit = self.is_sym(s);
+        if hit {
+            self.bump();
+        }
+        hit
+    }
+    fn expect_sym(&mut self, s: &str) -> PResult<()> {
+        if self.eat_sym(s) {
+            Ok(())
+        } else {
+            self.err(&format!("expected `{s}`"))
+        }
+    }
+    fn is_kw(&self, s: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(x) if x == s)
+    }
+    fn eat_kw(&mut self, s: &str) -> bool {
+        let hit = self.is_kw(s);
+        if hit {
+            self.bump();
+        }
+        hit
+    }
+    fn expect_kw(&mut self, s: &str) -> PResult<()> {
+        if self.eat_kw(s) {
+            Ok(())
+        } else {
+            self.err(&format!("expected `{s}`"))
+        }
+    }
+    fn ident(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Ident(s) => {
+                self.bump();
+                Ok(s)
+            }
+            _ => self.err("expected a name"),
+        }
+    }
+    fn string(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Str(s) => {
+                self.bump();
+                Ok(s)
+            }
+            _ => self.err("expected a string"),
+        }
+    }
+    fn int(&mut self) -> PResult<i64> {
+        match self.peek().clone() {
+            Tok::Int(n) => {
+                self.bump();
+                Ok(n)
+            }
+            _ => self.err("expected a number"),
+        }
+    }
+    fn setting(&mut self, key: &str) -> PResult<bool> {
+        if self.is_kw(key) && matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            self.bump();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    // ---- file level ----
+
+    fn file(&mut self) -> PResult<File> {
+        let mut f = File::default();
+        while !matches!(self.peek(), Tok::Eof) {
+            if self.eat_kw("use") {
+                let what = self.ident()?;
+                match what.as_str() {
+                    "tools" => {
+                        let ns = self.ident()?;
+                        let names = self.ident_block()?;
+                        f.tools.push((ns, names));
+                    }
+                    "roles" => f.roles.extend(self.ident_block()?),
+                    "context" => f.context.extend(self.ident_block()?),
+                    "handlers" => f.handlers.extend(self.ident_block()?),
+                    _ => {
+                        return self
+                            .err("expected `tools`, `roles`, `context` or `handlers` after `use`")
+                    }
+                }
+            } else if self.is_kw("type") {
+                f.types.push(self.type_decl()?);
+            } else if self.is_kw("workflow") {
+                f.workflows.push(self.workflow(true)?);
+            } else {
+                return self.err("expected `use`, `type` or `workflow`");
+            }
+        }
+        Ok(f)
+    }
+
+    fn ident_block(&mut self) -> PResult<Vec<String>> {
+        self.expect_sym("{")?;
+        let mut v = vec![];
+        while !self.is_sym("}") {
+            v.push(self.ident()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(v)
+    }
+
+    fn ident_list(&mut self) -> PResult<Vec<String>> {
+        self.expect_sym("[")?;
+        let mut v = vec![];
+        while !self.is_sym("]") {
+            v.push(self.ident()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym("]")?;
+        Ok(v)
+    }
+
+    fn type_decl(&mut self) -> PResult<TypeDecl> {
+        let line = self.line();
+        self.expect_kw("type")?;
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        let mut fields = vec![];
+        while !self.is_sym("}") {
+            let f = self.ident()?;
+            self.expect_sym(":")?;
+            fields.push((f, self.ty()?));
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(TypeDecl { name, fields, line })
+    }
+
+    fn ty(&mut self) -> PResult<Type> {
+        let name = self.ident()?;
+        Ok(match name.as_str() {
+            "Text" => Type::Text,
+            "Int" => Type::Int,
+            "Bool" => Type::Bool,
+            "Url" => Type::Url,
+            "Approval" => Type::Approval,
+            "List" => {
+                self.expect_sym("<")?;
+                let inner = self.ty()?;
+                self.expect_sym(">")?;
+                Type::List(Box::new(inner))
+            }
+            _ => Type::Named(name),
+        })
+    }
+
+    fn workflow(&mut self, top: bool) -> PResult<Workflow> {
+        let line = self.line();
+        self.expect_kw("workflow")?;
+        let name = self.ident()?;
+        let mut params = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                let pname = self.ident()?;
+                self.expect_sym(":")?;
+                let ty = self.ty()?;
+                let default = if self.eat_sym("=") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                params.push(Param {
+                    name: pname,
+                    ty,
+                    default,
+                });
+                self.eat_sym(",");
+            }
+            self.expect_sym(")")?;
+        }
+        if !top && !params.is_empty() {
+            return Err(format!(
+                "line {line}: nested workflow `{name}` takes no parameters: it reads its parent's scope"
+            ));
+        }
+        self.expect_sym("->")?;
+        let out_name =
+            if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
+                let n = self.ident()?;
+                self.bump();
+                Some(n)
+            } else {
+                None
+            };
+        let out_type = self.ty()?;
+        self.expect_sym("{")?;
+        let body = self.body()?;
+        self.expect_sym("}")?;
+        Ok(Workflow {
+            name,
+            params,
+            out_name,
+            out_type,
+            body,
+            line,
+            num: 0,
+        })
+    }
+
+    fn body(&mut self) -> PResult<Body> {
+        let mut b = Body::default();
+        let mut n = 0usize;
+        while !self.is_sym("}") {
+            if self.setting("label")? {
+                b.label = Some(self.string()?);
+            } else if self.setting("system")? {
+                let l = self.line();
+                let s = self.string()?;
+                b.system = Some(self.parts(&s, l)?);
+            } else if self.setting("autonomy")? {
+                b.autonomy = Some(self.autonomy()?);
+            } else if self.is_kw("budget") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                self.bump();
+                b.budget = Some(self.budget()?);
+            } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                b.access = Some(self.access()?);
+            } else if self.is_kw("before") || self.is_kw("after") {
+                let before = self.bump() == Tok::Ident("before".into());
+                let target = match self.ident()?.as_str() {
+                    "task" => Target::Task,
+                    "workflow" => Target::Workflow,
+                    _ => return self.err("expected `task` or `workflow`"),
+                };
+                let acts = self.actions_block()?;
+                b.hooks.push(if before {
+                    Hook::Before(target, acts)
+                } else {
+                    Hook::After(target, acts)
+                });
+            } else if self.is_kw("on") {
+                let line = self.line();
+                self.bump();
+                if self.eat_kw("fail") {
+                    b.hooks.push(Hook::OnFail(self.actions_block()?, line));
+                } else if self.eat_kw("error") {
+                    b.hooks.push(Hook::OnError(self.actions_block()?));
+                } else if self.eat_kw("finalize") {
+                    b.hooks.push(Hook::OnFinalize(self.actions_block()?));
+                } else {
+                    self.expect_kw("event")?;
+                    let name = self.dotted()?;
+                    b.hooks.push(Hook::OnEvent(name, self.actions_block()?));
+                }
+            } else if self.eat_kw("gate") {
+                self.expect_kw("tool_call")?;
+                let pattern = self.dotted()?;
+                self.expect_sym("{")?;
+                self.expect_kw("require")?;
+                let (e, src) = self.expr_src()?;
+                self.expect_sym("}")?;
+                b.hooks.push(Hook::Gate(pattern, e, src));
+            } else {
+                b.steps.push(self.step(&mut n)?);
+            }
+        }
+        Ok(b)
+    }
+
+    fn autonomy(&mut self) -> PResult<Autonomy> {
+        match self.ident()?.as_str() {
+            "auto" => Ok(Autonomy::Auto),
+            "notify" => Ok(Autonomy::Notify),
+            "ask" => Ok(Autonomy::Ask),
+            _ => self.err("autonomy is `auto`, `notify` or `ask`"),
+        }
+    }
+
+    fn budget(&mut self) -> PResult<Budget> {
+        self.expect_sym("{")?;
+        let mut b = Budget::default();
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match (key.as_str(), self.bump()) {
+                ("credits", Tok::Int(n)) => b.credits = Some(n),
+                ("time", Tok::Dur(d)) => b.time = Some(d),
+                _ => return self.err("budget takes `credits: <number>` and `time: <duration>`"),
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(b)
+    }
+
+    fn access(&mut self) -> PResult<Access> {
+        let mut a = Access {
+            line: self.line(),
+            ..Default::default()
+        };
+        self.bump();
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            let roles = self.ident_list()?;
+            match key.as_str() {
+                "run" => a.run = roles,
+                "watch" => a.watch = roles,
+                "decide" => a.decide = roles,
+                _ => return self.err("access takes `run`, `watch` and `decide`"),
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(a)
+    }
+
+    /// `task.done`, `linkedin.*`
+    fn dotted(&mut self) -> PResult<String> {
+        let mut s = if self.eat_sym("*") {
+            "*".to_string()
+        } else {
+            self.ident()?
+        };
+        while self.eat_sym(".") {
+            s.push('.');
+            if self.eat_sym("*") {
+                s.push('*');
+            } else {
+                s.push_str(&self.ident()?);
+            }
+        }
+        Ok(s)
+    }
+
+    fn actions_block(&mut self) -> PResult<Vec<Action>> {
+        self.expect_sym("{")?;
+        let v = self.actions()?;
+        self.expect_sym("}")?;
+        Ok(v)
+    }
+
+    /// Actions up to the closing brace, which is left for the caller.
+    fn actions(&mut self) -> PResult<Vec<Action>> {
+        let mut v = vec![];
+        while !self.is_sym("}") {
+            if self.eat_kw("then") {
+                continue;
+            }
+            let line = self.line();
+            if self.eat_kw("log") {
+                v.push(Action::Log(self.ident()?));
+            } else if self.eat_kw("notify") {
+                let role = self.ident()?;
+                let msg = if matches!(self.peek(), Tok::Str(_)) {
+                    let s = self.string()?;
+                    self.parts(&s, line)?
+                } else {
+                    vec![]
+                };
+                v.push(Action::Notify(role, msg));
+            } else if self.eat_kw("retry") {
+                v.push(Action::Retry(self.int()? as u32));
+            } else if self.eat_kw("ask") {
+                let role = self.ident()?;
+                let s = self.string()?;
+                let msg = self.parts(&s, line)?;
+                self.expect_sym("{")?;
+                let mut choices = vec![];
+                while !self.is_sym("}") {
+                    if self.eat_sym("|") {
+                        continue;
+                    }
+                    match self.ident()?.as_str() {
+                        "retry" => choices.push(Choice::Retry),
+                        "abort" => choices.push(Choice::Abort),
+                        "provide" => {
+                            // `provide fact: Fact` may restate the task's output.
+                            if matches!(self.peek(), Tok::Ident(_))
+                                && matches!(self.peek_n(1), Tok::Sym(":"))
+                            {
+                                self.bump();
+                                self.bump();
+                                self.ty()?;
+                            }
+                            choices.push(Choice::Provide);
+                        }
+                        _ => return self.err("a choice is `retry`, `provide` or `abort`"),
+                    }
+                }
+                self.expect_sym("}")?;
+                v.push(Action::Ask(role, msg, choices));
+            } else if self.eat_kw("abort") {
+                v.push(Action::Abort);
+            } else if self.eat_kw("call") {
+                v.push(Action::Call(self.ident()?));
+            } else {
+                return self.err("expected `log`, `notify`, `call`, `retry`, `ask` or `abort`");
+            }
+        }
+        Ok(v)
+    }
+
+    // ---- steps ----
+
+    fn step(&mut self, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        if self.is_kw("task") {
+            let mut t = self.task()?;
+            t.num = next_num(n);
+            Ok(Step::Task(t))
+        } else if self.is_kw("workflow") {
+            let mut w = self.workflow(false)?;
+            w.num = next_num(n);
+            Ok(Step::Workflow(w))
+        } else if self.eat_kw("run") {
+            let target = self.ident()?;
+            self.expect_sym("(")?;
+            let mut args = vec![];
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                self.eat_sym(",");
+            }
+            self.expect_sym(")")?;
+            self.expect_sym("->")?;
+            let out_name = self.ident()?;
+            Ok(Step::Run(Run {
+                target,
+                args,
+                out_name,
+                line,
+                num: next_num(n),
+            }))
+        } else if self.is_kw("ask") {
+            let mut a = self.ask_step()?;
+            a.num = next_num(n);
+            Ok(Step::Ask(a))
+        } else if self.is_kw("for") {
+            Ok(Step::For(self.for_loop(None, n)?))
+        } else if matches!(self.peek(), Tok::Ident(_))
+            && matches!(self.peek_n(1), Tok::Sym("="))
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for")
+        {
+            let bind = self.ident()?;
+            self.bump();
+            Ok(Step::For(self.for_loop(Some(bind), n)?))
+        } else if self.is_kw("ensure") {
+            Ok(Step::Ensure(self.ensure()?, line))
+        } else if self.eat_kw("return") {
+            Ok(Step::Return(self.expr()?, line))
+        } else if self.eat_kw("yield") {
+            Ok(Step::Yield(self.expr()?, line))
+        } else {
+            self.err(
+                "expected a step (`task`, `workflow`, `run`, `ask`, `for`, `ensure`, `return`)",
+            )
+        }
+    }
+
+    fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<For> {
+        let line = self.line();
+        self.expect_kw("for")?;
+        let var = self.ident()?;
+        self.expect_kw("in")?;
+        let iter = self.expr()?;
+        let parallel = if self.eat_kw("parallel") {
+            Some(self.int()?)
+        } else {
+            None
+        };
+        self.expect_sym("{")?;
+        let mut steps = vec![];
+        while !self.is_sym("}") {
+            steps.push(self.step(n)?);
+        }
+        self.expect_sym("}")?;
+        Ok(For {
+            bind,
+            var,
+            iter,
+            parallel,
+            steps,
+            line,
+        })
+    }
+
+    fn task(&mut self) -> PResult<Task> {
+        let line = self.line();
+        self.expect_kw("task")?;
+        let name = self.ident()?;
+        self.expect_sym("->")?;
+        let out_name = self.ident()?;
+        self.expect_sym(":")?;
+        let out_type = self.ty()?;
+        self.expect_sym("{")?;
+        let mut t = Task {
+            name,
+            out_name,
+            out_type,
+            label: None,
+            goal: vec![],
+            system: None,
+            tools: vec![],
+            autonomy: None,
+            ensures: vec![],
+            on_fail: None,
+            line,
+            num: 0,
+        };
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.setting("label")? {
+                t.label = Some(self.string()?);
+            } else if self.setting("system")? {
+                let s = self.string()?;
+                t.system = Some(self.parts(&s, l)?);
+            } else if self.setting("goal")? {
+                let s = self.string()?;
+                t.goal = self.parts(&s, l)?;
+            } else if self.setting("tools")? {
+                t.tools = self.ident_list()?;
+            } else if self.setting("autonomy")? {
+                t.autonomy = Some(self.autonomy()?);
+            } else if self.is_kw("ensure") {
+                t.ensures.push(self.ensure()?);
+            } else if self.eat_kw("on") {
+                self.expect_kw("fail")?;
+                t.on_fail = Some(self.actions_block()?);
+            } else {
+                return self.err(
+                    "a task takes `label`, `system`, `goal`, `tools`, `autonomy`, `ensure` and `on fail`",
+                );
+            }
+        }
+        self.expect_sym("}")?;
+        Ok(t)
+    }
+
+    fn ask_step(&mut self) -> PResult<AskStep> {
+        let line = self.line();
+        self.expect_kw("ask")?;
+        let role = self.ident()?;
+        self.expect_sym("->")?;
+        let out_name = self.ident()?;
+        self.expect_sym(":")?;
+        let out_type = self.ty()?;
+        self.expect_sym("{")?;
+        let mut a = AskStep {
+            role,
+            out_name,
+            out_type,
+            label: None,
+            show: None,
+            timeout: None,
+            line,
+            num: 0,
+        };
+        while !self.is_sym("}") {
+            if self.setting("label")? {
+                a.label = Some(self.string()?);
+            } else if self.setting("show")? {
+                a.show = Some(self.expr()?);
+            } else if self.eat_kw("timeout") {
+                let d = match self.bump() {
+                    Tok::Dur(d) => d,
+                    _ => return self.err("expected a duration after `timeout`"),
+                };
+                a.timeout = Some((d, self.actions()?));
+            } else {
+                return self.err("an ask takes `label`, `show` and `timeout`");
+            }
+        }
+        self.expect_sym("}")?;
+        Ok(a)
+    }
+
+    fn ensure(&mut self) -> PResult<Ensure> {
+        let line = self.line();
+        self.expect_kw("ensure")?;
+        if self.is_kw("judge") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            let s = self.string()?;
+            return Ok(Ensure::Judge(self.parts(&s, line)?, s));
+        }
+        let (e, src) = self.expr_src()?;
+        Ok(Ensure::Expr(e, src))
+    }
+
+    // ---- expressions ----
+
+    fn expr_src(&mut self) -> PResult<(Expr, String)> {
+        let start = self.toks[self.pos].start;
+        let e = self.expr()?;
+        let end = self.toks[self.pos - 1].end;
+        Ok((e, self.src[start..end].to_string()))
+    }
+
+    pub fn expr(&mut self) -> PResult<Expr> {
+        let mut left = self.and()?;
+        while self.eat_sym("||") {
+            left = Expr::Binary(Box::new(left), "||", Box::new(self.and()?));
+        }
+        Ok(left)
+    }
+
+    fn and(&mut self) -> PResult<Expr> {
+        let mut left = self.cmp()?;
+        while self.eat_sym("&&") {
+            left = Expr::Binary(Box::new(left), "&&", Box::new(self.cmp()?));
+        }
+        Ok(left)
+    }
+
+    fn cmp(&mut self) -> PResult<Expr> {
+        let left = self.add()?;
+        for op in ["==", "!=", ">=", "<=", ">", "<"] {
+            if self.eat_sym(op) {
+                return Ok(Expr::Binary(Box::new(left), op, Box::new(self.add()?)));
+            }
+        }
+        Ok(left)
+    }
+
+    fn add(&mut self) -> PResult<Expr> {
+        let mut left = self.mul()?;
+        loop {
+            let op = if self.eat_sym("+") {
+                "+"
+            } else if self.eat_sym("-") {
+                "-"
+            } else {
+                return Ok(left);
+            };
+            left = Expr::Binary(Box::new(left), op, Box::new(self.mul()?));
+        }
+    }
+
+    fn mul(&mut self) -> PResult<Expr> {
+        let mut left = self.unary()?;
+        while self.eat_sym("*") {
+            left = Expr::Binary(Box::new(left), "*", Box::new(self.unary()?));
+        }
+        Ok(left)
+    }
+
+    fn unary(&mut self) -> PResult<Expr> {
+        if self.eat_sym("!") {
+            return Ok(Expr::Not(Box::new(self.unary()?)));
+        }
+        if self.eat_sym("-") {
+            return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut e = self.primary()?;
+        while self.eat_sym(".") {
+            let name = self.ident()?;
+            if self.eat_sym("(") {
+                let mut args = vec![];
+                while !self.is_sym(")") {
+                    if matches!(self.peek(), Tok::Ident(_))
+                        && matches!(self.peek_n(1), Tok::Sym("=>"))
+                    {
+                        let p = self.ident()?;
+                        self.bump();
+                        args.push(Arg::Lambda(p, self.expr()?));
+                    } else {
+                        args.push(Arg::Expr(self.expr()?));
+                    }
+                    self.eat_sym(",");
+                }
+                self.expect_sym(")")?;
+                e = Expr::Call(Box::new(e), name, args);
+            } else {
+                e = Expr::Field(Box::new(e), name);
+            }
+        }
+        Ok(e)
+    }
+
+    fn primary(&mut self) -> PResult<Expr> {
+        let line = self.line();
+        match self.peek().clone() {
+            Tok::Int(n) => {
+                self.bump();
+                Ok(Expr::Lit(Value::from(n)))
+            }
+            Tok::Str(s) => {
+                self.bump();
+                Ok(Expr::Str(self.parts(&s, line)?))
+            }
+            Tok::Sym("(") => {
+                self.bump();
+                let e = self.expr()?;
+                self.expect_sym(")")?;
+                Ok(e)
+            }
+            Tok::Sym("[") => {
+                self.bump();
+                let mut items = vec![];
+                while !self.is_sym("]") {
+                    items.push(self.expr()?);
+                    self.eat_sym(",");
+                }
+                self.expect_sym("]")?;
+                Ok(Expr::List(items))
+            }
+            Tok::Ident(name) => {
+                self.bump();
+                match name.as_str() {
+                    "true" => return Ok(Expr::Lit(Value::Bool(true))),
+                    "false" => return Ok(Expr::Lit(Value::Bool(false))),
+                    "check" if matches!(self.peek(), Tok::Ident(_)) => {
+                        let tool = self.ident()?;
+                        self.expect_sym("(")?;
+                        let mut args = vec![];
+                        while !self.is_sym(")") {
+                            args.push(self.expr()?);
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym(")")?;
+                        return Ok(Expr::Check(tool, args));
+                    }
+                    _ => {}
+                }
+                // A capitalised name followed by `{` builds a value of that type.
+                let upper = name.chars().next().is_some_and(|c| c.is_ascii_uppercase());
+                if upper && self.is_sym("{") {
+                    self.bump();
+                    let mut items = vec![];
+                    while !self.is_sym("}") {
+                        if self.eat_sym("...") {
+                            items.push(StructItem::Spread(self.expr()?));
+                        } else {
+                            let f = self.ident()?;
+                            let v = if self.eat_sym(":") {
+                                self.expr()?
+                            } else {
+                                Expr::Var(f.clone())
+                            };
+                            items.push(StructItem::Field(f, v));
+                        }
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("}")?;
+                    return Ok(Expr::Struct(name, items));
+                }
+                Ok(Expr::Var(name))
+            }
+            _ => self.err("expected a value"),
+        }
+    }
+
+    /// Splits `"Bonjour {lead.name}"` into text and expressions.
+    fn parts(&self, raw: &str, line: usize) -> PResult<Vec<Part>> {
+        let mut out = vec![];
+        let mut lit = String::new();
+        let mut rest = raw;
+        while let Some(i) = rest.find('{') {
+            lit.push_str(&rest[..i]);
+            let Some(j) = rest[i..].find('}') else {
+                return Err(format!("line {line}: unclosed `{{` in string"));
+            };
+            let inner = &rest[i + 1..i + j];
+            let toks = lex(inner).map_err(|e| format!("line {line}: in string: {e}"))?;
+            let mut p = Parser {
+                src: inner,
+                toks,
+                pos: 0,
+                line_off: line.saturating_sub(1),
+            };
+            let e = p.expr()?;
+            if !matches!(p.peek(), Tok::Eof) {
+                return Err(format!("line {line}: cannot read `{{{inner}}}` in string"));
+            }
+            if !lit.is_empty() {
+                out.push(Part::Lit(std::mem::take(&mut lit)));
+            }
+            out.push(Part::Expr(e));
+            rest = &rest[i + j + 1..];
+        }
+        lit.push_str(rest);
+        if !lit.is_empty() {
+            out.push(Part::Lit(lit));
+        }
+        Ok(out)
+    }
+}

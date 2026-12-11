@@ -1,0 +1,834 @@
+//! The runtime owns the control flow. An agent is handed one task at a time,
+//! never the plan: it cannot skip a step, reorder two, or call a task done.
+//! "Done" is the runtime's own verdict, after the output's type and every
+//! `ensure` have passed.
+
+use crate::ast::*;
+use crate::expr::{self, conform, Env};
+use crate::host::{Host, TaskCall};
+use crate::journal::Journal;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+pub enum Stop {
+    /// A human has to answer before this branch can go on.
+    Waiting,
+    Failed(String),
+}
+
+#[derive(Debug)]
+pub enum Outcome {
+    Done(Value),
+    Waiting,
+    Failed(String),
+}
+
+enum Flow {
+    Next,
+    Return(Value),
+}
+
+type R<T> = Result<T, Stop>;
+
+/// What a Rust handler receives when a hook says `call name`.
+#[derive(Debug, Clone)]
+pub struct Call {
+    pub handler: String,
+    /// `on error`, `on finalize`, `before`, `after`, `on event task.done`...
+    pub hook: String,
+    pub addr: String,
+    pub path: String,
+    /// `done` or `failed` in `on error` and `on finalize`; `running` elsewhere.
+    pub status: String,
+    pub reason: Option<String>,
+    pub output: Option<Value>,
+    /// Every value visible where the hook fired.
+    pub scope: Value,
+}
+
+pub type Handler<'a> = Box<dyn FnMut(&Call) + 'a>;
+pub type Observer<'a> = Box<dyn FnMut(&Value) + 'a>;
+
+pub struct Runtime<'a> {
+    file: &'a File,
+    host: Box<dyn Host + 'a>,
+    pub journal: Journal,
+    handlers: HashMap<String, Handler<'a>>,
+    observers: Vec<Observer<'a>>,
+    /// System prompts of every enclosing workflow, outermost first.
+    system: Vec<String>,
+    globals: HashMap<String, Value>,
+    scopes: Vec<HashMap<String, Value>>,
+    /// Hooks of every enclosing workflow, outermost first.
+    hooks: Vec<&'a Hook>,
+    autonomy: Vec<Autonomy>,
+    decide: Vec<Vec<String>>,
+    /// (limit, spent) for every enclosing workflow that set a budget.
+    budgets: Vec<(i64, i64)>,
+    yields: Vec<Vec<Value>>,
+    in_hook: bool,
+}
+
+impl<'a> Runtime<'a> {
+    pub fn new(
+        file: &'a File,
+        host: Box<dyn Host + 'a>,
+        journal: Journal,
+        handlers: HashMap<String, Handler<'a>>,
+        observers: Vec<Observer<'a>>,
+    ) -> Self {
+        let globals = file
+            .context
+            .iter()
+            .filter_map(|n| host.context(n).map(|v| (n.clone(), v)))
+            .collect();
+        Runtime {
+            file,
+            host,
+            journal,
+            handlers,
+            observers,
+            system: vec![],
+            globals,
+            scopes: vec![],
+            hooks: vec![],
+            autonomy: vec![Autonomy::Auto],
+            decide: vec![vec![]],
+            budgets: vec![],
+            yields: vec![],
+            in_hook: false,
+        }
+    }
+
+    pub fn launch(&mut self, wf: &'a Workflow, inputs: &Value, role: &str) -> Outcome {
+        if let Some(acc) = &wf.body.access {
+            if !acc.run.is_empty() && !acc.run.iter().any(|r| r == role) {
+                return Outcome::Failed(format!("role `{role}` may not run `{}`", wf.name));
+            }
+        }
+        let mut scope = HashMap::new();
+        for p in &wf.params {
+            let v = match (inputs.get(&p.name), &p.default) {
+                (Some(v), _) => v.clone(),
+                (None, Some(d)) => match self.eval(d) {
+                    Ok(v) => v,
+                    Err(m) => return Outcome::Failed(m),
+                },
+                (None, None) => return Outcome::Failed(format!("input `{}` is missing", p.name)),
+            };
+            if let Err(m) = conform(&v, &p.ty, self.file) {
+                return Outcome::Failed(format!("input `{}`: {m}", p.name));
+            }
+            scope.insert(p.name.clone(), v);
+        }
+        self.emit(
+            "1",
+            &wf.name,
+            "run.started",
+            0,
+            json!({"workflow": wf.name, "inputs": inputs, "by": role}),
+        );
+        self.scopes = vec![scope];
+        match self.workflow(wf, "1", &wf.name) {
+            Ok(v) => {
+                self.emit("1", &wf.name, "run.done", 0, json!({"output": v}));
+                Outcome::Done(v)
+            }
+            Err(Stop::Waiting) => Outcome::Waiting,
+            Err(Stop::Failed(m)) => {
+                self.emit("1", &wf.name, "run.failed", 0, json!({"reason": m}));
+                Outcome::Failed(m)
+            }
+        }
+    }
+
+    // ---- small helpers ----
+
+    fn eval(&mut self, e: &Expr) -> Result<Value, String> {
+        let env = Env {
+            file: self.file,
+            globals: &self.globals,
+            scopes: &self.scopes,
+        };
+        expr::eval(e, &env, &mut Vec::new(), &mut *self.host)
+    }
+
+    fn ev(&mut self, e: &Expr) -> R<Value> {
+        self.eval(e).map_err(Stop::Failed)
+    }
+
+    /// Text shown to people. A name it cannot read shows as `{?}`, because a
+    /// hook's message is read at every level it is inherited by.
+    fn render(&mut self, parts: &[Part]) -> String {
+        let mut s = String::new();
+        for p in parts {
+            match p {
+                Part::Lit(t) => s.push_str(t),
+                Part::Expr(e) => match self.eval(e) {
+                    Ok(v) => s.push_str(&expr::text(&v)),
+                    Err(_) => s.push_str("{?}"),
+                },
+            }
+        }
+        s
+    }
+
+    fn bind(&mut self, name: &str, v: Value) {
+        self.scopes.last_mut().unwrap().insert(name.to_string(), v);
+    }
+
+    fn snapshot(&self) -> Value {
+        let mut m = serde_json::Map::new();
+        for (k, v) in &self.globals {
+            m.insert(k.clone(), v.clone());
+        }
+        for s in &self.scopes {
+            for (k, v) in s {
+                m.insert(k.clone(), v.clone());
+            }
+        }
+        Value::Object(m)
+    }
+
+    fn emit(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) {
+        self.emit_new(addr, path, kind, n, data);
+    }
+
+    /// Returns whether the event is new to this run. A resumed run walks past
+    /// events it already holds: observers, hooks and handlers see each once.
+    fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
+        let new = self.journal.emit(addr, path, kind, n, data);
+        if new {
+            if let Some(ev) = self.journal.events.last() {
+                for o in &mut self.observers {
+                    o(ev);
+                }
+            }
+        }
+        if new && !self.in_hook {
+            for h in self.hooks.clone() {
+                if let Hook::OnEvent(k, acts) = h {
+                    if k == kind {
+                        self.actions(acts, addr, path, &format!("on event {k}"), &Value::Null);
+                    }
+                }
+            }
+        }
+        new
+    }
+
+    fn actions(&mut self, acts: &'a [Action], addr: &str, path: &str, origin: &str, end: &Value) {
+        let was = std::mem::replace(&mut self.in_hook, true);
+        for a in acts {
+            match a {
+                Action::Log(name) => self.emit(
+                    addr,
+                    path,
+                    "hook.fired",
+                    0,
+                    json!({"hook": origin, "log": name}),
+                ),
+                Action::Notify(role, msg) => {
+                    let m = self.render(msg);
+                    self.note(addr, path, role, &m);
+                }
+                Action::Call(name) => {
+                    let data = json!({"handler": name, "hook": origin, "status": end["status"], "reason": end["reason"]});
+                    // Journal first: a handler runs at most once per run,
+                    // even if the process dies right after it.
+                    if self.emit_new(addr, path, "handler.called", 0, data) {
+                        let call = Call {
+                            handler: name.clone(),
+                            hook: origin.to_string(),
+                            addr: addr.to_string(),
+                            path: path.to_string(),
+                            status: end["status"].as_str().unwrap_or("running").to_string(),
+                            reason: end["reason"].as_str().map(String::from),
+                            output: end.get("output").cloned(),
+                            scope: self.snapshot(),
+                        };
+                        if let Some(f) = self.handlers.get_mut(name) {
+                            f(&call);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.in_hook = was;
+    }
+
+    fn note(&mut self, addr: &str, path: &str, to: &str, message: &str) {
+        self.emit(
+            addr,
+            path,
+            "notify.sent",
+            0,
+            json!({"to": to, "message": message}),
+        );
+    }
+
+    fn note_deciders(&mut self, addr: &str, path: &str, message: &str) {
+        for role in self.decide.last().cloned().unwrap_or_default() {
+            self.note(addr, path, &role, message);
+        }
+    }
+
+    fn around(&mut self, before: bool, target: Target, addr: &str, path: &str) {
+        for h in self.hooks.clone() {
+            match h {
+                Hook::Before(t, acts) if before && *t == target => {
+                    self.actions(acts, addr, path, "before", &Value::Null)
+                }
+                Hook::After(t, acts) if !before && *t == target => {
+                    self.actions(acts, addr, path, "after", &Value::Null)
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn charge(&mut self, cost: i64) -> bool {
+        let mut within = true;
+        for b in &mut self.budgets {
+            b.1 += cost;
+            within &= b.1 <= b.0;
+        }
+        within
+    }
+
+    /// Asks a human and stops this branch until the journal holds the answer.
+    #[allow(clippy::too_many_arguments)]
+    fn ask(
+        &mut self,
+        id: &str,
+        addr: &str,
+        path: &str,
+        idx: u32,
+        roles: &[String],
+        message: &str,
+        choices: &[&str],
+        context: Value,
+    ) -> R<Value> {
+        if let Some(a) = self.journal.answer(id, idx) {
+            return Ok(a);
+        }
+        self.emit(
+            addr,
+            path,
+            "ask.waiting",
+            idx,
+            json!({"id": id, "n": idx, "roles": roles, "message": message, "choices": choices, "context": context}),
+        );
+        Err(Stop::Waiting)
+    }
+
+    // ---- workflows ----
+
+    /// Runs a workflow whose scope the caller has already pushed.
+    fn workflow(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
+        let b = &wf.body;
+        let hooks_len = self.hooks.len();
+        self.hooks.extend(b.hooks.iter());
+        self.autonomy
+            .push(b.autonomy.unwrap_or(*self.autonomy.last().unwrap()));
+        let decide = match &b.access {
+            Some(a) if !a.decide.is_empty() => a.decide.clone(),
+            _ => self.decide.last().cloned().unwrap_or_default(),
+        };
+        self.decide.push(decide);
+        let own_budget = b.budget.as_ref().and_then(|x| x.credits);
+        if let Some(c) = own_budget {
+            self.budgets.push((c, 0));
+        }
+        let own_system = match &b.system {
+            Some(parts) => {
+                let s = self.render(parts);
+                self.system.push(s);
+                true
+            }
+            None => false,
+        };
+
+        self.emit(addr, path, "workflow.started", 0, json!({"label": b.label}));
+        self.around(true, Target::Workflow, addr, path);
+        let result = self.steps(&b.steps, addr, path, "").and_then(|flow| {
+            let v = match flow {
+                Flow::Return(v) => v,
+                Flow::Next => {
+                    let name = wf.out_name.as_deref().unwrap_or("");
+                    self.scopes
+                        .last()
+                        .and_then(|s| s.get(name))
+                        .cloned()
+                        .unwrap_or(Value::Null)
+                }
+            };
+            conform(&v, &wf.out_type, self.file)
+                .map_err(|m| Stop::Failed(format!("`{}` returned the wrong type: {m}", wf.name)))?;
+            Ok(v)
+        });
+        match &result {
+            Ok(_) => {
+                self.around(false, Target::Workflow, addr, path);
+                self.emit(addr, path, "workflow.done", 0, json!({}));
+            }
+            Err(Stop::Failed(m)) => {
+                self.emit(addr, path, "workflow.failed", 0, json!({"reason": m}))
+            }
+            Err(Stop::Waiting) => {}
+        }
+        // A workflow that only waits has not ended: neither hook fires yet.
+        let end = match &result {
+            Ok(v) => Some(json!({"status": "done", "output": v})),
+            Err(Stop::Failed(m)) => Some(json!({"status": "failed", "reason": m})),
+            Err(Stop::Waiting) => None,
+        };
+        if let Some(end) = end {
+            for h in &b.hooks {
+                if let Hook::OnError(acts) = h {
+                    if end["status"] == "failed" {
+                        self.actions(acts, addr, path, "on error", &end);
+                    }
+                }
+            }
+            for h in &b.hooks {
+                if let Hook::OnFinalize(acts) = h {
+                    self.actions(acts, addr, path, "on finalize", &end);
+                }
+            }
+        }
+        if own_system {
+            self.system.pop();
+        }
+
+        self.hooks.truncate(hooks_len);
+        self.autonomy.pop();
+        self.decide.pop();
+        if own_budget.is_some() {
+            self.budgets.pop();
+        }
+        result
+    }
+
+    fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
+        for s in steps {
+            match s {
+                Step::Task(t) => self.task(t, addr, path, idx)?,
+                Step::Workflow(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let p = format!("{path}/{}{idx}", w.name);
+                    self.scopes.push(HashMap::new());
+                    let r = self.workflow(w, &a, &p);
+                    self.scopes.pop();
+                    let v = r?;
+                    if let Some(n) = &w.out_name {
+                        self.bind(n, v);
+                    }
+                }
+                Step::Run(r) => {
+                    let target = self
+                        .file
+                        .workflow(&r.target)
+                        .expect("checked at compile time");
+                    let mut scope = HashMap::new();
+                    for (i, p) in target.params.iter().enumerate() {
+                        let v = match (r.args.get(i), &p.default) {
+                            (Some(e), _) => self.ev(e)?,
+                            (None, Some(d)) => self.ev(d)?,
+                            (None, None) => Value::Null,
+                        };
+                        conform(&v, &p.ty, self.file).map_err(|m| {
+                            Stop::Failed(format!("`run {}`, `{}`: {m}", r.target, p.name))
+                        })?;
+                        scope.insert(p.name.clone(), v);
+                    }
+                    let a = format!("{addr}.{}{idx}", r.num);
+                    let p = format!("{path}/{}{idx}", target.name);
+                    // A workflow run by name sees its arguments, not its caller's scope.
+                    let saved = std::mem::replace(&mut self.scopes, vec![scope]);
+                    let res = self.workflow(target, &a, &p);
+                    self.scopes = saved;
+                    let v = res?;
+                    self.bind(&r.out_name, v);
+                }
+                Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
+                Step::For(f) => {
+                    let Value::Array(items) = self.ev(&f.iter)? else {
+                        return Err(Stop::Failed(format!("line {}: `for` needs a list", f.line)));
+                    };
+                    // From here the loop's steps exist in the plan, one set per item.
+                    self.emit(
+                        &format!("{addr}{idx}"),
+                        path,
+                        "loop.expanded",
+                        f.line as u32,
+                        json!({"over": f.var, "count": items.len(), "parallel": f.parallel}),
+                    );
+                    self.yields.push(vec![]);
+                    let mut waiting = false;
+                    for (i, item) in items.into_iter().enumerate() {
+                        self.scopes.push(HashMap::from([(f.var.clone(), item)]));
+                        let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
+                        self.scopes.pop();
+                        match r {
+                            Ok(Flow::Next) => {}
+                            // In a parallel loop one item waiting on a human
+                            // does not hold the others back.
+                            Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
+                            other => {
+                                self.yields.pop();
+                                return other;
+                            }
+                        }
+                    }
+                    let out = self.yields.pop().unwrap();
+                    if waiting {
+                        return Err(Stop::Waiting);
+                    }
+                    if let Some(b) = &f.bind {
+                        self.bind(b, Value::Array(out));
+                    }
+                }
+                Step::Ensure(en, line) => {
+                    let a = format!("{addr}{idx}");
+                    let (ok, why) = self.verdict(en, path, "", &Value::Null);
+                    let kind = if ok { "ensure.passed" } else { "ensure.failed" };
+                    self.emit(
+                        &a,
+                        path,
+                        kind,
+                        *line as u32,
+                        json!({"ensure": en.src(), "why": why}),
+                    );
+                    if !ok {
+                        let m = format!("ensure failed: {}", en.src());
+                        self.note_deciders(&a, path, &m);
+                        return Err(Stop::Failed(m));
+                    }
+                }
+                Step::Return(e, _) => return Ok(Flow::Return(self.ev(e)?)),
+                Step::Yield(e, _) => {
+                    let v = self.ev(e)?;
+                    self.yields.last_mut().unwrap().push(v);
+                }
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn verdict(&mut self, en: &Ensure, path: &str, name: &str, output: &Value) -> (bool, String) {
+        match en {
+            Ensure::Expr(e, _) => match self.eval(e) {
+                Ok(Value::Bool(b)) => (b, String::new()),
+                Ok(v) => (false, format!("the condition is {v}, not true or false")),
+                Err(m) => (false, m),
+            },
+            Ensure::Judge(parts, _) => {
+                let prompt = self.render(parts);
+                match self.host.judge(path, name, &prompt, output) {
+                    Some(b) => (b, String::new()),
+                    None => (false, "no judge answered".into()),
+                }
+            }
+        }
+    }
+
+    // ---- tasks ----
+
+    fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
+        let a = format!("{addr}.{}{idx}", t.num);
+        let p = format!("{path}/{}{idx}", t.name);
+        // What earlier processes of this run spent here still counts.
+        self.charge(self.journal.cost(&a));
+        if let Some(v) = self.journal.done(&a) {
+            self.bind(&t.out_name, v);
+            return Ok(());
+        }
+        let level = t.autonomy.unwrap_or(*self.autonomy.last().unwrap());
+        let deciders = self.decide.last().cloned().unwrap_or_default();
+        if level == Autonomy::Ask {
+            let label = t.label.clone().unwrap_or_else(|| t.name.clone());
+            let ans = self.ask(
+                &format!("{a}#approve"),
+                &a,
+                &p,
+                0,
+                &deciders,
+                &format!("Approve \"{label}\" before it runs"),
+                &["approve", "reject"],
+                Value::Null,
+            )?;
+            if ans["answer"] != "approve" {
+                return self.task_failed(&a, &p, "rejected before it ran");
+            }
+        }
+        self.around(true, Target::Task, &a, &p);
+
+        let inherited = self.hooks.iter().rev().find_map(|h| match *h {
+            Hook::OnFail(acts, _) => Some(acts.as_slice()),
+            _ => None,
+        });
+        let policy: &'a [Action] = t.on_fail.as_deref().or(inherited).unwrap_or(&[]);
+        let retries: u32 = policy
+            .iter()
+            .map(|x| if let Action::Retry(n) = x { *n } else { 0 })
+            .sum();
+        let mut granted = 0u32;
+        let mut asked = 0u32;
+        let mut notified = false;
+
+        loop {
+            let failed = self.journal.failed(&a);
+            if failed > retries + granted {
+                // Out of attempts: from here a human hears about it.
+                if !notified {
+                    notified = true;
+                    for act in policy {
+                        if let Action::Notify(role, msg) = act {
+                            let m = self.render(msg);
+                            self.note(&a, &p, role, &m);
+                        }
+                    }
+                }
+                let Some((role, msg, choices)) = policy.iter().find_map(|x| match x {
+                    Action::Ask(r, m, c) => Some((r, m, c)),
+                    _ => None,
+                }) else {
+                    return self.task_failed(&a, &p, &self.journal.last_error(&a));
+                };
+                let message = self.render(msg);
+                let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
+                let context = json!({"task": t.name, "last_error": self.journal.last_error(&a)});
+                let ans = self.ask(
+                    &a,
+                    &a,
+                    &p,
+                    asked,
+                    std::slice::from_ref(role),
+                    &message,
+                    &names,
+                    context,
+                )?;
+                asked += 1;
+                match ans["answer"].as_str() {
+                    Some("retry") => granted += 1,
+                    // A human's answer is held to the same `ensure` as an agent's.
+                    Some("provide") => {
+                        let v = ans["value"].clone();
+                        if self.validate(t, &v, &a, &p, 1000 + asked).is_ok() {
+                            let by = ans["by"].as_str().unwrap_or("human").to_string();
+                            self.finish(t, &a, &p, v, 0, 0, &by, level);
+                            return Ok(());
+                        }
+                    }
+                    _ => return self.task_failed(&a, &p, "aborted by a human"),
+                }
+                continue;
+            }
+
+            let attempt = failed + 1;
+            let goal = self.render(&t.goal);
+            let mut system = self.system.clone();
+            if let Some(parts) = &t.system {
+                system.push(self.render(parts));
+            }
+            let system = system.join("\n\n");
+            self.emit(
+                &a,
+                &p,
+                "task.started",
+                attempt,
+                json!({"attempt": attempt, "system": system, "goal": goal, "tools": t.tools}),
+            );
+            let inputs = self.snapshot();
+            let att = self.host.perform(&TaskCall {
+                path: &p,
+                name: &t.name,
+                attempt,
+                system: &system,
+                goal: &goal,
+                inputs: &inputs,
+                tools: &t.tools,
+            });
+            if !self.charge(att.cost) {
+                self.emit(
+                    &a,
+                    &p,
+                    "budget.exceeded",
+                    attempt,
+                    json!({"reason": "the workflow's credits are spent"}),
+                );
+                self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
+                return self.task_failed(&a, &p, "budget exceeded");
+            }
+            let mut err = None;
+            for (tool, args) in &att.calls {
+                if !t.tools.contains(tool) {
+                    self.emit(&a, &p, "tool.denied", attempt, json!({"tool": tool}));
+                    err = Some(format!("called `{tool}`, which this task may not use"));
+                    break;
+                }
+                let full = self.file.full_tool(tool).unwrap_or_else(|| tool.clone());
+                if let Some(src) = self.gate(&full) {
+                    self.emit(
+                        &a,
+                        &p,
+                        "gate.blocked",
+                        attempt,
+                        json!({"tool": full, "require": src}),
+                    );
+                    err = Some(format!("`{full}` blocked by gate: {src}"));
+                    break;
+                }
+                self.emit(
+                    &a,
+                    &p,
+                    "tool.called",
+                    attempt,
+                    json!({"tool": full, "args": args}),
+                );
+            }
+            if err.is_none() {
+                err = self.validate(t, &att.output, &a, &p, attempt).err();
+            }
+            match err {
+                None => {
+                    self.finish(t, &a, &p, att.output, attempt, att.cost, "agent", level);
+                    return Ok(());
+                }
+                Some(m) => self.emit(
+                    &a,
+                    &p,
+                    "task.attempt_failed",
+                    attempt,
+                    json!({"attempt": attempt, "reason": m, "cost": att.cost}),
+                ),
+            }
+        }
+    }
+
+    fn gate(&mut self, full: &str) -> Option<String> {
+        for h in self.hooks.clone() {
+            if let Hook::Gate(pattern, cond, src) = h {
+                let hit = match pattern.strip_suffix('*') {
+                    Some(prefix) => full.starts_with(prefix),
+                    None => pattern == full,
+                };
+                if hit && !matches!(self.eval(cond), Ok(Value::Bool(true))) {
+                    return Some(src.clone());
+                }
+            }
+        }
+        None
+    }
+
+    fn validate(&mut self, t: &'a Task, v: &Value, a: &str, p: &str, n: u32) -> Result<(), String> {
+        if let Err(m) = conform(v, &t.out_type, self.file) {
+            let m = format!(
+                "`{}` is not a {}: {m}",
+                t.out_name,
+                expr::type_name(&t.out_type)
+            );
+            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
+            return Err(m);
+        }
+        self.scopes
+            .push(HashMap::from([(t.out_name.clone(), v.clone())]));
+        let mut res = Ok(());
+        for en in &t.ensures {
+            let (ok, why) = self.verdict(en, p, &t.name, v);
+            let kind = if ok { "ensure.passed" } else { "ensure.failed" };
+            self.emit(a, p, kind, n, json!({"ensure": en.src(), "why": why}));
+            if !ok {
+                res = Err(format!("ensure failed: {}", en.src()));
+                break;
+            }
+        }
+        self.scopes.pop();
+        res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish(
+        &mut self,
+        t: &'a Task,
+        a: &str,
+        p: &str,
+        v: Value,
+        attempt: u32,
+        cost: i64,
+        by: &str,
+        level: Autonomy,
+    ) {
+        self.emit(
+            a,
+            p,
+            "task.done",
+            attempt,
+            json!({"output": v, "attempt": attempt, "by": by, "cost": cost}),
+        );
+        self.bind(&t.out_name, v);
+        self.around(false, Target::Task, a, p);
+        if level == Autonomy::Notify {
+            let label = t.label.clone().unwrap_or_else(|| t.name.clone());
+            self.note_deciders(a, p, &format!("\"{label}\" is done"));
+        }
+    }
+
+    fn task_failed(&mut self, a: &str, p: &str, reason: &str) -> R<()> {
+        self.emit(a, p, "task.failed", 0, json!({"reason": reason}));
+        Err(Stop::Failed(format!("{p}: {reason}")))
+    }
+
+    /// A step a human performs: it has its place in the order like any other.
+    fn ask_step(&mut self, s: &'a AskStep, addr: &str, path: &str, idx: &str) -> R<()> {
+        let a = format!("{addr}.{}{idx}", s.num);
+        let p = format!("{path}/{}{idx}", s.out_name);
+        let label = s.label.clone().unwrap_or_else(|| s.out_name.clone());
+        let show = match &s.show {
+            Some(e) => self.ev(e)?,
+            None => Value::Null,
+        };
+        let approval = s.out_type == Type::Approval;
+        let choices: &[&str] = if approval {
+            &["approve", "reject"]
+        } else {
+            &["provide"]
+        };
+        let mut asked = 0;
+        loop {
+            let ans = self.ask(
+                &a,
+                &a,
+                &p,
+                asked,
+                std::slice::from_ref(&s.role),
+                &label,
+                choices,
+                json!({"show": show}),
+            )?;
+            asked += 1;
+            let value = if approval {
+                if ans["answer"] != "approve" {
+                    self.emit(
+                        &a,
+                        &p,
+                        "ask.rejected",
+                        0,
+                        json!({"reason": format!("rejected by {}", s.role)}),
+                    );
+                    return Err(Stop::Failed(format!("{p}: rejected by {}", s.role)));
+                }
+                Value::Bool(true)
+            } else {
+                ans["value"].clone()
+            };
+            if conform(&value, &s.out_type, self.file).is_ok() {
+                self.emit(&a, &p, "ask.done", 0, json!({}));
+                self.bind(&s.out_name, value);
+                return Ok(());
+            }
+        }
+    }
+}

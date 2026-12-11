@@ -1,0 +1,526 @@
+//! What the compiler refuses. Each rule here is a promise the runtime can then
+//! keep without trusting an agent: a task with no definition of "ready", a
+//! failure nobody hears about, a tool or a role that does not exist.
+
+use crate::ast::*;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone)]
+struct Inherited<'a> {
+    has_fail: bool,
+    can_decide: bool,
+    autonomy: Autonomy,
+    access: Option<&'a Access>,
+}
+
+struct Checker<'a> {
+    f: &'a File,
+    errs: Vec<String>,
+    tools: HashSet<&'a str>,
+    types: HashSet<&'a str>,
+}
+
+type Scopes = Vec<HashSet<String>>;
+
+pub fn check(f: &File) -> Vec<String> {
+    let mut c = Checker {
+        f,
+        errs: vec![],
+        tools: HashSet::new(),
+        types: HashSet::new(),
+    };
+    for (_, names) in &f.tools {
+        for n in names {
+            if !c.tools.insert(n) {
+                c.errs.push(format!("tool `{n}` is imported twice"));
+            }
+        }
+    }
+    for t in &f.types {
+        if !c.types.insert(&t.name) {
+            c.errs.push(format!(
+                "line {}: type `{}` is declared twice",
+                t.line, t.name
+            ));
+        }
+    }
+    for t in &f.types {
+        for (_, ty) in &t.fields {
+            c.ty(ty, t.line);
+        }
+    }
+    let mut seen = HashSet::new();
+    for w in &f.workflows {
+        if !seen.insert(&w.name) {
+            c.errs.push(format!(
+                "line {}: workflow `{}` is declared twice",
+                w.line, w.name
+            ));
+        }
+        let mut scopes: Scopes = vec![f.context.iter().cloned().collect()];
+        scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
+        for p in &w.params {
+            c.ty(&p.ty, w.line);
+        }
+        let inh = Inherited {
+            has_fail: false,
+            can_decide: false,
+            autonomy: Autonomy::Auto,
+            access: None,
+        };
+        c.workflow(w, &mut scopes, inh);
+    }
+    c.cycles();
+    c.errs
+}
+
+impl<'a> Checker<'a> {
+    fn err(&mut self, line: usize, msg: String) {
+        self.errs.push(format!("line {line}: {msg}"));
+    }
+
+    fn ty(&mut self, t: &Type, line: usize) {
+        match t {
+            Type::List(inner) => self.ty(inner, line),
+            Type::Named(n) if !self.types.contains(n.as_str()) => {
+                self.err(line, format!("type `{n}` is not declared"))
+            }
+            _ => {}
+        }
+    }
+
+    fn role(&mut self, r: &str, line: usize) {
+        if !self.f.roles.iter().any(|x| x == r) {
+            self.err(
+                line,
+                format!("role `{r}` is not declared (`use roles {{ ... }}`)"),
+            );
+        }
+    }
+
+    fn bind(&mut self, scopes: &mut Scopes, name: &str, line: usize) {
+        if !scopes.last_mut().unwrap().insert(name.to_string()) {
+            self.err(
+                line,
+                format!("`{name}` is already defined in this workflow"),
+            );
+        }
+    }
+
+    /// A failure policy must end with a human hearing about it.
+    fn policy(&mut self, acts: &[Action], line: usize) {
+        let mut heard = false;
+        for a in acts {
+            match a {
+                Action::Notify(r, _) | Action::Ask(r, _, _) => {
+                    heard = true;
+                    self.role(r, line);
+                }
+                Action::Log(_) => self.err(line, "`log` does not belong in `on fail`".into()),
+                Action::Call(_) => self.err(
+                    line,
+                    "`call` does not belong in `on fail`: use `on error` or `on finalize`".into(),
+                ),
+                _ => {}
+            }
+            if let Action::Ask(_, _, choices) = a {
+                if choices.is_empty() {
+                    self.err(line, "an `ask` needs at least one choice".into());
+                }
+            }
+        }
+        if !heard {
+            self.err(
+                line,
+                "`on fail` must `notify` or `ask` someone: no failure is silent".into(),
+            );
+        }
+    }
+
+    fn observers(&mut self, acts: &[Action], what: &str) {
+        for a in acts {
+            match a {
+                Action::Log(_) => {}
+                Action::Notify(r, _) => self.role(r, 0),
+                Action::Call(h) => {
+                    if !self.f.handlers.contains(h) {
+                        self.errs.push(format!(
+                            "`call {h}`: handler is not declared (`use handlers {{ {h} }}`)"
+                        ));
+                    }
+                }
+                _ => self.errs.push(format!(
+                    "a `{what}` hook may only `log`, `notify` and `call`"
+                )),
+            }
+        }
+    }
+
+    fn workflow(&mut self, w: &'a Workflow, scopes: &mut Scopes, mut inh: Inherited<'a>) {
+        let b = &w.body;
+        self.ty(&w.out_type, w.line);
+        if let Some(acc) = &b.access {
+            for r in acc.run.iter().chain(&acc.watch).chain(&acc.decide) {
+                self.role(r, acc.line);
+            }
+            // A nested workflow can narrow who may act, never widen it.
+            if let Some(parent) = inh.access {
+                for (key, mine, theirs) in [
+                    ("run", &acc.run, &parent.run),
+                    ("watch", &acc.watch, &parent.watch),
+                    ("decide", &acc.decide, &parent.decide),
+                ] {
+                    if let Some(extra) = mine
+                        .iter()
+                        .find(|r| !theirs.is_empty() && !theirs.contains(r))
+                    {
+                        self.err(
+                            acc.line,
+                            format!(
+                                "`{}` grants `{key}` to `{extra}`, which its parent does not",
+                                w.name
+                            ),
+                        );
+                    }
+                }
+            }
+            if !acc.decide.is_empty() {
+                inh.can_decide = true;
+            }
+            inh.access = Some(acc);
+        }
+        if let Some(a) = b.autonomy {
+            if a < inh.autonomy {
+                self.err(
+                    w.line,
+                    format!(
+                        "`{}` cannot be `{}`: its parent is `{}`",
+                        w.name,
+                        a.name(),
+                        inh.autonomy.name()
+                    ),
+                );
+            }
+            inh.autonomy = a;
+        }
+        if inh.autonomy != Autonomy::Auto && !inh.can_decide {
+            self.err(
+                w.line,
+                format!(
+                    "`{}` asks or notifies but no `access {{ decide: [...] }}` says whom",
+                    w.name
+                ),
+            );
+        }
+        if let Some(s) = &b.system {
+            self.parts(s, scopes, w.line);
+        }
+        for h in &b.hooks {
+            match h {
+                Hook::OnFail(acts, line) => {
+                    self.policy(acts, *line);
+                    inh.has_fail = true;
+                }
+                Hook::Before(_, acts) => self.observers(acts, "before"),
+                Hook::After(_, acts) => self.observers(acts, "after"),
+                Hook::OnEvent(_, acts) => self.observers(acts, "on event"),
+                Hook::OnError(acts) => self.observers(acts, "on error"),
+                Hook::OnFinalize(acts) => self.observers(acts, "on finalize"),
+                Hook::Gate(..) => {}
+            }
+        }
+        if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) {
+            self.err(
+                w.line,
+                format!(
+                    "workflow `{}` has no `ensure`: nothing says when it is done",
+                    w.name
+                ),
+            );
+        }
+        self.steps(&b.steps, scopes, &inh, false);
+        let returns = b.steps.iter().any(|s| matches!(s, Step::Return(..)));
+        match &w.out_name {
+            None if !returns => self.err(
+                w.line,
+                format!("workflow `{}` never returns its output", w.name),
+            ),
+            Some(n) if !returns && !scopes.last().unwrap().contains(n) => self.err(
+                w.line,
+                format!("workflow `{}` never produces `{n}`", w.name),
+            ),
+            _ => {}
+        }
+    }
+
+    fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, inh: &Inherited<'a>, in_for: bool) {
+        for s in steps {
+            match s {
+                Step::Task(t) => self.task(t, scopes, inh),
+                Step::Workflow(w) => {
+                    scopes.push(HashSet::new());
+                    self.workflow(w, scopes, inh.clone());
+                    scopes.pop();
+                    if let Some(n) = &w.out_name {
+                        self.bind(scopes, n, w.line);
+                    }
+                }
+                Step::Run(r) => {
+                    match self.f.workflow(&r.target) {
+                        None => self.err(r.line, format!("`run {}`: no such workflow", r.target)),
+                        Some(target) => {
+                            let required =
+                                target.params.iter().filter(|p| p.default.is_none()).count();
+                            if r.args.len() < required || r.args.len() > target.params.len() {
+                                self.err(
+                                    r.line,
+                                    format!(
+                                        "`run {}` takes {} argument(s), got {}",
+                                        r.target,
+                                        target.params.len(),
+                                        r.args.len()
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    for a in &r.args {
+                        self.names(a, scopes, &mut vec![], r.line);
+                    }
+                    self.bind(scopes, &r.out_name, r.line);
+                }
+                Step::Ask(a) => {
+                    self.role(&a.role, a.line);
+                    self.ty(&a.out_type, a.line);
+                    if let Some(e) = &a.show {
+                        self.names(e, scopes, &mut vec![], a.line);
+                    }
+                    if let Some((_, acts)) = &a.timeout {
+                        self.observers(acts, "timeout");
+                    }
+                    self.bind(scopes, &a.out_name, a.line);
+                }
+                Step::For(f) => {
+                    self.names(&f.iter, scopes, &mut vec![], f.line);
+                    if f.parallel.is_some_and(|p| p < 1) {
+                        self.err(f.line, "`parallel` needs a count of at least 1".into());
+                    }
+                    scopes.push(HashSet::from([f.var.clone()]));
+                    self.steps(&f.steps, scopes, inh, true);
+                    scopes.pop();
+                    if f.bind.is_some() && !f.steps.iter().any(|s| matches!(s, Step::Yield(..))) {
+                        self.err(
+                            f.line,
+                            "this `for` is assigned to a name but never yields".into(),
+                        );
+                    }
+                    if let Some(b) = &f.bind {
+                        self.bind(scopes, b, f.line);
+                    }
+                }
+                Step::Ensure(en, line) => self.ensure(en, scopes, *line),
+                Step::Return(e, line) => {
+                    self.names(e, scopes, &mut vec![], *line);
+                    if in_for {
+                        self.err(*line, "`return` inside a `for`: use `yield`".into());
+                    }
+                }
+                Step::Yield(e, line) => {
+                    self.names(e, scopes, &mut vec![], *line);
+                    if !in_for {
+                        self.err(*line, "`yield` outside a `for`".into());
+                    }
+                }
+            }
+        }
+    }
+
+    fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
+        match en {
+            Ensure::Expr(e, _) => self.names(e, scopes, &mut vec![], line),
+            Ensure::Judge(parts, _) => self.parts(parts, scopes, line),
+        }
+    }
+
+    fn task(&mut self, t: &'a Task, scopes: &mut Scopes, inh: &Inherited<'a>) {
+        self.ty(&t.out_type, t.line);
+        if t.goal.is_empty() {
+            self.err(t.line, format!("task `{}` has no `goal`", t.name));
+        }
+        if t.ensures.is_empty() {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}` has no `ensure`: nothing says what \"ready\" means",
+                    t.name
+                ),
+            );
+        } else if t.ensures.iter().all(|e| matches!(e, Ensure::Judge(..))) {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}` rests on `judge` alone: add a check the runtime computes itself",
+                    t.name
+                ),
+            );
+        }
+        for tool in &t.tools {
+            if !self.tools.contains(tool.as_str()) {
+                self.err(
+                    t.line,
+                    format!("tool `{tool}` is not imported (`use tools ... {{ {tool} }}`)"),
+                );
+            }
+        }
+        match &t.on_fail {
+            Some(acts) => self.policy(acts, t.line),
+            None if !inh.has_fail => self.err(
+                t.line,
+                format!(
+                    "task `{}` has no `on fail`, here or above: a failure would go unheard",
+                    t.name
+                ),
+            ),
+            None => {}
+        }
+        if let Some(a) = t.autonomy {
+            if a < inh.autonomy {
+                self.err(
+                    t.line,
+                    format!(
+                        "task `{}` cannot be `{}`: its workflow is `{}`",
+                        t.name,
+                        a.name(),
+                        inh.autonomy.name()
+                    ),
+                );
+            }
+            if a != Autonomy::Auto && !inh.can_decide {
+                self.err(
+                    t.line,
+                    format!(
+                        "task `{}` asks or notifies but no `access {{ decide: [...] }}` says whom",
+                        t.name
+                    ),
+                );
+            }
+        }
+        self.parts(&t.goal, scopes, t.line);
+        if let Some(s) = &t.system {
+            self.parts(s, scopes, t.line);
+        }
+        scopes.push(HashSet::from([t.out_name.clone()]));
+        for en in &t.ensures {
+            self.ensure(en, scopes, t.line);
+        }
+        scopes.pop();
+        self.bind(scopes, &t.out_name, t.line);
+    }
+
+    fn parts(&mut self, parts: &[Part], scopes: &Scopes, line: usize) {
+        for p in parts {
+            if let Part::Expr(e) = p {
+                self.names(e, scopes, &mut vec![], line);
+            }
+        }
+    }
+
+    /// Every name an expression reads was produced above it.
+    fn names(&mut self, e: &Expr, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
+        match e {
+            Expr::Lit(_) => {}
+            Expr::Var(n) => {
+                if !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) {
+                    self.err(line, format!("`{n}` is read before anything produces it"));
+                }
+            }
+            Expr::Str(parts) => {
+                for p in parts {
+                    if let Part::Expr(x) = p {
+                        self.names(x, scopes, locals, line);
+                    }
+                }
+            }
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => self.names(o, scopes, locals, line),
+            Expr::Binary(l, _, r) => {
+                self.names(l, scopes, locals, line);
+                self.names(r, scopes, locals, line);
+            }
+            Expr::List(items) => items
+                .iter()
+                .for_each(|x| self.names(x, scopes, locals, line)),
+            Expr::Check(tool, args) => {
+                if !self.tools.contains(tool.as_str()) {
+                    self.err(line, format!("`check {tool}`: tool is not imported"));
+                }
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+            }
+            Expr::Struct(name, items) => {
+                if !self.types.contains(name.as_str()) {
+                    self.err(line, format!("type `{name}` is not declared"));
+                }
+                for it in items {
+                    match it {
+                        StructItem::Spread(x) | StructItem::Field(_, x) => {
+                            self.names(x, scopes, locals, line)
+                        }
+                    }
+                }
+            }
+            Expr::Call(o, _, args) => {
+                self.names(o, scopes, locals, line);
+                for a in args {
+                    match a {
+                        Arg::Expr(x) => self.names(x, scopes, locals, line),
+                        Arg::Lambda(p, body) => {
+                            locals.push(p.clone());
+                            self.names(body, scopes, locals, line);
+                            locals.pop();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A workflow that runs itself, directly or not, has no finite plan.
+    fn cycles(&mut self) {
+        fn targets<'a>(steps: &'a [Step], out: &mut Vec<&'a str>) {
+            for s in steps {
+                match s {
+                    Step::Run(r) => out.push(&r.target),
+                    Step::Workflow(w) => targets(&w.body.steps, out),
+                    Step::For(f) => targets(&f.steps, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
+        for w in &self.f.workflows {
+            let mut t = vec![];
+            targets(&w.body.steps, &mut t);
+            graph.insert(&w.name, t);
+        }
+        fn reaches(
+            graph: &HashMap<&str, Vec<&str>>,
+            from: &str,
+            goal: &str,
+            seen: &mut HashSet<String>,
+        ) -> bool {
+            graph.get(from).is_some_and(|next| {
+                next.iter().any(|n| {
+                    *n == goal || (seen.insert(n.to_string()) && reaches(graph, n, goal, seen))
+                })
+            })
+        }
+        for w in &self.f.workflows {
+            if reaches(&graph, &w.name, &w.name, &mut HashSet::new()) {
+                self.errs.push(format!(
+                    "line {}: workflow `{}` runs itself: the plan would never end",
+                    w.line, w.name
+                ));
+            }
+        }
+    }
+}
