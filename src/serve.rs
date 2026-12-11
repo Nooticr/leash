@@ -1,5 +1,5 @@
-//! Aether as a server. An application starts a run, follows it, and passes on
-//! what humans answer, with four calls. It keeps nothing of Aether in its own
+//! Spina as a server. An application starts a run, follows it, and passes on
+//! what humans answer, with four calls. It keeps nothing of Spina in its own
 //! process: the journals on disk are the runs.
 //!
 //!   POST /runs                 {workflow?, inputs, context?, as}  -> {id}
@@ -38,15 +38,15 @@ struct Request {
 pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
     std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
-    let token = std::env::var("AETHER_TOKEN").ok().filter(|t| !t.is_empty());
+    let token = std::env::var("SPINA_TOKEN").ok().filter(|t| !t.is_empty());
     println!(
-        "aether: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
+        "spina: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
         program.file.workflows.len(),
         &program.plan[..12],
         if token.is_some() {
             ""
         } else {
-            "  (no AETHER_TOKEN: open to anyone who can reach it)"
+            "  (no SPINA_TOKEN: open to anyone who can reach it)"
         }
     );
     let server = Arc::new(Server {
@@ -280,7 +280,7 @@ fn resume_unfinished(server: &Arc<Server>) {
         }
         let state = crate::status(&path.to_string_lossy()).ok();
         if state.is_some_and(|s| s["state"] == "running") {
-            println!("aether: resuming run {id}");
+            println!("spina: resuming run {id}");
             spawn_run(server, id, None);
         }
     }
@@ -377,7 +377,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     Ok(r) if matches!(r.outcome, Outcome::Waiting) => r.pending.len(),
                     Ok(_) => break,
                     Err(m) => {
-                        eprintln!("aether: run {id}: {m}");
+                        eprintln!("spina: run {id}: {m}");
                         break;
                     }
                 };

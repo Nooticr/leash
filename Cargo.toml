@@ -1,8 +1,8 @@
 [package]
-name = "aether"
+name = "spina"
 version = "0.1.0"
 edition = "2021"
-description = "Aether: a workflow language for agents, with a fixed plan, verified completion and a live journal"
+description = "Spina: a workflow language for agents, with a fixed plan, verified completion and a live journal"
 
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }

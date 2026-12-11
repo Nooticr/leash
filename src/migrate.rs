@@ -197,7 +197,7 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
             "played"
         };
         let Some(was) = d["def"].as_u64() else {
-            problems.push(format!("`{path}` was recorded by an older Aether that kept no fingerprint: this run cannot be carried over"));
+            problems.push(format!("`{path}` was recorded by an older Spina that kept no fingerprint: this run cannot be carried over"));
             continue;
         };
         let problem = match now.get(&place) {

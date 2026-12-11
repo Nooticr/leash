@@ -1,79 +1,99 @@
-# Aether
+# Spina
 
-Un langage pour les workflows d'agents, écrit pour être lu par des personnes :
-des agents déclarés dans le fichier, un plan figé, une complétion vérifiée par
-le moteur, des tests écrits dans le langage, et un serveur qu'on appelle.
+A language for agent workflows, written to be read by people: agents declared
+in the file, a fixed plan, completion checked by the engine, tests written in
+the language, and a server you call.
 
-- La spécification : [`SPEC.md`](SPEC.md)
-- Un programme complet : [`examples/prospection/`](examples/prospection/), à lire depuis `main.aether`
+- The specification: [`SPEC.md`](SPEC.md)
+- A complete program: [`examples/outreach/`](examples/outreach/), to read from `main.spina`
 
-## Essayer
+```
+agent writer {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  system:   writer_voice            // a Markdown file, imported
+}
+
+workflow outreach(segment: Segment, n: Int = 5) -> List<Contact> {
+  agent: writer
+  on fail { retry 2 then ask owner "Not getting there" { retry | provide | abort } }
+
+  task write -> note: Text {
+    goal:  "A connection note for {lead.name}"
+    tools: []
+    ensure note.len <= 300            // "done" is the engine's verdict, not the agent's
+  }
+  …
+}
+```
+
+## Try it
 
 ```bash
 cargo build
-A=target/debug/aether
+S=target/debug/spina
 
-$A check examples/prospection     # ce que le compilateur refuse
-$A test  examples/prospection     # joue les tests écrits en Aether (sans modèle ni réseau)
-$A plan  examples/prospection     # le plan et son empreinte
-$A fmt   examples/prospection     # une seule mise en page
-$A doctor examples/prospection    # les clés que la machine doit avoir
-$A audit examples/prospection run.jsonl   # tout le plan a-t-il été joué ?
+$S check  examples/outreach     # what the compiler refuses
+$S test   examples/outreach     # plays the tests written in Spina (no model, no network)
+$S plan   examples/outreach     # the plan and its fingerprint
+$S fmt    examples/outreach     # one layout for every program
+$S doctor examples/outreach     # the keys this machine must hold
 
-cargo test                        # les tests de l'exemple et les cas limites du langage
+cargo test                      # the example's tests and the language's edge cases
 ```
 
-## Faire tourner de vrais agents
+## Run real agents
 
 ```bash
-cp examples/prospection/.env.example examples/prospection/.env   # puis y mettre les clés
-$A doctor examples/prospection    # vérifie qu'il n'en manque aucune
-$A serve examples/prospection --port 7700 --runs runs/
+cp examples/outreach/.env.example examples/outreach/.env   # then put the keys in it
+$S doctor examples/outreach                                # checks none is missing
+$S serve examples/outreach --port 7700 --runs runs/
 
 curl -X POST localhost:7700/runs -d '{
-  "workflow": "prospection",
-  "inputs":   {"segment": {"name": "PME industrielles"}, "n": 5},
+  "workflow": "outreach",
+  "inputs":   {"segment": {"name": "Industrial SMEs"}, "n": 5},
   "context":  {"quota": {"week": 120}},
   "as":       "owner"
-}'                                                   # → {"id": "r…"}
+}'                                                   # -> {"id": "r…"}
 
-curl "localhost:7700/runs/r…?as=owner"               # où on en est, qui est attendu
-curl -N "localhost:7700/runs/r…/events?as=owner"     # le suivi en direct
+curl "localhost:7700/runs/r…?as=owner"               # where it stands, who is awaited, the cost
+curl -N "localhost:7700/runs/r…/events?as=owner"     # the live feed
 curl -X POST localhost:7700/runs/r…/answers \
   -d '{"ask": "1.4", "answer": "approve", "as": "owner"}'
+
+$S audit examples/outreach runs/r….jsonl             # was the whole plan played?
 ```
 
-`aether run <programme> --as owner --input '{…}'` fait la même chose sans
-serveur, pour un essai.
+`spina run <program> --as owner --input '{…}'` does the same without a server,
+for a quick try.
 
-L'exemple pointe ses outils et son application sur des adresses locales
-(`127.0.0.1:7801`, `:7802`) : remplace-les par tes serveurs MCP et ton
+The example points its tools and its application at local addresses
+(`127.0.0.1:7801`, `:7802`): replace them with your MCP servers and your
 application.
 
-## Depuis un programme Rust
+## From a Rust program
 
-Aether est aussi un crate : `Program::load`, `Program::test`, `Engine`,
-`aether::answer`, `aether::status`. Dans un `build.rs`,
-`aether::build_check("flows")` fait échouer `cargo build` si le programme est
-refusé ou si un de ses tests échoue.
+Spina is also a crate: `Program::load`, `Program::test`, `Engine`,
+`spina::answer`, `spina::status`. In a `build.rs`,
+`spina::build_check("flows")` makes `cargo build` fail if the program is refused
+or one of its tests fails.
 
-## Le code
+## The code
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | du texte à l'arbre |
-| `src/check.rs` | les refus du compilateur |
-| `src/plan.rs` | les adresses et l'empreinte du plan |
-| `src/runtime.rs` | l'exécution : la boucle de l'agent, `ensure`, hooks, humain |
-| `src/journal.rs` | les événements, la reprise |
-| `src/host.rs` | ce que le moteur demande au monde extérieur |
-| `src/live.rs` | les vrais modèles (Anthropic, compatible OpenAI, HTTP), MCP, handlers |
-| `src/testing.rs` | les tests écrits en Aether |
-| `src/serve.rs` | le serveur HTTP |
-| `src/lib.rs` | l'API Rust, les imports |
+| `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | from text to tree |
+| `src/check.rs` | what the compiler refuses |
+| `src/plan.rs` | the addresses and the plan's fingerprint |
+| `src/runtime.rs` | execution: the agent loop, `ensure`, hooks, people |
+| `src/journal.rs` | the events, the resume |
+| `src/audit.rs` | the proof that a run played its whole plan |
+| `src/host.rs` | what the engine asks of the outside world |
+| `src/live.rs` | real models (Anthropic, OpenAI-compatible, HTTP), MCP, handlers |
+| `src/testing.rs` | the tests written in Spina |
+| `src/serve.rs` | the HTTP server |
+| `src/format.rs`, `src/migrate.rs` | the formatter, carrying a run over to a changed program |
+| `src/lib.rs` | the Rust API, imports, keys |
+| `editors/vscode/` | colouring in the editor |
 
-| `src/audit.rs` | la preuve qu'un run a joué tout son plan |
-| `src/format.rs`, `src/migrate.rs` | le formateur, la reprise sur un programme modifié |
-| `editors/vscode/` | la coloration dans l'éditeur |
-
-`SPEC.md` §13 présente les commandes, §14 ce que cette version ne fait pas encore.
+`SPEC.md` §13 lists the commands, §14 what this version does not do yet.

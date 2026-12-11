@@ -1,6 +1,6 @@
-//! Aether: a workflow language for agents.
+//! Spina: a workflow language for agents.
 //!
-//! A project is a `main.aether` that imports as many files of workflows as it
+//! A project is a `main.spina` that imports as many files of workflows as it
 //! likes. [`Program::load`] reads and checks all of it once. From there a
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
@@ -85,10 +85,10 @@ impl Program {
         })
     }
 
-    /// A file, or a directory holding a `main.aether`, with everything it imports.
+    /// A file, or a directory holding a `main.spina`, with everything it imports.
     pub fn load(path: &str) -> Result<Program, Vec<String>> {
         let entry = if Path::new(path).is_dir() {
-            Path::new(path).join("main.aether")
+            Path::new(path).join("main.spina")
         } else {
             PathBuf::from(path)
         };
@@ -118,8 +118,8 @@ impl Program {
                 match &import.alias {
                     // A text file: its words, under a name.
                     Some(name) => {
-                        if import.path.ends_with(".aether") {
-                            return Err(vec![format!("{at}: `as {name}` is for text files; an .aether file is imported whole")]);
+                        if import.path.ends_with(".spina") {
+                            return Err(vec![format!("{at}: `as {name}` is for text files; an .spina file is imported whole")]);
                         }
                         let content = std::fs::read_to_string(&target).map_err(|e| {
                             vec![format!("{at}: import: {}: {e}", target.display())]
@@ -131,7 +131,7 @@ impl Program {
                             line: import.line,
                         });
                     }
-                    None if !import.path.ends_with(".aether") => {
+                    None if !import.path.ends_with(".spina") => {
                         return Err(vec![format!(
                             "{at}: a text file is imported under a name: import \"{}\" as some_name",
                             import.path
@@ -297,7 +297,7 @@ impl<'a> Engine<'a> {
                 return Err(format!(
                     "this run is on plan {} and the program is now plan {}.\n\
                      A run finishes on the plan it started with. If the change only touches steps\n\
-                     not played yet, `aether migrate <program> <journal>` carries the run over.",
+                     not played yet, `spina migrate <program> <journal>` carries the run over.",
                     old.get(..12).unwrap_or(&old),
                     &self.program.plan[..12]
                 ));
@@ -466,7 +466,7 @@ pub fn with_source(err: &str) -> String {
     }
 }
 
-/// Where each variable set from a file came from, for `aether doctor`.
+/// Where each variable set from a file came from, for `spina doctor`.
 static FROM_FILE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// Reads `NAME=value` lines into the process's environment. With `replace`
@@ -614,7 +614,7 @@ impl Program {
 }
 
 /// For a `build.rs`: checks the program at `path` (a file, or a directory with
-/// a `main.aether`) and plays its tests. The build fails on the first refusal,
+/// a `main.spina`) and plays its tests. The build fails on the first refusal,
 /// so a Rust binary never ships a workflow the compiler or its tests reject.
 pub fn build_check(path: &str) {
     println!("cargo:rerun-if-changed={path}");

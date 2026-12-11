@@ -1,0 +1,17 @@
+// A reusable workflow: any other can start it with `run`.
+
+workflow dedupe(contacts: List<Contact>) -> List<Contact> {
+  agent: writer
+  access { run: [owner, admin] decide: [owner] }
+  on fail { retry 1 then notify owner "Could not remove duplicates" then abort }
+
+  task merge -> unique: List<Contact> {
+    goal:  "Remove the duplicates"
+    tools: []
+    ensure unique.len >= 1
+    ensure unique.len <= contacts.len
+  }
+
+  ensure unique.len >= 1
+  return unique
+}

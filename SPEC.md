@@ -1,163 +1,162 @@
-# Aether — spécification v0.4
+# Spina: specification v0.5
 
-Aether est un langage pour décrire le travail d'agents, écrit pour être lu et
-complété par des personnes. Un programme dit quels agents travaillent, quoi
-faire, dans quel ordre, avec quels outils, ce que « terminé » veut dire, qui est
-prévenu quand ça coince et qui a le droit de décider.
+Spina is a language for describing the work of agents, written to be read and
+completed by people. A program says which agents work, what to do, in what
+order, with which tools, what "done" means, who is told when things go wrong
+and who is allowed to decide.
 
-Le langage garantit quatre choses :
+The language guarantees four things:
 
-1. **Ordre.** Le plan est figé avant l'exécution. Seul le moteur y avance.
-   Tout ce qui est écrit est joué : en fin de run, le moteur relit le journal
-   contre le plan et ne dit « terminé » que si chaque étape y figure, dans l'ordre.
-2. **Complétion.** Rien n'est `done` sans que sa sortie ait le bon type et que
-   chaque `ensure` ait passé. C'est le moteur qui vérifie, jamais l'agent.
-3. **Aucun silence.** Tout échec aboutit à un humain prévenu ou interrogé.
-4. **Accès.** Qui lance, qui suit et qui décide est écrit à côté du déroulement.
+1. **Order.** The plan is fixed before anything runs. Only the engine moves
+   through it. Everything written is played: at the end of a run the engine
+   reads the journal back against the plan and says "done" only if every step
+   is there, in order.
+2. **Completion.** Nothing is `done` until its output has the right type and
+   every `ensure` has passed. The engine checks, never the agent.
+3. **No silence.** Every failure ends with a person told or asked.
+4. **Access.** Who starts a run, who watches it and who decides is written
+   next to the steps.
 
-Ce qu'il ne garantit pas : que tout réussira. Un workflow ne finit alors jamais
-en succès : il finit `failed`, ou reste `waiting` jusqu'à ce qu'un humain réponde.
+What it does not guarantee: that everything succeeds. A workflow then never
+ends in success: it ends `failed`, or stays `waiting` until a person answers.
 
-Trois règles tiennent le langage simple :
+Three rules keep the language simple:
 
-- une seule façon de faire chaque chose, et peu de mots ;
-- un fichier se lit de haut en bas, comme une liste de choses à faire ;
-- ce qui est technique (clés, reprises, journal) reste hors du fichier.
+- one way to do each thing, and few words;
+- a file reads top to bottom, like a list of things to do;
+- what is technical (keys, resumes, the journal) stays out of the file.
 
-## 1. Un programme
+## 1. A program
 
-Un programme est un dossier avec un fichier d'entrée, `main.aether`, qui importe
-autant de fichiers qu'on veut. Tout ce qui est déclaré, dans n'importe quel
-fichier, est visible partout : un seul espace de noms.
+A program is a directory with an entry file, `main.spina`, that imports as many
+files as it likes. Everything declared, in any file, is visible everywhere:
+there is one namespace.
 
 ```
-// main.aether
-import "types.aether"
-import "prospection.aether"
-import "tests.aether"
+// main.spina
+import "types.spina"
+import "outreach.spina"
+import "tests.spina"
+import "prompts/writer.md" as writer_voice     // a text file, under a name
 
-import "prompts/redacteur.md" as voix_redacteur    // un fichier texte, sous un nom
-
-agent redacteur { system: voix_redacteur … }
+agent writer { system: writer_voice … }
 tools web { … }
 use roles { owner, admin, member }
 ```
 
-`import "x.aether"` apporte des déclarations. `import "x.md" as nom` apporte
-le texte d'un fichier sous un nom : c'est une valeur comme une autre, lisible
-par `system: nom` ou dans un texte par `{nom}`. Le texte du fichier est pris tel
-quel (ses accolades ne sont pas interprétées) et fait partie du programme : le
-modifier change l'empreinte du plan.
+`import "x.spina"` brings in declarations. `import "x.md" as name` brings in the
+text of a file under a name: a value like any other, read by `system: name` or
+inside a text by `{name}`. The file is taken as it is (its braces are not
+interpreted) and is part of the program: changing it changes the plan's
+fingerprint.
 
-Les noms acceptent tous les alphabets (`rédacteur`, `société`). Dans une
-chaîne, `{nom}` insère une valeur ; `\{` et `\}` écrivent une accolade.
+Names accept every alphabet (`rédacteur`, `société`). In a string, `{name}`
+inserts a value; `\{` and `\}` write a brace.
 
-L'usage : `main.aether` porte ce que tout le monde partage (agents, outils,
-rôles) ; chaque workflow vit dans son fichier. Lancer un programme sans nommer
-de workflow lance celui qui s'appelle `main`, sinon le premier.
+By convention `main.spina` holds what everyone shares (agents, tools, roles)
+and each workflow lives in its own file. Starting a program without naming a
+workflow starts the one called `main`, otherwise the first.
 
-## 2. Les agents
+## 2. Agents
 
-Un agent se décrit entièrement dans le langage.
+An agent is described entirely in the language.
 
 ```
-agent redacteur {
+agent writer {
   provider:   anthropic              // anthropic | openai | http
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
-  system:     "Tu écris en français, simplement."   // ou : system: voix_redacteur
-  max_turns:  8                      // tours de modèle pour une tentative
+  system:     "You write plainly."   // or: system: writer_voice
+  max_turns:  8                      // model turns for one attempt
   max_tokens: 16000
-  url:        "https://…"            // pour un point d'accès qui n'est pas celui par défaut
-  key:        MA_CLE                 // le NOM d'une variable du serveur, jamais la clé
+  url:        "https://…"            // for an endpoint other than the default
+  key:        MY_KEY                 // the NAME of a variable, never the key
 }
 ```
 
-N'importe quel agent se branche par l'une des trois portes :
+Any agent plugs in through one of three doors:
 
-| `provider` | Ce que c'est |
+| `provider` | What it is |
 |---|---|
-| `anthropic` | l'API Messages de Claude |
-| `openai` | tout point d'accès qui parle ce protocole (c'est le cas de la plupart des modèles) |
-| `http` | n'importe quel agent derrière une URL : il reçoit un tour en JSON, répond `{"text", "calls"}` |
+| `anthropic` | Claude's Messages API |
+| `openai` | any endpoint that speaks that protocol (most models do) |
+| `http` | any agent behind a URL: it receives one turn as JSON and answers `{"text", "calls"}` |
 
-Un workflow nomme son agent (`agent: redacteur`), valable pour tout ce qu'il
-contient ; une tâche peut en nommer un autre (`by: chercheur`).
+A workflow names its agent (`agent: writer`), which holds for everything it
+contains; a task may name another (`by: researcher`).
 
-## 3. Les outils et le code de l'application
+## 3. Tools and the application's code
 
 ```
 tools web {
-  url: "https://…/mcp"               // un serveur MCP
+  url: "https://…/mcp"               // an MCP server
   key: WEB_TOKEN
   use: [fetch_page]
 }
 
 handlers app {
-  url: "https://mon-app/hooks"       // reçoit un POST à chaque `call`
+  url: "https://my-app/hooks"        // receives a POST for each `call`
   use: [alert_ops, archive_run]
 }
 
-use roles   { owner, admin, member }  // qui existe
-use context { quota }                 // valeurs données au lancement
+use roles   { owner, admin, member }  // who exists
+use context { quota }                 // values given when a run starts
 ```
 
-## 4. Workflow et tâche
+## 4. Workflow and task
 
-- **`workflow`** est le conteneur. Il contient des tâches, d'autres workflows,
-  des `run`, des étapes humaines `ask` et des boucles, à n'importe quelle
-  profondeur.
-- **`task`** est l'unité de travail, réalisée par un agent.
+- **`workflow`** is the container. It holds tasks, other workflows, `run`
+  steps, human `ask` steps, loops and branches, to any depth.
+- **`task`** is the unit of work, performed by an agent.
 
-Les deux ont une sortie typée et au moins un `ensure`.
+Both have a typed output and at least one `ensure`.
 
 ```
 task research -> fact: Fact {
-  label:  "Recherche sur l'entreprise"         // nom affiché dans le suivi
-  by:     chercheur                            // optionnel
-  system: "Tu cites toujours ta source."       // optionnel
-  goal:   "Un fait précis sur {lead.company}"
-  tools:  [fetch_page]                         // liste blanche ; [] = aucun outil
+  label:  "Research the company"               // the name shown to people
+  by:     researcher                           // optional
+  system: "Always quote your source."          // optional
+  goal:   "One precise fact about {lead.company}"
+  tools:  [fetch_page]                         // an allowlist; [] = no tool
   ensure fact.source.host == lead.company_domain
 }
 ```
 
-| Forme de workflow | Écriture | Ce qu'il lit |
+| Kind of workflow | Written | What it reads |
 |---|---|---|
-| racine | `workflow nom(params) -> Type { … }` | ses paramètres |
-| imbriqué | `workflow nom -> sortie: Type { … }` dans un autre | ce que lit son parent |
-| réutilisé | `run nom(args) -> sortie` | ses arguments seulement |
+| root | `workflow name(params) -> Type { … }` | its parameters |
+| nested | `workflow name -> output: Type { … }` inside another | what its parent reads |
+| reused | `run name(args) -> output` | its arguments only |
 
-**Prompt système.** Une tâche reçoit, dans l'ordre : celui de son agent, ceux
-des workflows qui l'entourent (du plus extérieur au plus intérieur), le sien.
+**System prompt.** A task receives, in this order: its agent's, those of the
+workflows around it (outermost first), its own.
 
-Types : `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, et ceux déclarés
-par `type Nom { champ: Type }`.
+Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, and those declared
+with `type Name { field: Type }`.
 
-## 5. `ensure` : ce que « prêt » veut dire
+## 5. `ensure`: what "ready" means
 
 ```
-ensure leads.len >= n                                          // calcul pur
-ensure check fetch_page(url: fact.source).contains(fact.quote) // le moteur appelle l'outil
-ensure judge "la note ne promet rien"                          // un modèle juge
+ensure leads.len >= n                                          // a pure computation
+ensure check fetch_page(url: fact.source).contains(fact.quote) // the engine calls the tool
+ensure judge "the note promises nothing"                       // a model judges
 ```
 
-`judge` est le plus faible : une tâche ne peut pas reposer sur lui seul, et il
-n'existe que dans une tâche. `check` est un appel d'outil comme un autre : les
-`gate` s'y appliquent et l'appel est écrit au journal. Il n'a sa place que dans
-un `ensure`.
+`judge` is the weakest: a task cannot rest on it alone, and it exists only
+inside a task. `check` is a tool call like any other: gates apply to it and the
+call is written to the journal. It belongs only in an `ensure`.
 
-Comparer une valeur qui n'existe pas (un champ mal orthographié) est une erreur,
-pas une égalité : l'`ensure` échoue et dit pourquoi.
+Comparing a value that does not exist (a misspelt field) is an error, not an
+equality: the `ensure` fails and says why.
 
-Les expressions sont pures et réduites : comparaisons, `&& || !`, `+ - *`,
-`.len`, `.words`, `.exists`, `.host`, `.contains(x)`, `.starts_with(x)`,
-`.ends_with(x)`, `.all(x => …)`, `.any(x => …)`, `Type { ...source, champ: v }`.
-Toute logique plus lourde est un outil.
+Expressions are pure and small: comparisons, `&& || !`, `+ - *`, `.len`,
+`.words`, `.exists`, `.host`, `.contains(x)`, `.starts_with(x)`,
+`.ends_with(x)`, `.all(x => …)`, `.any(x => …)`, `Type { ...source, field: v }`.
+Anything heavier is a tool.
 
-## 6. Ordre et boucles
+## 6. Order, loops and branches
 
-L'ordre du texte est l'ordre d'exécution.
+The order of the text is the order of execution.
 
 ```
 contacts = for lead in leads parallel 5 {
@@ -166,118 +165,120 @@ contacts = for lead in leads parallel 5 {
 }
 ```
 
-Avec `parallel N`, jusqu'à N éléments tournent réellement en même temps. Les
-résultats sont rassemblés dans l'ordre de la liste, quel que soit l'ordre
-d'arrivée. Un élément qui attend un humain ne bloque pas les autres ; un échec
-arrête la boucle : aucun nouvel élément n'est commencé.
+With `parallel N`, up to N items really run at the same time. Results are
+gathered in the order of the list, whatever order they finish in. An item
+waiting for a person does not hold the others back; a failure stops the loop:
+no new item is begun.
 
 ```
 verdict = if contacts.len > 10 {
-  ask owner -> ok: Approval { label: "Envoyer à tous ?" }
-  yield "validé"
+  ask owner -> ok: Approval { label: "Send to everyone?" }
+  yield "approved"
 } else {
-  yield "petit lot"
+  yield "small batch"
 }
 
-final = repeat up to 3 until brouillon.len <= 300 {
-  task réécrire -> brouillon: Text { … }      // `round` vaut 1, 2, 3
-  yield brouillon
+final = repeat up to 3 until draft.len <= 300 {
+  task rewrite -> draft: Text { … }      // `round` is 1, 2, 3
+  yield draft
 }
 ```
 
-- **`if`** : les deux branches sont dans le plan. Celle qui est jouée est
-  décidée par une valeur et écrite au journal (`branch.taken`) ; l'autre n'est
-  pas due. Ce qu'une branche produit reste dedans et sort par `yield`.
-- **`repeat up to N until …`** : au plus N tours. La condition est lue à la fin
-  de chaque tour. Si elle n'est toujours pas vraie au N-ième, le workflow échoue.
+- **`if`**: both branches are in the plan. The one played is decided by a
+  value and written to the journal (`branch.taken`); the other is not owed.
+  What a branch produces stays inside it and comes out through `yield`.
+- **`repeat up to N until …`**: at most N rounds. The condition is read at the
+  end of each round. If it still does not hold after the N-th, the workflow
+  fails. Each round's tasks are told the condition, the round number and what
+  the previous round produced.
 
-Il n'y a ni `while` ni récursion : le plan reste fini.
+There is no `while` and no recursion: the plan stays finite.
 
 ## 7. Hooks
 
 ```
-before task     { log audit }                          // observe
-after workflow  { notify owner "Terminé" }
-on event task.done { call on_task_done }               // écoute le flux
+before task     { log audit }                          // observes
+after workflow  { notify owner "Finished" }
+on event task.done { call on_task_done }               // listens to the feed
 on fail { retry 2 then ask owner "…" { retry | provide | abort } }
-gate tool_call linkedin.* { require quota.week < 400 } // bloque
-on error    { notify owner "Échec" call alert_ops }    // ce workflow finit failed
-on finalize { call archive_run }                       // ce workflow finit, done ou failed
+gate tool_call linkedin.* { require quota.week < 400 } // blocks
+on error    { notify owner "Failed" call alert_ops }   // this workflow ends failed
+on finalize { call archive_run }                       // this workflow ends, done or failed
 ```
 
-`on fail` s'écrit dans l'ordre où il se joue : `retry` (un seul), puis les
-`notify`, puis un `ask` ou un `abort`. Tout autre ordre est refusé.
+`on fail` is written in the order it is played: `retry` (one), then the
+`notify`s, then one `ask` or `abort`. Any other order is refused.
 
-`on event` écoute ce qui se passe dans le workflow. Il ne voit pas le run
-commencer ou finir autour de lui (`before workflow`, `on finalize`, `on error`
-sont là pour ça), ni ce que les hooks font eux-mêmes.
+`on event` listens to what happens inside the workflow. It does not see the run
+begin or end around it (`before workflow`, `on finalize` and `on error` are for
+that), nor what hooks themselves do.
 
-`before`, `after`, `on event`, `on fail` et `gate` valent pour tout ce que le
-workflow contient. `on error` et `on finalize` ne valent que pour le workflow
-qui les déclare, et ne se déclenchent pas tant qu'il attend un humain.
-`on error` observe l'échec, il ne le transforme pas en succès.
+`before`, `after`, `on event`, `on fail` and `gate` hold for everything the
+workflow contains. `on error` and `on finalize` hold only for the workflow that
+declares them, and do not fire while it waits for a person. `on error` observes
+the failure; it does not turn it into a success.
 
-`call nom` envoie un POST au `handlers` qui déclare ce nom, avec le hook,
-l'étape, le statut, la raison, la sortie et les valeurs visibles. L'appel est
-d'abord écrit au journal : il part au plus une fois par run. Une erreur du
-handler est un événement (`handler.failed`).
+`call name` sends a POST to the `handlers` block that declares the name, with
+the hook, the step, the status, the reason, the output and the visible values.
+The call is written to the journal first: it leaves at most once per run. A
+handler's error is an event (`handler.failed`).
 
-## 8. L'humain et les accès
+## 8. People and access
 
 ```
-autonomy: auto      // tourne et continue
-autonomy: notify    // tourne, continue, prévient ceux qui décident
-autonomy: ask       // attend un accord avant de tourner
+autonomy: auto      // runs and goes on
+autonomy: notify    // runs, goes on, tells those who decide
+autonomy: ask       // waits for approval before running
 
 access {
-  run:    [owner, admin]            // qui peut lancer
-  watch:  [owner, admin, member]    // qui peut suivre
-  decide: [owner]                   // qui répond aux questions
+  run:    [owner, admin]            // who may start it
+  watch:  [owner, admin, member]    // who may follow it
+  decide: [owner]                   // who answers questions
 }
 ```
 
-Une question (`ask`) propose des choix fermés : `retry` accorde une tentative,
-`provide` laisse l'humain fournir la sortie (soumise aux mêmes `ensure`),
-`abort` arrête. `ask` est aussi une étape à part entière :
+A question (`ask`) offers closed choices: `retry` grants one more attempt,
+`provide` lets the person supply the output (held to the same `ensure`),
+`abort` stops. `ask` is also a step in its own right:
 
 ```
 ask owner -> ok: Approval {
-  label: "Valider les contacts avant envoi"
+  label: "Approve the contacts before sending"
   show:  unique
-  timeout 48h then notify admin "Toujours sans réponse"   // ou : then abort
+  timeout 48h then notify admin "Still unanswered"   // or: then abort
 }
 ```
 
-Passé le `timeout`, ce qui est écrit se produit une fois, et la question reste
-ouverte (ou le run s'arrête, avec `abort`). Le serveur regarde les runs en
-attente toutes les trente secondes.
+Once the `timeout` has passed, what is written happens once, and the question
+stays open (or the run stops, with `abort`). The server looks at waiting runs
+every thirty seconds.
 
-Un workflow imbriqué peut restreindre l'accès de son parent, jamais
-l'élargir. Un workflow qui en lance un autre par `run` ne peut pas être lancé
-par un rôle que celui-ci n'autorise pas. Un `label` est un texte fixe.
+A nested workflow may narrow its parent's access, never widen it. A workflow
+that starts another with `run` cannot be started by a role the other does not
+allow. A `label` is fixed text.
 
-Il n'y a pas d'état « sauté » : une étape finit `done`, `waiting` ou `failed`.
-Un run terminé ne laisse aucune question ouverte.
+There is no "skipped" state: a step ends `done`, `waiting` or `failed`. A run
+that has ended leaves no question open.
 
-## 9. Les tests : vérifier toute la boucle dans le langage
+## 9. Tests: checking the whole loop inside the language
 
-Un `test` joue un run entier. Les agents et les humains sont écrits dans le
-test ; le moteur est le vrai : même plan, mêmes `ensure`, mêmes reprises, mêmes
-hooks. Aucun modèle, aucune clé, aucun réseau.
+A `test` plays an entire run. The agents and the people are written in the
+test; the engine is the real one: same plan, same `ensure`, same resumes, same
+hooks. No model, no key, no network.
 
 ```
-test "une note trop longue remonte au owner" {
-  run prospection(segment: Segment { name: "PME" }, n: 1) as owner
-  given quota = { week: 120 }                       // le contexte
-  tool fetch_page returns "L'entreprise équipe 300 ateliers."
+test "a note that is too long goes up to the owner" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }                       // the context
+  tool fetch_page returns "The company has equipped 300 workshops."
 
   task find calls search_people(segment: segment.name) returns [ Lead { … } ]
-  task write returns "…trop long…"                  // ce que fait l'agent
-       then returns "Bonjour {lead.name}"           // à la tentative suivante
+  task write returns "…too long…"                   // what the agent does
+       then returns "Hello {lead.name}"             // on the next attempt
 
-  answer write with provide "Bonjour Louis Garnier" // ce que répond l'humain
+  answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
-  later 49h                                         // le temps passe, si personne ne répond
+  later 49h                                         // time goes by, if nobody answers
 
   expect done                                       // done | failed | waiting | refused
   expect result.len == 1
@@ -286,144 +287,145 @@ test "une note trop longue remonte au owner" {
 }
 ```
 
-`aether test` les lance tous. Un test ne peut pas passer par accident :
+`spina test` plays them all. A test cannot pass by accident:
 
-- il est refusé à la compilation s'il nomme une tâche, un outil, une entrée, une
-  étape ou un événement qui n'existe pas ;
-- il échoue si une tâche a tourné sans qu'il dise ce qu'elle fait, ou si une de
-  ses réponses n'a jamais été demandée ;
-- un lancement refusé (rôle, entrées, contexte) est `refused`, pas `failed`.
+- it is refused at compile time if it names a task, a tool, an input, a step or
+  an event that does not exist;
+- it fails if a task ran without the test saying what it does, or if one of its
+  answers was never asked for;
+- a refused launch (role, inputs, context) is `refused`, not `failed`.
 
-## 10. Ce que le compilateur refuse
+## 10. What the compiler refuses
 
-- une tâche ou un workflow sans `ensure` ; une tâche qui ne repose que sur `judge` ;
-- une tâche sans agent, ou sans conduite d'échec, sur place ou héritée ;
-- un `on fail` qui ne prévient ni n'interroge personne ;
-- un agent, un outil, un rôle, un type ou un handler non déclaré ;
-- un nom lu avant d'être produit ;
-- une autonomie plus souple que celle du parent, un accès plus large ;
-- un workflow qui se lance lui-même ; un workflow qui ne produit pas sa sortie ;
-- une étape écrite après `return` (elle ne serait jamais jouée) ;
-- deux étapes du même nom dans un workflow ; un type qui se contient lui-même ;
-- une méthode qui n'existe pas (`.size(…)`), un événement qui n'existe pas
-  (`on event task.finished`), une `gate` qui ne vise aucun outil déclaré ;
-- un workflow racine dont personne n'entendrait l'échec ;
-- un test qui parle de ce qui n'existe pas, ou qui n'attend rien.
+- a task or a workflow with no `ensure`; a task resting on `judge` alone;
+- a task with no agent, or with no failure policy, on it or above it;
+- an `on fail` that neither tells nor asks anyone;
+- an agent, tool, role, type, handler or imported text that is not declared;
+- a name read before it is produced;
+- an autonomy looser than the parent's, an access wider than the parent's;
+- a workflow that starts itself; a workflow that does not produce its output;
+- a step written after `return` (it would never be played);
+- two steps of the same name in a workflow; a type that contains itself;
+- a method that does not exist (`.size(…)`), an event that does not exist
+  (`on event task.finished`), a `gate` that matches no declared tool;
+- a root workflow whose failure nobody would hear of;
+- a test that speaks of what does not exist, or expects nothing.
 
-## 11. Comment une tâche s'exécute
+Errors show the line and, for a misspelt name, the closest one.
 
-**L'agent ne possède jamais le flux de contrôle.** Le moteur pilote sa boucle,
-un tour de modèle à la fois.
+## 11. How a task runs
 
-1. Le moteur envoie au modèle le prompt système, le but, ce que la tâche peut
-   lire, et les seuls outils de la tâche, plus `submit` pour rendre le résultat.
-2. Le modèle demande un outil. Le moteur vérifie la liste blanche
-   (`tool.denied`) et les `gate` (`gate.blocked`), puis appelle lui-même
-   l'outil (`tool.called`, `tool.returned`) et rend le résultat au modèle.
-3. Le modèle appelle `submit`. Le moteur compare la sortie à son type, puis
-   évalue chaque `ensure`.
-4. Tout passe : `task.done`. Sinon `task.attempt_failed` : la tentative suivante
-   reçoit la raison du refus, puis la conduite d'échec s'applique.
+**The agent never owns the control flow.** The engine drives its loop, one
+model turn at a time.
 
-Un crédit de `budget` est un tour de modèle, payé avant d'être pris : même à
-plusieurs en parallèle, le dernier crédit n'est dépensé qu'une fois. `time`
-compte le temps passé dans les tours de modèle et les appels d'outils, pas
-l'attente d'un humain. Une erreur passagère du service
-(429, 5xx, coupure réseau) est réessayée par le moteur avant de compter comme
-une tentative échouée.
+1. The engine sends the model the system prompt, the goal, what the task may
+   read, and the task's tools only, plus `submit` to hand in the result.
+2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
+   and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
+   `tool.returned`) and gives the result back to the model.
+3. The model calls `submit`. The engine compares the output with its type, then
+   evaluates each `ensure`.
+4. Everything passes: `task.done`. Otherwise `task.attempt_failed`: the next
+   attempt is given the reason, then the failure policy applies.
 
-### Le plan et le journal
+A `budget` credit is one model turn, paid before it is taken: even with several
+side by side, the last credit is spent only once. `time` counts the time spent
+in model turns and tool calls, not the wait for a person. A passing error from
+the service (429, 5xx, a dropped connection) is retried by the engine before it
+counts as a failed attempt.
 
-À la compilation, chaque étape reçoit une adresse stable (`1.2.1[3].2`). Le
-programme a une empreinte ; un run la porte et refuse de reprendre sous une
-autre : il finit sur le plan où il a commencé.
+### The plan and the journal
 
-### La preuve que tout a été joué
+At compile time each step gets a stable address (`1.2.1[3].2`), and each block
+(`for`, `if`, `repeat`, a workflow's own `ensure`) a number within its
+workflow. The program has a fingerprint; a run carries it and refuses to resume
+under another: it finishes on the plan it started with.
 
-Avant d'écrire `run.done`, le moteur parcourt le plan (boucles dépliées) et
-exige dans le journal, pour chaque étape, sa trace de fin : `task.done`,
-`ask.done`, `workflow.done`, et un `ensure.passed` par `ensure` de workflow.
-Il refuse aussi une étape finie avant celle qui la précède, ou une étape finie
-qui n'est pas dans le plan. S'il manque quoi que ce soit, le run finit `failed`
-avec la liste. `aether audit <programme> <journal>` refait ce contrôle à tout
-moment et, pour un run en cours, liste ce qui reste à jouer.
+### The proof that everything was played
 
-Chaque changement d'état est une ligne JSON ajoutée au journal du run. Le suivi
-en direct, l'historique, l'audit et la reprise lisent les mêmes lignes. Relancer
-un run reparcourt le plan : ce qui est fait n'est pas rejoué, rien n'est écrit
-deux fois. Une tentative coupée par l'arrêt du processus est notée
-(`task.attempt_interrupted`) et rejouée en entier, sans compter comme un échec.
-Une dernière ligne écrite à moitié est retirée à la reprise.
+Before writing `run.done`, the engine walks the plan (loops unfolded) and
+requires in the journal, for each step, the record of its end: `task.done`,
+`ask.done`, `workflow.done`, and one `ensure.passed` per workflow `ensure`. It
+also refuses a step that finished before the one ahead of it, or a finished
+step that is not in the plan. If anything is missing the run ends `failed` with
+the list. `spina audit <program> <journal>` runs the same check at any time
+and, for a run in progress, lists what is left to play.
 
-Aucun échec n'est muet : si rien n'a prévenu personne en chemin, le run prévient
-en finissant ceux qui décident, ou à défaut ceux que nomme son `on fail`.
+Every change of state is one JSON line appended to the run's journal. The live
+feed, the history, the audit and the resume all read the same lines. Resuming a
+run walks the plan again: what is done is not replayed, a decision already
+written (a branch taken, a round judged, an `ensure` passed) is read back and
+not made again, and nothing is written twice. An attempt cut short by a dying
+process is recorded (`task.attempt_interrupted`) and replayed in full, without
+counting as a failure. A half-written last line is removed on resume.
 
-**Ce qu'un run a coûté** se lit dans son journal : `aether status` et
-`GET /runs/{id}` donnent les tours de modèle, les tokens entrés et sortis, les
-appels d'outils, les tentatives refusées et le temps occupé.
+No failure is silent: if nothing told anyone on the way, the run tells those
+who decide as it ends, or failing that those named in its `on fail`.
 
-**Quand le programme change pendant qu'un run attend**, `aether migrate
-<programme> <journal>` le fait passer sur la nouvelle version, à une condition :
-ce qui a déjà été joué est toujours dans le programme, à la même place et écrit
-de la même façon. Tout ce qui n'a pas encore été joué est libre de changer.
-Sinon le run finit sur le programme avec lequel il a commencé.
+**What a run cost** is read from its journal: `spina status` and
+`GET /runs/{id}` give the model turns, the tokens in and out, the tool calls,
+the refused attempts and the busy time.
 
-**Reprendre un run.** Un run appartient à ce avec quoi il a été lancé : le
-reprendre avec d'autres entrées ou un autre rôle est refusé. Lire ou répondre à
-un run qui n'existe pas ne le crée pas.
+**When the program changes while a run waits**, `spina migrate <program>
+<journal>` carries it over to the new version on one condition: what has
+already been played is still in the program, at the same place, written the
+same way and fed the same way (the list a loop ran over, the condition of a
+branch taken, the type of an output). Everything not played yet is free to
+change. Otherwise the run finishes on the program it started with.
 
-## 12. Le serveur
+**Resuming a run.** A run belongs to what it was started with: resuming it with
+other inputs or another role is refused. Reading or answering a run that does
+not exist does not create it.
+
+## 12. The server
 
 ```
-aether serve mon-programme/ --port 7700 --runs runs/
+spina serve my-program/ --port 7700 --runs runs/
 
-GET  /workflows                 ce que le programme sait lancer
-POST /runs                      {workflow, inputs, context, as}   → {id}
-GET  /runs/{id}?as=role         l'état, chaque étape, les questions ouvertes
-GET  /runs/{id}/events?as=role  le suivi en direct (server-sent events)
+GET  /workflows                 what the program can start
+POST /runs                      {workflow, inputs, context, as}   -> {id}
+GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
+GET  /runs/{id}/events?as=role  the live feed (server-sent events)
 POST /runs/{id}/answers         {ask, answer, value, as}
 ```
 
-Les runs sont les journaux du dossier `--runs`. Au démarrage, le serveur
-reprend ceux qui étaient en cours. Un lancement invalide (workflow, entrée ou
-contexte inconnu, mauvais type, rôle sans droit) est refusé tout de suite, avant
-qu'un run n'existe. Si `AETHER_TOKEN` est défini, chaque appel doit le porter. Le rôle
-(`as`) est celui que l'application appelante annonce : c'est elle qui connaît
-ses utilisateurs.
+Runs are the journals in the `--runs` directory. On start the server resumes
+those that were in progress. An invalid launch (unknown workflow, input or
+context, wrong type, a role without the right) is refused at once, before a run
+exists. If `SPINA_TOKEN` is set every call must carry it. The role (`as`) is
+the one the calling application announces: it is the one that knows its users.
 
-## 13. Les outils autour du langage
+## 13. The tools around the language
 
-| Commande | Ce qu'elle fait |
+| Command | What it does |
 |---|---|
-| `aether check` | les refus du compilateur, avec la ligne et, pour un nom mal écrit, le nom le plus proche |
-| `aether test` | joue les tests du programme |
-| `aether fmt [--check yes]` | une seule mise en page ; ne déplace que le début des lignes |
-| `aether doctor` | les clés que la machine doit avoir, et celles qui manquent |
-| `aether plan`, `status`, `audit` | le plan, l'état d'un run, la preuve que tout a été joué |
-| `aether migrate` | fait passer un run en attente sur un programme modifié |
-| `aether run`, `serve` | de vrais agents ; refusent de démarrer s'il manque une clé |
+| `spina check` | what the compiler refuses, with the line and the closest name |
+| `spina test` | plays the program's tests |
+| `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
+| `spina doctor` | the keys the machine must hold, where each comes from, which are missing |
+| `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
+| `spina migrate` | carries a waiting run over to a changed program |
+| `spina run`, `serve` | real agents; refuse to start if a key is missing |
 
-Les clés ne sont jamais dans le programme : il ne nomme que les variables qui
-les portent. Elles viennent, par ordre d'autorité :
+Keys are never in the program: it only names the variables that hold them. They
+come, in order of authority, from:
 
-1. d'un fichier nommé par `--env-file` ;
-2. de l'environnement de la machine ;
-3. du fichier `.env` posé à côté du programme (lignes `NOM=valeur`), chargé
-   tout seul et à ne pas versionner.
+1. a file named with `--env-file`;
+2. the machine's environment;
+3. the `.env` file beside the program (lines of `NAME=value`), loaded on its
+   own and not to be committed.
 
-`aether doctor` dit pour chaque clé d'où elle vient, ou qu'elle manque.
+`editors/vscode/` colours `.spina` files.
 
-`editors/vscode/` colore les fichiers `.aether`.
+## 14. What this version does not do yet
 
-## 14. Ce que cette version ne fait pas encore
-
-- **Parallélisme** : seules les boucles `for … parallel` tournent côte à côte.
-- **Coût en argent** : le journal compte des tokens, pas des euros.
-- **`migrate`** refuse dès qu'une étape déjà jouée a bougé ou a été réécrite.
-- **Idempotence des outils.** Une tentative interrompue en plein appel est
-  rejouée ; il faudra une clé d'idempotence pour les outils qui écrivent.
-- **Ce que la tâche peut lire** est envoyé en entier au modèle, sans tri.
-- **Serveur.** Pas de TLS (à placer derrière un proxy), écoute sur
-  `127.0.0.1`, pas de liste des runs.
-- **Typage statique des expressions.** Les noms sont résolus à la compilation,
-  les types des valeurs vérifiés à l'exécution.
+- **Parallelism**: only `for … parallel` loops run side by side.
+- **Cost in money**: the journal counts tokens, not currency.
+- **`migrate`** refuses as soon as a played step moved or was rewritten.
+- **Tool idempotence.** An attempt interrupted in the middle of a call is
+  replayed; tools that write will need an idempotence key.
+- **What a task may read** is sent to the model whole, unsorted.
+- **Server.** No TLS (put it behind a proxy), listens on `127.0.0.1`, no list
+  of runs.
+- **Static typing of expressions.** Names are resolved at compile time; the
+  types of values are checked at run time.

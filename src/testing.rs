@@ -1,4 +1,4 @@
-//! Tests written in Aether. A `test` block plays a whole run: the agents and
+//! Tests written in Spina. A `test` block plays a whole run: the agents and
 //! the humans are scripted in the file, the runtime is the real one. It is how
 //! a person checks the entire loop (order, tools, `ensure`, retries, questions,
 //! hooks) without a model, a key or a network.
@@ -215,42 +215,55 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         if !matches!(outcome, Outcome::Waiting) {
             break;
         }
-        let mut answered = false;
-        for ask in journal.pending() {
-            let d = &ask["data"];
-            let name = step_name(ask["path"].as_str().unwrap_or(""));
-            let next =
-                test.steps.iter().enumerate().find(|(i, s)| {
-                    !used[*i] && matches!(s, TestStep::Answer(n, _, _) if n == name)
-                });
-            let Some((i, TestStep::Answer(_, choice, value))) = next else {
+        // The script is played in the order written. Every `answer` whose
+        // question is open is given, up to the next `later`; a `later` is
+        // reached only when no answer before it can be given.
+        let pending = journal.pending();
+        let mut given: Vec<String> = vec![];
+        let mut moved = false;
+        for (i, step) in test.steps.iter().enumerate() {
+            if used[i] {
                 continue;
-            };
-            used[i] = true;
-            let value = match value.as_ref().map(|e| eval_in(file, e, &Value::Null)) {
-                Some(Ok(v)) => Some(v),
-                Some(Err(m)) => {
-                    fail(&mut report, format!("answer `{name}`: {m}"));
-                    None
+            }
+            match step {
+                TestStep::Later(d) => {
+                    if !moved {
+                        used[i] = true;
+                        moved = true;
+                        skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
+                    }
+                    break;
                 }
-                None => None,
-            };
-            let role = d["roles"][0].as_str().unwrap_or("").to_string();
-            match journal.record_answer(d["id"].as_str().unwrap_or(""), choice, value, &role) {
-                Ok(()) => answered = true,
-                Err(m) => fail(&mut report, format!("answer `{name}`: {m}")),
+                TestStep::Answer(name, choice, value) => {
+                    let open = pending.iter().find(|ask| {
+                        step_name(ask["path"].as_str().unwrap_or("")) == name
+                            && !given
+                                .contains(&ask["data"]["id"].as_str().unwrap_or("").to_string())
+                    });
+                    let Some(ask) = open else { continue };
+                    let d = &ask["data"];
+                    let id = d["id"].as_str().unwrap_or("").to_string();
+                    used[i] = true;
+                    moved = true;
+                    let value = match value.as_ref().map(|e| eval_in(file, e, &Value::Null)) {
+                        Some(Ok(v)) => Some(v),
+                        Some(Err(m)) => {
+                            fail(&mut report, format!("answer `{name}`: {m}"));
+                            None
+                        }
+                        None => None,
+                    };
+                    let role = d["roles"][0].as_str().unwrap_or("").to_string();
+                    if let Err(m) = journal.record_answer(&id, choice, value, &role) {
+                        fail(&mut report, format!("answer `{name}`: {m}"));
+                    }
+                    given.push(id);
+                }
+                _ => {}
             }
         }
-        if !answered {
-            // Nobody answers: if the test says time goes by, it does, once
-            // per `later`, and the run is looked at again.
-            let wait = test.steps.iter().enumerate().find_map(|(i, s)| match s {
-                TestStep::Later(d) if !used[i] => Some((i, d)),
-                _ => None,
-            });
-            let Some((i, d)) = wait else { break };
-            used[i] = true;
-            skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
+        if !moved {
+            break;
         }
         journal.rewind();
     }

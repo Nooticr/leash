@@ -1,8 +1,8 @@
-// Préparer des contacts LinkedIn pour un segment.
+// Prepare LinkedIn contacts for a segment.
 
-workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
-  label: "Prospection LinkedIn"
-  agent: chercheur
+workflow outreach(segment: Segment, n: Int = 5) -> List<Contact> {
+  label: "LinkedIn outreach"
+  agent: researcher
   budget { credits: 200, time: 30m }
   access {
     run:    [owner, admin]
@@ -13,37 +13,37 @@ workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
   before task { log audit }
   on fail {
     retry 2
-      then ask owner "La tâche n'aboutit pas" { retry | provide | abort }
+      then ask owner "The task is not getting there" { retry | provide | abort }
   }
   gate tool_call linkedin.* { require quota.week < 400 }
 
-  on error    { notify owner "La prospection a échoué" call alert_ops }
+  on error    { notify owner "The outreach failed" call alert_ops }
   on finalize { call archive_run }
 
   task find -> leads: List<Lead> {
-    label: "Trouver les personnes"
-    goal:  "Trouver {n} personnes du segment {segment.name}"
+    label: "Find the people"
+    goal:  "Find {n} people in the segment {segment.name}"
     tools: [search_people]
     ensure leads.len >= n
     ensure leads.all(l => l.profile_url.exists)
   }
 
   workflow prepare -> contacts: List<Contact> {
-    label: "Préparer les contacts"
+    label: "Prepare the contacts"
 
     contacts = for lead in leads parallel 5 {
 
       workflow one_contact -> contact: Contact {
         task research -> fact: Fact {
-          goal:  "Un fait précis sur {lead.company}, tiré de son site"
+          goal:  "One precise fact about {lead.company}, taken from its website"
           tools: [fetch_page]
           ensure fact.source.host == lead.company_domain
           ensure check fetch_page(url: fact.source).contains(fact.quote)
         }
 
         task write -> note: Text {
-          by:    redacteur
-          goal:  "Note de connexion pour {lead.name} qui ouvre sur {fact.text}"
+          by:    writer
+          goal:  "A connection note for {lead.name} that opens on: {fact.text}"
           tools: []
           ensure note.len <= 300
           ensure note.contains(lead.name)
@@ -62,9 +62,9 @@ workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
   run dedupe(contacts) -> unique
 
   ask owner -> ok: Approval {
-    label: "Valider les contacts avant envoi"
+    label: "Approve the contacts before sending"
     show:  unique
-    timeout 48h then notify admin
+    timeout 48h then notify admin "Still waiting for approval"
   }
 
   ensure unique.len >= n

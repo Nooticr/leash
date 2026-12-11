@@ -1,4 +1,4 @@
-//! The host is everything Aether reaches outside itself: the model behind an
+//! The host is everything Spina reaches outside itself: the model behind an
 //! agent, the tools, the application's handlers. The runtime drives the
 //! agent's loop itself, one model turn at a time, so every tool call passes
 //! through it before it happens. A host only answers single questions.

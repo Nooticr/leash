@@ -1,0 +1,53 @@
+// main.spina: where the program starts.
+// What every workflow shares lives here: the agents, the tools, the roles.
+// The workflows themselves live in their own files.
+
+import "types.spina"
+import "outreach.spina"
+import "dedupe.spina"
+import "tests.spina"
+
+// The agents' voices live in Markdown files: they are read and corrected like
+// any text, without touching the program.
+import "prompts/researcher.md" as researcher_voice
+import "prompts/writer.md" as writer_voice
+
+// ---- The agents: who does the work ----
+
+agent researcher {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  thinking: medium
+  system:   researcher_voice
+}
+
+agent writer {
+  provider:  anthropic
+  model:     "claude-opus-5-5"
+  thinking:  low
+  max_turns: 4
+  system:    writer_voice
+}
+
+// ---- The tools: MCP servers ----
+
+tools linkedin {
+  url: "http://127.0.0.1:7801/mcp"
+  key: LINKEDIN_TOKEN            // the name of a variable: the key is in `.env`, never here
+  use: [search_people]
+}
+
+tools web {
+  url: "http://127.0.0.1:7801/mcp"
+  use: [fetch_page]
+}
+
+// ---- The application's own code, reached by `call` ----
+
+handlers app {
+  url: "http://127.0.0.1:7802/hooks"
+  use: [alert_ops, archive_run]
+}
+
+use roles   { owner, admin, member }
+use context { quota }

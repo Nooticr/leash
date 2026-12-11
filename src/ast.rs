@@ -302,7 +302,7 @@ pub struct TypeDecl {
     pub line: usize,
 }
 
-/// `import "other.aether"` brings in declarations; `import "voice.md" as
+/// `import "other.spina"` brings in declarations; `import "voice.md" as
 /// voice` brings in the file's text under a name.
 #[derive(Debug, Clone)]
 pub struct Import {
@@ -324,7 +324,7 @@ pub struct TextFile {
 pub struct AgentDecl {
     pub name: String,
     /// `anthropic`, `openai` (any compatible endpoint) or `http` (any agent
-    /// behind a URL that speaks Aether's turn contract).
+    /// behind a URL that speaks Spina's turn contract).
     pub provider: String,
     pub model: String,
     pub url: Option<String>,
@@ -395,7 +395,7 @@ pub struct TestDecl {
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
-    /// `import "other.aether"`, relative to the importing file.
+    /// `import "other.spina"`, relative to the importing file.
     pub imports: Vec<Import>,
     /// Text files brought in by `import "x.md" as name`: a value like any other.
     pub texts: Vec<TextFile>,

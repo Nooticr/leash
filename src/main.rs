@@ -1,27 +1,27 @@
-use aether::{Engine, Outcome, Program, Value};
 use serde_json::json;
+use spina::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
-const USAGE: &str = "aether: a workflow language for agents
+const USAGE: &str = "spina: a workflow language for agents
 
-  aether check  <program>                 what the compiler refuses
-  aether test   <program>                 play the program's `test` blocks
-  aether plan   <program> [--workflow NAME]
-  aether run    <program> --as ROLE [--workflow NAME] [--input JSON]
+  spina check  <program>                 what the compiler refuses
+  spina test   <program>                 play the program's `test` blocks
+  spina plan   <program> [--workflow NAME]
+  spina run    <program> --as ROLE [--workflow NAME] [--input JSON]
                 [--context JSON] [--journal RUN.jsonl]      (real agents)
-  aether answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
+  spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
-  aether status <RUN.jsonl>
-  aether audit  <program> <RUN.jsonl>     was the whole plan played?
-  aether serve  <program> [--port 7700] [--runs DIR]
-  aether migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
-  aether doctor <program>                 the keys this machine must hold
-  aether fmt    <file-or-dir> [--check yes]   one layout for every program
+  spina status <RUN.jsonl>
+  spina audit  <program> <RUN.jsonl>     was the whole plan played?
+  spina serve  <program> [--port 7700] [--runs DIR]
+  spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
+  spina doctor <program>                 the keys this machine must hold
+  spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
 Keys come from the environment, from a `.env` beside the program (lines of
 NAME=value), or from --env-file FILE, which wins over both.
 
-<program> is a .aether file, or a directory holding a main.aether.
+<program> is a .spina file, or a directory holding a main.spina.
 Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
 
 #[cfg(unix)]
@@ -30,7 +30,7 @@ extern "C" {
 }
 
 fn main() {
-    // `aether plan | head` closes the pipe early: end quietly, as any
+    // `spina plan | head` closes the pipe early: end quietly, as any
     // command-line tool does, instead of panicking on the next line printed.
     #[cfg(unix)]
     // SAFETY: SIGPIPE (13) is set back to its default action (0) before any
@@ -61,7 +61,7 @@ fn real_main() -> i32 {
     // Keys, in this order of authority: a file named on the command line,
     // then what the machine already has, then the `.env` beside the program.
     if let Some(file) = flags.get("env-file") {
-        if let Err(e) = aether::load_env(file, true) {
+        if let Err(e) = spina::load_env(file, true) {
             eprintln!("{e}");
             return 1;
         }
@@ -71,7 +71,7 @@ fn real_main() -> i32 {
         Some("check" | "test" | "plan" | "run" | "serve" | "doctor" | "migrate" | "audit")
     );
     if let (true, Some(program)) = (takes_program, pos.get(1)) {
-        if let Err(e) = aether::load_dotenv(program) {
+        if let Err(e) = spina::load_dotenv(program) {
             eprintln!("{e}");
             return 1;
         }
@@ -113,7 +113,7 @@ fn real_main() -> i32 {
 
 fn load(path: &str) -> Result<Program, String> {
     Program::load(path).map_err(|errs| {
-        let shown: Vec<String> = errs.iter().map(|e| aether::with_source(e)).collect();
+        let shown: Vec<String> = errs.iter().map(|e| spina::with_source(e)).collect();
         format!(
             "{}\n{} error(s): nothing was run",
             shown.join("\n"),
@@ -124,7 +124,7 @@ fn load(path: &str) -> Result<Program, String> {
 
 fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
     let program = load(program)?;
-    match aether::migrate::migrate(&program, journal) {
+    match spina::migrate::migrate(&program, journal) {
         Ok(summary) => {
             println!("{summary}");
             Ok(0)
@@ -188,7 +188,7 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
             {
                 stack.push(e.path());
             }
-        } else if p.extension().is_some_and(|x| x == "aether") {
+        } else if p.extension().is_some_and(|x| x == "spina") {
             files.push(p);
         }
     }
@@ -198,7 +198,7 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
     let mut todo = vec![];
     for f in &files {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        let out = aether::format::format(&src).map_err(|e| format!("{}: {e}", f.display()))?;
+        let out = spina::format::format(&src).map_err(|e| format!("{}: {e}", f.display()))?;
         if out != src {
             todo.push((f, out));
         }
@@ -337,13 +337,13 @@ fn cmd_answer(
         Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?),
         None => None,
     };
-    aether::answer(path, id, answer, value, role)?;
+    spina::answer(path, id, answer, value, role)?;
     println!("recorded: {role} answered `{answer}` to {id}. Run again with the same journal to continue.");
     Ok(0)
 }
 
 fn cmd_status(path: &str) -> Result<i32, String> {
-    let s = aether::status(path)?;
+    let s = spina::status(path)?;
     println!(
         "plan {}   run: {}   {} event(s)",
         s["plan"].as_str().unwrap_or("").get(..12).unwrap_or(""),
@@ -412,6 +412,6 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     }
     let port = flags.get("port").map(String::as_str).unwrap_or("7700");
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
-    aether::serve::serve(program, runs, &format!("127.0.0.1:{port}"))?;
+    spina::serve::serve(program, runs, &format!("127.0.0.1:{port}"))?;
     Ok(0)
 }

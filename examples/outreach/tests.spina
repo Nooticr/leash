@@ -1,0 +1,119 @@
+// The tests: a whole run played inside the language.
+// The agents and the humans are written here; the engine is the real one.
+// `spina test examples/outreach` plays them, with no model, no key, no network.
+
+test "everything goes well" {
+  run outreach(segment: Segment { name: "Industrial SMEs" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "Since 2019, the company has equipped 300 workshops across Europe."
+
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Camille Roy", title: "COO", company: "Atelier Nord",
+      company_domain: "ateliernord.example", profile_url: "https://linkedin.example/in/camille-roy" }
+  ]
+  task research calls fetch_page(url: "https://{lead.company_domain}/about") returns
+      Fact { text: "{lead.company} has equipped 300 workshops", source: "https://{lead.company_domain}/about", quote: "equipped 300 workshops" }
+  task write returns "Hello {lead.name}, I saw that {fact.text}. Would you be open to a short call?"
+  task merge returns contacts
+
+  answer ok with approve
+
+  expect done
+  expect result.len == 1
+  expect result.all(c => c.note.contains("Camille Roy"))
+  expect called archive_run
+  expect event tool.called in research
+}
+
+test "a tool that is not allowed is refused, and the next attempt passes" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "The company has equipped 300 workshops."
+
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Hugo Marchand", title: "Purchasing", company: "Brico Sud",
+      company_domain: "bricosud.example", profile_url: "https://linkedin.example/in/hugo" }
+  ]
+  // Research may only use fetch_page: its first attempt cheats.
+  task research
+    calls search_people(segment: lead.company) returns
+      Fact { text: "x", source: "https://{lead.company_domain}/a", quote: "equipped" }
+    then calls fetch_page(url: "https://{lead.company_domain}/a") returns
+      Fact { text: "{lead.company} has equipped 300 workshops", source: "https://{lead.company_domain}/a", quote: "equipped 300 workshops" }
+  task write returns "Hello {lead.name}, {fact.text}."
+  task merge returns contacts
+  answer ok with approve
+
+  expect done
+  expect event tool.denied in research
+  expect event task.attempt_failed in research
+}
+
+test "a note that is too long goes up to the owner, who writes their own" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "The company has equipped 300 workshops."
+
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Louis Garnier", title: "Director", company: "Meca Est",
+      company_domain: "mecaest.example", profile_url: "https://linkedin.example/in/louis" }
+  ]
+  task research calls fetch_page(url: "https://{lead.company_domain}/a") returns
+      Fact { text: "{lead.company} has equipped 300 workshops", source: "https://{lead.company_domain}/a", quote: "equipped 300 workshops" }
+  task write returns "Hello {lead.name}, I am taking the liberty of writing to you at great length because I saw that {fact.text}, which reminded me of the very many conversations we have had with comparable companies, about which I would like to tell you in detail, starting with our history, our values and our team, then our prices and our references."
+  task merge returns contacts
+
+  // The owner first tries a note without the name: the same `ensure` refuses it.
+  answer write with provide "Hello, a quick call?"
+  answer write with provide "Hello Louis Garnier, a quick call about your workshops?"
+  answer ok with approve
+
+  expect done
+  expect event ask.waiting in write
+  expect result.all(c => c.note.len <= 300)
+}
+
+test "the owner gives up: the workflow fails and the application is told" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }
+  task find calls search_people(segment: segment.name) returns []
+  answer find with abort
+
+  expect failed
+  expect called alert_ops
+  expect called archive_run
+}
+
+test "the LinkedIn quota stops the call before it leaves" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 400 }
+  task find calls search_people(segment: segment.name) returns []
+
+  expect waiting
+  expect event gate.blocked in find
+}
+
+test "a member may not start the outreach" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as member
+  given quota = { week: 0 }
+  expect refused
+}
+
+test "an approval left unanswered for two days is flagged to an admin" {
+  run outreach(segment: Segment { name: "SMEs" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "The company has equipped 300 workshops."
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Ines Benali", title: "COO", company: "Forge Ouest",
+      company_domain: "forgeouest.example", profile_url: "https://linkedin.example/in/ines" }
+  ]
+  task research calls fetch_page(url: "https://{lead.company_domain}/a") returns
+      Fact { text: "{lead.company} has equipped 300 workshops", source: "https://{lead.company_domain}/a", quote: "equipped 300 workshops" }
+  task write returns "Hello {lead.name}, {fact.text}."
+  task merge returns contacts
+  later 49h
+
+  expect waiting
+  expect event ask.timeout in ok
+  expect event notify.sent in ok
+}

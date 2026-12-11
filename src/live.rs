@@ -336,7 +336,7 @@ impl LiveHost {
             self.sessions.insert(set.to_string(), None);
             let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": {"name": "aether", "version": env!("CARGO_PKG_VERSION")}}});
+                "clientInfo": {"name": "spina", "version": env!("CARGO_PKG_VERSION")}}});
             if let Ok(r) = self.post(&url, &headers, &hello) {
                 let mut h = headers.clone();
                 if let Some(s) = &r.session {

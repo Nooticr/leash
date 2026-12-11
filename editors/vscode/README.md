@@ -1,10 +1,10 @@
-# Aether pour VS Code
+# Spina for VS Code
 
-Coloration des fichiers `.aether`, commentaires, accolades et indentation.
+Colours `.spina` files and handles comments, brackets and indentation.
 
-Pour l'essayer : copier ce dossier dans `~/.vscode/extensions/aether-language`
-puis relancer VS Code. La même grammaire (`syntaxes/aether.tmLanguage.json`) se
-charge dans tout éditeur qui lit les grammaires TextMate.
+To try it: copy this directory to `~/.vscode/extensions/spina-language` and
+restart VS Code. The same grammar (`syntaxes/spina.tmLanguage.json`) loads in
+any editor that reads TextMate grammars.
 
-Ce dossier n'a pas encore été chargé dans un éditeur : seuls ses fichiers JSON
-et ses expressions ont été vérifiés.
+This directory has not yet been loaded in an editor: only its JSON files and
+its expressions have been checked.

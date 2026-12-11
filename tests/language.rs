@@ -1,11 +1,11 @@
 //! The edge cases of the language, each one pinned. The first half is what
 //! the compiler must refuse; the second is what a run must do, written as
-//! Aether `test` blocks and played on the real runtime; the last part cuts
+//! Spina `test` blocks and played on the real runtime; the last part cuts
 //! and tampers with journals, which only Rust can do.
 
-use aether::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use aether::{Engine, Outcome, Program, Value};
 use serde_json::json;
+use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use spina::{Engine, Outcome, Program, Value};
 
 const HEAD: &str = r#"
 agent a { provider: http url: "http://agent.invalid" }
@@ -289,14 +289,14 @@ test "accents" {
 "#;
     plays(src);
     let p = accepted(src);
-    let aether::ast::Step::Task(t) = &p.file.workflows[0].body.steps[0] else {
+    let spina::ast::Step::Task(t) = &p.file.workflows[0].body.steps[0] else {
         panic!()
     };
     let lit = t
         .goal
         .iter()
         .filter_map(|x| {
-            if let aether::ast::Part::Lit(s) = x {
+            if let spina::ast::Part::Lit(s) = x {
                 Some(s.as_str())
             } else {
                 None
@@ -543,7 +543,7 @@ impl Host for Fixed {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -552,7 +552,7 @@ impl Host for Fixed {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("aether-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("spina-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name).to_string_lossy().to_string();
     let _ = std::fs::remove_file(&p);
@@ -588,7 +588,7 @@ impl Host for &mut Fixed {
     fn tool(&mut self, f: &str, a: &Value) -> Result<Value, String> {
         (**self).tool(f, a)
     }
-    fn judge(&mut self, a: &aether::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
+    fn judge(&mut self, a: &spina::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
         (**self).judge(a, t, p, o)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -776,7 +776,7 @@ impl Host for &mut Seq {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -802,7 +802,7 @@ fn a_hook_on_an_event_fires_for_every_such_event_across_resumes() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting));
-    aether::answer(&j, "1.1", "retry", None, "owner").unwrap();
+    spina::answer(&j, "1.1", "retry", None, "owner").unwrap();
     // Attempt 3 fails in a new walk of the plan, the owner is asked again.
     let r = Engine::new(&p, &mut host)
         .journal(&j)
@@ -810,7 +810,7 @@ fn a_hook_on_an_event_fires_for_every_such_event_across_resumes() {
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
     assert_eq!(r.pending.len(), 1, "the second question is on record");
-    aether::answer(&j, "1.1", "retry", None, "owner").unwrap();
+    spina::answer(&j, "1.1", "retry", None, "owner").unwrap();
     let r = Engine::new(&p, &mut host)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
@@ -1110,15 +1110,15 @@ workflow broke() -> Text {
         .run(Some("main"), &json!({}), &json!({}), "owner")
         .unwrap();
     assert_eq!(r.pending.len(), 2, "both items wait");
-    aether::answer(&j, "1.1[0]", "abort", None, "owner").unwrap();
+    spina::answer(&j, "1.1[0]", "abort", None, "owner").unwrap();
     let r = Engine::new(&p, &mut host)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Failed(_)));
     assert!(r.pending.is_empty(), "a run that ended asks nothing");
-    assert!(aether::answer(&j, "1.1[1]", "retry", None, "owner").is_err());
-    assert_eq!(aether::status(&j).unwrap()["pending"], json!([]));
+    assert!(spina::answer(&j, "1.1[1]", "retry", None, "owner").is_err());
+    assert_eq!(spina::status(&j).unwrap()["pending"], json!([]));
 
     let mut host = Seq(vec!["x"], 0, vec![]);
     let r = Engine::new(&p, &mut host)
@@ -1163,8 +1163,8 @@ fn a_run_resumes_as_it_was_started_and_reading_creates_nothing() {
     assert!(matches!(again.outcome, Outcome::Done(_)));
 
     let ghost = scratch("ghost.jsonl");
-    assert!(aether::status(&ghost).is_err());
-    assert!(aether::answer(&ghost, "1.1", "retry", None, "owner").is_err());
+    assert!(spina::status(&ghost).is_err());
+    assert!(spina::answer(&ghost, "1.1", "retry", None, "owner").is_err());
     assert!(
         !std::path::Path::new(&ghost).exists(),
         "asking about a run does not create it"
@@ -1385,7 +1385,7 @@ fn the_cost_of_a_run_is_read_from_its_journal() {
     let p = two_tasks();
     let j = scratch("cost.jsonl");
     run(&p, &j, "v");
-    let s = aether::status(&j).unwrap();
+    let s = spina::status(&j).unwrap();
     assert_eq!(s["cost"]["model_turns"], 2);
     assert_eq!(s["cost"]["tool_calls"], 0);
     assert_eq!(s["cost"]["attempts_refused"], 0);
@@ -1397,17 +1397,17 @@ fn the_cost_of_a_run_is_read_from_its_journal() {
 #[test]
 fn the_formatter_only_moves_the_start_of_lines() {
     let messy = "// top\n\n\n\nworkflow w( n : Int ) -> Text {\n      agent: a   // who\n   on fail { retry 1\n then notify owner \"x {n}\" }\n\n\n  task t -> out: Text {\ngoal: \"two\n   lines { kept }\"\n        tools: []\n    ensure out.exists\n}\n  return out\n     }\n";
-    let once = aether::format::format(messy).unwrap();
+    let once = spina::format::format(messy).unwrap();
     assert_eq!(
         once,
         "// top\n\nworkflow w( n : Int ) -> Text {\n  agent: a   // who\n  on fail { retry 1\n      then notify owner \"x {n}\" }\n\n  task t -> out: Text {\n    goal: \"two\n   lines { kept }\"\n    tools: []\n    ensure out.exists\n  }\n  return out\n}\n"
     );
     assert_eq!(
-        aether::format::format(&once).unwrap(),
+        spina::format::format(&once).unwrap(),
         once,
         "formatting twice changes nothing"
     );
-    assert!(aether::format::format("workflow w() -> Text { return \"x").is_err());
+    assert!(spina::format::format("workflow w() -> Text { return \"x").is_err());
 }
 
 fn three_steps(second_goal: &str, first_goal: &str) -> Program {
@@ -1435,19 +1435,19 @@ fn a_waiting_run_is_carried_over_when_only_unplayed_steps_changed() {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap_err();
-    assert!(err.contains("aether migrate"), "{err}");
+    assert!(err.contains("spina migrate"), "{err}");
 
     // A change to a step already played is refused, and says which.
     let broke = three_steps("old goal", "another first");
-    let problems = aether::migrate::migrate(&broke, &j).unwrap_err();
+    let problems = spina::migrate::migrate(&broke, &j).unwrap_err();
     assert!(
         problems[0].contains("first") && problems[0].contains("rewritten since"),
         "{problems:?}"
     );
 
-    let summary = aether::migrate::migrate(&v2, &j).unwrap();
+    let summary = spina::migrate::migrate(&v2, &j).unwrap();
     assert!(summary.contains("1 step(s) already played"), "{summary}");
-    aether::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    spina::answer(&j, "1.2", "approve", None, "owner").unwrap();
     let (out, turns) = run(&v2, &j, "v2");
     assert!(matches!(out, Outcome::Done(ref v) if v == "v2"), "{out:?}");
     assert_eq!(
@@ -1463,16 +1463,16 @@ fn a_waiting_run_is_carried_over_when_only_unplayed_steps_changed() {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .is_err());
-    assert!(aether::migrate::migrate(&v1, &j).unwrap_err()[0].contains("has ended"));
+    assert!(spina::migrate::migrate(&v1, &j).unwrap_err()[0].contains("has ended"));
 }
 
 #[test]
 fn the_keys_a_program_names_are_checked_before_it_runs() {
     let p = accepted(
         r#"
-agent claude { provider: anthropic model: "m" key: AETHER_TEST_KEY_A }
+agent claude { provider: anthropic model: "m" key: SPINA_TEST_KEY_A }
 agent local { provider: openai model: "m" url: "http://127.0.0.1:9/v1" }
-tools web { url: "http://x" key: AETHER_TEST_KEY_B use: [fetch] }
+tools web { url: "http://x" key: SPINA_TEST_KEY_B use: [fetch] }
 use roles { owner }
 workflow w() -> Text {
   agent: claude
@@ -1484,15 +1484,15 @@ workflow w() -> Text {
     );
     let missing = p.missing_keys().unwrap();
     assert!(
-        missing.contains("AETHER_TEST_KEY_A") && missing.contains("AETHER_TEST_KEY_B"),
+        missing.contains("SPINA_TEST_KEY_A") && missing.contains("SPINA_TEST_KEY_B"),
         "{missing}"
     );
     assert!(
         !missing.contains("OPENAI_API_KEY"),
         "a local model is not asked for a key"
     );
-    std::env::set_var("AETHER_TEST_KEY_A", "x");
-    std::env::set_var("AETHER_TEST_KEY_B", "y");
+    std::env::set_var("SPINA_TEST_KEY_A", "x");
+    std::env::set_var("SPINA_TEST_KEY_B", "y");
     assert!(p.missing_keys().is_none());
 }
 
@@ -1506,12 +1506,12 @@ fn errors_point_at_the_line_and_suggest_the_name() {
         &program(TASK).replace("ensure out.len > 0", "ensure oot.len > 0"),
         "did you mean `out`?",
     );
-    let dir = std::env::temp_dir().join(format!("aether-src-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("spina-src-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.aether");
+    let file = dir.join("main.spina");
     std::fs::write(&file, program(TASK).replace("tools: []", "tools: [fetsh]")).unwrap();
     let errs = Program::load(&dir.to_string_lossy()).err().unwrap();
-    let shown = aether::with_source(&errs[0]);
+    let shown = spina::with_source(&errs[0]);
     assert!(
         shown.contains("did you mean `fetch`?")
             && shown.contains("| ")
@@ -1570,7 +1570,7 @@ impl Host for Slow {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -1700,7 +1700,7 @@ struct Listening(Vec<&'static str>, Vec<String>);
 
 impl Host for &mut Listening {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(aether::host::Msg::User(text)) = req.messages.first() {
+        if let Some(spina::host::Msg::User(text)) = req.messages.first() {
             self.1.push(text.clone());
         }
         let v = self.0[(self.1.len() - 1).min(self.0.len() - 1)];
@@ -1728,7 +1728,7 @@ impl Host for &mut Listening {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -1774,7 +1774,7 @@ fn an_agent_inside_a_repeat_is_told_what_the_loop_is_aiming_for() {
 // ------------------------------------- prompts in Markdown, keys in .env
 
 fn project(name: &str, files: &[(&str, &str)]) -> String {
-    let dir = std::env::temp_dir().join(format!("aether-proj-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("spina-proj-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for (path, text) in files {
         let p = dir.join(path);
@@ -1810,7 +1810,7 @@ fn a_system_prompt_can_live_in_a_markdown_file() {
     let dir = project(
         "md",
         &[
-            ("main.aether", WITH_PROMPTS),
+            ("main.spina", WITH_PROMPTS),
             (
                 "prompts/voice.md",
                 "# Voice\n\nYou write plainly. Braces {like these} are just text.\n",
@@ -1849,7 +1849,7 @@ fn imports_of_text_that_the_compiler_refuses() {
         let dir = project(
             "bad",
             &[
-                ("main.aether", main),
+                ("main.spina", main),
                 ("prompts/voice.md", "v"),
                 ("prompts/rules.md", "r"),
             ],
@@ -1871,8 +1871,8 @@ fn imports_of_text_that_the_compiler_refuses() {
     let dir = project(
         "alias",
         &[
-            ("main.aether", "import \"other.aether\" as x\n"),
-            ("other.aether", ""),
+            ("main.spina", "import \"other.spina\" as x\n"),
+            ("other.spina", ""),
         ],
     );
     assert!(Program::load(&dir).err().unwrap()[0].contains("imported whole"));
@@ -1883,37 +1883,37 @@ fn imports_of_text_that_the_compiler_refuses() {
 #[test]
 fn keys_come_from_a_dot_env_beside_the_program_and_the_machine_wins() {
     let dir = project("env", &[
-        ("main.aether", "agent a { provider: anthropic model: \"m\" key: AETHER_T_ONE }\ntools web { url: \"http://x\" key: AETHER_T_TWO use: [fetch] }\nhandlers app { url: \"http://x\" key: AETHER_T_THREE use: [h] }\n"),
-        (".env", "# keys\nAETHER_T_ONE=\"from file\"\nexport AETHER_T_TWO=two # trailing comment\nAETHER_T_THREE='three'\n"),
+        ("main.spina", "agent a { provider: anthropic model: \"m\" key: SPINA_T_ONE }\ntools web { url: \"http://x\" key: SPINA_T_TWO use: [fetch] }\nhandlers app { url: \"http://x\" key: SPINA_T_THREE use: [h] }\n"),
+        (".env", "# keys\nSPINA_T_ONE=\"from file\"\nexport SPINA_T_TWO=two # trailing comment\nSPINA_T_THREE='three'\n"),
     ]);
-    std::env::set_var("AETHER_T_ONE", "from machine");
-    std::env::remove_var("AETHER_T_TWO");
-    std::env::remove_var("AETHER_T_THREE");
+    std::env::set_var("SPINA_T_ONE", "from machine");
+    std::env::remove_var("SPINA_T_TWO");
+    std::env::remove_var("SPINA_T_THREE");
     assert_eq!(
-        aether::load_dotenv(&dir).unwrap(),
+        spina::load_dotenv(&dir).unwrap(),
         Some(format!("{dir}/.env"))
     );
     assert_eq!(
-        std::env::var("AETHER_T_ONE").unwrap(),
+        std::env::var("SPINA_T_ONE").unwrap(),
         "from machine",
         "the machine's own value is kept"
     );
-    assert_eq!(std::env::var("AETHER_T_TWO").unwrap(), "two");
-    assert_eq!(std::env::var("AETHER_T_THREE").unwrap(), "three");
+    assert_eq!(std::env::var("SPINA_T_TWO").unwrap(), "two");
+    assert_eq!(std::env::var("SPINA_T_THREE").unwrap(), "three");
     let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(p.missing_keys().is_none());
     let needs = p.needs();
     assert!(needs[0].from.is_none() && needs[1].from.as_deref() == Some(&format!("{dir}/.env")));
     // A file named on the command line wins over everything.
-    std::fs::write(format!("{dir}/explicit.env"), "AETHER_T_ONE=explicit\n").unwrap();
-    aether::load_env(&format!("{dir}/explicit.env"), true).unwrap();
-    assert_eq!(std::env::var("AETHER_T_ONE").unwrap(), "explicit");
+    std::fs::write(format!("{dir}/explicit.env"), "SPINA_T_ONE=explicit\n").unwrap();
+    spina::load_env(&format!("{dir}/explicit.env"), true).unwrap();
+    assert_eq!(std::env::var("SPINA_T_ONE").unwrap(), "explicit");
 
     std::fs::write(format!("{dir}/broken.env"), "just words\n").unwrap();
-    assert!(aether::load_env(&format!("{dir}/broken.env"), false)
+    assert!(spina::load_env(&format!("{dir}/broken.env"), false)
         .unwrap_err()
         .contains("expected NAME=value"));
-    assert_eq!(aether::load_dotenv("/nonexistent/place").unwrap(), None);
+    assert_eq!(spina::load_dotenv("/nonexistent/place").unwrap(), None);
 }
 
 // ------------------------------- found by the second independent review
@@ -1961,7 +1961,7 @@ test "one line, six blocks" {
     assert_eq!(loose.plan, tight.plan, "layout is not part of the plan");
     let j = scratch("shift.jsonl");
     assert!(matches!(run(&loose, &j, "v").0, Outcome::Waiting));
-    aether::answer(&j, "1.3", "approve", None, "owner").unwrap();
+    spina::answer(&j, "1.3", "approve", None, "owner").unwrap();
     let (out, turns) = run(&tight, &j, "v");
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     assert_eq!(turns, 0);
@@ -2001,7 +2001,7 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
     let refuse = |changed: String, why: &str| {
         let p = accepted(&(program(&changed) + SUB));
         assert_ne!(p.plan, v1.plan);
-        let problems = aether::migrate::migrate(&p, &j).unwrap_err().join(" | ");
+        let problems = spina::migrate::migrate(&p, &j).unwrap_err().join(" | ");
         assert!(problems.contains(why), "expected `{why}` in: {problems}");
     };
     refuse(
@@ -2015,7 +2015,7 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
     refuse(base.replace(r#"goal: "{i}""#, r#"goal: "other {i}""#), "t1");
     // A step added inside a workflow that already closed.
     let grown = accepted(&(program(base) + &SUB.replace("  ensure o.exists\n  return o", "  task extra -> e: Text { goal: \"g\" tools: [] ensure e.exists }\n  ensure o.exists\n  return o")));
-    assert!(aether::migrate::migrate(&grown, &j)
+    assert!(spina::migrate::migrate(&grown, &j)
         .unwrap_err()
         .join(" ")
         .contains("`sub` (1.3) was played"));
@@ -2027,20 +2027,20 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
             "task t1 -> o: Text { // a note\n",
         )) + SUB),
     );
-    assert!(aether::migrate::migrate(&ahead, &j)
+    assert!(spina::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("already played"));
     // Back to the first version, and forth again: each move is its own.
-    assert!(aether::migrate::migrate(&v1, &j)
+    assert!(spina::migrate::migrate(&v1, &j)
         .unwrap()
         .contains("carried over"));
-    assert!(aether::migrate::migrate(&ahead, &j)
+    assert!(spina::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("carried over"));
-    assert!(aether::migrate::migrate(&ahead, &j)
+    assert!(spina::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("already on this version"));
-    aether::answer(&j, "1.4", "approve", None, "owner").unwrap();
+    spina::answer(&j, "1.4", "approve", None, "owner").unwrap();
     assert!(matches!(run(&ahead, &j, "v").0, Outcome::Done(_)));
 }
 
@@ -2069,7 +2069,7 @@ fn migrate_refuses_a_changed_type_of_a_played_output() {
                 "type Doc { text: Int, source: Url }",
             )),
     );
-    assert!(aether::migrate::migrate(&v2, &j).unwrap_err()[0]
+    assert!(spina::migrate::migrate(&v2, &j).unwrap_err()[0]
         .contains("`t` (1.1) was played, and has been rewritten"));
 }
 
@@ -2103,7 +2103,7 @@ impl Host for Counting {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -2135,7 +2135,7 @@ fn a_check_that_passed_is_not_made_again_each_time_a_waiting_run_is_looked_at() 
         1,
         "five looks, one call"
     );
-    assert_eq!(aether::status(&j).unwrap()["cost"]["tool_calls"], 1);
+    assert_eq!(spina::status(&j).unwrap()["cost"]["tool_calls"], 1);
 }
 
 #[test]
@@ -2209,16 +2209,51 @@ fn small_things_the_second_review_found() {
         "workflow w() -> Text {\n   return \"two   \n  lines\"\n}\n",
         "workflow w() -> Text {\r\n   return \"two\r\n  lines\"\r\n}\r\n",
     ] {
-        let out = aether::format::format(src).unwrap();
+        let out = spina::format::format(src).unwrap();
         assert!(out.contains("  return \"two"), "{out:?}");
-        assert_eq!(aether::format::format(&out).unwrap(), out);
+        assert_eq!(spina::format::format(&out).unwrap(), out);
     }
 
     let dir = project("envbad", &[("a.env", "=value\n"), ("b.env", "NAME=a\0b\n")]);
-    assert!(aether::load_env(&format!("{dir}/a.env"), true)
+    assert!(spina::load_env(&format!("{dir}/a.env"), true)
         .unwrap_err()
         .contains("not a variable name"));
-    assert!(aether::load_env(&format!("{dir}/b.env"), true)
+    assert!(spina::load_env(&format!("{dir}/b.env"), true)
         .unwrap_err()
         .contains("NUL"));
+}
+
+#[test]
+fn a_timeout_runs_from_the_question_now_open() {
+    // A wrong answer at two hours puts the question again: its three hours
+    // start over, so at four hours it is two hours old, not four.
+    let body = r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ask owner -> names: List<Text> { label: "Who?" timeout 3h then abort }
+  ensure names.len == 1
+  return out"#;
+    plays(
+        &(program(body)
+            + r#"
+test "asked again at two hours, still open at four" {
+  run main() as owner
+  task t returns "x"
+  later 2h
+  answer names with provide 12
+  later 2h
+  expect waiting
+  expect event output.rejected in names
+}
+test "and closed at five and a half" {
+  run main() as owner
+  task t returns "x"
+  later 2h
+  answer names with provide 12
+  later 2h
+  later 90m
+  expect failed
+  expect event ask.timeout in names
+}
+"#),
+    );
 }
