@@ -157,6 +157,18 @@ impl Walker<'_> {
                         .unwrap_or(inner);
                 }
                 Step::Seq(list) => after = self.steps(list, addr, idx, after),
+                Step::Emit(e) => {
+                    let a = format!("{addr}.{}{idx}", e.num);
+                    if let Some(pos) = self.step(&a, &e.signal, "signal.emitted", after) {
+                        after = pos;
+                    }
+                }
+                Step::Post(po) => {
+                    let a = format!("{addr}.{}{idx}", po.num);
+                    if let Some(pos) = self.step(&a, &po.metric, "metric.posted", after) {
+                        after = pos;
+                    }
+                }
                 Step::Parallel(list, _) => {
                     // Side by side: each starts where the block starts, and
                     // the block ends with the last of them.

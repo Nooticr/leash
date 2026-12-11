@@ -1,0 +1,128 @@
+// A small company as a team: three workflows, each with its own job, that
+// never talk to each other. One watches the platform and says what it saw
+// (signals); the others begin because of it. All read and move the same
+// figures, and all work towards the same goal.
+
+import "tests.spina"
+
+agent analyst {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You report figures exactly as you read them."
+}
+
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You write for a company's public accounts: plain, warm, never shouting."
+}
+
+tools platform { url: "http://127.0.0.1:7801/mcp" use: [read_stats] }
+tools social   { url: "http://127.0.0.1:7801/mcp" use: [publish_post] }
+
+use roles { owner, marketing }
+
+type Stats    { day: Text, signups: Int, errors: Int }
+type Spike    { day: Text, signups: Int }
+type Incident { day: Text, errors: Int }
+
+// What can happen, and what is known when it does.
+signal signup_spike: Spike
+signal incident:     Incident
+
+// What everyone works towards, and the figures that say how far along it is.
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups_this_week: Int = 0
+  metric posts_published:   Int = 0
+  metric open_incidents:    Int = 0
+  target signups_this_week >= 500
+  target open_incidents == 0
+}
+
+// What holds for every run of every workflow.
+policy {
+  approve tool_call social.publish_post by marketing
+  limit turns 40
+}
+
+rule calm(t: Text) = t.words <= 40 && !t.contains("!!")
+
+// Every hour: read the platform, move the figures, say what happened.
+workflow watch() -> Text {
+  agent: analyst
+  schedule every 1h as owner
+  on fail { retry 1 then notify owner "The platform could not be read" then abort }
+
+  task measure -> stats: Stats {
+    goal:  "Read the platform's figures for the last hour with read_stats and hand them in as they are"
+    tools: [read_stats]
+    ensure stats.signups >= 0 && stats.errors >= 0
+  }
+
+  post signups_this_week += stats.signups
+
+  health = if stats.errors > 20 {
+    post open_incidents += 1
+    emit incident(Incident { day: stats.day, errors: stats.errors })
+    yield "incident"
+  } else {
+    yield "healthy"
+  }
+
+  growth = if stats.signups > 100 {
+    emit signup_spike(Spike { day: stats.day, signups: stats.signups })
+    yield "spike"
+  } else {
+    yield "quiet"
+  }
+
+  ensure health.exists && growth.exists
+  return "{health}, {growth}"
+}
+
+// Begun by a spike in sign-ups: write about it, and publish once marketing agrees.
+workflow celebrate(spike: Spike) -> Text {
+  agent: writer
+  on signal signup_spike as marketing
+  on fail { retry 2 then notify marketing "The post did not get there" then abort }
+
+  // No campaign while the platform is down: the figure is the whole team's.
+  mood = if open_incidents > 0 { yield "on hold" } else { yield "go" }
+  ensure mood == "go"
+
+  task draft -> text: Text {
+    goal:  "A short post for our public accounts: {spike.signups} people joined us on {spike.day}"
+    tools: []
+    ensure calm(text)
+    ensure text.contains("{spike.signups}")
+  }
+
+  task publish -> link: Text {
+    goal:  "Publish this text with publish_post, then hand in the link it gives back: {text}"
+    tools: [publish_post]
+    ensure link.starts_with("https://")
+  }
+
+  post posts_published += 1
+  return link
+}
+
+// Begun by an incident: tell the owner, in plain words.
+workflow report_incident(what: Incident) -> Text {
+  agent: analyst
+  on signal incident as owner
+  on fail { retry 1 then notify owner "The incident could not be summed up" then abort }
+
+  task explain -> note: Text {
+    goal:  "Two calm sentences for the owner: on {what.day} the platform had {what.errors} errors in an hour, and public posts are on hold until it is fixed"
+    tools: []
+    ensure calm(note)
+    ensure note.contains("{what.errors}")
+  }
+
+  ensure note.exists
+  return note
+}

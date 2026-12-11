@@ -86,6 +86,24 @@ rule brief(t: Text, most: Int) = t.words <= most
 ensure brief(note, 40)
 ```
 
+Several workflows can work as a team (SPEC.md §8, `examples/company`): one
+says what happened, others begin because of it, and all read and move the same
+figures towards one goal. Agents never talk to each other.
+
+```
+signal signup_spike: Spike
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups >= 500
+}
+…
+post signups += stats.signups                 // in one workflow
+emit signup_spike(Spike { … })
+…
+on signal signup_spike as marketing           // in another
+```
+
 What must hold for every run goes in one place, the policy (SPEC.md §8):
 
 ```

@@ -7,6 +7,7 @@
 
 pub mod ast;
 pub mod audit;
+pub mod board;
 pub mod check;
 pub mod expr;
 pub mod format;
@@ -169,6 +170,15 @@ impl Program {
             merged.types.extend(f.types);
             merged.rules.extend(f.rules);
             merged.policy.extend(f.policy);
+            merged.signals.extend(f.signals);
+            if f.team.is_some() {
+                if merged.team.is_some() {
+                    return Err(vec![
+                        "a program has one `team`: two of its files declare one".to_string(),
+                    ]);
+                }
+                merged.team = f.team;
+            }
             merged.policy_gates.extend(f.policy_gates);
             merged.policy_gate_lines.extend(f.policy_gate_lines);
             merged.workflows.extend(f.workflows);
@@ -274,6 +284,7 @@ pub struct Engine<'a> {
     print: bool,
     observers: Vec<Observer<'a>>,
     spawner: Option<runtime::Spawner<'a>>,
+    board: Option<std::sync::Arc<dyn board::Board + 'a>>,
 }
 
 impl<'a> Engine<'a> {
@@ -285,6 +296,7 @@ impl<'a> Engine<'a> {
             print: false,
             observers: vec![],
             spawner: None,
+            board: None,
         }
     }
 
@@ -308,6 +320,14 @@ impl<'a> Engine<'a> {
     /// Sees every new event of the run as it is written: the live feed.
     pub fn on_event(mut self, f: impl FnMut(&Value) + Send + 'a) -> Self {
         self.observers.push(Box::new(f));
+        self
+    }
+
+    /// Where the team's figures live. The command line and the server keep
+    /// them in a file beside the journals (`board::FileBoard`); without one,
+    /// a run keeps them in memory and nobody else sees them.
+    pub fn board(mut self, b: impl board::Board + 'a) -> Self {
+        self.board = Some(std::sync::Arc::new(b));
         self
     }
 
@@ -385,6 +405,9 @@ impl<'a> Engine<'a> {
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
         if let Some(s) = self.spawner {
             rt.spawner(s);
+        }
+        if let Some(b) = self.board {
+            rt.board(b);
         }
         let outcome = rt.launch(wf, inputs, context, role);
         Ok(Run {
@@ -703,4 +726,49 @@ pub fn build_check(path: &str) {
             panic!("\ntest \"{}\" failed:\n{}\n", r.name, r.failures.join("\n"));
         }
     }
+}
+
+/// Where a team stands: its goal, each figure as the board has it, and
+/// whether each target holds. `board` is the board's file, if there is one.
+pub fn team_status(program: &Program, board: Option<&str>) -> Result<Value, String> {
+    use board::Board;
+    let team = program
+        .file
+        .team
+        .as_ref()
+        .ok_or("this program has no `team`")?;
+    let posted = match board {
+        Some(path) => board::FileBoard(PathBuf::from(path)).read()?,
+        None => Default::default(),
+    };
+    let mut figures = serde_json::Map::new();
+    for m in &team.metrics {
+        figures.insert(
+            m.name.clone(),
+            posted
+                .get(&m.name)
+                .cloned()
+                .unwrap_or_else(|| m.start.clone()),
+        );
+    }
+    let globals: std::collections::HashMap<String, Value> = figures
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let env = expr::Env {
+        file: &program.file,
+        globals: &globals,
+        scopes: &[],
+    };
+    let mut targets = vec![];
+    let mut met = !team.targets.is_empty();
+    for (e, src, _) in &team.targets {
+        let holds = matches!(
+            expr::eval(e, &env, &mut Vec::new(), &mut host::NoHost),
+            Ok(Value::Bool(true))
+        );
+        met &= holds;
+        targets.push(serde_json::json!({"target": src, "met": holds}));
+    }
+    Ok(serde_json::json!({"goal": team.goal, "figures": figures, "targets": targets, "met": met}))
 }

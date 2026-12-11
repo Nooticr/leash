@@ -246,6 +246,13 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             }
             respond(&stream, 200, &json!({"runs": list}))
         }
+        ("GET", ["team"]) => {
+            let board = format!("{}/board.json", server.runs);
+            match crate::team_status(&server.program, Some(&board)) {
+                Ok(s) => respond(&stream, 200, &s),
+                Err(m) => respond(&stream, 404, &json!({"error": m})),
+            }
+        }
         ("GET", ["schedules"]) => {
             let now = chrono::Utc::now().timestamp_millis();
             let mut list = vec![];
@@ -513,6 +520,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let again = server.clone();
                 let run = Engine::live(&server.program)
                     .journal(&path)
+                    .board(crate::board::FileBoard(
+                        std::path::Path::new(&server.runs).join("board.json"),
+                    ))
                     .on_spawn(move |req| {
                         begin(
                             &again,

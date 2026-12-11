@@ -267,6 +267,9 @@ pub struct Runtime<'a, 'h> {
     /// side by side: with them the policy's count of turns is exact.
     flying: Arc<AtomicI64>,
     /// What names this run in the keys of its tool calls.
+    /// Where the team's figures live, and what they were when the run began.
+    board: Option<Arc<dyn crate::board::Board + 'a>>,
+    board_at_start: serde_json::Map<String, Value>,
     run_id: String,
     /// Who started the run: a spawned run is started by the same role.
     role: String,
@@ -322,6 +325,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_turns: vec![],
             till: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
+            board: None,
+            board_at_start: Default::default(),
             run_id: String::new(),
             role: String::new(),
             spawner: None,
@@ -340,6 +345,62 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// A second runtime for work done at the same time as this one's: it
     /// stands where this one stands and sees what it sees, with a host of
     /// its own. The journal, the budgets and the people told are shared.
+    /// Where this run reads and posts the team's figures.
+    pub fn board(&mut self, b: Arc<dyn crate::board::Board + 'a>) {
+        self.board = Some(b);
+    }
+
+    /// The team's figures as this run sees them: what they were when it
+    /// began, then what its own posts made of them. Read from the journal,
+    /// so a run played again sees what it saw.
+    fn refresh_figures(&mut self) {
+        if self.file.team.is_none() {
+            return;
+        }
+        let mut view = self.board_at_start.clone();
+        self.journal.with(|j| {
+            for e in j.events.iter().filter(|e| e["kind"] == "metric.posted") {
+                if let Some(m) = e["data"]["metric"].as_str() {
+                    view.insert(m.to_string(), e["data"]["now"].clone());
+                }
+            }
+        });
+        self.globals.extend(view);
+    }
+
+    /// What every agent of the team is told: the goal, when it is met, and
+    /// where the figures stand.
+    fn team_note(&self) -> Option<String> {
+        let team = self.file.team.as_ref()?;
+        let mut note = String::from("You are one of a team.");
+        if let Some(g) = &team.goal {
+            note.push_str(&format!(" Its goal: {g}"));
+        }
+        if !team.targets.is_empty() {
+            let t: Vec<&str> = team
+                .targets
+                .iter()
+                .map(|(_, src, _)| src.as_str())
+                .collect();
+            note.push_str(&format!("\nThe goal is met when: {}", t.join("; ")));
+        }
+        if !team.metrics.is_empty() {
+            let figures: Vec<String> = team
+                .metrics
+                .iter()
+                .map(|m| {
+                    format!(
+                        "{} = {}",
+                        m.name,
+                        self.globals.get(&m.name).unwrap_or(&m.start)
+                    )
+                })
+                .collect();
+            note.push_str(&format!("\nThe team's figures now: {}", figures.join(", ")));
+        }
+        Some(note)
+    }
+
     /// How this run begins the runs its `spawn` steps ask for.
     pub fn spawner(&mut self, s: Spawner<'a>) {
         self.spawner = Some(s);
@@ -361,6 +422,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             budgets: self.budgets.clone(),
             till: self.till.clone(),
             flying: self.flying.clone(),
+            board: self.board.clone(),
+            board_at_start: self.board_at_start.clone(),
             run_id: self.run_id.clone(),
             role: self.role.clone(),
             spawner: self.spawner.clone(),
@@ -421,14 +484,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             scope.insert(p.name.clone(), v);
         }
+        // The team's figures as they stand when the run begins. They go on
+        // its first line: a run played again reads them from there.
+        let mut figures = serde_json::Map::new();
+        if let Some(team) = &self.file.team {
+            if self.board.is_none() {
+                self.board = Some(Arc::new(crate::board::MemoryBoard::default()));
+            }
+            let begun = self.journal.with(|j| !j.events.is_empty());
+            let now = if begun {
+                Default::default()
+            } else {
+                match self.board.as_ref().unwrap().read() {
+                    Ok(m) => m,
+                    Err(m) => return Outcome::Failed(format!("the team's board: {m}")),
+                }
+            };
+            for m in &team.metrics {
+                figures.insert(
+                    m.name.clone(),
+                    now.get(&m.name).cloned().unwrap_or_else(|| m.start.clone()),
+                );
+            }
+        }
         self.emit(
             "1",
             &wf.name,
             "run.started",
             0,
             json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
-                "id": new_run_id()}),
+                "id": new_run_id(), "board": figures}),
         );
+        if let Some(kept) = self.journal.with(|j| {
+            j.events
+                .first()
+                .and_then(|e| e["data"]["board"].as_object().cloned())
+        }) {
+            self.board_at_start = kept;
+        }
+        self.refresh_figures();
         // The id the run was given when it began, in whichever process. A
         // run recorded before runs had ids is named by its first line: when
         // it began and on which plan. Never by nothing, which every such run
@@ -861,7 +955,90 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     fn steps(&mut self, steps: &'a [Step], addr: &str, path: &str, idx: &str) -> R<Flow> {
         for s in steps {
+            // What ran beside this branch may have posted since.
+            self.refresh_figures();
             match s {
+                Step::Post(po) => {
+                    let metric = self
+                        .file
+                        .metric(&po.metric)
+                        .expect("checked at compile time");
+                    let a = format!("{addr}.{}{idx}", po.num);
+                    let p = format!("{path}/{}{idx}", po.metric);
+                    if self.journal.recorded(&a, "metric.posted", 0).is_none() {
+                        let v = self.ev(&po.value)?;
+                        conform(&v, &metric.ty, self.file)
+                            .map_err(|m| Stop::Failed(format!("`post {}`: {m}", po.metric)))?;
+                        let board = self.board.clone().expect("set when the run began");
+                        // Named by the run and the step: posted once, whatever is played again.
+                        let now = board
+                            .post(
+                                &format!("{}:{a}", self.run_id),
+                                &po.metric,
+                                po.add,
+                                &v,
+                                &metric.start,
+                            )
+                            .map_err(|m| Stop::Failed(format!("`post {}`: {m}", po.metric)))?;
+                        self.emit(
+                            &a,
+                            &p,
+                            "metric.posted",
+                            0,
+                            json!({"metric": po.metric, "add": po.add, "value": v, "now": now, "def": po.def}),
+                        );
+                    }
+                    self.refresh_figures();
+                }
+                Step::Emit(em) => {
+                    let signal = self
+                        .file
+                        .signal(&em.signal)
+                        .expect("checked at compile time");
+                    let a = format!("{addr}.{}{idx}", em.num);
+                    let p = format!("{path}/{}{idx}", em.signal);
+                    if self.journal.recorded(&a, "signal.emitted", 0).is_some() {
+                        continue;
+                    }
+                    let v = self.ev(&em.value)?;
+                    conform(&v, &signal.ty, self.file)
+                        .map_err(|m| Stop::Failed(format!("`emit {}`: {m}", em.signal)))?;
+                    let place: String = a
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    // Each workflow that listens begins a run of its own, as
+                    // the role it listens as, with the signal as its input.
+                    let mut begun = vec![];
+                    for (w, listen) in self.file.listeners(&em.signal) {
+                        let name: String = w
+                            .name
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                            .collect();
+                        let req = Spawn {
+                            id: format!("{}-{place}-{name}", self.run_id),
+                            workflow: w.name.clone(),
+                            inputs: json!({w.params[0].name.clone(): v}),
+                            role: listen.role.clone(),
+                        };
+                        let res = match &self.spawner {
+                            Some(begin) => begin(&req),
+                            None => Err("nothing here can begin the runs that listen".to_string()),
+                        };
+                        if let Err(m) = res {
+                            return Err(Stop::Failed(format!("`emit {}`: {m}", em.signal)));
+                        }
+                        begun.push(json!({"workflow": req.workflow, "run": req.id}));
+                    }
+                    self.emit(
+                        &a,
+                        &p,
+                        "signal.emitted",
+                        0,
+                        json!({"signal": em.signal, "value": v, "begun": begun, "def": em.def}),
+                    );
+                }
                 Step::Task(t) => self.task(t, addr, path, idx)?,
                 Step::Workflow(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
@@ -1621,6 +1798,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         system.extend(self.system.iter().cloned());
         if let Some(parts) = &t.system {
             system.push(self.render(parts));
+        }
+        if let Some(note) = self.team_note() {
+            system.push(note);
         }
         let system = system.join("\n\n");
         self.emit(

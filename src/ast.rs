@@ -160,10 +160,71 @@ pub struct Body {
     pub hooks: Vec<Hook>,
     /// When the workflow begins on its own, with nobody starting it.
     pub schedules: Vec<Schedule>,
+    /// The signals that begin it.
+    pub listens: Vec<Listen>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `signal signup_spike: Spike`: something that happened, with what is known
+/// about it. A workflow emits it; others begin because of it.
+#[derive(Debug, Clone)]
+pub struct SignalDecl {
+    pub name: String,
+    pub ty: Type,
+    pub line: usize,
+}
+
+/// `on signal signup_spike as owner`, in a workflow: it begins, as that role,
+/// each time the signal is emitted, with the signal as its first input.
+#[derive(Debug, Clone)]
+pub struct Listen {
+    pub signal: String,
+    pub role: String,
+    pub line: usize,
+}
+
+/// The `team` block: what every workflow of the program works towards, and
+/// the figures they all read and move.
+#[derive(Debug, Clone, Default)]
+pub struct Team {
+    pub goal: Option<String>,
+    pub metrics: Vec<Metric>,
+    /// A condition on the metrics that says the goal is met, and its text.
+    pub targets: Vec<(Expr, String, usize)>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Metric {
+    pub name: String,
+    pub ty: Type,
+    /// What it is before anyone has posted it.
+    pub start: Value,
+    pub line: usize,
+}
+
+/// `emit signup_spike(value)`
+#[derive(Debug, Clone)]
+pub struct Emit {
+    pub signal: String,
+    pub value: Expr,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// `post signups = value` or `post signups += value`
+#[derive(Debug, Clone)]
+pub struct Post {
+    pub metric: String,
+    pub add: bool,
+    pub value: Expr,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
 }
 
 /// One line of the program's `policy`: what holds for every run, in every
@@ -383,6 +444,10 @@ pub enum Step {
     Ensure(Ensure, usize, usize, u32),
     Return(Expr, usize),
     Yield(Expr, usize),
+    /// `emit signal(value)`: tells whoever listens that something happened.
+    Emit(Emit),
+    /// `post metric = value`: moves one of the team's figures.
+    Post(Post),
     /// Steps in order, in the scope around them: what runs between a `start`
     /// and its `await`, as one branch of a `Parallel`.
     Seq(Vec<Step>),
@@ -525,6 +590,8 @@ pub struct File {
     pub types: Vec<TypeDecl>,
     pub rules: Vec<RuleDecl>,
     pub policy: Vec<Policy>,
+    pub signals: Vec<SignalDecl>,
+    pub team: Option<Team>,
     /// The `gate` lines of the policy: gates every workflow is under.
     pub policy_gates: Vec<Hook>,
     /// Where each of those gates was written.
@@ -540,6 +607,23 @@ impl File {
     pub fn workflow(&self, name: &str) -> Option<&Workflow> {
         self.workflows.iter().find(|w| w.name == name)
     }
+    pub fn signal(&self, name: &str) -> Option<&SignalDecl> {
+        self.signals.iter().find(|s| s.name == name)
+    }
+
+    pub fn metric(&self, name: &str) -> Option<&Metric> {
+        self.team.as_ref()?.metrics.iter().find(|m| m.name == name)
+    }
+
+    /// The workflows a signal begins, with the role each begins as.
+    pub fn listeners(&self, signal: &str) -> Vec<(&Workflow, &Listen)> {
+        self.workflows
+            .iter()
+            .flat_map(|w| w.body.listens.iter().map(move |l| (w, l)))
+            .filter(|(_, l)| l.signal == signal)
+            .collect()
+    }
+
     pub fn rule(&self, name: &str) -> Option<&RuleDecl> {
         self.rules.iter().find(|r| r.name == name)
     }

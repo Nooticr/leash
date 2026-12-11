@@ -228,6 +228,83 @@ impl<'s> Parser<'s> {
                 f.imports.push(Import { path, alias, line });
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
+            } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                let line = self.line();
+                self.bump();
+                let name = self.ident()?;
+                self.expect_sym(":")?;
+                f.signals.push(SignalDecl {
+                    name,
+                    ty: self.ty()?,
+                    line,
+                });
+            } else if self.is_kw("team") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                let line = self.line();
+                if f.team.is_some() {
+                    return Err(format!("line {line}: a program has one `team`"));
+                }
+                self.bump();
+                self.bump();
+                let mut team = Team {
+                    line,
+                    ..Default::default()
+                };
+                while !self.is_sym("}") {
+                    let l = self.line();
+                    if self.setting("goal")? {
+                        team.goal = Some(self.label()?);
+                    } else if self.eat_kw("metric") {
+                        let name = self.ident()?;
+                        self.expect_sym(":")?;
+                        let ty = self.ty()?;
+                        self.expect_sym("=")?;
+                        let start = match self.expr()? {
+                            Expr::Lit(v) => v,
+                            Expr::Neg(x) => match *x {
+                                Expr::Lit(Value::Number(n)) => {
+                                    Value::from(-n.as_i64().unwrap_or(0))
+                                }
+                                _ => {
+                                    return Err(format!(
+                                    "line {l}: a metric starts from a plain value: 0, \"\", false"
+                                ))
+                                }
+                            },
+                            Expr::Str(parts) if parts.iter().all(|p| matches!(p, Part::Lit(_))) => {
+                                Value::String(
+                                    parts
+                                        .iter()
+                                        .map(|p| match p {
+                                            Part::Lit(t) => t.as_str(),
+                                            _ => "",
+                                        })
+                                        .collect(),
+                                )
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "line {l}: a metric starts from a plain value: 0, \"\", false"
+                                ))
+                            }
+                        };
+                        team.metrics.push(Metric {
+                            name,
+                            ty,
+                            start,
+                            line: l,
+                        });
+                    } else if self.eat_kw("target") {
+                        let (e, src) = self.expr_src()?;
+                        team.targets.push((e, src, l));
+                    } else {
+                        return Err(format!(
+                            "line {l}: a team holds `goal: \"...\"`, `metric name: Type = start` and `target condition`"
+                        ));
+                    }
+                    self.eat_sym(",");
+                }
+                self.expect_sym("}")?;
+                f.team = Some(team);
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.bump();
                 self.bump();
@@ -780,6 +857,14 @@ impl<'s> Parser<'s> {
                     b.hooks.push(Hook::OnError(self.actions_block()?));
                 } else if self.eat_kw("finalize") {
                     b.hooks.push(Hook::OnFinalize(self.actions_block()?));
+                } else if self.eat_kw("signal") {
+                    let signal = self.ident()?;
+                    self.expect_kw("as")?;
+                    b.listens.push(Listen {
+                        signal,
+                        role: self.ident()?,
+                        line,
+                    });
                 } else {
                     self.expect_kw("event")?;
                     let name = self.dotted()?;
@@ -976,6 +1061,39 @@ impl<'s> Parser<'s> {
                 line,
                 num: next_num(n),
                 background,
+            }))
+        } else if self.is_kw("emit") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            let start = self.pos;
+            self.bump();
+            let signal = self.ident()?;
+            self.expect_sym("(")?;
+            let value = self.expr()?;
+            self.expect_sym(")")?;
+            Ok(Step::Emit(Emit {
+                signal,
+                value,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("post") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            let start = self.pos;
+            self.bump();
+            let metric = self.ident()?;
+            let add = if self.eat_sym("+=") {
+                true
+            } else {
+                self.expect_sym("=")?;
+                false
+            };
+            let value = self.expr()?;
+            Ok(Step::Post(Post {
+                metric,
+                add,
+                value,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
             }))
         } else if self.is_kw("start") && matches!(self.peek_n(1), Tok::Ident(_)) {
             // `start wf(args) -> job` … `await job -> out`: the workflow

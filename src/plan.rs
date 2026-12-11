@@ -142,6 +142,37 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 steps(f, list, addr, depth + 1, idx, out);
             }
             Step::Seq(list) => steps(f, list, addr, depth, idx, out),
+            Step::Emit(e) => {
+                let who: Vec<&str> = f
+                    .listeners(&e.signal)
+                    .iter()
+                    .map(|(w, _)| w.name.as_str())
+                    .collect();
+                line(
+                    out,
+                    &format!("{addr}.{}{idx}", e.num),
+                    depth,
+                    &e.signal,
+                    "emit    ",
+                    &if who.is_empty() {
+                        "nobody listens".to_string()
+                    } else {
+                        format!("begins {}", who.join(", "))
+                    },
+                )
+            }
+            Step::Post(po) => line(
+                out,
+                &format!("{addr}.{}{idx}", po.num),
+                depth,
+                &po.metric,
+                "post    ",
+                if po.add {
+                    "added to the team's figure"
+                } else {
+                    "sets the team's figure"
+                },
+            ),
             Step::If(i) => {
                 line(
                     out,

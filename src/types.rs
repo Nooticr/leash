@@ -30,8 +30,29 @@ pub fn check(f: &File) -> Vec<String> {
             let mut globals: HashMap<String, Ty> =
                 f.context.iter().map(|c| (c.clone(), None)).collect();
             globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+            globals.extend(f.team.iter().flat_map(|t| {
+                t.metrics
+                    .iter()
+                    .map(|m| (m.name.clone(), Some(m.ty.clone())))
+            }));
+            globals.extend(f.team.iter().flat_map(|t| {
+                t.metrics
+                    .iter()
+                    .map(|m| (m.name.clone(), Some(m.ty.clone())))
+            }));
             let got = t.expr(cond, &vec![globals], &mut vec![], *line);
             t.boolean(&got, *line, &format!("`require {src}`"));
+        }
+    }
+    if let Some(team) = &f.team {
+        let scopes: Scopes = vec![team
+            .metrics
+            .iter()
+            .map(|m| (m.name.clone(), Some(m.ty.clone())))
+            .collect()];
+        for (e, src, line) in &team.targets {
+            let got = t.expr(e, &scopes, &mut vec![], *line);
+            t.boolean(&got, *line, &format!("`target {src}`"));
         }
     }
     for r in &f.rules {
@@ -47,6 +68,11 @@ pub fn check(f: &File) -> Vec<String> {
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
         globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+        globals.extend(f.team.iter().flat_map(|t| {
+            t.metrics
+                .iter()
+                .map(|m| (m.name.clone(), Some(m.ty.clone())))
+        }));
         let mut scopes: Scopes = vec![globals, HashMap::new()];
         for p in &w.params {
             if let Some(d) = &p.default {
@@ -632,6 +658,28 @@ impl Typer<'_> {
                     }
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
+                Step::Emit(e) => {
+                    let got = self.expr(&e.value, scopes, &mut vec![], e.line);
+                    if let Some(sig) = self.f.signal(&e.signal) {
+                        self.fits(
+                            &got,
+                            &sig.ty,
+                            e.line,
+                            &format!("what `emit {}` sends", e.signal),
+                        );
+                    }
+                }
+                Step::Post(po) => {
+                    let got = self.expr(&po.value, scopes, &mut vec![], po.line);
+                    if let Some(m) = self.f.metric(&po.metric) {
+                        self.fits(
+                            &got,
+                            &m.ty,
+                            po.line,
+                            &format!("what is posted to `{}`", po.metric),
+                        );
+                    }
+                }
                 Step::Parallel(list, _) => {
                     let mut produced: Vec<(String, Ty)> = vec![];
                     for step in list {

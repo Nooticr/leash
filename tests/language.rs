@@ -4615,3 +4615,378 @@ fn the_policy_limits_hold_for_the_whole_run() {
         "agent `free` has no `price`",
     );
 }
+
+// ------------------------------------------------- a team of workflows
+
+const TEAM: &str = r#"
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner, member }
+type Stats { day: Text, signups: Int, errors: Int }
+type Spike { day: Text, signups: Int }
+type Incident { day: Text, errors: Int }
+signal signup_spike: Spike
+signal incident: Incident
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups: Int = 0
+  metric posts: Int = 0
+  metric incidents: Int = 0
+  target signups >= 300
+  target incidents <= 1
+}
+workflow watch() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  task measure -> stats: Stats { goal: "read" tools: [] ensure stats.signups >= 0 }
+  post signups += stats.signups
+  health = if stats.errors > 20 {
+    post incidents += 1
+    emit incident(Incident { day: stats.day, errors: stats.errors })
+    yield "incident"
+  } else { yield "healthy" }
+  growth = if stats.signups > 100 {
+    emit signup_spike(Spike { day: stats.day, signups: stats.signups })
+    yield "spike"
+  } else { yield "quiet" }
+  ensure health.exists
+  return "{health}, {growth}"
+}
+workflow celebrate(spike: Spike, tone: Text = "warm") -> Text {
+  agent: a
+  on signal signup_spike as owner
+  on fail { retry 0 then notify owner "x" then abort }
+  task draft -> text: Text { goal: "{spike.signups} joined; {signups} this week" tools: [] ensure text.exists }
+  post posts += 1
+  ensure text.exists
+  return text
+}
+workflow report(what: Incident) -> Text {
+  agent: a
+  on signal incident as member
+  on fail { retry 0 then notify owner "x" then abort }
+  task explain -> note: Text { goal: "{what.errors} errors" tools: [] ensure note.exists }
+  ensure note.exists
+  return note
+}
+"#;
+
+/// Answers each task by its name, and keeps what each agent was told.
+struct Staff {
+    stats: Value,
+    heard: Vec<(String, String, String)>,
+}
+
+impl Host for &mut Staff {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let user = match req.messages.first() {
+            Some(spina::host::Msg::User(t)) => t.clone(),
+            _ => String::new(),
+        };
+        self.heard
+            .push((req.task.to_string(), req.system.to_string(), user));
+        let args = match req.task {
+            "measure" => json!({"stats": self.stats}),
+            "draft" => json!({"text": "a post"}),
+            _ => json!({"note": "a note"}),
+        };
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args,
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("ok"))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
+    use spina::board::FileBoard;
+    let p = accepted(TEAM);
+    let board = scratch("team-board.json");
+    let asked = std::sync::Mutex::new(vec![]);
+    // One run of one workflow, as the command line or the server would begin
+    // it: on the shared board, its children put aside to be begun after.
+    let go = |workflow: &str, journal: &str, inputs: &Value, role: &str, staff: &mut Staff| {
+        Engine::new(&p, staff)
+            .journal(journal)
+            .board(FileBoard(board.clone().into()))
+            .on_spawn(|req| {
+                asked.lock().unwrap().push(req.clone());
+                Ok(())
+            })
+            .run(Some(workflow), inputs, &json!({}), role)
+            .unwrap()
+            .outcome
+    };
+    let hour = |signups: i64, errors: i64| Staff {
+        stats: json!({"day": "Tuesday", "signups": signups, "errors": errors}),
+        heard: vec![],
+    };
+
+    // A loud hour: 180 sign-ups and 55 errors.
+    let watch = scratch("team-watch.jsonl");
+    let mut staff = hour(180, 55);
+    let out = go("watch", &watch, &json!({}), "owner", &mut staff);
+    assert!(
+        matches!(out, Outcome::Done(ref v) if v == "incident, spike"),
+        "{out:?}"
+    );
+    // The watcher knows nobody: it said what happened, and the two workflows
+    // that listen are begun, each as the role it listens as, with the signal.
+    let begun: Vec<spina::runtime::Spawn> = asked.lock().unwrap().drain(..).collect();
+    assert_eq!(begun.len(), 2);
+    assert_eq!(
+        (begun[0].workflow.as_str(), begun[0].role.as_str()),
+        ("report", "member")
+    );
+    assert_eq!(
+        begun[0].inputs,
+        json!({"what": {"day": "Tuesday", "errors": 55}})
+    );
+    assert_eq!(
+        (begun[1].workflow.as_str(), begun[1].role.as_str()),
+        ("celebrate", "owner")
+    );
+    assert_eq!(
+        begun[1].inputs,
+        json!({"spike": {"day": "Tuesday", "signups": 180}})
+    );
+    assert!(spina::serve::safe_id(&begun[0].id) && begun[0].id != begun[1].id);
+    // Every agent of the team is told the goal and where the figures stand.
+    let (_, system, _) = &staff.heard[0];
+    assert!(
+        system.contains("You are one of a team. Its goal: More people signing up")
+            && system.contains("The goal is met when: signups >= 300; incidents <= 1")
+            && system.contains("signups = 0, posts = 0, incidents = 0"),
+        "{system}"
+    );
+
+    // Played again from its journal: nothing is posted twice, nobody is begun twice.
+    let mut again = hour(999, 999);
+    assert!(matches!(
+        go("watch", &watch, &json!({}), "owner", &mut again),
+        Outcome::Done(_)
+    ));
+    assert!(asked.lock().unwrap().is_empty() && again.heard.is_empty());
+
+    // The children run as runs of their own, on the same board.
+    for (i, req) in begun.iter().enumerate() {
+        let mut staff = hour(0, 0);
+        let j = scratch(&format!("team-child-{i}.jsonl"));
+        let out = go(&req.workflow, &j, &req.inputs, &req.role, &mut staff);
+        assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+        let a = p.audit(&j).unwrap();
+        assert!(
+            a.problems.is_empty() && a.remaining.is_empty(),
+            "{:?}",
+            a.problems
+        );
+        if req.workflow == "celebrate" {
+            // It reads what the watcher posted, without having met it.
+            let (_, system, goal) = &staff.heard[0];
+            assert!(goal.contains("180 joined; 180 this week"), "{goal}");
+            assert!(
+                system.contains("signups = 180, posts = 0, incidents = 1"),
+                "{system}"
+            );
+        }
+    }
+    let s = spina::team_status(&p, Some(&board)).unwrap();
+    assert_eq!(
+        s["figures"],
+        json!({"signups": 180, "posts": 1, "incidents": 1})
+    );
+    assert_eq!(s["met"], false);
+    assert_eq!(
+        s["targets"][0],
+        json!({"target": "signups >= 300", "met": false})
+    );
+
+    // The next hour, another run of the same watcher: the figures add up.
+    let mut staff = hour(150, 0);
+    let out = go(
+        "watch",
+        &scratch("team-watch-2.jsonl"),
+        &json!({}),
+        "owner",
+        &mut staff,
+    );
+    assert!(
+        matches!(out, Outcome::Done(ref v) if v == "healthy, spike"),
+        "{out:?}"
+    );
+    assert!(
+        staff.heard[0].1.contains("signups = 180"),
+        "it began from where the team stood"
+    );
+    let s = spina::team_status(&p, Some(&board)).unwrap();
+    assert_eq!(s["figures"]["signups"], 330);
+    assert_eq!(s["met"], true);
+
+    let a = p.audit(&watch).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?}",
+        a.problems
+    );
+    let plan = p.plan_text(Some("watch")).unwrap();
+    assert!(
+        plan.contains("begins celebrate") && plan.contains("added to the team's figure"),
+        "{plan}"
+    );
+}
+
+#[test]
+fn figures_posted_side_by_side_add_up_exactly() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let p = accepted(&format!(
+        "team {{ metric hits: Int = 10 }}\n{}",
+        program(
+            r#"
+  done = for x in [1, 2, 3, 4, 5, 6] parallel 6 {
+    task t -> out: Int { goal: "{x}" tools: [] ensure out >= 0 }
+    post hits += 1
+    yield out
+  }
+  ensure hits == 16
+  return "ok""#
+        )
+    ));
+    let board = scratch("hits-board.json");
+    let host = slow(true);
+    let r = Engine::new(&p, host.clone())
+        .journal(&scratch("hits.jsonl"))
+        .board(spina::board::FileBoard(board.clone().into()))
+        .run(None, &json!({"n": 0}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert!(host.peak.load(SeqCst) > 1, "they did run side by side");
+    assert_eq!(
+        spina::team_status(&p, Some(&board)).unwrap()["figures"]["hits"],
+        16
+    );
+}
+
+#[test]
+fn what_the_compiler_refuses_of_a_team() {
+    for (from, to, why) in [
+        (
+            "emit incident(Incident {",
+            "emit incidnt(Incident {",
+            "no signal of that name (did you mean `incident`?)",
+        ),
+        (
+            "emit incident(Incident { day: stats.day, errors: stats.errors })",
+            "emit incident(stats.day)",
+            "what `emit incident` sends",
+        ),
+        (
+            "post signups += stats.signups",
+            "post signup += stats.signups",
+            "the team has no such metric (did you mean `signups`?)",
+        ),
+        (
+            "post signups += stats.signups",
+            "post signups = stats.day",
+            "what is posted to `signups`",
+        ),
+        (
+            "on signal incident as member",
+            "on signal incident as nobody",
+            "role `nobody` is not declared",
+        ),
+        (
+            "on signal incident as member",
+            "on signal outage as member",
+            "no signal of that name",
+        ),
+        (
+            "workflow report(what: Incident)",
+            "workflow report(what: Spike)",
+            "its first input must be the signal, a Incident",
+        ),
+        (
+            "tone: Text = \"warm\"",
+            "tone: Text",
+            "nobody is there to give `tone`",
+        ),
+        (
+            "metric posts: Int = 0",
+            "metric posts: Int = \"none\"",
+            "which is not a Int",
+        ),
+        (
+            "metric posts: Int = 0",
+            "metric posts: Stats = 0",
+            "is an Int, a Text or a Bool",
+        ),
+        (
+            "metric posts: Int = 0",
+            "metric signups: Int = 0",
+            "two metrics named `signups`",
+        ),
+        (
+            "target incidents <= 1",
+            "target incidents",
+            "`target incidents`",
+        ),
+        ("target incidents <= 1", "target outages <= 1", "`outages`"),
+        (
+            "task draft -> text: Text {",
+            "task draft -> signups: Text {",
+            "is one of the team's metrics",
+        ),
+        (
+            "signal incident: Incident",
+            "signal incident: Incident\nsignal incident: Spike",
+            "declared twice",
+        ),
+        ("signal incident: Incident", "signal incident: Nope", "Nope"),
+    ] {
+        assert!(TEAM.contains(from), "{from}");
+        refused(&TEAM.replace(from, to), why);
+    }
+    // Only a number is added to.
+    refused(
+        &TEAM
+            .replace("metric posts: Int = 0", "metric posts: Text = \"\"")
+            .replace("post posts += 1", "post posts += \"x\""),
+        "only a number can be added to",
+    );
+    // A ring of signals would begin runs without end.
+    refused(
+        &TEAM.replace(
+            "task explain -> note: Text { goal: \"{what.errors} errors\" tools: [] ensure note.exists }",
+            "task explain -> note: Text { goal: \"{what.errors} errors\" tools: [] ensure note.exists }\n  emit incident(what)",
+        ),
+        "through a spawn or a signal",
+    );
+    // With listeners and nothing to begin them, the step fails and says so.
+    let p = accepted(TEAM);
+    let mut staff = Staff {
+        stats: json!({"day": "d", "signups": 500, "errors": 0}),
+        heard: vec![],
+    };
+    let r = Engine::new(&p, &mut staff)
+        .run(Some("watch"), &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("nothing here can begin the runs that listen")),
+        "{:?}",
+        r.outcome
+    );
+}

@@ -18,6 +18,7 @@ const USAGE: &str = "spina: a workflow language for agents
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys this machine must hold
   spina schedule <program>               when each scheduled workflow begins next
+  spina team   <program> [--runs DIR]    the team's goal, figures and targets
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
 Keys come from the environment, from a `.env` beside the program (lines of
@@ -80,6 +81,7 @@ fn real_main() -> i32 {
                 | "migrate"
                 | "audit"
                 | "schedule"
+                | "team"
         )
     );
     if let (true, Some(program)) = (takes_program, pos.get(1)) {
@@ -109,6 +111,7 @@ fn real_main() -> i32 {
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
+        Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         _ => {
             eprintln!("{USAGE}");
@@ -147,6 +150,50 @@ fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
             problems.join("\n  ")
         )),
     }
+}
+
+/// Where the team stands: its goal, its figures, its targets.
+fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let board = flags
+        .get("board")
+        .cloned()
+        .or_else(|| flags.get("runs").map(|d| format!("{d}/board.json")));
+    let s = spina::team_status(&program, board.as_deref())?;
+    if let Some(g) = s["goal"].as_str() {
+        println!("goal: {g}");
+    }
+    for (name, v) in s["figures"].as_object().into_iter().flatten() {
+        println!("  {name:<20} {v}");
+    }
+    for t in s["targets"].as_array().into_iter().flatten() {
+        let mark = if t["met"] == true {
+            "met    "
+        } else {
+            "not yet"
+        };
+        println!("  {mark}  {}", t["target"].as_str().unwrap_or(""));
+    }
+    for sig in &program.file.signals {
+        let who: Vec<String> = program
+            .file
+            .listeners(&sig.name)
+            .iter()
+            .map(|(w, l)| format!("{} (as {})", w.name, l.role))
+            .collect();
+        let who = if who.is_empty() {
+            "nobody listens".to_string()
+        } else {
+            format!("begins {}", who.join(", "))
+        };
+        println!("  signal {:<13} {who}", sig.name);
+    }
+    if board.is_none() {
+        println!(
+            "\n(no board given: these are the starting values; pass --runs DIR or --board FILE)"
+        );
+    }
+    Ok(if s["met"] == true { 0 } else { 2 })
 }
 
 /// When each scheduled workflow begins next. `spina serve` is what begins them.
@@ -327,8 +374,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let env_file = flags.get("env-file").cloned();
     let program_path = path.to_string();
+    let board = spina::board::FileBoard(beside.join("board.json"));
     let mut engine = Engine::live(&program)
         .print_events(true)
+        .board(board)
         .on_spawn(move |req| {
             let journal = beside.join(format!("{}.jsonl", req.id));
             let mut args = vec![

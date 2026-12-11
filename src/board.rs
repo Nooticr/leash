@@ -1,0 +1,149 @@
+//! The team's board: the figures every workflow of a program reads and moves.
+//!
+//! The engine does not choose where they live. The command line and the
+//! server keep them in a file beside the journals; an application gives its
+//! own; a single run with nothing given keeps them in memory.
+
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+pub trait Board: Send + Sync {
+    /// Every figure anyone has posted, as it stands now.
+    fn read(&self) -> Result<Map<String, Value>, String>;
+    /// Sets a figure, or adds to it, and gives what it is afterwards. `key`
+    /// names the step that asks; `from` is what the figure is when nobody has
+    /// posted it yet. The same key twice moves it once: a step played again
+    /// after a crash does not count double.
+    fn post(
+        &self,
+        key: &str,
+        metric: &str,
+        add: bool,
+        value: &Value,
+        from: &Value,
+    ) -> Result<Value, String>;
+}
+
+fn moved(now: Option<&Value>, add: bool, value: &Value, from: &Value) -> Result<Value, String> {
+    if !add {
+        return Ok(value.clone());
+    }
+    let base = now.unwrap_or(from).as_i64().unwrap_or(0);
+    base.checked_add(value.as_i64().unwrap_or(0))
+        .map(Value::from)
+        .ok_or_else(|| "the figure is too large to add to".to_string())
+}
+
+/// A board that lives as long as the engine that holds it.
+#[derive(Default)]
+pub struct MemoryBoard(Mutex<(Map<String, Value>, HashSet<String>)>);
+
+impl Board for MemoryBoard {
+    fn read(&self) -> Result<Map<String, Value>, String> {
+        Ok(self.0.lock().unwrap().0.clone())
+    }
+    fn post(
+        &self,
+        key: &str,
+        metric: &str,
+        add: bool,
+        value: &Value,
+        from: &Value,
+    ) -> Result<Value, String> {
+        let mut b = self.0.lock().unwrap();
+        if !b.1.insert(key.to_string()) {
+            return Ok(b.0.get(metric).cloned().unwrap_or_else(|| from.clone()));
+        }
+        let now = moved(b.0.get(metric), add, value, from)?;
+        b.0.insert(metric.to_string(), now.clone());
+        Ok(now)
+    }
+}
+
+/// A board in a JSON file, shared by every process that is given its path.
+/// One writer at a time, by a lock file beside it.
+pub struct FileBoard(pub PathBuf);
+
+impl FileBoard {
+    fn load(&self) -> Result<Value, String> {
+        match std::fs::read_to_string(&self.0) {
+            Ok(t) if !t.trim().is_empty() => {
+                serde_json::from_str(&t).map_err(|e| format!("{}: {e}", self.0.display()))
+            }
+            Ok(_) => Ok(json!({"values": {}, "applied": []})),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok(json!({"values": {}, "applied": []}))
+            }
+            Err(e) => Err(format!("{}: {e}", self.0.display())),
+        }
+    }
+}
+
+impl Board for FileBoard {
+    fn read(&self) -> Result<Map<String, Value>, String> {
+        Ok(self.load()?["values"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default())
+    }
+    fn post(
+        &self,
+        key: &str,
+        metric: &str,
+        add: bool,
+        value: &Value,
+        from: &Value,
+    ) -> Result<Value, String> {
+        let lock = self.0.with_extension("lock");
+        let began = Instant::now();
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock)
+            {
+                Ok(_) => break,
+                Err(_) => {
+                    // A lock left by a process that died is not held for ever.
+                    let stale = std::fs::metadata(&lock)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > Duration::from_secs(20));
+                    if stale {
+                        let _ = std::fs::remove_file(&lock);
+                    } else if began.elapsed() > Duration::from_secs(30) {
+                        return Err(format!("{}: the board is locked", self.0.display()));
+                    } else {
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                }
+            }
+        }
+        let out = (|| {
+            let mut doc = self.load()?;
+            let applied = doc["applied"].as_array().cloned().unwrap_or_default();
+            if applied.iter().any(|k| k == key) {
+                return Ok(doc["values"]
+                    .get(metric)
+                    .cloned()
+                    .unwrap_or_else(|| from.clone()));
+            }
+            let now = moved(doc["values"].get(metric), add, value, from)?;
+            doc["values"][metric] = now.clone();
+            let mut applied = applied;
+            applied.push(json!(key));
+            doc["applied"] = Value::Array(applied);
+            // Written whole, then moved into place: a reader never sees half.
+            let tmp = self.0.with_extension("tmp");
+            std::fs::write(&tmp, doc.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+            std::fs::rename(&tmp, &self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
+            Ok(now)
+        })();
+        let _ = std::fs::remove_file(&lock);
+        out
+    }
+}

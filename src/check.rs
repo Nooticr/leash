@@ -56,9 +56,11 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 34] = [
+pub const EVENT_KINDS: [&str; 36] = [
     "run.migrated",
     "run.spawned",
+    "signal.emitted",
+    "metric.posted",
     "branch.taken",
     "repeat.round",
     "ask.timeout",
@@ -148,6 +150,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.recursive_types();
     // After the types: a rule may be about one of them.
     c.rules();
+    c.team();
     let mut seen = HashSet::new();
     for w in &f.workflows {
         if !seen.insert(&w.name) {
@@ -161,6 +164,11 @@ pub fn check(f: &File) -> Vec<String> {
             .iter()
             .cloned()
             .chain(f.texts.iter().map(|t| t.name.clone()))
+            .chain(
+                f.team
+                    .iter()
+                    .flat_map(|t| t.metrics.iter().map(|m| m.name.clone())),
+            )
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
         let mut params = HashSet::new();
@@ -220,6 +228,12 @@ impl<'a> Checker<'a> {
                     .iter()
                     .cloned()
                     .chain(self.f.texts.iter().map(|t| t.name.clone()))
+                    .chain(
+                        self.f
+                            .team
+                            .iter()
+                            .flat_map(|t| t.metrics.iter().map(|m| m.name.clone())),
+                    )
                     .collect()];
                 self.names(cond, &scopes, &mut vec![], *line);
                 if !known(self, pattern) {
@@ -337,6 +351,138 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Signals, who listens to them, and the team's figures.
+    fn team(&mut self) {
+        let mut seen = HashSet::new();
+        for s in &self.f.signals {
+            if !seen.insert(&s.name) {
+                self.err(s.line, format!("signal `{}` is declared twice", s.name));
+            }
+            self.ty(&s.ty, s.line);
+        }
+        if let Some(team) = &self.f.team {
+            let mut names = HashSet::new();
+            for m in &team.metrics {
+                if !names.insert(&m.name) {
+                    self.err(
+                        m.line,
+                        format!("the team has two metrics named `{}`", m.name),
+                    );
+                }
+                if self.f.texts.iter().any(|t| t.name == m.name) || self.f.context.contains(&m.name)
+                {
+                    self.err(
+                        m.line,
+                        format!(
+                            "`{}` is already an imported text or a context value",
+                            m.name
+                        ),
+                    );
+                }
+                // A figure, a word or a flag: something a person reads at a glance.
+                if !matches!(m.ty, Type::Int | Type::Text | Type::Bool) {
+                    self.err(
+                        m.line,
+                        format!("metric `{}` is an Int, a Text or a Bool", m.name),
+                    );
+                } else if crate::expr::conform(&m.start, &m.ty, self.f).is_err() {
+                    self.err(
+                        m.line,
+                        format!(
+                            "metric `{}` starts from {}, which is not a {}",
+                            m.name,
+                            m.start,
+                            crate::expr::type_name(&m.ty)
+                        ),
+                    );
+                }
+            }
+            let scopes: Scopes = vec![team.metrics.iter().map(|m| m.name.clone()).collect()];
+            for (e, _, line) in &team.targets {
+                self.names(e, &scopes, &mut vec![], *line);
+            }
+        }
+        fn nested<'b>(steps: &'b [Step], out: &mut Vec<&'b Listen>) {
+            for s in steps {
+                if let Step::Workflow(w) = s {
+                    out.extend(&w.body.listens);
+                    nested(&w.body.steps, out);
+                }
+                for b in s.blocks() {
+                    nested(b, out);
+                }
+            }
+        }
+        for w in &self.f.workflows {
+            let mut inner = vec![];
+            nested(&w.body.steps, &mut inner);
+            for l in inner {
+                self.err(l.line, "a signal begins a run: `on signal` goes in a workflow of the file, not in one nested in another".into());
+            }
+            for l in &w.body.listens {
+                let Some(sig) = self.f.signal(&l.signal) else {
+                    let hint = near(&l.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                    self.err(
+                        l.line,
+                        format!("`on signal {}`: no signal of that name{hint}", l.signal),
+                    );
+                    continue;
+                };
+                if !self.f.roles.contains(&l.role) {
+                    let hint = near(&l.role, self.f.roles.iter().map(|r| r.as_str()));
+                    self.err(
+                        l.line,
+                        format!(
+                            "`on signal {}`: role `{}` is not declared{hint}",
+                            l.signal, l.role
+                        ),
+                    );
+                } else if w
+                    .body
+                    .access
+                    .as_ref()
+                    .is_some_and(|a| !a.run.is_empty() && !a.run.contains(&l.role))
+                {
+                    self.err(
+                        l.line,
+                        format!(
+                            "`on signal {}`: `{}` may not run `{}` (see its `access`)",
+                            l.signal, l.role, w.name
+                        ),
+                    );
+                }
+                // The signal is what the workflow is given.
+                match w.params.first() {
+                    Some(p) if p.ty == sig.ty => {}
+                    _ => self.err(
+                        l.line,
+                        format!(
+                            "`{}` listens to `{}`: its first input must be the signal, a {}",
+                            w.name,
+                            l.signal,
+                            crate::expr::type_name(&sig.ty)
+                        ),
+                    ),
+                }
+                if let Some(p) = w.params.iter().skip(1).find(|p| p.default.is_none()) {
+                    self.err(
+                        l.line,
+                        format!("`{}` is begun by a signal: nobody is there to give `{}`, give it a default", w.name, p.name),
+                    );
+                }
+                if !self.f.context.is_empty() {
+                    self.err(
+                        l.line,
+                        format!(
+                            "a run begun by a signal is given no context, and this program uses `{}`",
+                            self.f.context.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     /// A schedule starts a whole run with nobody there: it belongs to a
     /// workflow of the file, one that needs nothing it is not given.
     fn schedules(&mut self) {
@@ -442,6 +588,12 @@ impl<'a> Checker<'a> {
                 format!(
                     "`{name}` is already an imported text or a context value: choose another name"
                 ),
+            );
+        }
+        if self.f.metric(name).is_some() {
+            self.err(
+                line,
+                format!("`{name}` is one of the team's metrics: choose another name (to change it, `post {name} = ...`)"),
             );
         }
     }
@@ -1067,6 +1219,39 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &a.out_name, a.line);
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
+                Step::Emit(e) => {
+                    if self.f.signal(&e.signal).is_none() {
+                        let hint = near(&e.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                        self.err(
+                            e.line,
+                            format!("`emit {}`: no signal of that name{hint}", e.signal),
+                        );
+                    }
+                    self.names(&e.value, scopes, &mut vec![], e.line);
+                }
+                Step::Post(po) => {
+                    match self.f.metric(&po.metric) {
+                        None => {
+                            let all: Vec<&str> = self
+                                .f
+                                .team
+                                .iter()
+                                .flat_map(|t| t.metrics.iter().map(|m| m.name.as_str()))
+                                .collect();
+                            let hint = near(&po.metric, all.into_iter());
+                            self.err(
+                                po.line,
+                                format!("`post {}`: the team has no such metric{hint}", po.metric),
+                            );
+                        }
+                        Some(m) if po.add && m.ty != Type::Int => self.err(
+                            po.line,
+                            format!("`post {} += ...`: only a number can be added to", po.metric),
+                        ),
+                        Some(_) => {}
+                    }
+                    self.names(&po.value, scopes, &mut vec![], po.line);
+                }
                 Step::Parallel(steps, line) => {
                     if steps.len() < 2 {
                         self.err(*line, "a `parallel` block needs at least two steps".into());
@@ -1434,10 +1619,30 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        // A signal leads to every workflow that listens to it: a ring of
+        // signals would begin runs without end.
+        fn emitted<'s>(steps: &'s [Step], out: &mut Vec<&'s str>) {
+            for s in steps {
+                match s {
+                    Step::Emit(e) => out.push(&e.signal),
+                    Step::Workflow(w) => emitted(&w.body.steps, out),
+                    _ => {
+                        for b in s.blocks() {
+                            emitted(b, out);
+                        }
+                    }
+                }
+            }
+        }
         let mut graph: HashMap<&str, Vec<&str>> = HashMap::new();
         for w in &self.f.workflows {
             let mut t = vec![];
             targets(&w.body.steps, &mut t);
+            let mut signals = vec![];
+            emitted(&w.body.steps, &mut signals);
+            for sig in signals {
+                t.extend(self.f.listeners(sig).iter().map(|(l, _)| l.name.as_str()));
+            }
             graph.insert(&w.name, t);
         }
         fn reaches(
@@ -1455,7 +1660,7 @@ impl<'a> Checker<'a> {
         for w in &self.f.workflows {
             if reaches(&graph, &w.name, &w.name, &mut HashSet::new()) {
                 self.errs.push(format!(
-                    "line {}: workflow `{}` runs itself: the plan would never end",
+                    "line {}: workflow `{}` runs itself, directly or through a spawn or a signal: it would never end",
                     w.line, w.name
                 ));
             }

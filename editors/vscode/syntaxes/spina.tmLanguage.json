@@ -32,7 +32,7 @@
       ]
     },
     "declaration": {
-      "match": "\\b(workflow|task|agent|tools|handlers|type|test|rule)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+      "match": "\\b(workflow|task|agent|tools|handlers|type|test|rule|signal)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
       "captures": {
         "1": { "name": "keyword.declaration.spina" },
         "2": { "name": "entity.name.function.spina" }
@@ -48,7 +48,7 @@
     },
     "keyword": {
       "name": "keyword.other.spina",
-      "match": "\\b(policy|approve|limit|turns|money|on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
+      "match": "\\b(team|metric|target|emit|post|signal|policy|approve|limit|turns|money|on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
     },
     "constant": {
       "name": "constant.language.spina",

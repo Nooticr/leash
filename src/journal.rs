@@ -547,6 +547,27 @@ pub fn fmt_event(ev: &Value) -> String {
         "run.done" => short(&d["output"], 70),
         "task.started" => format!("attempt {}  agent {}", d["attempt"], s(&d["agent"])),
         "tool.called" => format!("{}({})", s(&d["tool"]), short(&d["args"], 50)),
+        "signal.emitted" => format!(
+            "{}  -> {}",
+            short(&d["value"], 60),
+            d["begun"]
+                .as_array()
+                .map(|b| if b.is_empty() {
+                    "nobody listens".to_string()
+                } else {
+                    b.iter()
+                        .filter_map(|x| x["workflow"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default()
+        ),
+        "metric.posted" => format!(
+            "{} {} -> now {}",
+            if d["add"] == true { "+" } else { "=" },
+            short(&d["value"], 40),
+            short(&d["now"], 40)
+        ),
         "run.spawned" => format!(
             "{} begun on its own as {}",
             short(&d["workflow"], 40),

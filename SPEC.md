@@ -449,6 +449,67 @@ spawned or scheduled run is a run of its own, with its own count.
 The compiler refuses a line that could never apply: a tool that does not
 exist, a role that is not declared, a currency no agent is priced in.
 
+### A team: several workflows, one goal
+
+```
+signal signup_spike: Spike              // something that can happen, and what is known of it
+
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups_this_week: Int = 0     // a figure everyone reads and moves
+  metric open_incidents:    Int = 0
+  target signups_this_week >= 500       // what "the goal is met" means
+  target open_incidents == 0
+}
+
+workflow watch() -> Text {
+  schedule every 1h as owner
+  task measure -> stats: Stats { … }
+  post signups_this_week += stats.signups          // moves the figure
+  emit signup_spike(Spike { day: stats.day, signups: stats.signups })
+  …
+}
+
+workflow celebrate(spike: Spike) -> Text {
+  on signal signup_spike as marketing              // begins because of the signal
+  …
+}
+```
+
+A team is the workflows of one program: each has its own job, its own agent,
+its own plan, and each run of each is guaranteed as any run is. What makes
+them a team is three things, and none of them is agents talking to each other.
+
+- **Signals.** `emit name(value)` says that something happened. Every workflow
+  that carries `on signal name as role` then begins a run of its own, as that
+  role, with the value as its first input. The one that emits does not know
+  who listens, and does not wait. A signal has a type; the compiler checks
+  what is emitted and what each listener expects. A signal nobody listens to
+  is emitted all the same, and on record. The runs are begun the way `spawn`
+  begins one, under an id made from the emitting run, its step and the
+  listener: a run played again begins nobody twice.
+- **Figures.** The `team` block declares `metric`s: an `Int`, a `Text` or a
+  `Bool`, with what it is before anyone moves it. Any workflow reads one by
+  its name, in a goal, an `ensure`, an `if`, a gate. `post name = value` sets
+  it and `post name += value` adds to it. They live on a board outside the
+  runs (a file beside the journals for `spina run` and `spina serve`, whatever
+  `Engine::board` is given in a Rust program). A run sees the figures as they
+  stood when it began, plus its own posts: what it read is on its first line,
+  so it reads the same when played again. A post is applied once, whatever is
+  retried, and posts made side by side add up exactly.
+- **The goal.** Every agent of every workflow is told the team's `goal`, the
+  `target`s that say when it is met, and where the figures stand. `spina team
+  <program> --runs DIR` and `GET /team` say the same to people.
+
+The `policy` already stands over every run of every workflow: it is the
+team's as it is each member's.
+
+What a team cannot do, on purpose: no agent sends a message to another, and
+no workflow reads another's results except through a signal's value or a
+figure. Everything that passes between them is typed, on record, and in the
+audit. A ring of signals (one that would, through its listeners, be emitted
+again) does not compile: it would begin runs without end.
+
 ## 9. Tests: checking the whole loop inside the language
 
 A `test` plays an entire run. The agents and the people are written in the
@@ -597,6 +658,7 @@ spina serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen
 
 GET  /workflows                 what the program can start
 GET  /schedules                 the scheduled workflows and when each begins next
+GET  /team                      the team's goal, its figures and whether each target holds
 GET  /runs?as=role&state=       the runs this role may watch
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
@@ -623,6 +685,7 @@ the one the calling application announces: it is the one that knows its users.
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
 | `spina schedule` | when each scheduled workflow begins next |
+| `spina team [--runs DIR]` | the team's goal, figures and targets, and who listens to which signal |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:

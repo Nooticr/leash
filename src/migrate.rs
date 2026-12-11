@@ -73,6 +73,23 @@ fn declarations(file: &File) -> u32 {
             ));
         }
     }
+    for sig in &file.signals {
+        all.push_str(&format!("signal {} {}\n", sig.name, spelled(&sig.ty, file)));
+    }
+    if let Some(team) = &file.team {
+        all.push_str(&format!("team {:?}\n", team.goal));
+        for m in &team.metrics {
+            all.push_str(&format!(
+                "metric {} {} {}\n",
+                m.name,
+                spelled(&m.ty, file),
+                m.start
+            ));
+        }
+        for (_, src, _) in &team.targets {
+            all.push_str(&format!("target {src}\n"));
+        }
+    }
     for rule in &file.policy {
         all.push_str(&format!("policy {rule:?}\n"));
     }
@@ -164,6 +181,18 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                 out.insert(
                     format!("{addr}.{}{idx}", a.num),
                     (a.out_name.clone(), a.def),
+                );
+            }
+            Step::Emit(e) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", e.num),
+                    (format!("emit {}", e.signal), e.def),
+                );
+            }
+            Step::Post(po) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", po.num),
+                    (format!("post {}", po.metric), po.def),
                 );
             }
             Step::Workflow(w) => {
