@@ -1,0 +1,77 @@
+// The newer pieces at once, on a plain HTTP service: tools that are requests
+// (`api`), a tool called by the engine itself (`call`), names and lines
+// without an agent (`let`, `say`), an open task (`explore`, `pick`), a chain
+// of choices (`else if`), and a policy with a time limit on its yes and a
+// limit on the day's spending.
+
+agent worker {
+  provider:   anthropic
+  model:      "__MODEL__"
+  key:        ANT_API_KEY
+  max_turns:  6
+  max_tokens: 4000
+  system:     "You do exactly the task you are given, then hand in the result with the submit tool."
+  __AGENT__
+}
+
+api crm {
+  url: "__SERVICE__"
+  timeout: 20s
+  tool find_contact {
+    get "/contacts/{email}"
+    describe: "Find a contact by its email address"
+    input { email: Text }
+  }
+  tool add_note {
+    post "/contacts/{id}/notes"
+    describe: "Add a note to a contact"
+    input { id: Int, body: Text }
+  }
+  tool list_notes {
+    get "/contacts/{id}/notes"
+    describe: "The notes of a contact"
+    input { id: Int }
+  }
+}
+
+use roles { owner }
+
+type Contact { id: Int, name: Text, company: Text }
+
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+
+policy {
+  approve tool_call crm.add_note by owner timeout 1h
+  limit tool_call crm.add_note to 1
+  limit turns 40
+  limit money "5.00" USD per day
+}
+
+workflow main(email: Text) -> Text {
+  agent: worker
+  on fail { retry 2 then notify owner "The note did not get there" then abort }
+
+  call find_contact(email: email) -> who: Contact
+  let first = who.name.split(" ").first
+  say "Preparing a note for {first}, of {who.company}"
+
+  task opening -> line: Text {
+    goal:    "An opening line for a first message to {who.name}, of {who.company}. Use the first name, {first}."
+    tools:   []
+    explore: 3
+    pick:    "the most natural one, and the most specific to the company"
+    ensure brief(line, 25)
+    ensure line.contains(first)
+  }
+
+  let size = if line.words > 14 { yield "long" } else if line.words > 7 { yield "medium" } else { yield "short" }
+
+  task save -> receipt: Text {
+    goal:  "Save this line, exactly as it is, as a note on contact number {who.id} with add_note, then hand in the word saved. The line: {line}"
+    tools: [add_note]
+    ensure check list_notes(id: who.id).contains(line)
+  }
+
+  ensure receipt.exists
+  return "{size} | {line}"
+}

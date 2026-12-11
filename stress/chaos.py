@@ -42,6 +42,9 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def do_GET(self):
+        self.do_POST()
+
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
         fault = None
@@ -60,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
             time.sleep(3)
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
         try:
-            r = client.post(TARGET + self.path, content=body, headers=headers)
+            r = client.request(self.command, TARGET + self.path, content=body, headers=headers)
         except httpx.HTTPError as e:
             self.send_response(502)
             msg = str(e).encode()

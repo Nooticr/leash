@@ -526,12 +526,29 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             }
         }
     }
+    // A run that already exists is resumed as what it is: its own workflow
+    // and the role that started it, unless the command says otherwise (and
+    // is then held to them). Found on a real run: resuming one whose
+    // workflow was not `main` was refused, the command having assumed it.
+    let begun = flags
+        .get("journal")
+        .and_then(|j| std::fs::read_to_string(j).ok())
+        .and_then(|t| serde_json::from_str::<Value>(t.lines().next()?).ok())
+        .filter(|e| e["kind"] == "run.started")
+        .map(|e| e["data"].clone());
+    if let (None, Some(d)) = (&named, &begun) {
+        named = d["workflow"].as_str().map(String::from);
+    }
     let wf = program.workflow(named.as_deref())?;
     // Who runs it: said with --as, or else the first role allowed to, or
     // the program's first role. A program with no roles needs none.
-    let role = match flags.get("as") {
-        Some(r) => r.clone(),
-        None => wf
+    let role = match (
+        flags.get("as"),
+        begun.as_ref().and_then(|d| d["by"].as_str()),
+    ) {
+        (Some(r), _) => r.clone(),
+        (None, Some(by)) => by.to_string(),
+        (None, None) => wf
             .body
             .access
             .as_ref()

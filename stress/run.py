@@ -98,7 +98,9 @@ def one(args, job, i):
     if chaos == "api":
         agent += '\n  url: "%s"' % args.api_chaos
     tools = args.tools_chaos if chaos == "tools" else args.tools
+    service = args.service_chaos if chaos == "tools" and args.service_chaos else args.service
     src = src.replace("__MODEL__", model).replace("__TOOLS__", tools).replace("__AGENT__", agent)
+    src = src.replace("__SERVICE__", service)
     open(os.path.join(work, "main.spina"), "w", encoding="utf-8").write(src)
 
     book = "book-" + uuid.uuid4().hex[:12]
@@ -108,6 +110,7 @@ def one(args, job, i):
         "ledger": {"book": book},
         "triage": {"team": "platform"},
         "governed": {"book": book},
+        "desk": {"email": "%s-%s@example.org" % (["ana.roy", "bo.lund", "cy.marsh"][i % 3], uuid.uuid4().hex[:10])},
         "team": {"site": "%s-%s" % (HOURS[i % len(HOURS)], uuid.uuid4().hex[:10])},
     }[program]
     cmd = [args.spina, "run", work, "--as", "owner", "--input", json.dumps(inputs), "--journal", journal, "--env-file", args.env_file]
@@ -264,6 +267,28 @@ def one(args, job, i):
                 right["celebrate"] = "failed" if errors > 20 else "done"
             correct = ends == right
         evs = events(journal)
+    elif program == "desk":
+        # Tools that are plain HTTP requests, one of them guarded by the
+        # policy; an open task; a tool called by the engine itself.
+        sdb = sqlite3.connect(args.service_db, timeout=30)
+        row = sdb.execute("select id from contacts where email = ?", (inputs["email"],)).fetchone()
+        notes = [r[0] for r in sdb.execute("select body from notes where contact = ?", (row[0],)).fetchall()] if row else []
+        sdb.close()
+        asked = [e for e in evs if e["kind"] == "ask.waiting" and "!" in e["data"].get("id", "")]
+        if len(notes) > 1:
+            violations.append("the note was written %d times" % len(notes))
+        if notes and not asked:
+            violations.append("the note was written and nobody was asked")
+        if state == "done":
+            line = final.split(" | ", 1)[1] if isinstance(final, str) and " | " in final else None
+            candidates = sum(1 for e in evs if e["kind"] == "task.done" and e["path"].endswith("]") and "/opening[" in e["path"])
+            if candidates != 3:
+                violations.append("%d candidate(s) were written, not 3" % candidates)
+            if not any(e["kind"] == "call.done" for e in evs):
+                violations.append("done, and the engine's own call is not on record")
+            if notes != [line]:
+                violations.append("done, but the service holds %s and the run kept %r" % (notes, line))
+            correct = notes == [line] and line is not None
     elif program == "governed":
         # The policy asks a person before the ledger is written (this kit
         # says yes), a workflow runs beside the others, and one is spawned.
@@ -330,6 +355,9 @@ def main():
     ap.add_argument("--tools-chaos", default="")
     ap.add_argument("--api-chaos", default="")
     ap.add_argument("--db", required=True)
+    ap.add_argument("--service", default="", help="the plain HTTP service (stress/api.py)")
+    ap.add_argument("--service-chaos", default="", help="the same, through chaos.py")
+    ap.add_argument("--service-db", default="")
     ap.add_argument("--plan", required=True)
     ap.add_argument("--parallel", type=int, default=8)
     args = ap.parse_args()

@@ -1936,10 +1936,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .iter()
                 .filter(|ap| ap.answer.as_deref() == Some("reject"))
                 .map(|ap| {
+                    // A time limit is not a person: say which it was.
                     if ap.timed_out {
-                        format!("{} (nobody answered in time)", ap.tool)
+                        format!("nobody answered in time about its call to {}", ap.tool)
                     } else {
-                        ap.tool.clone()
+                        format!("a person refused its call to {}", ap.tool)
                     }
                 })
                 .collect();
@@ -1962,7 +1963,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "task.attempt_failed",
                     self.journal.interrupted(&a) + 1,
                     json!({"attempt": self.journal.interrupted(&a) + 1,
-                        "reason": format!("a person refused its call to {}", refused[0]), "cost": 0}),
+                        "reason": refused[0], "cost": 0}),
                 );
                 continue;
             }
@@ -2047,9 +2048,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 Err(Fault::Attempt(m, turns)) => {
                     let m = match refused.first() {
-                        Some(tool) if !m.contains("a person refused") => {
-                            format!("{m} (a person refused its call to {tool})")
-                        }
+                        Some(why) if !m.contains(why.as_str()) => format!("{m} ({why})"),
                         _ => m,
                     };
                     self.emit(
@@ -2404,11 +2403,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Ok(ans) if ans["answer"] == "approve" => {}
                         // A no ends the attempt: the model is not left to
                         // argue with it, turn after turn.
-                        Ok(_) => {
-                            return Err(Fault::Attempt(
-                                format!("a person refused its call to {full}"),
-                                turns,
-                            ))
+                        Ok(ans) => {
+                            let why = if ans["by"] == "timeout" {
+                                format!("nobody answered in time about its call to {full}")
+                            } else {
+                                format!("a person refused its call to {full}")
+                            };
+                            return Err(Fault::Attempt(why, turns));
                         }
                         Err(_) => return Err(Fault::Waiting),
                     }

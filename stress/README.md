@@ -28,9 +28,11 @@ it never does so silently, and never passes a result its checks refuse.
 | `programs/research` | a tool, an exact quote, two tasks side by side, a loop, a `repeat`, a branch |
 | `programs/ledger` | a tool that writes, a sub-workflow per order, two at a time |
 | `programs/triage` | structured results, a `judge`, and a person asked in the middle |
+| `programs/desk` | tools that are plain HTTP requests (`api`), `call`, `let`, `say`, `else if`, an open task, a policy with a time limit and a daily limit |
 | `programs/team` | three workflows as a team: a watcher that posts figures and emits signals, a writer and an analyst begun by them |
 | `programs/governed` | a `policy` (a person's yes before the ledger is written, limits), `rule`s, `start`/`await`, `spawn`, a `schedule` |
 | `server.py` | a real MCP server (official Python SDK, streamable HTTP): reads files, writes a SQLite ledger, honours `_meta.idempotencyKey` |
+| `api.py` | a plain HTTP service (contacts and notes, SQLite, honours `Idempotency-Key`), for the `api` tools |
 | `chaos.py` | a proxy that refuses, drops, slows, or passes a request on and then loses the answer |
 | `run.py` | runs a plan, kills the engine at random when asked to, answers the questions, checks the four rules |
 
@@ -187,3 +189,40 @@ with `gate tool_call social.publish_post { require open_incidents == 0 }`.
 Played again on the server with Haiku 5.5: the campaign waited, the incident
 was opened, the owner said yes, the gate stopped the call, nothing was
 published, and the owner was told.
+
+## The later pieces, on a real model (11 December 2026)
+
+Everything added after the teams was run with Claude Haiku 5.5: the mark of a
+played run, the time limit on a policy's yes, the day's spending limit, what
+began a run, signals from outside, open tasks, the launch with no options,
+the new steps and operations, and tools that are plain HTTP requests
+(`programs/desk`, on `api.py`).
+
+Through the kit: 40 runs of `desk` (16 clean, 8 with the engine killed, 8
+with the HTTP service broken one request in four, 8 with the model API
+broken), 40 done, every result right, no rule broken, 0.06 USD. In each: the
+engine's own call to the service, three candidates and a pick, a yes before
+the note is written, and exactly one note on the service. Then 16 team runs
+again, 16 as their hour says.
+
+By hand, once each:
+
+| What was tried | What happened |
+|---|---|
+| `spina run email=…` in the program's directory, no other option | it ran as the owner and waited for its yes |
+| Two processes playing the same run at once | one finished it, the other was refused and told which process held it; one note |
+| A yes nobody gave, time limit one minute | failed after the minute, the owner told, nothing written |
+| `limit money "0.0008" USD per day`, two runs | the first stopped at 0.000808; the second took no turn at all |
+| `spina emit signup_spike` with a value | the listener began, waited for its yes, published once; `spina team` shows it begun from outside |
+| The same with a value of the wrong type | refused: `Spike.day: expected Text, got 3` |
+
+What these runs found, each fixed and under a test:
+
+- resuming a waiting run without naming its workflow was refused when the
+  workflow was not `main`: the command assumed it. A run is now resumed as
+  the workflow and the role it was begun with;
+- a yes nobody gave in time was reported as "a person refused its call".
+
+What this does not show: one small model, one day; `schedule cron` and `at`
+fired by no server; `wait` longer than a second; the `header:` of an `api`
+and a real third-party API.

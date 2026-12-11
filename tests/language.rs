@@ -6239,3 +6239,83 @@ fn a_tool_can_be_a_plain_http_request() {
         refused(&ok.replace(from, to), why);
     }
 }
+
+#[test]
+fn a_time_limit_is_not_called_a_person() {
+    // Seen on a real run: a yes nobody gave in time was reported as "a
+    // person refused its call".
+    let p = accepted(&governed("  approve tool_call mail.* by owner timeout 1m"));
+    let j = scratch("timeout-wording.jsonl");
+    let mut host = mailer(&["ana@example.org"]);
+    assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
+    // As if the question had been put two minutes ago.
+    let text = std::fs::read_to_string(&j).unwrap();
+    let lines: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let mut e: Value = serde_json::from_str(l).unwrap();
+            if e["kind"] == "ask.waiting" {
+                e["data"]["at"] = json!(e["data"]["at"].as_u64().unwrap() - 120_000);
+            }
+            format!("{e}\n")
+        })
+        .collect();
+    std::fs::write(&j, lines.concat()).unwrap();
+    let end = play(&p, &j, &mut host);
+    assert!(
+        matches!(end, Outcome::Failed(ref m) if m.contains("nobody answered in time about its call to mail.send") && !m.contains("a person refused")),
+        "{end:?}"
+    );
+    assert_eq!(host.sent, 0);
+    assert!(kinds(&j).contains(&"notify.sent".to_string()));
+}
+
+#[test]
+fn a_run_is_resumed_as_what_it_is() {
+    use std::process::Command;
+    let bin = env!("CARGO_BIN_EXE_spina");
+    let dir = std::path::PathBuf::from(scratch("cli-resume"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.spina"),
+        r#"use roles { owner, helper }
+workflow main() -> Text {
+  return "the main one"
+}
+workflow other(word: Text = "x") -> Text {
+  access { run: [helper] watch: [helper] decide: [helper] }
+  ask helper -> ok: Approval { label: "go?" }
+  ensure word.exists
+  return "the other one, {word}"
+}
+"#,
+    )
+    .unwrap();
+    let out = |args: &[&str]| {
+        let o = Command::new(bin)
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr),
+        )
+    };
+    // Begun by its name, as the first role that may run it; it waits.
+    let (code, text) = out(&["run", "other", "word=hi", "--journal", "r.jsonl"]);
+    assert!(code == 2 && text.contains("other by helper"), "{text}");
+    assert_eq!(
+        out(&["answer", "r.jsonl", "1.1", "approve", "--as", "helper"]).0,
+        0
+    );
+    // Resumed with nothing said: it is still `other`, still by `helper`.
+    let (code, text) = out(&["run", "--journal", "r.jsonl"]);
+    assert!(code == 0 && text.contains("the other one, hi"), "{text}");
+    // Said to be another workflow, it is refused, not replayed as one.
+    std::fs::remove_file(dir.join("r.jsonl")).unwrap();
+    out(&["run", "other", "--journal", "r.jsonl"]);
+    let (code, text) = out(&["run", "main", "--journal", "r.jsonl"]);
+    assert!(code == 1 && text.contains("this run is `other`"), "{text}");
+}
