@@ -1770,3 +1770,148 @@ fn an_agent_inside_a_repeat_is_told_what_the_loop_is_aiming_for() {
         host.1[1]
     );
 }
+
+// ------------------------------------- prompts in Markdown, keys in .env
+
+fn project(name: &str, files: &[(&str, &str)]) -> String {
+    let dir = std::env::temp_dir().join(format!("aether-proj-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, text) in files {
+        let p = dir.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    dir.to_string_lossy().to_string()
+}
+
+const WITH_PROMPTS: &str = r#"
+import "prompts/voice.md" as voice
+import "prompts/rules.md" as rules
+
+agent a { provider: http url: "http://x" system: voice }
+use roles { owner }
+
+workflow main() -> Text {
+  agent: a
+  system: rules
+  on fail { retry 0 then notify owner "x" then abort }
+  task t -> out: Text {
+    system: "For this task only. Remember: {rules}"
+    goal: "g" tools: []
+    ensure out.exists
+  }
+  ensure out.exists
+  return out
+}
+"#;
+
+#[test]
+fn a_system_prompt_can_live_in_a_markdown_file() {
+    let dir = project(
+        "md",
+        &[
+            ("main.aether", WITH_PROMPTS),
+            (
+                "prompts/voice.md",
+                "# Voice\n\nYou write plainly. Braces {like these} are just text.\n",
+            ),
+            ("prompts/rules.md", "Never promise anything.\n"),
+        ],
+    );
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let j = scratch("md.jsonl");
+    run(&p, &j, "v");
+    let text = std::fs::read_to_string(&j).unwrap();
+    let started: Value = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|e| e["kind"] == "task.started")
+        .unwrap();
+    // The agent's file first, then the workflow's, then the task's own words.
+    assert_eq!(
+        started["data"]["system"],
+        "# Voice\n\nYou write plainly. Braces {like these} are just text.\n\nNever promise anything.\n\nFor this task only. Remember: Never promise anything."
+    );
+
+    // The prompt is part of the program: changing the file changes the plan.
+    let before = p.plan.clone();
+    std::fs::write(
+        format!("{dir}/prompts/rules.md"),
+        "Promise nothing, ever.\n",
+    )
+    .unwrap();
+    assert_ne!(Program::load(&dir).unwrap().plan, before);
+}
+
+#[test]
+fn imports_of_text_that_the_compiler_refuses() {
+    let load = |main: &str| {
+        let dir = project(
+            "bad",
+            &[
+                ("main.aether", main),
+                ("prompts/voice.md", "v"),
+                ("prompts/rules.md", "r"),
+            ],
+        );
+        Program::load(&dir).err().unwrap_or_default().join("\n")
+    };
+    assert!(load(&WITH_PROMPTS.replace("\" as voice", "\"")).contains("imported under a name"));
+    assert!(load(&WITH_PROMPTS.replace("voice.md", "nowhere.md")).contains("nowhere.md"));
+    assert!(
+        load(&WITH_PROMPTS.replace("system: voice", "system: voise"))
+            .contains("did you mean `voice`?")
+    );
+    assert!(
+        load(&WITH_PROMPTS.replace("system: rules\n", "system: rulez\n"))
+            .contains("`rulez` is read before")
+    );
+    assert!(load(&WITH_PROMPTS.replace("as rules", "as voice"))
+        .contains("already the name of something else"));
+    let dir = project(
+        "alias",
+        &[
+            ("main.aether", "import \"other.aether\" as x\n"),
+            ("other.aether", ""),
+        ],
+    );
+    assert!(Program::load(&dir).err().unwrap()[0].contains("imported whole"));
+    assert!(Program::parse("import \"x.md\" as x").err().unwrap()[0]
+        .contains("load the program from disk"));
+}
+
+#[test]
+fn keys_come_from_a_dot_env_beside_the_program_and_the_machine_wins() {
+    let dir = project("env", &[
+        ("main.aether", "agent a { provider: anthropic model: \"m\" key: AETHER_T_ONE }\ntools web { url: \"http://x\" key: AETHER_T_TWO use: [fetch] }\nhandlers app { url: \"http://x\" key: AETHER_T_THREE use: [h] }\n"),
+        (".env", "# keys\nAETHER_T_ONE=\"from file\"\nexport AETHER_T_TWO=two # trailing comment\nAETHER_T_THREE='three'\n"),
+    ]);
+    std::env::set_var("AETHER_T_ONE", "from machine");
+    std::env::remove_var("AETHER_T_TWO");
+    std::env::remove_var("AETHER_T_THREE");
+    assert_eq!(
+        aether::load_dotenv(&dir).unwrap(),
+        Some(format!("{dir}/.env"))
+    );
+    assert_eq!(
+        std::env::var("AETHER_T_ONE").unwrap(),
+        "from machine",
+        "the machine's own value is kept"
+    );
+    assert_eq!(std::env::var("AETHER_T_TWO").unwrap(), "two");
+    assert_eq!(std::env::var("AETHER_T_THREE").unwrap(), "three");
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(p.missing_keys().is_none());
+    let needs = p.needs();
+    assert!(needs[0].from.is_none() && needs[1].from.as_deref() == Some(&format!("{dir}/.env")));
+    // A file named on the command line wins over everything.
+    std::fs::write(format!("{dir}/explicit.env"), "AETHER_T_ONE=explicit\n").unwrap();
+    aether::load_env(&format!("{dir}/explicit.env"), true).unwrap();
+    assert_eq!(std::env::var("AETHER_T_ONE").unwrap(), "explicit");
+
+    std::fs::write(format!("{dir}/broken.env"), "just words\n").unwrap();
+    assert!(aether::load_env(&format!("{dir}/broken.env"), false)
+        .unwrap_err()
+        .contains("expected NAME=value"));
+    assert_eq!(aether::load_dotenv("/nonexistent/place").unwrap(), None);
+}

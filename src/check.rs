@@ -111,6 +111,15 @@ pub fn check(f: &File) -> Vec<String> {
             }
         }
     }
+    let mut texts = HashSet::new();
+    for t in &f.texts {
+        if !texts.insert(&t.name) || f.context.contains(&t.name) {
+            c.err(
+                t.line,
+                format!("`{}` is already the name of something else", t.name),
+            );
+        }
+    }
     c.agents();
     c.tests();
     for t in &f.types {
@@ -142,7 +151,12 @@ pub fn check(f: &File) -> Vec<String> {
                 w.line, w.name
             ));
         }
-        let mut scopes: Scopes = vec![f.context.iter().cloned().collect()];
+        let mut scopes: Scopes = vec![f
+            .context
+            .iter()
+            .cloned()
+            .chain(f.texts.iter().map(|t| t.name.clone()))
+            .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
         let mut params = HashSet::new();
         for p in &w.params {
@@ -304,6 +318,12 @@ impl<'a> Checker<'a> {
                         a.name
                     ),
                 ),
+            }
+            if let Some(name) = &a.system_ref {
+                if !self.f.texts.iter().any(|t| &t.name == name) {
+                    let hint = near(name, self.f.texts.iter().map(|t| t.name.as_str()));
+                    self.err(a.line, format!("agent `{}`: `system: {name}` names no imported text (`import \"file.md\" as {name}`){hint}", a.name));
+                }
             }
             if let Some(t) = &a.thinking {
                 if !["off", "low", "medium", "high", "xhigh", "max"].contains(&t.as_str()) {

@@ -289,6 +289,22 @@ pub struct TypeDecl {
     pub line: usize,
 }
 
+/// `import "other.aether"` brings in declarations; `import "voice.md" as
+/// voice` brings in the file's text under a name.
+#[derive(Debug, Clone)]
+pub struct Import {
+    pub path: String,
+    pub alias: Option<String>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct TextFile {
+    pub name: String,
+    pub content: String,
+    pub line: usize,
+}
+
 /// An agent, described entirely in the file: which model, how it is reached,
 /// what it is told and how hard it thinks.
 #[derive(Debug, Clone, Default)]
@@ -302,6 +318,8 @@ pub struct AgentDecl {
     /// The NAME of an environment variable on the server, never a secret.
     pub key: Option<String>,
     pub system: Option<String>,
+    /// `system: name`, where the name is an imported text.
+    pub system_ref: Option<String>,
     /// `off`, `low`, `medium`, `high`, `xhigh` or `max`.
     pub thinking: Option<String>,
     pub max_tokens: Option<i64>,
@@ -365,7 +383,9 @@ pub struct TestDecl {
 #[derive(Debug, Clone, Default)]
 pub struct File {
     /// `import "other.aether"`, relative to the importing file.
-    pub imports: Vec<(String, usize)>,
+    pub imports: Vec<Import>,
+    /// Text files brought in by `import "x.md" as name`: a value like any other.
+    pub texts: Vec<TextFile>,
     pub agents: Vec<AgentDecl>,
     pub tools: Vec<Endpoint>,
     pub handler_sets: Vec<Endpoint>,

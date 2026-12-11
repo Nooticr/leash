@@ -9,17 +9,38 @@ use sha2::{Digest, Sha256};
 /// A fingerprint of the program, blind to comments and layout. A run records
 /// it and refuses to resume under a different one.
 pub fn plan_hash(src: &str) -> String {
+    plan_hash_of(&[src], &[])
+}
+
+/// The fingerprint of a whole program: its `.aether` sources, read word by
+/// word, and the text files it imports, read as they are. A prompt in a
+/// Markdown file is part of the program: changing it changes the plan.
+pub fn plan_hash_of(sources: &[&str], texts: &[&str]) -> String {
     let mut h = Sha256::new();
-    for t in lex(src).unwrap_or_default() {
-        let piece = match t.tok {
-            Tok::Ident(s) | Tok::Dur(s) => s,
-            Tok::Str(s) => format!("{s:?}"),
-            Tok::Int(n) => n.to_string(),
-            Tok::Sym(s) => s.to_string(),
-            Tok::Eof => String::new(),
-        };
-        h.update(piece.as_bytes());
-        h.update([0]);
+    for src in sources {
+        match lex(src) {
+            Ok(tokens) => {
+                for t in tokens {
+                    let piece = match t.tok {
+                        Tok::Ident(s) | Tok::Dur(s) => s,
+                        Tok::Str(s) => format!("{s:?}"),
+                        Tok::Int(n) => n.to_string(),
+                        Tok::Sym(s) => s.to_string(),
+                        Tok::Eof => String::new(),
+                    };
+                    h.update(piece.as_bytes());
+                    h.update([0]);
+                }
+            }
+            // Never a blank fingerprint: what cannot be read word by word is
+            // read as it is.
+            Err(_) => h.update(src.as_bytes()),
+        }
+        h.update([1]);
+    }
+    for t in texts {
+        h.update(t.as_bytes());
+        h.update([2]);
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }

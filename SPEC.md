@@ -36,10 +36,18 @@ import "types.aether"
 import "prospection.aether"
 import "tests.aether"
 
-agent redacteur { … }
+import "prompts/redacteur.md" as voix_redacteur    // un fichier texte, sous un nom
+
+agent redacteur { system: voix_redacteur … }
 tools web { … }
 use roles { owner, admin, member }
 ```
+
+`import "x.aether"` apporte des déclarations. `import "x.md" as nom` apporte
+le texte d'un fichier sous un nom : c'est une valeur comme une autre, lisible
+par `system: nom` ou dans un texte par `{nom}`. Le texte du fichier est pris tel
+quel (ses accolades ne sont pas interprétées) et fait partie du programme : le
+modifier change l'empreinte du plan.
 
 Les noms acceptent tous les alphabets (`rédacteur`, `société`). Dans une
 chaîne, `{nom}` insère une valeur ; `\{` et `\}` écrivent une accolade.
@@ -57,7 +65,7 @@ agent redacteur {
   provider:   anthropic              // anthropic | openai | http
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
-  system:     "Tu écris en français, simplement."
+  system:     "Tu écris en français, simplement."   // ou : system: voix_redacteur
   max_turns:  8                      // tours de modèle pour une tentative
   max_tokens: 16000
   url:        "https://…"            // pour un point d'accès qui n'est pas celui par défaut
@@ -395,8 +403,15 @@ ses utilisateurs.
 | `aether migrate` | fait passer un run en attente sur un programme modifié |
 | `aether run`, `serve` | de vrais agents ; refusent de démarrer s'il manque une clé |
 
-Les clés ne sont jamais dans les fichiers : un programme ne nomme que les
-variables qui les portent, données par l'environnement ou par `--env-file`.
+Les clés ne sont jamais dans le programme : il ne nomme que les variables qui
+les portent. Elles viennent, par ordre d'autorité :
+
+1. d'un fichier nommé par `--env-file` ;
+2. de l'environnement de la machine ;
+3. du fichier `.env` posé à côté du programme (lignes `NOM=valeur`), chargé
+   tout seul et à ne pas versionner.
+
+`aether doctor` dit pour chaque clé d'où elle vient, ou qu'elle manque.
 
 `editors/vscode/` colore les fichiers `.aether`.
 

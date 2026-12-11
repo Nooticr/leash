@@ -67,6 +67,12 @@ impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
         let file = parser::parse_file(src).map_err(|e| vec![e])?;
+        if let Some(i) = file.imports.first() {
+            return Err(vec![format!(
+                "line {}: `import` needs files: load the program from disk",
+                i.line
+            )]);
+        }
         let errs = check::check(&file);
         if !errs.is_empty() {
             return Err(errs);
@@ -89,7 +95,8 @@ impl Program {
         let mut seen: Vec<PathBuf> = vec![];
         let mut queue = vec![(entry, String::new())];
         let mut merged = ast::File::default();
-        let mut sources = String::new();
+        let mut sources: Vec<String> = vec![];
+        let mut text_sources: Vec<String> = vec![];
         while let Some((p, from)) = queue.pop() {
             let canon = p.canonicalize().unwrap_or(p.clone());
             if seen.contains(&canon) {
@@ -104,12 +111,35 @@ impl Program {
             let f = parser::parse_file_at(&src, idx * FILE_SPAN)
                 .map_err(|e| vec![locate(&e, &files)])?;
             // Reversed, so the stack hands them back in the order written.
-            for (import, line) in f.imports.iter().rev() {
-                let target = p.parent().unwrap_or(Path::new(".")).join(import);
-                queue.push((target, format!("{shown}:{}: import: ", line % FILE_SPAN)));
+            for import in f.imports.iter().rev() {
+                let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
+                let at = format!("{shown}:{}", import.line % FILE_SPAN);
+                match &import.alias {
+                    // A text file: its words, under a name.
+                    Some(name) => {
+                        if import.path.ends_with(".aether") {
+                            return Err(vec![format!("{at}: `as {name}` is for text files; an .aether file is imported whole")]);
+                        }
+                        let content = std::fs::read_to_string(&target).map_err(|e| {
+                            vec![format!("{at}: import: {}: {e}", target.display())]
+                        })?;
+                        text_sources.push(content.clone());
+                        merged.texts.push(ast::TextFile {
+                            name: name.clone(),
+                            content: content.trim_end().to_string(),
+                            line: import.line,
+                        });
+                    }
+                    None if !import.path.ends_with(".aether") => {
+                        return Err(vec![format!(
+                            "{at}: a text file is imported under a name: import \"{}\" as some_name",
+                            import.path
+                        )]);
+                    }
+                    None => queue.push((target, format!("{at}: import: "))),
+                }
             }
-            sources.push_str(&src);
-            sources.push('\n');
+            sources.push(src.clone());
             merged.agents.extend(f.agents);
             merged.tools.extend(f.tools);
             merged.handler_sets.extend(f.handler_sets);
@@ -128,9 +158,21 @@ impl Program {
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
         }
+        for a in &mut merged.agents {
+            if let Some(name) = &a.system_ref {
+                a.system = merged
+                    .texts
+                    .iter()
+                    .find(|t| &t.name == name)
+                    .map(|t| t.content.clone());
+            }
+        }
         Ok(Program {
             file: merged,
-            plan: plan::plan_hash(&sources),
+            plan: plan::plan_hash_of(
+                &sources.iter().map(String::as_str).collect::<Vec<_>>(),
+                &text_sources.iter().map(String::as_str).collect::<Vec<_>>(),
+            ),
             files,
         })
     }
@@ -422,12 +464,74 @@ pub fn with_source(err: &str) -> String {
     }
 }
 
+/// Where each variable set from a file came from, for `aether doctor`.
+static FROM_FILE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Reads `NAME=value` lines into the process's environment. With `replace`
+/// off, a variable the machine already has is left alone: the machine wins
+/// over the file. Returns the names it set.
+pub fn load_env(file: &str, replace: bool) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let mut set = vec![];
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((name, value)) = line.split_once('=') else {
+            return Err(format!("{file}:{}: expected NAME=value", n + 1));
+        };
+        let name = name.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Err(format!("{file}:{}: `{name}` is not a variable name", n + 1));
+        }
+        let value = value.trim();
+        let value = match value.chars().next() {
+            Some(q @ ('"' | '\'')) if value.len() >= 2 && value.ends_with(q) => {
+                &value[1..value.len() - 1]
+            }
+            // Unquoted: a ` #` starts a comment.
+            _ => value.split(" #").next().unwrap_or("").trim_end(),
+        };
+        if !replace && std::env::var(name).is_ok_and(|v| !v.is_empty()) {
+            continue;
+        }
+        std::env::set_var(name, value);
+        FROM_FILE
+            .lock()
+            .unwrap()
+            .push((name.to_string(), file.to_string()));
+        set.push(name.to_string());
+    }
+    Ok(set)
+}
+
+/// Loads the `.env` beside a program, if there is one. Returns its path.
+pub fn load_dotenv(program: &str) -> Result<Option<String>, String> {
+    let p = Path::new(program);
+    let dir = if p.is_dir() {
+        p
+    } else {
+        p.parent().unwrap_or(Path::new("."))
+    };
+    let file = dir.join(".env");
+    if !file.is_file() {
+        return Ok(None);
+    }
+    let shown = file.to_string_lossy().to_string();
+    load_env(&shown, false)?;
+    Ok(Some(shown))
+}
+
 /// What a program needs from the machine it runs on.
 pub struct Need {
     /// `agent redacteur`, `tools web`...
     pub what: String,
     pub var: String,
     pub set: bool,
+    /// The file the value came from, when it was not the machine's own.
+    pub from: Option<String>,
     /// Whether the program cannot work without it.
     pub required: bool,
 }
@@ -437,6 +541,15 @@ impl Program {
     /// are never in the files: only the names of the variables that hold them.
     pub fn needs(&self) -> Vec<Need> {
         let has = |v: &str| std::env::var(v).is_ok_and(|x| !x.is_empty());
+        let from = |v: &str| {
+            FROM_FILE
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find(|(n, _)| n == v)
+                .map(|(_, f)| f.clone())
+        };
         let mut out = vec![];
         for a in &self.file.agents {
             let default = match a.provider.as_str() {
@@ -454,6 +567,7 @@ impl Program {
                     what: format!("agent {}", a.name),
                     var: var.to_string(),
                     set: has(var),
+                    from: from(var),
                     required: a.key.is_some() || !local,
                 });
             }
@@ -468,6 +582,7 @@ impl Program {
                         what: format!("{kind} {}", e.name),
                         var: var.clone(),
                         set: has(var),
+                        from: from(var),
                         required: true,
                     });
                 }
@@ -485,7 +600,7 @@ impl Program {
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
         (!missing.is_empty()).then(|| {
-            format!("this machine is missing {} key(s):\n{}\nSet them in the environment, or in a file given with --env-file.", missing.len(), missing.join("\n"))
+            format!("this machine is missing {} key(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
         })
     }
 }

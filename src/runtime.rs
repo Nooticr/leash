@@ -205,7 +205,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             observers: Arc::new(Mutex::new(observers)),
             system: vec![],
             agents: vec![],
-            globals: HashMap::new(),
+            // Imported texts are values every step can read.
+            globals: file
+                .texts
+                .iter()
+                .map(|t| (t.name.clone(), Value::String(t.content.clone())))
+                .collect(),
             scopes: vec![],
             hooks: vec![],
             autonomy: vec![Autonomy::Auto],

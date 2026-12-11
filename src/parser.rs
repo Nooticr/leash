@@ -137,6 +137,15 @@ impl<'s> Parser<'s> {
             _ => self.err("expected a string"),
         }
     }
+    /// A system prompt: written here, or the name of an imported text.
+    fn system_text(&mut self, line: usize) -> PResult<Vec<Part>> {
+        if matches!(self.peek(), Tok::Ident(_)) {
+            return Ok(vec![Part::Expr(Expr::Var(self.ident()?))]);
+        }
+        let s = self.raw_string()?;
+        self.parts(&s, line)
+    }
+
     /// A label is a name shown to people, the same on every run.
     fn label(&mut self) -> PResult<String> {
         let line = self.line();
@@ -183,7 +192,13 @@ impl<'s> Parser<'s> {
                 }
             } else if self.eat_kw("import") {
                 let line = self.line();
-                f.imports.push((self.string()?, line));
+                let path = self.string()?;
+                let alias = if self.eat_kw("as") {
+                    Some(self.ident()?)
+                } else {
+                    None
+                };
+                f.imports.push(Import { path, alias, line });
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
             } else if self.is_kw("workflow") {
@@ -223,6 +238,8 @@ impl<'s> Parser<'s> {
                 "model" => a.model = self.string()?,
                 "url" => a.url = Some(self.string()?),
                 "key" => a.key = Some(self.ident()?),
+                // The text itself, or the name of an imported file.
+                "system" if matches!(self.peek(), Tok::Ident(_)) => a.system_ref = Some(self.ident()?),
                 "system" => a.system = Some(self.string()?),
                 "thinking" => a.thinking = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
@@ -509,8 +526,7 @@ impl<'s> Parser<'s> {
                 b.agent = Some(self.ident()?);
             } else if self.setting("system")? {
                 let l = self.line();
-                let s = self.raw_string()?;
-                b.system = Some(self.parts(&s, l)?);
+                b.system = Some(self.system_text(l)?);
             } else if self.setting("autonomy")? {
                 b.autonomy = Some(self.autonomy()?);
             } else if self.is_kw("budget") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -878,8 +894,7 @@ impl<'s> Parser<'s> {
             } else if self.setting("by")? {
                 t.by = Some(self.ident()?);
             } else if self.setting("system")? {
-                let s = self.raw_string()?;
-                t.system = Some(self.parts(&s, l)?);
+                t.system = Some(self.system_text(l)?);
             } else if self.setting("goal")? {
                 let s = self.raw_string()?;
                 t.goal = self.parts(&s, l)?;

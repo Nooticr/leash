@@ -7,13 +7,18 @@ import "prospection.aether"
 import "dedupe.aether"
 import "tests.aether"
 
+// Les voix des agents vivent dans des fichiers Markdown : on les relit et on
+// les corrige comme un texte, sans toucher au programme.
+import "prompts/chercheur.md" as voix_chercheur
+import "prompts/redacteur.md" as voix_redacteur
+
 // ---- Les agents : qui fait le travail ----
 
 agent chercheur {
   provider: anthropic
   model:    "claude-opus-5-5"
   thinking: medium
-  system:   "Tu cherches des faits vérifiables et tu cites toujours ta source."
+  system:   voix_chercheur
 }
 
 agent redacteur {
@@ -21,14 +26,14 @@ agent redacteur {
   model:     "claude-opus-5-5"
   thinking:  low
   max_turns: 4
-  system:    "Tu écris en français, simplement. Tu vouvoies et tu ne promets rien."
+  system:    voix_redacteur
 }
 
 // ---- Les outils : des serveurs MCP ----
 
 tools linkedin {
   url: "http://127.0.0.1:7801/mcp"
-  key: LINKEDIN_TOKEN            // le nom d'une variable du serveur, jamais la clé
+  key: LINKEDIN_TOKEN            // le nom d'une variable : la clé est dans `.env`, jamais ici
   use: [search_people]
 }
 

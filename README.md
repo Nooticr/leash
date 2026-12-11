@@ -26,7 +26,8 @@ cargo test                        # les tests de l'exemple et les cas limites du
 ## Faire tourner de vrais agents
 
 ```bash
-export ANTHROPIC_API_KEY=…        # ou la variable nommée par `key:` dans l'agent
+cp examples/prospection/.env.example examples/prospection/.env   # puis y mettre les clés
+$A doctor examples/prospection    # vérifie qu'il n'en manque aucune
 $A serve examples/prospection --port 7700 --runs runs/
 
 curl -X POST localhost:7700/runs -d '{

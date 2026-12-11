@@ -18,12 +18,26 @@ const USAGE: &str = "aether: a workflow language for agents
   aether doctor <program>                 the keys this machine must hold
   aether fmt    <file-or-dir> [--check yes]   one layout for every program
 
-Any command takes --env-file FILE (lines of NAME=value) for the keys.
+Keys come from the environment, from a `.env` beside the program (lines of
+NAME=value), or from --env-file FILE, which wins over both.
 
 <program> is a .aether file, or a directory holding a main.aether.
 Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
 
+#[cfg(unix)]
+extern "C" {
+    fn signal(signum: i32, handler: usize) -> usize;
+}
+
 fn main() {
+    // `aether plan | head` closes the pipe early: end quietly, as any
+    // command-line tool does, instead of panicking on the next line printed.
+    #[cfg(unix)]
+    // SAFETY: SIGPIPE (13) is set back to its default action (0) before any
+    // thread exists or anything is written.
+    unsafe {
+        signal(13, 0);
+    }
     std::process::exit(real_main());
 }
 
@@ -44,24 +58,22 @@ fn real_main() -> i32 {
             i += 1;
         }
     }
+    // Keys, in this order of authority: a file named on the command line,
+    // then what the machine already has, then the `.env` beside the program.
     if let Some(file) = flags.get("env-file") {
-        match std::fs::read_to_string(file) {
-            Ok(text) => {
-                for line in text
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                {
-                    if let Some((name, value)) = line.split_once('=') {
-                        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
-                        std::env::set_var(name.trim().trim_start_matches("export "), value);
-                    }
-                }
-            }
-            Err(e) => {
-                eprintln!("{file}: {e}");
-                return 1;
-            }
+        if let Err(e) = aether::load_env(file, true) {
+            eprintln!("{e}");
+            return 1;
+        }
+    }
+    let takes_program = matches!(
+        pos.first().map(String::as_str),
+        Some("check" | "test" | "plan" | "run" | "serve" | "doctor" | "migrate" | "audit")
+    );
+    if let (true, Some(program)) = (takes_program, pos.get(1)) {
+        if let Err(e) = aether::load_dotenv(program) {
+            eprintln!("{e}");
+            return 1;
         }
     }
     let result = match pos.first().map(String::as_str) {
@@ -131,8 +143,9 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
         println!("this program names no key");
     }
     for n in &needs {
+        let from = n.from.as_ref().map(|f| format!("set, from {f}"));
         let state = match (n.set, n.required) {
-            (true, _) => "set",
+            (true, _) => from.as_deref().unwrap_or("set, from the environment"),
             (false, true) => "MISSING",
             (false, false) => "not set (a local model may not need it)",
         };
