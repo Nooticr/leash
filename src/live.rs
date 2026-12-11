@@ -208,6 +208,9 @@ impl LiveHost {
 
     fn openai(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
+        if a.tool_calls.as_deref() == Some("json") {
+            return self.openai_json(req);
+        }
         let mut messages = vec![];
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
@@ -266,6 +269,104 @@ impl LiveHost {
                 args: serde_json::from_str(raw_args)
                     .map_err(|e| format!("the model's tool arguments are not JSON ({e})"))?,
             });
+        }
+        Ok(turn)
+    }
+
+    /// For models and servers with no tool calls of their own. The tools are
+    /// described in the system prompt, the model answers with one JSON object,
+    /// `{"tool": name, "args": {...}}`, and the engine reads it. Everything
+    /// after that is the same: the allowlist, the gates, the `ensure`.
+    fn openai_json(&self, req: &TurnRequest) -> Result<Turn, String> {
+        let a = req.agent;
+        let mut system = String::from(req.system);
+        system.push_str(
+            "\n\nYou act only by replying with ONE JSON object and nothing else:\n\
+             {\"tool\": \"<tool name>\", \"args\": {<arguments>}}\n\
+             You cannot do anything yourself: to read, fetch or look something up, use a tool.\n\
+             The tools you may use:\n",
+        );
+        for t in req.tools {
+            system.push_str(&format!(
+                "- {}: {} Arguments: {}\n",
+                t.name, t.description, t.schema
+            ));
+        }
+        let mut messages = vec![json!({"role": "system", "content": system})];
+        for m in req.messages {
+            match m {
+                Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
+                Msg::Assistant { text, .. } => {
+                    messages.push(json!({"role": "assistant", "content": text}))
+                }
+                Msg::ToolResults(rs) => {
+                    let said: Vec<String> = rs
+                        .iter()
+                        .map(|r| {
+                            format!(
+                                "{} `{}`:\n{}",
+                                if r.is_error {
+                                    "Error from"
+                                } else {
+                                    "Result of"
+                                },
+                                r.name,
+                                r.content
+                            )
+                        })
+                        .collect();
+                    messages.push(json!({"role": "user", "content": format!("{}\n\nReply with the next JSON object.", said.join("\n\n"))}));
+                }
+            }
+        }
+        let mut body = json!({"model": a.model, "messages": messages, "response_format": {"type": "json_object"}});
+        if let Some(n) = a.max_tokens {
+            body["max_tokens"] = json!(n);
+        }
+        let base = a
+            .url
+            .as_deref()
+            .unwrap_or("https://api.openai.com/v1")
+            .trim_end_matches('/');
+        let mut headers = vec![];
+        if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
+            headers.push(("authorization", format!("Bearer {k}")));
+        }
+        let v = self.post_json(&format!("{base}/chat/completions"), &headers, &body)?;
+        let text = v["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let mut turn = Turn {
+            raw: v["choices"][0]["message"].clone(),
+            text: text.clone(),
+            input_tokens: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
+            ..Default::default()
+        };
+        // The object may come wrapped in a few words: take what is between
+        // the first `{` and the last `}`.
+        let object = match (text.find('{'), text.rfind('}')) {
+            (Some(i), Some(j)) if j > i => serde_json::from_str::<Value>(&text[i..=j]).ok(),
+            _ => None,
+        };
+        if let Some(o) = object {
+            // The shape asked for, or the ones models fall back on.
+            let name = o["tool"]
+                .as_str()
+                .or(o["name"].as_str())
+                .or(o["function"].as_str());
+            let args = [&o["args"], &o["arguments"], &o["parameters"]]
+                .into_iter()
+                .find(|x| !x.is_null());
+            // Whatever tool it names, real or not: the engine decides.
+            if let Some(name) = name {
+                turn.calls.push(ToolCall {
+                    id: format!("json_{}", req.turn),
+                    name: name.to_string(),
+                    args: args.cloned().unwrap_or(json!({})),
+                });
+            }
         }
         Ok(turn)
     }

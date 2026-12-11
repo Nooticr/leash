@@ -2696,3 +2696,165 @@ fn key_files_are_read_as_people_write_them() {
         .unwrap_err()
         .contains("never closed"));
 }
+
+// ----------------------------------------------- real HTTP, local models
+
+/// A model server on a local port that answers each request with the next
+/// canned reply, and keeps what it was sent.
+fn model_server(replies: Vec<Value>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/v1",
+        listener.local_addr().unwrap().port()
+    );
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().flatten().enumerate() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_slice(&body).unwrap());
+            let reply = replies[i.min(replies.len() - 1)].to_string();
+            let mut out = &stream;
+            write!(out, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        }
+    });
+    (url, seen)
+}
+
+fn said(content: &str) -> Value {
+    json!({"choices": [{"message": {"role": "assistant", "content": content}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
+}
+
+const LOCAL: &str = r#"
+agent small { provider: openai url: "URL" model: "tiny" max_turns: 5 MODE }
+tools web { use: [fetch] }
+use roles { owner }
+type Fact { text: Text, quote: Text }
+workflow main() -> Text {
+  agent: small
+  on fail { retry 1 then notify owner "x" then abort }
+  task t -> fact: Fact { goal: "g" tools: [] ensure fact.quote.exists }
+  task w -> note: Text { goal: "{fact.text}" tools: [] ensure note.len > 3 }
+  ensure note.exists
+  return note
+}"#;
+
+#[test]
+fn a_small_local_model_works_through_one_json_object_per_turn() {
+    let (url, seen) = model_server(vec![
+        // An invented tool: told so, and the attempt goes on.
+        said(r#"{"tool": "google", "args": {"query": "x"}}"#),
+        // Prose around the object, and another spelling of the same thing.
+        said("Sure! Here it is:\n{\"name\": \"submit\", \"arguments\": {\"fact\": {\"text\": \"a fact\", \"quote\": \"a quote\"}}}\nDone."),
+        // The result handed in bare, without its name around it.
+        said(r#"{"tool": "submit", "args": "a short note"}"#),
+    ]);
+    let p = accepted(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "tool_calls: json"),
+    );
+    let j = scratch("local.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a short note"),
+        "{:?}",
+        r.outcome
+    );
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    // No native tools are sent; the tools are in the system prompt, and the
+    // server is asked for JSON.
+    assert!(seen[0].get("tools").is_none());
+    assert_eq!(seen[0]["response_format"]["type"], "json_object");
+    let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        system.contains("ONE JSON object") && system.contains("- submit:"),
+        "{system}"
+    );
+    // The second request carries the first answer and what the engine said of it.
+    let back = seen[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        back.contains("There is no tool `google`. You have: submit"),
+        "{back}"
+    );
+
+    let k = kinds(&j);
+    assert_eq!(k.iter().filter(|x| *x == "tool.denied").count(), 1);
+    assert_eq!(
+        k.iter().filter(|x| *x == "task.attempt_failed").count(),
+        0,
+        "an invented tool costs a turn, not an attempt"
+    );
+    let s = spina::status(&j).unwrap();
+    assert_eq!(
+        s["cost"]["input_tokens"], 30,
+        "tokens are counted from what the server reports"
+    );
+
+    refused(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "tool_calls: xml"),
+        "tool_calls is `native` or `json`",
+    );
+    refused(
+        &LOCAL
+            .replace("provider: openai url: \"URL\"", "provider: anthropic")
+            .replace("MODE", "tool_calls: json"),
+        "is for the `openai` door",
+    );
+}
+
+#[test]
+fn the_openai_door_speaks_native_tool_calls() {
+    let call = |name: &str, args: Value| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 3}})
+    };
+    let (url, seen) = model_server(vec![
+        call("submit", json!({"fact": {"text": "a fact", "quote": "q"}})),
+        call("submit", json!({"note": "a note"})),
+    ]);
+    let p = accepted(&LOCAL.replace("URL", &url).replace("MODE", "thinking: low"));
+    let r = Engine::live(&p)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    let tools = seen[0]["tools"].as_array().unwrap();
+    assert_eq!(tools[0]["function"]["name"], "submit");
+    assert_eq!(
+        tools[0]["function"]["parameters"]["properties"]["fact"]["required"],
+        json!(["text", "quote"])
+    );
+    assert_eq!(seen[0]["reasoning_effort"], "low");
+    assert!(seen[0].get("response_format").is_none());
+}

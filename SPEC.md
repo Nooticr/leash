@@ -70,6 +70,7 @@ agent writer {
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
   system:     "You write plainly."   // or: system: writer_voice
+  tool_calls: native                 // native | json (see below)
   max_turns:  8                      // model turns for one attempt
   max_tokens: 16000
   url:        "https://…"            // for an endpoint other than the default
@@ -87,6 +88,32 @@ Any agent plugs in through one of three doors:
 
 A workflow names its agent (`agent: writer`), which holds for everything it
 contains; a task may name another (`by: researcher`).
+
+### Local and small models
+
+A model running on your own machine plugs in through the `openai` door, with
+the address of its server (Ollama, LM Studio, llama.cpp and others speak that
+protocol) and no key:
+
+```
+agent small {
+  provider:   openai
+  url:        "http://127.0.0.1:11434/v1"
+  model:      "qwen2.5:1.5b"
+  tool_calls: json
+}
+```
+
+`tool_calls: json` is for models and servers that have no tool calls of their
+own. The engine describes the tools in the system prompt, asks the server for
+JSON, and the model answers with one object per turn,
+`{"tool": name, "args": {...}}`, which the engine reads. Nothing else changes:
+the allowlist, the gates and every `ensure` apply as they do to any model.
+
+Whatever the model, a tool it invents is not a failed attempt: it is told the
+tool does not exist and which ones it has, and the attempt goes on. A result
+handed in without its name around it is read as the result, then judged like
+any other.
 
 ## 3. Tools and the application's code
 

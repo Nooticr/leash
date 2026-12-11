@@ -1346,7 +1346,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut submitted = None;
             for call in &reply.calls {
                 if call.name == "submit" {
-                    submitted = Some(call.args.get(&t.out_name).cloned().unwrap_or(Value::Null));
+                    // Small models often hand the result in bare, without the
+                    // name around it. It is still judged by its type and by
+                    // every `ensure`: reading it is not accepting it.
+                    submitted = Some(match call.args.get(&t.out_name) {
+                        Some(v) => v.clone(),
+                        None => call.args.clone(),
+                    });
+                    continue;
+                }
+                // A tool that exists nowhere is a model's invention, not an
+                // attempt to step out of bounds: it is told so, with what it
+                // does have, and the attempt goes on.
+                if self.file.full_tool(&call.name).is_none() {
+                    let mut have: Vec<&str> = t.tools.iter().map(String::as_str).collect();
+                    have.push("submit");
+                    self.emit(
+                        a,
+                        p,
+                        "tool.denied",
+                        attempt,
+                        json!({"tool": call.name, "unknown": true}),
+                    );
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "There is no tool `{}`. You have: {}. When the result is ready, call `submit`.",
+                            call.name,
+                            have.join(", ")
+                        ),
+                        is_error: true,
+                    });
                     continue;
                 }
                 if !t.tools.contains(&call.name) {

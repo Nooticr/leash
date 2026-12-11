@@ -38,7 +38,7 @@ fn declarations(file: &File) -> u32 {
     let mut all = String::new();
     for a in &file.agents {
         all.push_str(&format!(
-            "agent {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+            "agent {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}\n",
             a.name,
             a.provider,
             a.model,
@@ -46,8 +46,9 @@ fn declarations(file: &File) -> u32 {
             a.key,
             a.system,
             a.thinking,
+            a.tool_calls,
             a.max_tokens,
-            a.max_turns
+            a.max_turns,
         ));
     }
     for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {

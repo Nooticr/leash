@@ -340,6 +340,24 @@ impl<'a> Checker<'a> {
                     self.err(a.line, format!("agent `{}`: `system: {name}` names no imported text (`import \"file.md\" as {name}`){hint}", a.name));
                 }
             }
+            match a.tool_calls.as_deref() {
+                None | Some("native") => {}
+                Some("json") if a.provider == "openai" => {}
+                Some("json") => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `tool_calls: json` is for the `openai` door",
+                        a.name
+                    ),
+                ),
+                Some(other) => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: tool_calls is `native` or `json`, not `{other}`",
+                        a.name
+                    ),
+                ),
+            }
             if let Some(t) = &a.thinking {
                 if !["off", "low", "medium", "high", "xhigh", "max"].contains(&t.as_str()) {
                     self.err(

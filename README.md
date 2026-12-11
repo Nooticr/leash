@@ -67,6 +67,9 @@ $S audit examples/outreach runs/r….jsonl             # was the whole plan play
 `spina run <program> --as owner --input '{…}'` does the same without a server,
 for a quick try.
 
+A model running on your own machine works too: `provider: openai`, the `url` of
+its server and, for small models, `tool_calls: json` (SPEC.md §2).
+
 The example points its tools and its application at local addresses
 (`127.0.0.1:7801`, `:7802`): replace them with your MCP servers and your
 application.

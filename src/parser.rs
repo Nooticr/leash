@@ -246,11 +246,12 @@ impl<'s> Parser<'s> {
                 "system" if matches!(self.peek(), Tok::Ident(_)) => a.system_ref = Some(self.ident()?),
                 "system" => a.system = Some(self.string()?),
                 "thinking" => a.thinking = Some(self.ident()?),
+                "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `url`, `key`, `system`, `thinking`, `max_tokens` and `max_turns`, not `{key}`",
+                        "line {}: an agent takes `provider`, `model`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens` and `max_turns`, not `{key}`",
                         self.line()
                     ))
                 }

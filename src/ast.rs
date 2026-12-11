@@ -344,6 +344,10 @@ pub struct AgentDecl {
     pub system_ref: Option<String>,
     /// `off`, `low`, `medium`, `high`, `xhigh` or `max`.
     pub thinking: Option<String>,
+    /// How the model asks for a tool: `native` (the provider's own tool
+    /// calls) or `json` (one JSON object in its answer, read by the engine),
+    /// for small models and servers that have no tool calls of their own.
+    pub tool_calls: Option<String>,
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
