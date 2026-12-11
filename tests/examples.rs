@@ -46,3 +46,26 @@ fn the_hello_example_passes_its_own_tests() {
         );
     }
 }
+
+#[test]
+fn the_welcome_example_passes_its_own_test() {
+    let program =
+        spina::Program::load("examples/welcome").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 1, "the README shows one test");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+/// The README's snippets are lines of this program: if it stops compiling,
+/// the README is showing something the language refuses.
+#[test]
+fn the_tour_the_readme_quotes_still_compiles() {
+    spina::Program::load("examples/tour").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}

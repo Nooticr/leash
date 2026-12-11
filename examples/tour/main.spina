@@ -1,0 +1,101 @@
+// Every construct the README shows, in one program that compiles.
+// It is a tour, not something to run: its addresses are placeholders.
+// `tests/examples.rs` keeps it compiling, so the README cannot drift.
+
+agent worker {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  price { input: "0.10" output: "0.50" currency: USD }   // per million tokens
+}
+
+tools web { url: "https://tools.example/mcp" use: [fetch_page] }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool find_contact { get "/contacts/{email}" input { email: Text } }
+  tool add_note     { post "/contacts/{id}/notes" input { id: Int, body: Text } }
+}
+
+use roles { owner, marketing }
+
+type Contact { id: Int, name: Text, company: Text }
+type Spike   { day: Text, signups: Int }
+
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+
+signal signup_spike: Spike
+
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups >= 500
+}
+
+policy {
+  approve tool_call crm.add_note by owner timeout 24h
+  limit tool_call crm.add_note to 20
+  limit money "2.00" USD
+  limit money "20.00" USD per day
+}
+
+workflow note_for(email: Text) -> Text {
+  agent: worker
+  on fail { retry 2 then notify owner "The note did not get there" then abort }
+
+  call find_contact(email: email) -> who: Contact
+  let first = who.name.split(" ").first
+
+  task research -> fact: Text {
+    goal:  "One fact about {who.company}, from https://{who.company}.example/about"
+    tools: [fetch_page]
+    ensure check fetch_page(url: "https://{who.company}.example/about").contains(fact)
+  }
+
+  task draft -> line: Text {
+    goal:    "An opening line for {first}, built on this fact: {fact}"
+    tools:   []
+    explore: 3
+    pick:    "the most specific to the company"
+    ensure brief(line, 25)
+    ensure line.contains(first)
+  }
+
+  tone = if line.words > 15 { yield "long" } else if line.words > 8 { yield "medium" } else { yield "short" }
+
+  task save -> receipt: Text {
+    goal:  "Save this line as a note on contact {who.id} with add_note: {line}"
+    tools: [add_note]
+    ensure receipt.exists
+  }
+
+  ensure receipt.exists
+  return "{tone}: {line}"
+}
+
+workflow watch(day: Text = "today", count: Int = 0, email: Text = "ana@example.com") -> Text {
+  agent: worker
+  schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+  on fail { retry 1 then notify owner "The watch failed" then abort }
+  start note_for(email) -> job
+  post signups += count
+  await job -> note
+  spawn celebrate(Spike { day: day, signups: count }) -> child
+  if count > 100 { emit signup_spike(Spike { day: day, signups: count }) }
+  ensure signups >= 0
+  return "{signups} sign-ups so far"
+}
+
+workflow celebrate(spike: Spike) -> Text {
+  agent: worker
+  on signal signup_spike as marketing
+  on fail { retry 1 then notify marketing "The post did not get there" then abort }
+  task post_text -> text: Text {
+    goal:  "A short post: {spike.signups} people joined us on {spike.day}"
+    tools: []
+    ensure brief(text, 40)
+  }
+  ensure text.exists
+  return text
+}

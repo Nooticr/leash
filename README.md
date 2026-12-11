@@ -1,61 +1,283 @@
 <p align="center"><img src="assets/logo-256.png" alt="Spina" width="128"></p>
 
-# Spina
+<h1 align="center">Spina</h1>
 
-A language for agent workflows, written to be read by people: agents declared
-in the file, a fixed plan, completion checked by the engine, tests written in
-the language, and a server you call.
+<p align="center"><b>A programming language for agent workflows.</b><br>
+The engine holds the order of the work and decides when a task is done. The agent never does.</p>
 
-- The specification: [`SPEC.md`](SPEC.md)
-- A complete program: [`examples/outreach/`](examples/outreach/), to read from `main.spina`
+---
+
+An agent that is given a list of steps will skip one, stop early, or say "done"
+when it is not. A longer prompt does not fix that: the model is still the one
+holding the list.
+
+In Spina the list is the program. The compiler turns it into a fixed plan, the
+engine walks that plan one step at a time, and a task is finished only when the
+checks written beside it pass. The agent does the work inside a step. It cannot
+choose the next step, drop one, or declare itself done.
 
 ```
-agent writer {
-  provider: anthropic
-  model:    "claude-opus-5-5"
-  system:   writer_voice            // a Markdown file, imported
-}
-
-workflow outreach(segment: Segment, n: Int = 5) -> List<Contact> {
+workflow welcome(name: Text, company: Text) -> Text {
   agent: writer
-  on fail { retry 2 then ask owner "Not getting there" { retry | provide | abort } }
+  on fail { retry 2 then ask owner "The note is not getting there" { retry | provide | abort } }
 
-  task write -> note: Text {
-    goal:  "A connection note for {lead.name}"
+  task draft -> note: Text {
+    goal:  "A two-sentence welcome note for {name}, who just joined {company}"
     tools: []
-    ensure note.len <= 300            // "done" is the engine's verdict, not the agent's
+    ensure note.contains(name)          // "done" is the engine's verdict,
+    ensure note.words <= 40             // not the agent's
   }
-  …
+
+  ask owner -> ok: Approval { label: "Send this note?" show: note }
+
+  ensure note.exists
+  return note
 }
 ```
 
-## Try it
+If the note runs to 60 words, the engine refuses it, tells the agent what it
+measured, and the agent tries again. After two more refusals a person is asked.
+Nothing ends in silence.
+
+## Contents
+
+- [Start in a minute](#start-in-a-minute)
+- [A first agent](#a-first-agent)
+- [What the language promises](#what-the-language-promises)
+- [The language at a glance](#the-language-at-a-glance)
+- [Running for real](#running-for-real)
+- [How far it has been pushed](#how-far-it-has-been-pushed)
+- [What it does not do yet](#what-it-does-not-do-yet)
+- [In this repository](#in-this-repository)
+
+## Start in a minute
+
+Spina is written in Rust and builds with `cargo`.
 
 ```bash
-cargo build
-S=target/debug/spina
+cargo install --path .          # puts `spina` on your PATH
 
-$S new hello && cd hello        # a program to start from
-$S run                          # plays its workflow `main`: Hello, world!
-$S run name=Ana --quiet yes     # an input; only what the program says
+spina new hello && cd hello     # a program to start from
+spina run                       # plays its workflow `main`: Hello, world!
+spina run name=Ana              # with an input
 cd ..
-$S run examples/hello times=3   # computing and saying, with no agent at all
-
-$S check  examples/outreach     # what the compiler refuses
-$S test   examples/outreach     # plays the tests written in Spina (no model, no network)
-$S plan   examples/outreach     # the plan and its fingerprint
-$S fmt    examples/outreach     # one layout for every program
-$S doctor examples/outreach     # the keys this machine must hold
-
-cargo test                      # the example's tests and the language's edge cases
 ```
 
-## Run real agents
+A workflow that asks nothing of an agent needs no agent, no key and no
+network. [`examples/hello`](examples/hello/main.spina) computes and prints with
+`let`, `say`, `if`, `for` and lists only:
 
 ```bash
-cp examples/outreach/.env.example examples/outreach/.env   # then put the keys in it
-$S doctor examples/outreach                                # checks none is missing
-$S serve examples/outreach --port 7700 --runs runs/
+spina run examples/hello times=3
+```
+
+## A first agent
+
+[`examples/welcome`](examples/welcome/main.spina) is the workflow at the top of
+this page, with its agent and one test. The test is written in Spina and plays
+the whole loop with scripted answers in place of the model:
+
+```
+test "a note that is too long is refused, then accepted" {
+  run welcome(name: "Ana", company: "Atelier Nord") as owner
+  task draft
+    returns "Welcome Ana, we are so very glad, and so on, … well past forty words."
+    then returns "Welcome, Ana. Atelier Nord is glad you are here."
+  answer ok with approve
+  expect done
+  expect event ensure.failed in draft
+}
+```
+
+```bash
+spina test examples/welcome     # 1 test, 0 failed: no model, no network
+spina plan examples/welcome     # the fixed plan: 1.1 draft, 1.2 ok, and its fingerprint
+```
+
+To play it with a real model, put `ANTHROPIC_API_KEY=…` in
+`examples/welcome/.env`, then:
+
+```bash
+spina run examples/welcome name=Ana company="Atelier Nord" --journal run.jsonl
+                                               # stops at 1.2: the owner is asked
+spina answer run.jsonl 1.2 approve --as owner
+spina run examples/welcome --journal run.jsonl # picks up where it stopped
+spina audit examples/welcome run.jsonl         # was the whole plan played?
+```
+
+The journal is the run. Kill the process at any point and the same command
+resumes it: steps already played are not played again.
+
+## What the language promises
+
+1. **The order is fixed before anything runs.** A program compiles to a plan in
+   which every step has an address (`1.2[3].1`). The plan has a fingerprint, and
+   a run refuses to continue on a program whose plan changed.
+2. **A task is done when its checks pass.** A result must have the declared
+   type and satisfy every `ensure`. A check is an expression, a call the engine
+   makes itself (`check fetch_page(…)`), or a judge. The compiler refuses a task
+   with no `ensure`, and one that rests on a judge alone.
+3. **Nothing is skipped without a person knowing.** A failure retries, then
+   notifies or asks a declared role. The compiler refuses an `on fail` that
+   tells nobody.
+4. **A run survives a crash.** Every event goes to an append-only journal.
+   Resuming walks the plan again and skips what the journal already holds.
+   Every tool call carries a stable key, so a service can refuse to do the same
+   thing twice.
+5. **A finished run can be proved.** `spina audit` reads a journal against the
+   plan and says whether every step was played, in order.
+
+What it does not promise: that the model is clever. A model that cannot meet a
+check fails the task, loudly, and a person is told. The guarantee is that this
+is never mistaken for success.
+
+## The language at a glance
+
+Every snippet below comes from [`examples/tour`](examples/tour/main.spina),
+which the test suite keeps compiling. [`SPEC.md`](SPEC.md) is the reference.
+
+**Agents, tools and types** (SPEC §2, §3). An agent is a model behind one of
+three doors: `anthropic`, `openai` (any compatible server, local models
+included) or `http`. A tool comes from an MCP server or from a plain HTTP API.
+
+```
+agent worker {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  price { input: "0.10" output: "0.50" currency: USD }   // per million tokens
+}
+
+tools web { url: "https://tools.example/mcp" use: [fetch_page] }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool find_contact { get "/contacts/{email}" input { email: Text } }
+  tool add_note     { post "/contacts/{id}/notes" input { id: Int, body: Text } }
+}
+
+type Contact { id: Int, name: Text, company: Text }
+```
+
+**Tasks and what "done" means** (SPEC §4, §5). A task gets a goal, the tools it
+may use and its checks. A condition used in several places is named once with
+`rule`. A task can be left open: several candidates, one kept.
+
+```
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+
+task research -> fact: Text {
+  goal:  "One fact about {who.company}, from https://{who.company}.example/about"
+  tools: [fetch_page]
+  ensure check fetch_page(url: "https://{who.company}.example/about").contains(fact)
+}
+
+task draft -> line: Text {
+  goal:    "An opening line for {first}, built on this fact: {fact}"
+  tools:   []
+  explore: 3
+  pick:    "the most specific to the company"
+  ensure brief(line, 25)
+  ensure line.contains(first)
+}
+```
+
+**Steps that need no model** (SPEC §6). `call` uses a tool directly, with no
+model turn spent. `let`, `if`/`else if`, `for`, `repeat up to N until`,
+`parallel { }`, `say`, `wait` and `fail` are ordinary control flow, and
+workflows nest: `run` plays another workflow as one step.
+
+```
+call find_contact(email: email) -> who: Contact
+let first = who.name.split(" ").first
+
+tone = if line.words > 15 { yield "long" } else if line.words > 8 { yield "medium" } else { yield "short" }
+```
+
+**People** (SPEC §8). Roles are declared, and a workflow says who may start it,
+follow it and decide. `ask` stops the run until a person answers.
+
+```
+use roles { owner, marketing }
+
+on fail { retry 2 then notify owner "The note did not get there" then abort }
+```
+
+**Rules for every run** (SPEC §8). The policy is written once and holds
+everywhere: approvals before a tool call, ceilings on calls, turns and money.
+
+```
+policy {
+  approve tool_call crm.add_note by owner timeout 24h
+  limit tool_call crm.add_note to 20
+  limit money "2.00" USD
+  limit money "20.00" USD per day
+}
+```
+
+**Time and background work** (SPEC §6). A workflow can start on a schedule,
+beside another step, or as a run of its own.
+
+```
+schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+
+start note_for(email) -> job      // goes on beside what follows
+post signups += count
+await job -> note
+spawn celebrate(Spike { day: day, signups: count }) -> child   // a run of its own
+```
+
+**Teams** (SPEC §8, [`examples/company`](examples/company/main.spina)). Several
+workflows work towards one goal. One says what happened, others begin because
+of it, and all read and move the same figures. Agents never talk to each other.
+
+```
+signal signup_spike: Spike
+
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups >= 500
+}
+
+post signups += count                                   // in one workflow
+if count > 100 { emit signup_spike(Spike { day: day, signups: count }) }
+
+on signal signup_spike as marketing                     // in another
+```
+
+## Running for real
+
+**Keys** live in a `.env` file beside the program, never in the program.
+`spina doctor <program>` lists the keys a program needs and says which are
+missing.
+
+**Commands**
+
+| Command | What it does |
+|---|---|
+| `spina new <name>` | a program to start from |
+| `spina check <program>` | what the compiler refuses, with the reason |
+| `spina test <program>` | plays the tests written in Spina |
+| `spina plan <program>` | the plan, its addresses and its fingerprint |
+| `spina run [program] [workflow] [name=value…]` | plays a workflow; `--journal` keeps the run so it can resume, `--background yes` returns at once |
+| `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
+| `spina status <journal>` | where a run stands, who is awaited, what it cost |
+| `spina audit <program> <journal>` | whether the whole plan was played |
+| `spina serve <program>` | the HTTP server, which also fires schedules |
+| `spina schedule <program>` | when each schedule fires next |
+| `spina team <program>` | the team's goal and figures |
+| `spina emit <program> <signal> --as <role>` | a signal from outside |
+| `spina migrate <program> <journal>` | carries a run over to a changed program, when that is safe |
+| `spina fmt <program>` | one layout for every program |
+| `spina doctor <program>` | the keys this machine must hold |
+
+**The server** (SPEC §12). An application starts runs, follows them and answers
+their questions over HTTP. Set `SPINA_TOKEN` to require a token.
+
+```bash
+spina serve examples/outreach --port 7700 --runs runs/
 
 curl -X POST localhost:7700/runs -d '{
   "workflow": "outreach",
@@ -68,116 +290,73 @@ curl "localhost:7700/runs/r…?as=owner"               # where it stands, who is
 curl -N "localhost:7700/runs/r…/events?as=owner"     # the live feed
 curl -X POST localhost:7700/runs/r…/answers \
   -d '{"ask": "1.4", "answer": "approve", "as": "owner"}'
-
-$S audit examples/outreach runs/r….jsonl             # was the whole plan played?
 ```
 
-`spina run <program> --as owner --input '{…}'` does the same without a server,
-for a quick try.
+[`examples/outreach`](examples/outreach/) is the complete program behind this:
+several files, Markdown prompts, seven tests. It points its tools at local
+addresses (`127.0.0.1:7801`, `:7802`); replace them with your own.
 
-A workflow can also start on its own, and run without being waited for
-(SPEC.md §6):
+**From Rust.** Spina is also a crate: `Program::load`, `Program::test`,
+`Engine`, `spina::answer`, `spina::status`. In a `build.rs`,
+`spina::build_check("flows")` makes `cargo build` fail when a program is
+refused or one of its tests fails.
 
-```
-schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner   // begun by `spina serve`
+**In the editor.** [`editors/vscode`](editors/vscode/) colours `.spina` files
+and gives them their icon.
 
-start enrich(lead) -> job      // asynchronous: goes on beside what follows
-await job -> profile
-spawn archive(note) -> child   // background: a run of its own
-```
+## How far it has been pushed
 
-A condition used in several places is given a name once (SPEC.md §5):
+Real models, a real MCP server and injected faults, all recorded in
+[`stress/README.md`](stress/README.md) with the way to run it again.
 
-```
-rule brief(t: Text, most: Int) = t.words <= most
-…
-ensure brief(note, 40)
-```
+| Campaign | Runs | Result |
+|---|---|---|
+| 14 Claude models, from the newest to the smallest Haiku, with the engine killed 312 times | 1,143 | 1,136 finished; no duplicate among 1,640 ledger writes |
+| Teams, signals and shared figures, Haiku 5.5 and 4.5, 20 of them with faults | 58 | 58 as expected, after one fix (48 before it) |
+| `api` tools, `call`, open tasks, approvals and limits, with faults, Haiku 5.5 | 40 | 40 finished with the right result |
 
-Several workflows can work as a team (SPEC.md §8, `examples/company`): one
-says what happened, others begin because of it, and all read and move the same
-figures towards one goal. Agents never talk to each other.
+The first pass of the first campaign is worth knowing about: all fourteen
+models failed it. The engine refused their results without saying which check
+had failed or what it had measured. The fault was the engine's, and it now
+tells the agent its checks up front and the measured values on a refusal.
 
-```
-signal signup_spike: Spike
-team {
-  goal: "More people signing up"
-  metric signups: Int = 0
-  target signups >= 500
-}
-…
-post signups += stats.signups                 // in one workflow
-emit signup_spike(Spike { … })
-…
-on signal signup_spike as marketing           // in another
-```
+Six independent code reviews found defects that the tests had missed, among
+them a failure that told nobody and a reader that truncated a file it was only
+meant to read. Each fix landed with a test where one could be written. The
+suite is about a hundred tests, and there is no CI yet.
 
-A tool does not have to be an MCP server: an `api` block turns plain HTTP
-requests into tools (SPEC.md §3), and `call` uses any tool with no model in
-between.
+## What it does not do yet
 
-```
-api crm {
-  url: "https://api.crm.example/v2"
-  key: CRM_TOKEN
-  tool find_contact { get "/contacts/{email}" input { email: Text } }
-}
-…
-call find_contact(email: lead.email) -> who: Contact
-```
+- **Schedules fire only while `spina serve` is up.** What was due while it was
+  down is not made up for.
+- **No TLS in the server.** Put it behind a proxy.
+- **Roles are announced, not proved.** The server checks the token; the calling
+  application says who is acting.
+- **Money is limited by the policy only.** A workflow's own `budget` is still
+  in credits and time.
+- **An open task needs every candidate to pass** before one is picked.
+- **In a test, a spawned or signalled workflow is recorded, not played.**
 
-A task can be left open: several candidates written side by side, one kept
-(SPEC.md §4).
+SPEC §14 has the full list.
 
-```
-task draft -> text: Text { goal: "…" explore: 3 pick: "the most specific" ensure text.words <= 30 }
-```
+## In this repository
 
-What must hold for every run goes in one place, the policy (SPEC.md §8):
-
-```
-policy {
-  approve tool_call mail.* by owner     // never a mail without a person's yes
-  limit money "2.00" USD               // never more than this per run
-}
-```
-
-`spina run … --journal run.jsonl --background yes` begins a run and returns at
-once; `spina schedule <program>` says when each schedule fires next.
-
-How far this was pushed on real models, and how to do it again, is in
-[`stress/`](stress/README.md).
-
-A model running on your own machine works too: `provider: openai`, the `url` of
-its server and, for small models, `tool_calls: json` (SPEC.md §2).
-
-The example points its tools and its application at local addresses
-(`127.0.0.1:7801`, `:7802`): replace them with your MCP servers and your
-application.
-
-## From a Rust program
-
-Spina is also a crate: `Program::load`, `Program::test`, `Engine`,
-`spina::answer`, `spina::status`. In a `build.rs`,
-`spina::build_check("flows")` makes `cargo build` fail if the program is refused
-or one of its tests fails.
-
-## The code
-
-| File | Role |
+| Path | What is there |
 |---|---|
-| `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | from text to tree |
-| `src/check.rs` | what the compiler refuses |
-| `src/plan.rs` | the addresses and the plan's fingerprint |
-| `src/runtime.rs` | execution: the agent loop, `ensure`, hooks, people |
-| `src/journal.rs` | the events, the resume |
-| `src/audit.rs` | the proof that a run played its whole plan |
-| `src/host.rs` | what the engine asks of the outside world |
-| `src/live.rs` | real models (Anthropic, OpenAI-compatible, HTTP), MCP, handlers |
+| [`SPEC.md`](SPEC.md) | the language reference |
+| [`examples/hello`](examples/hello/) | computing and printing, no agent |
+| [`examples/welcome`](examples/welcome/) | a first agent, with its test |
+| [`examples/tour`](examples/tour/) | every construct on this page, in one program |
+| [`examples/outreach`](examples/outreach/) | a complete program in several files |
+| [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
+| `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |
+| `src/plan.rs`, `src/runtime.rs`, `src/journal.rs`, `src/audit.rs` | the plan, the engine, the journal, the proof |
+| `src/live.rs` | real models, MCP servers, HTTP APIs |
+| `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
 | `src/testing.rs` | the tests written in Spina |
-| `src/serve.rs` | the HTTP server |
-| `src/format.rs`, `src/migrate.rs` | the formatter, carrying a run over to a changed program |
-| `src/lib.rs` | the Rust API, imports, keys |
-| `editors/vscode/` | colouring in the editor |
+| [`stress/`](stress/README.md) | the test bench for real models, and its results |
+| [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
 
-`SPEC.md` §13 lists the commands, §14 what this version does not do yet.
+```bash
+cargo test      # the examples' tests and the language's edge cases
+```

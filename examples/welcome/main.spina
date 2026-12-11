@@ -1,0 +1,40 @@
+// A first agent workflow: a task, what "done" means, a person in the loop,
+// and a test that plays it with no model.
+//
+//   spina test examples/welcome
+
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+use roles { owner }
+
+workflow welcome(name: Text, company: Text) -> Text {
+  agent: writer
+  on fail { retry 2 then ask owner "The note is not getting there" { retry | provide | abort } }
+
+  task draft -> note: Text {
+    goal:  "A two-sentence welcome note for {name}, who just joined {company}"
+    tools: []
+    ensure note.contains(name)
+    ensure note.words <= 40
+  }
+
+  ask owner -> ok: Approval { label: "Send this note?" show: note }
+
+  ensure note.exists
+  return note
+}
+
+test "a note that is too long is refused, then accepted" {
+  run welcome(name: "Ana", company: "Atelier Nord") as owner
+  task draft
+    returns "Welcome Ana, we are so very glad, and so on, and so on, for far more than forty words, because this first draft does not know when to stop and keeps going well past the point where anyone would still be reading it at all."
+    then returns "Welcome, Ana. Atelier Nord is glad you are here."
+  answer ok with approve
+  expect done
+  expect result.contains("Ana")
+  expect event ensure.failed in draft
+}
