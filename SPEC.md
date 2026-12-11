@@ -493,16 +493,21 @@ them a team is three things, and none of them is agents talking to each other.
   its name, in a goal, an `ensure`, an `if`, a gate. `post name = value` sets
   it and `post name += value` adds to it. They live on a board outside the
   runs (a file beside the journals for `spina run` and `spina serve`, whatever
-  `Engine::board` is given in a Rust program). A run sees the figures as they
-  stood when it began, plus its own posts: what it read is on its first line,
-  so it reads the same when played again. A post is applied once, whatever is
-  retried, and posts made side by side add up exactly.
+  `Engine::board` is given in a Rust program). A run reads them as they stand
+  at each step, at the start of each attempt and at each gate: what another
+  run posted a moment ago counts for this one. What a run has decided from
+  them (a branch taken, a check passed, a result handed in) is on record and
+  is not decided again; what it has yet to decide, it decides on the figures
+  of that moment. A post is applied once, whatever is retried, and posts made
+  side by side add up exactly.
 - **The goal.** Every agent of every workflow is told the team's `goal`, the
   `target`s that say when it is met, and where the figures stand. `spina team
   <program> --runs DIR` and `GET /team` say the same to people.
 
 The `policy` already stands over every run of every workflow: it is the
-team's as it is each member's.
+team's as it is each member's. A gate of the policy may read the figures:
+`gate tool_call social.* { require open_incidents == 0 }` stops every post
+while an incident is open, including one from a run that began before it.
 
 What a team cannot do, on purpose: no agent sends a message to another, and
 no workflow reads another's results except through a signal's value or a

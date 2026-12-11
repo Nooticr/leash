@@ -34,6 +34,9 @@ team {
 
 policy {
   approve tool_call social.publish_post by owner
+  // Read at the moment of the call: an incident opened while a campaign
+  // waited for its yes still stops it.
+  gate tool_call social.publish_post { require open_incidents == 0 }
   limit tool_call social.publish_post to 1
   limit turns 30
 }

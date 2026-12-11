@@ -5024,3 +5024,81 @@ fn a_value_written_into_a_check_is_said_to_the_agent() {
         host.1[1]
     );
 }
+
+#[test]
+fn a_run_sees_what_the_team_posted_after_it_began() {
+    // Found on a real server: a campaign that began in a calm hour waited
+    // for its yes, an incident was opened meanwhile by another run, and the
+    // campaign published all the same. It had only seen the figures of its
+    // first minute.
+    let p = accepted(
+        r#"
+agent a { provider: http url: "http://agent.invalid" }
+tools mail { use: [send] }
+use roles { owner }
+team { metric incidents: Int = 0 }
+policy { gate tool_call mail.* { require incidents == 0 } }
+workflow campaign() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  ensure incidents == 0
+  ask owner -> ok: Approval { label: "go?" }
+  task t -> out: Text { goal: "send it; incidents: {incidents}" tools: [send] ensure out.exists }
+  ensure out.exists
+  return out
+}
+workflow alarm() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  post incidents += 1
+  ensure incidents > 0
+  return "raised"
+}"#,
+    );
+    let board = scratch("live-board.json");
+    let go = |workflow: &str, journal: &str, host: &mut Mailer| {
+        Engine::new(&p, host)
+            .journal(journal)
+            .board(spina::board::FileBoard(board.clone().into()))
+            .run(Some(workflow), &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    let j = scratch("live-campaign.jsonl");
+    let mut host = mailer(&["ana@example.org"]);
+    // It begins while all is calm, and waits for its yes.
+    assert!(matches!(go("campaign", &j, &mut host), Outcome::Waiting));
+    // Meanwhile, another run of the team opens an incident.
+    let mut other = mailer(&[]);
+    assert!(matches!(
+        go("alarm", &scratch("live-alarm.jsonl"), &mut other),
+        Outcome::Done(_)
+    ));
+    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    let end = go("campaign", &j, &mut host);
+    // The agent is told the figure of this moment, and the policy's gate,
+    // read at the moment of the call, lets nothing out.
+    assert!(host.told[0].contains("incidents: 1"), "{}", host.told[0]);
+    assert!(
+        matches!(end, Outcome::Failed(ref m) if m.contains("blocked by gate: incidents == 0")),
+        "{end:?}"
+    );
+    assert_eq!(host.sent, 0);
+
+    // With no incident in between, the same campaign goes out.
+    let board2 = scratch("live-board-2.json");
+    let j = scratch("live-campaign-2.jsonl");
+    let mut host = mailer(&["ana@example.org"]);
+    let calm = |host: &mut Mailer| {
+        Engine::new(&p, host)
+            .journal(&j)
+            .board(spina::board::FileBoard(board2.clone().into()))
+            .run(Some("campaign"), &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(calm(&mut host), Outcome::Waiting));
+    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    assert!(matches!(calm(&mut host), Outcome::Done(_)));
+    assert_eq!(host.sent, 1);
+}

@@ -179,7 +179,11 @@ On `spina serve`, once: two watchers begun over HTTP, a spike and an incident;
 the writer waited for its yes, given over HTTP; `GET /team` gave 220 sign-ups,
 one post, one open incident; every run's audit whole.
 
-What this does not show: the writer of the first watcher began before the
-second watcher posted its incident, so it published although an incident was
-by then open. That is what the language says (a run sees the figures as they
-stood when it began), not a fault, and it is the limit to know.
+That server trial showed a limit: the writer began in a calm hour, an incident
+was opened while it waited for its yes, and it published all the same, having
+only seen the figures of its first minute. A run now reads the figures as they
+stand at each step and at each gate, and the team programs guard publishing
+with `gate tool_call social.publish_post { require open_incidents == 0 }`.
+Played again on the server with Haiku 5.5: the campaign waited, the incident
+was opened, the owner said yes, the gate stopped the call, nothing was
+published, and the owner was told.

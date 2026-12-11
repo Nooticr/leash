@@ -45,6 +45,9 @@ team {
 // What holds for every run of every workflow.
 policy {
   approve tool_call social.publish_post by marketing
+  // Read at the moment of the call: an incident opened while a campaign
+  // waited for its yes still stops it.
+  gate tool_call social.publish_post { require open_incidents == 0 }
   limit turns 40
 }
 

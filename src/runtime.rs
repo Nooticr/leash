@@ -350,22 +350,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.board = Some(b);
     }
 
-    /// The team's figures as this run sees them: what they were when it
-    /// began, then what its own posts made of them. Read from the journal,
-    /// so a run played again sees what it saw.
+    /// The team's figures as they stand now, on the board: what another
+    /// run posted a moment ago counts for this one. A run that only saw the
+    /// figures of its first minute published while an incident was open,
+    /// because the incident came after it began.
+    ///
+    /// What a run decides from them is on record (the branch taken, the
+    /// check passed, the result handed in), so playing it again changes
+    /// nothing already decided; what it has yet to decide, it decides on
+    /// the figures of that moment.
     fn refresh_figures(&mut self) {
-        if self.file.team.is_none() {
+        let Some(team) = &self.file.team else {
             return;
+        };
+        // If the board cannot be read, the last figures seen stand.
+        let now = match self.board.as_ref().map(|b| b.read()) {
+            Some(Ok(m)) => m,
+            _ => return,
+        };
+        for m in &team.metrics {
+            let v = now.get(&m.name).cloned().unwrap_or_else(|| m.start.clone());
+            self.globals.insert(m.name.clone(), v);
         }
-        let mut view = self.board_at_start.clone();
-        self.journal.with(|j| {
-            for e in j.events.iter().filter(|e| e["kind"] == "metric.posted") {
-                if let Some(m) = e["data"]["metric"].as_str() {
-                    view.insert(m.to_string(), e["data"]["now"].clone());
-                }
-            }
-        });
-        self.globals.extend(view);
     }
 
     /// What every agent of the team is told: the goal, when it is met, and
@@ -522,6 +528,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }) {
             self.board_at_start = kept;
         }
+        self.globals.extend(self.board_at_start.clone());
         self.refresh_figures();
         // The id the run was given when it began, in whichever process. A
         // run recorded before runs had ids is named by its first line: when
@@ -1808,6 +1815,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         p: &str,
         attempt: u32,
     ) -> Result<(Value, i64), Fault> {
+        self.refresh_figures();
         let goal = self.render(&t.goal);
         let mut system: Vec<String> = agent.system.iter().cloned().collect();
         system.extend(self.system.iter().cloned());
@@ -2211,6 +2219,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn gate(&mut self, full: &str) -> Option<String> {
+        // A gate may be about the team's figures: those of this moment.
+        self.refresh_figures();
         for h in self.hooks.clone() {
             if let Hook::Gate(pattern, cond, src) = h {
                 let hit = match pattern.strip_suffix('*') {
