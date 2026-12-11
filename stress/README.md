@@ -242,3 +242,45 @@ holder of the run. Started again at once, the run was refused. A killed
 process is now seen as gone, with a test that kills and restarts without
 waiting. (The kit's own kill runs had never met this: it waits for the dead
 process before starting the next.)
+
+## A small open model, on this machine (11 December 2026)
+
+Qwen2.5 1.5B Instruct (GGUF, 4-bit, from Hugging Face), served by llama.cpp on
+four processor cores, through the `openai` door with `tool_calls: json`. A job
+of the plan takes `"local": "http://127.0.0.1:8090/v1"`; the kit then leaves
+the checks as they are and gives the budget the machine's time (a turn takes
+five to twenty seconds here).
+
+The first pass ended 1 done out of 6, with no rule broken, and three things
+the engine did badly for a model this size, each fixed with a test:
+
+- A task with no tool was asked to "call submit". The model went looking for
+  a tool to do the work (`search`, `classify`, `calculator`) for all its
+  turns. Such a task is now asked for its result alone, `{"name": ...}`.
+- The result's schema was shown as a schema, and `{"type": "string"}` came
+  back as the answer. It is now drawn as the value, with places to fill in.
+- The right total was handed in six turns running under `calculator`, `math`
+  and `None`. A call to a tool that exists nowhere, carrying exactly the
+  result's argument, is read as the result, and judged like any other.
+
+The note an open task adds to its goal is now in brackets and addressed to
+the agent: as a plain sentence, the model gave it back as its answer.
+
+After them, 26 runs (18 clean, 8 with the engine killed): 16 done, 10 failed,
+no rule broken, every failure told to its owner.
+
+| Program | Clean | Engine killed |
+|---|---|---|
+| `team` | 3 of 3 | |
+| `governed` | 3 of 3 | 2 of 2 |
+| `desk` | 3 of 3 | 0 of 2 |
+| `ledger` | 2 of 3 | 1 of 2 |
+| `triage` | 2 of 3 | |
+| `research` | 0 of 3 | 0 of 2 |
+
+The ten failures are the model's: a slogan of nine words where five are
+allowed, on every `research` run; a total that is not quantity times price;
+every ticket marked urgent; an empty receipt. Each was refused by its check,
+tried again where the program says so, and ended as a failed run. Not tried:
+the tool server or the HTTP service broken, any other small model, a larger
+context.
