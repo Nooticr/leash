@@ -268,7 +268,7 @@ impl<'a> Checker<'a> {
                         self.err(*line, "policy: a run needs at least one turn".into());
                     }
                 }
-                Policy::LimitMoney(_, currency, _, line) => {
+                Policy::LimitMoney(_, currency, _, _, line) => {
                     let priced: Vec<&str> = self
                         .f
                         .agents

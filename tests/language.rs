@@ -4805,7 +4805,7 @@ fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
             );
         }
     }
-    let s = spina::team_status(&p, Some(&board)).unwrap();
+    let s = spina::team_status(&p, Some(&board), None).unwrap();
     assert_eq!(
         s["figures"],
         json!({"signups": 180, "posts": 1, "incidents": 1})
@@ -4833,7 +4833,7 @@ fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
         staff.heard[0].1.contains("signups = 180"),
         "it began from where the team stood"
     );
-    let s = spina::team_status(&p, Some(&board)).unwrap();
+    let s = spina::team_status(&p, Some(&board), None).unwrap();
     assert_eq!(s["figures"]["signups"], 330);
     assert_eq!(s["met"], true);
 
@@ -4876,7 +4876,7 @@ fn figures_posted_side_by_side_add_up_exactly() {
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert!(host.peak.load(SeqCst) > 1, "they did run side by side");
     assert_eq!(
-        spina::team_status(&p, Some(&board)).unwrap()["figures"]["hits"],
+        spina::team_status(&p, Some(&board), None).unwrap()["figures"]["hits"],
         16
     );
 }
@@ -5203,4 +5203,162 @@ test "answered in time, it goes out" {
         &governed("  approve tool_call mail.* by owner timeout 5s"),
         "a minute or more",
     );
+}
+
+#[test]
+fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
+    let p = accepted(TEAM);
+    let dir = std::path::PathBuf::from(scratch("origin-runs"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let board = dir.join("board.json");
+    let path = |name: &str| dir.join(name).to_string_lossy().to_string();
+    let asked = std::sync::Mutex::new(vec![]);
+    let go = |workflow: &str, journal: &str, inputs: &Value, role: &str, origin: Value| {
+        let mut staff = Staff {
+            stats: json!({"day": "Tuesday", "signups": 180, "errors": 0}),
+            heard: vec![],
+        };
+        Engine::new(&p, &mut staff)
+            .journal(journal)
+            .board(spina::board::FileBoard(board.clone()))
+            .origin(origin)
+            .on_spawn(|req| {
+                asked.lock().unwrap().push(req.clone());
+                Ok(())
+            })
+            .run(Some(workflow), inputs, &json!({}), role)
+            .unwrap()
+            .outcome
+    };
+    // A person starts the watcher; its signal begins the campaign.
+    assert!(matches!(
+        go(
+            "watch",
+            &path("watch.jsonl"),
+            &json!({}),
+            "owner",
+            Value::Null
+        ),
+        Outcome::Done(_)
+    ));
+    let req = asked.lock().unwrap().pop().unwrap();
+    assert_eq!(req.origin["signal"], "signup_spike");
+    assert!(
+        req.origin["run"].as_str().is_some_and(|r| !r.is_empty()) && req.origin["step"].is_string()
+    );
+    let child = path(&format!("{}.jsonl", req.id));
+    assert!(matches!(
+        go(
+            &req.workflow,
+            &child,
+            &req.inputs,
+            &req.role,
+            req.origin.clone()
+        ),
+        Outcome::Done(_)
+    ));
+    // The child's own record says where it comes from.
+    assert_eq!(spina::status(&child).unwrap()["origin"], req.origin);
+    assert!(spina::status(&path("watch.jsonl")).unwrap()["origin"].is_null());
+
+    // The application says an incident happened: the workflow that listens
+    // is to be begun, as the role it listens as, and its record says by whom.
+    let begun = spina::signal_from_outside(
+        &p,
+        "incident",
+        &json!({"day": "Friday", "errors": 99}),
+        "owner",
+    )
+    .unwrap();
+    assert_eq!(begun.len(), 1);
+    assert_eq!(
+        (begun[0].workflow.as_str(), begun[0].role.as_str()),
+        ("report", "member")
+    );
+    assert_eq!(
+        begun[0].inputs,
+        json!({"what": {"day": "Friday", "errors": 99}})
+    );
+    assert_eq!(
+        begun[0].origin,
+        json!({"signal": "incident", "from": "outside", "by": "owner"})
+    );
+    assert!(spina::serve::safe_id(&begun[0].id));
+    let outside = path(&format!("{}.jsonl", begun[0].id));
+    assert!(matches!(
+        go(
+            "report",
+            &outside,
+            &begun[0].inputs,
+            "member",
+            begun[0].origin.clone()
+        ),
+        Outcome::Done(_)
+    ));
+    // What comes from outside is held to the signal's type like anything else.
+    assert!(
+        spina::signal_from_outside(&p, "incident", &json!({"day": "Friday"}), "owner")
+            .unwrap_err()
+            .contains("signal `incident`")
+    );
+    assert!(
+        spina::signal_from_outside(&p, "outage", &json!({}), "owner")
+            .unwrap_err()
+            .contains("no signal `outage` (this program has: signup_spike, incident)")
+    );
+
+    // The team's view lists every run with what began it.
+    let s = spina::team_status(
+        &p,
+        Some(&board.to_string_lossy()),
+        Some(&dir.to_string_lossy()),
+    )
+    .unwrap();
+    let runs = s["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3, "{runs:?}");
+    let of = |wf: &str| runs.iter().find(|r| r["workflow"] == wf).unwrap();
+    assert!(of("watch")["origin"].is_null() && of("watch")["state"] == "done");
+    assert_eq!(of("celebrate")["origin"]["signal"], "signup_spike");
+    assert_eq!(of("report")["origin"]["from"], "outside");
+}
+
+#[test]
+fn a_days_spending_is_limited_for_every_run_together() {
+    // A turn of 1000 tokens in and out at 1.00 per million costs 0.002.
+    let p = accepted(&governed("  limit money \"0.003\" USD per day"));
+    let board = scratch("day-board.json");
+    let go = |journal: &str, host: &mut Mailer| {
+        Engine::new(&p, host)
+            .journal(journal)
+            .board(spina::board::FileBoard(board.clone().into()))
+            .run(None, &json!({}), &json!({"quota": 5}), "owner")
+            .unwrap()
+            .outcome
+    };
+    // The first run of the day takes its two turns: 0.004 in all.
+    let mut first = mailer(&["a@example.org"]);
+    let day1 = scratch("day-1.jsonl");
+    assert!(matches!(go(&day1, &mut first), Outcome::Done(_)));
+    assert_eq!(first.turns, 2);
+    // The second finds the day's limit reached, and calls no model.
+    let mut second = mailer(&["b@example.org"]);
+    let r = go(&scratch("day-2.jsonl"), &mut second);
+    assert!(
+        matches!(r, Outcome::Failed(ref m) if m.contains("0.003 USD per day, for every run of the program together")),
+        "{r:?}"
+    );
+    assert_eq!(second.turns, 0);
+    // Played again from its journal, the first run adds nothing to the day.
+    assert!(matches!(go(&day1, &mut first), Outcome::Done(_)));
+    let s = spina::team_status(&p, Some(&board), None).unwrap();
+    assert_eq!(
+        s["spent"]["USD"],
+        json!({"today": "0.004000", "limit": "0.003", "reached": true})
+    );
+
+    refused(
+        &governed("  limit money \"1.00\" USD per week"),
+        "`per run` or `per day`",
+    );
+    accepted(&governed("  limit money \"1.00\" USD per run"));
 }

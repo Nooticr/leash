@@ -18,7 +18,9 @@ const USAGE: &str = "spina: a workflow language for agents
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys this machine must hold
   spina schedule <program>               when each scheduled workflow begins next
-  spina team   <program> [--runs DIR]    the team's goal, figures and targets
+  spina team   <program> [--runs DIR]    the team's goal, figures, targets and runs
+  spina emit   <program> <signal> --as ROLE [--value JSON] [--runs DIR]
+                                         say from outside that something happened
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
 Keys come from the environment, from a `.env` beside the program (lines of
@@ -82,6 +84,7 @@ fn real_main() -> i32 {
                 | "audit"
                 | "schedule"
                 | "team"
+                | "emit"
         )
     );
     if let (true, Some(program)) = (takes_program, pos.get(1)) {
@@ -112,6 +115,7 @@ fn real_main() -> i32 {
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
+        Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         _ => {
             eprintln!("{USAGE}");
@@ -152,6 +156,74 @@ fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
     }
 }
 
+/// What began a run, in a line: a signal, a spawn, a schedule.
+fn origin_line(o: &serde_json::Map<String, Value>) -> String {
+    let text = |k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    if o.contains_key("schedule") {
+        return format!("schedule {} ({})", text("schedule"), text("at"));
+    }
+    let what = if o.contains_key("signal") {
+        format!("signal {}", text("signal"))
+    } else {
+        "spawn".to_string()
+    };
+    if text("from") == "outside" {
+        format!("{what}, from outside (said by {})", text("by"))
+    } else {
+        format!("{what}, from run {} at step {}", text("run"), text("step"))
+    }
+}
+
+/// `spina emit <program> <signal>`: says from outside that something
+/// happened; every workflow that listens begins a run of its own.
+fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let by = flags
+        .get("as")
+        .ok_or("--as ROLE is required: who says it happened?")?;
+    if !program.file.roles.contains(by) {
+        return Err(format!("role `{by}` is not one of this program's"));
+    }
+    let value = match flags.get("value") {
+        Some(v) => serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?,
+        None => Value::Null,
+    };
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    let begun = spina::signal_from_outside(&program, signal, &value, by)?;
+    if begun.is_empty() {
+        println!("signal {signal}: nobody listens");
+    }
+    for req in begun {
+        let journal = std::path::Path::new(runs).join(format!("{}.jsonl", req.id));
+        let mut args = vec![
+            "run".to_string(),
+            path.to_string(),
+            "--workflow".into(),
+            req.workflow.clone(),
+            "--as".into(),
+            req.role.clone(),
+            "--input".into(),
+            req.inputs.to_string(),
+            "--journal".into(),
+            journal.to_string_lossy().to_string(),
+            "--origin".into(),
+            req.origin.to_string(),
+        ];
+        if let Some(f) = flags.get("env-file") {
+            args.extend(["--env-file".to_string(), f.clone()]);
+        }
+        detached(&args, &journal.with_extension("log").to_string_lossy())?;
+        println!(
+            "began {} as {}: {}",
+            req.workflow,
+            req.role,
+            journal.display()
+        );
+    }
+    Ok(0)
+}
+
 /// Where the team stands: its goal, its figures, its targets.
 fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
@@ -159,7 +231,11 @@ fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         .get("board")
         .cloned()
         .or_else(|| flags.get("runs").map(|d| format!("{d}/board.json")));
-    let s = spina::team_status(&program, board.as_deref())?;
+    let s = spina::team_status(
+        &program,
+        board.as_deref(),
+        flags.get("runs").map(String::as_str),
+    )?;
     if let Some(g) = s["goal"].as_str() {
         println!("goal: {g}");
     }
@@ -187,6 +263,29 @@ fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
             format!("begins {}", who.join(", "))
         };
         println!("  signal {:<13} {who}", sig.name);
+    }
+    for (currency, v) in s["spent"].as_object().into_iter().flatten() {
+        println!(
+            "  spent today          {} {currency} of {}{}",
+            v["today"].as_str().unwrap_or(""),
+            v["limit"].as_str().unwrap_or(""),
+            if v["reached"] == true {
+                "  (limit reached)"
+            } else {
+                ""
+            }
+        );
+    }
+    for r in s["runs"].as_array().into_iter().flatten() {
+        let from = r["origin"]
+            .as_object()
+            .map(origin_line)
+            .unwrap_or_else(|| "a person".into());
+        println!(
+            "  run {:<10} {:<18} begun by {from}",
+            r["state"].as_str().unwrap_or(""),
+            r["workflow"].as_str().unwrap_or("")
+        );
     }
     if board.is_none() {
         println!(
@@ -392,11 +491,15 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
                 "--journal".into(),
                 journal.to_string_lossy().to_string(),
             ];
+            args.extend(["--origin".to_string(), req.origin.to_string()]);
             if let Some(f) = &env_file {
                 args.extend(["--env-file".to_string(), f.clone()]);
             }
             detached(&args, &journal.with_extension("log").to_string_lossy())
         });
+    if flags.contains_key("origin") {
+        engine = engine.origin(json_flag(flags, "origin")?);
+    }
     if let Some(j) = flags.get("journal") {
         engine = engine.journal(j);
     }
@@ -519,6 +622,9 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         s["state"].as_str().unwrap_or(""),
         s["events"]
     );
+    if let Some(o) = s["origin"].as_object() {
+        println!("begun by: {}", origin_line(o));
+    }
     let c = &s["cost"];
     if c.is_object() {
         println!(

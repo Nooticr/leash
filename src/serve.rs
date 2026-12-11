@@ -117,7 +117,8 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
                         );
                         continue;
                     }
-                    match begin(&clock, &id, &w.name, json!({}), json!({}), &s.role) {
+                    let origin = json!({"schedule": s.src(), "at": crate::schedule::show(s, at)});
+                    match begin(&clock, &id, &w.name, json!({}), json!({}), &s.role, origin) {
                         Ok(()) => {
                             eprintln!("spina: schedule began `{}` as run {id}", w.name);
                             previous.insert(key, id);
@@ -248,7 +249,7 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
         }
         ("GET", ["team"]) => {
             let board = format!("{}/board.json", server.runs);
-            match crate::team_status(&server.program, Some(&board)) {
+            match crate::team_status(&server.program, Some(&board), Some(&server.runs)) {
                 Ok(s) => respond(&stream, 200, &s),
                 Err(m) => respond(&stream, 404, &json!({"error": m})),
             }
@@ -291,6 +292,46 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             )
         }
         ("POST", ["runs"]) => start(server, &stream, &req),
+        // Something happened outside: the application says so, and every
+        // workflow that listens to that signal begins a run.
+        ("POST", ["signals"]) => {
+            let b = &req.body;
+            let (Some(signal), by) = (b["signal"].as_str(), b["as"].as_str().unwrap_or("")) else {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": "the body must be {signal, value, as}"}),
+                );
+            };
+            if !server.program.file.roles.iter().any(|r| r == by) {
+                return respond(
+                    &stream,
+                    403,
+                    &json!({"error": format!("role `{by}` is not one of this program's")}),
+                );
+            }
+            match crate::signal_from_outside(&server.program, signal, &b["value"], by) {
+                Err(m) => respond(&stream, 400, &json!({"error": m})),
+                Ok(list) => {
+                    let mut begun = vec![];
+                    for req in list {
+                        if let Err(m) = begin(
+                            server,
+                            &req.id,
+                            &req.workflow,
+                            req.inputs,
+                            json!({}),
+                            &req.role,
+                            req.origin,
+                        ) {
+                            return respond(&stream, 500, &json!({"error": m, "begun": begun}));
+                        }
+                        begun.push(json!({"workflow": req.workflow, "id": req.id}));
+                    }
+                    respond(&stream, 201, &json!({"signal": signal, "begun": begun}))
+                }
+            }
+        }
         ("GET", ["runs", id]) => match readable(server, id, &req) {
             Ok(path) => match crate::status(&path) {
                 Ok(mut s) => {
@@ -449,7 +490,7 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         "r{now:x}{:03x}",
         server.counter.fetch_add(1, Ordering::SeqCst) % 4096
     );
-    if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role) {
+    if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
         return respond(stream, 500, &json!({"error": e}));
     }
     respond(
@@ -469,6 +510,7 @@ fn begin(
     inputs: Value,
     context: Value,
     role: &str,
+    origin: Value,
 ) -> Result<(), String> {
     let path = format!("{}/{id}.jsonl", server.runs);
     // Begun for good once its first line is written; a journal created and
@@ -487,12 +529,19 @@ fn begin(
     spawn_run(
         server,
         id.to_string(),
-        Some((workflow.to_string(), inputs, context, role.to_string())),
+        Some((
+            workflow.to_string(),
+            inputs,
+            context,
+            role.to_string(),
+            origin,
+        )),
     );
     Ok(())
 }
 
-type Launch = (String, Value, Value, String);
+/// The workflow, its inputs, its context, who starts it, and what began it.
+type Launch = (String, Value, Value, String, Value);
 
 /// Works on a run until it ends or waits for a human. A resumed run reads
 /// what it was started with from its own journal.
@@ -512,9 +561,11 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 d["inputs"].clone(),
                 d["context"].clone(),
                 d["by"].as_str()?.to_string(),
+                // Already on its first line: nothing to add.
+                Value::Null,
             ))
         });
-        if let Some((wf, inputs, context, role)) = launch {
+        if let Some((wf, inputs, context, role, origin)) = launch {
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
@@ -531,8 +582,10 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                             req.inputs.clone(),
                             json!({}),
                             &req.role,
+                            req.origin.clone(),
                         )
                     })
+                    .origin(origin.clone())
                     .run(Some(&wf), &inputs, &context, &role);
                 let waiting_on = match run {
                     Ok(r) if matches!(r.outcome, Outcome::Waiting) => r.pending.len(),

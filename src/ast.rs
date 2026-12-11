@@ -238,8 +238,9 @@ pub enum Policy {
     LimitCalls(String, i64, usize),
     /// `limit turns 300`: model turns per run.
     LimitTurns(i64, usize),
-    /// `limit money "2.00" USD`: millionths of the currency, per run.
-    LimitMoney(i64, String, String, usize),
+    /// `limit money "2.00" USD`: millionths of the currency, per run; or,
+    /// with `per day`, for every run of the program together, each day.
+    LimitMoney(i64, String, String, bool, usize),
 }
 
 /// Whether a tool's full name (`set.tool`) is one a pattern speaks of.

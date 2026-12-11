@@ -156,3 +156,12 @@ impl Board for FileBoard {
         out
     }
 }
+
+/// The name under which a day's spending in a currency is kept on the board.
+/// Not a metric: no program can declare or post a name that starts with `$`.
+pub fn spent_key(currency: &str) -> String {
+    format!(
+        "$spent:{currency}:{}",
+        chrono::Utc::now().format("%Y-%m-%d")
+    )
+}

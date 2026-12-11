@@ -350,8 +350,23 @@ impl<'s> Parser<'s> {
                             let micros = decimal_micros(&text).ok_or(format!(
                                 "line {line}: `{text}` is not an amount: write \"2.00\""
                             ))?;
+                            let currency = self.ident()?;
+                            // `per run` is the default; `per day` counts
+                            // every run of the program together.
+                            let mut daily = false;
+                            if self.eat_kw("per") {
+                                match self.ident()?.as_str() {
+                                    "day" => daily = true,
+                                    "run" => {}
+                                    _ => {
+                                        return Err(format!(
+                                            "line {line}: a money limit is `per run` or `per day`"
+                                        ))
+                                    }
+                                }
+                            }
                             f.policy
-                                .push(Policy::LimitMoney(micros, self.ident()?, text, line));
+                                .push(Policy::LimitMoney(micros, currency, text, daily, line));
                         } else {
                             return Err(format!(
                                 "line {line}: a limit is on `tool_call set.tool to N`, `turns N` or `money \"2.00\" USD`"

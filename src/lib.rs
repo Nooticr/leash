@@ -285,6 +285,7 @@ pub struct Engine<'a> {
     observers: Vec<Observer<'a>>,
     spawner: Option<runtime::Spawner<'a>>,
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
+    origin: Value,
 }
 
 impl<'a> Engine<'a> {
@@ -297,6 +298,7 @@ impl<'a> Engine<'a> {
             observers: vec![],
             spawner: None,
             board: None,
+            origin: Value::Null,
         }
     }
 
@@ -320,6 +322,14 @@ impl<'a> Engine<'a> {
     /// Sees every new event of the run as it is written: the live feed.
     pub fn on_event(mut self, f: impl FnMut(&Value) + Send + 'a) -> Self {
         self.observers.push(Box::new(f));
+        self
+    }
+
+    /// What began this run, when it was not a person: a `Spawn::origin`, a
+    /// schedule, a signal from outside. It goes on the run's first line, so
+    /// a run can be traced back to what caused it.
+    pub fn origin(mut self, o: Value) -> Self {
+        self.origin = o;
         self
     }
 
@@ -409,6 +419,7 @@ impl<'a> Engine<'a> {
         if let Some(b) = self.board {
             rt.board(b);
         }
+        rt.origin = self.origin;
         let outcome = rt.launch(wf, inputs, context, role);
         Ok(Run {
             outcome,
@@ -531,6 +542,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     Ok(json!({
         "plan": plan, "state": run, "events": j.events.len(), "cost": cost,
         "workflow": j.events[0]["data"]["workflow"], "steps": steps,
+        "origin": j.events[0]["data"]["origin"],
         "pending": pending, "output": output, "reason": reason,
     }))
 }
@@ -728,47 +740,135 @@ pub fn build_check(path: &str) {
     }
 }
 
-/// Where a team stands: its goal, each figure as the board has it, and
-/// whether each target holds. `board` is the board's file, if there is one.
-pub fn team_status(program: &Program, board: Option<&str>) -> Result<Value, String> {
+/// Where a team stands: its goal, each figure as the board has it, whether
+/// each target holds, what was spent today, and, given the directory of the
+/// journals, every run with what began it. `board` is the board's file.
+pub fn team_status(
+    program: &Program,
+    board: Option<&str>,
+    runs: Option<&str>,
+) -> Result<Value, String> {
     use board::Board;
-    let team = program
-        .file
-        .team
-        .as_ref()
-        .ok_or("this program has no `team`")?;
     let posted = match board {
         Some(path) => board::FileBoard(PathBuf::from(path)).read()?,
         None => Default::default(),
     };
     let mut figures = serde_json::Map::new();
-    for m in &team.metrics {
-        figures.insert(
-            m.name.clone(),
-            posted
-                .get(&m.name)
-                .cloned()
-                .unwrap_or_else(|| m.start.clone()),
-        );
-    }
-    let globals: std::collections::HashMap<String, Value> = figures
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    let env = expr::Env {
-        file: &program.file,
-        globals: &globals,
-        scopes: &[],
-    };
     let mut targets = vec![];
-    let mut met = !team.targets.is_empty();
-    for (e, src, _) in &team.targets {
-        let holds = matches!(
-            expr::eval(e, &env, &mut Vec::new(), &mut host::NoHost),
-            Ok(Value::Bool(true))
-        );
-        met &= holds;
-        targets.push(serde_json::json!({"target": src, "met": holds}));
+    let mut met = false;
+    if let Some(team) = &program.file.team {
+        for m in &team.metrics {
+            figures.insert(
+                m.name.clone(),
+                posted
+                    .get(&m.name)
+                    .cloned()
+                    .unwrap_or_else(|| m.start.clone()),
+            );
+        }
+        let globals: std::collections::HashMap<String, Value> = figures
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let env = expr::Env {
+            file: &program.file,
+            globals: &globals,
+            scopes: &[],
+        };
+        met = !team.targets.is_empty();
+        for (e, src, _) in &team.targets {
+            let holds = matches!(
+                expr::eval(e, &env, &mut Vec::new(), &mut host::NoHost),
+                Ok(Value::Bool(true))
+            );
+            met &= holds;
+            targets.push(serde_json::json!({"target": src, "met": holds}));
+        }
     }
-    Ok(serde_json::json!({"goal": team.goal, "figures": figures, "targets": targets, "met": met}))
+    // What every run together spent today, per currency.
+    let mut spent = serde_json::Map::new();
+    for rule in &program.file.policy {
+        if let ast::Policy::LimitMoney(most, currency, text, true, _) = rule {
+            let micros = posted
+                .get(&board::spent_key(currency))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            spent.insert(
+                currency.clone(),
+                serde_json::json!({
+                    "today": format!("{}.{:06}", micros / 1_000_000, micros % 1_000_000),
+                    "limit": text, "reached": micros >= *most,
+                }),
+            );
+        }
+    }
+    let mut list = vec![];
+    if let Some(dir) = runs {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map_err(|e| format!("{dir}: {e}"))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+            .collect();
+        files.sort();
+        for path in files {
+            let Ok(s) = status(&path.to_string_lossy()) else {
+                continue;
+            };
+            list.push(serde_json::json!({
+                "id": path.file_stem().and_then(|x| x.to_str()).unwrap_or(""),
+                "workflow": s["workflow"], "state": s["state"], "origin": s["origin"],
+            }));
+        }
+    }
+    Ok(serde_json::json!({
+        "goal": program.file.team.as_ref().and_then(|t| t.goal.clone()),
+        "figures": figures, "targets": targets, "met": met, "spent": spent, "runs": list,
+    }))
+}
+
+/// The runs a signal from outside begins: one for each workflow that
+/// listens, as the role it listens as, with the value as its first input.
+/// `by` is who says it happened. Nothing is begun here: the caller does,
+/// the way it begins any spawned run.
+pub fn signal_from_outside(
+    program: &Program,
+    signal: &str,
+    value: &Value,
+    by: &str,
+) -> Result<Vec<runtime::Spawn>, String> {
+    let sig = program.file.signal(signal).ok_or_else(|| {
+        let known: Vec<&str> = program
+            .file
+            .signals
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        format!(
+            "no signal `{signal}` (this program has: {})",
+            known.join(", ")
+        )
+    })?;
+    expr::conform(value, &sig.ty, &program.file).map_err(|m| format!("signal `{signal}`: {m}"))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let plain = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    Ok(program
+        .file
+        .listeners(signal)
+        .into_iter()
+        .map(|(w, listen)| runtime::Spawn {
+            id: format!("sig-{}-{stamp:x}-{}", plain(signal), plain(&w.name)),
+            workflow: w.name.clone(),
+            inputs: serde_json::json!({w.params[0].name.clone(): value}),
+            role: listen.role.clone(),
+            origin: serde_json::json!({"signal": signal, "from": "outside", "by": by}),
+        })
+        .collect())
 }

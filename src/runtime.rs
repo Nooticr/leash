@@ -237,6 +237,9 @@ pub struct Spawn {
     pub workflow: String,
     pub inputs: Value,
     pub role: String,
+    /// What began it: the run and the step that asked, and the signal if
+    /// there was one. It goes on the new run's first line.
+    pub origin: Value,
 }
 
 /// What begins a spawned run: a process, a thread, a queue. The engine does
@@ -271,6 +274,8 @@ pub struct Runtime<'a, 'h> {
     board: Option<Arc<dyn crate::board::Board + 'a>>,
     board_at_start: serde_json::Map<String, Value>,
     run_id: String,
+    /// What began this run, when it was not a person: see `Spawn::origin`.
+    pub origin: Value,
     /// Who started the run: a spawned run is started by the same role.
     role: String,
     spawner: Option<Spawner<'a>>,
@@ -328,6 +333,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board: None,
             board_at_start: Default::default(),
             run_id: String::new(),
+            origin: Value::Null,
             role: String::new(),
             spawner: None,
             rounds: vec![],
@@ -431,6 +437,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board: self.board.clone(),
             board_at_start: self.board_at_start.clone(),
             run_id: self.run_id.clone(),
+            origin: self.origin.clone(),
             role: self.role.clone(),
             spawner: self.spawner.clone(),
             rounds: self.rounds.clone(),
@@ -493,10 +500,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The team's figures as they stand when the run begins. They go on
         // its first line: a run played again reads them from there.
         let mut figures = serde_json::Map::new();
+        if self.board.is_none() && (self.file.team.is_some() || self.daily_limits()) {
+            self.board = Some(Arc::new(crate::board::MemoryBoard::default()));
+        }
         if let Some(team) = &self.file.team {
-            if self.board.is_none() {
-                self.board = Some(Arc::new(crate::board::MemoryBoard::default()));
-            }
             let begun = self.journal.with(|j| !j.events.is_empty());
             let now = if begun {
                 Default::default()
@@ -519,7 +526,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             "run.started",
             0,
             json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
-                "id": new_run_id(), "board": figures}),
+                "id": new_run_id(), "board": figures, "origin": self.origin}),
         );
         if let Some(kept) = self.journal.with(|j| {
             j.events
@@ -1028,6 +1035,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             workflow: w.name.clone(),
                             inputs: json!({w.params[0].name.clone(): v}),
                             role: listen.role.clone(),
+                            origin: json!({"run": self.run_id, "step": a, "signal": em.signal}),
                         };
                         let res = match &self.spawner {
                             Some(begin) => begin(&req),
@@ -1088,6 +1096,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         workflow: target.name.clone(),
                         inputs: Value::Object(inputs),
                         role: self.role.clone(),
+                        origin: json!({"run": self.run_id, "step": a, "spawn": true}),
                     };
                     let begun = match &self.spawner {
                         Some(begin) => begin(&req),
@@ -2033,6 +2042,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
                     "money": money(agent, reply.input_tokens, reply.output_tokens)}),
             );
+            self.account(
+                &format!("{a}:{attempt}:{turn}"),
+                &money(agent, reply.input_tokens, reply.output_tokens),
+            );
             self.flying.fetch_sub(1, Ordering::SeqCst);
             messages.push(Msg::Assistant {
                 raw: reply.raw.clone(),
@@ -2220,6 +2233,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
         ))
     }
 
+    fn daily_limits(&self) -> bool {
+        self.file
+            .policy
+            .iter()
+            .any(|r| matches!(r, Policy::LimitMoney(_, _, _, true, _)))
+    }
+
+    /// What every run of the program has spent today in a currency, in
+    /// millionths: kept on the board, where every run adds its own.
+    fn spent_today(&self, currency: &str) -> i64 {
+        let name = crate::board::spent_key(currency);
+        self.board
+            .as_ref()
+            .and_then(|b| b.read().ok())
+            .and_then(|m| m.get(&name).and_then(|v| v.as_i64()))
+            .unwrap_or(0)
+    }
+
+    /// Adds what a model turn cost to the day's total, once: `turn` names it.
+    fn account(&self, turn: &str, cost: &Value) {
+        if !self.daily_limits() {
+            return;
+        }
+        let (Some(currency), Some(micros), Some(board)) = (
+            cost["currency"].as_str(),
+            cost["micros"].as_i64(),
+            self.board.as_ref(),
+        ) else {
+            return;
+        };
+        let _ = board.post(
+            &format!("{}:{turn}", self.run_id),
+            &crate::board::spent_key(currency),
+            true,
+            &Value::from(micros),
+            &Value::from(0),
+        );
+    }
+
     /// The policy's limits on a whole run, looked at before each model turn.
     /// A turn already begun is not cut: the run stops before the next one.
     fn over_limit(&self) -> Option<String> {
@@ -2230,10 +2282,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 {
                     return Some(format!("the policy allows {most} model turn(s) per run"));
                 }
-                Policy::LimitMoney(most, currency, text, _)
+                Policy::LimitMoney(most, currency, text, false, _)
                     if self.journal.spent(currency).1 >= *most =>
                 {
                     return Some(format!("the policy allows {text} {currency} per run"));
+                }
+                Policy::LimitMoney(most, currency, text, true, _)
+                    if self.spent_today(currency) >= *most =>
+                {
+                    return Some(format!(
+                        "the policy allows {text} {currency} per day, for every run of the program together"
+                    ));
                 }
                 _ => {}
             }
@@ -2292,7 +2351,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let (ok, why) = self.verdict(en, agent, &t.name, v);
             self.flush_checks(a, p, n);
-            for turn in std::mem::take(&mut self.judge_turns) {
+            for (i, turn) in std::mem::take(&mut self.judge_turns)
+                .into_iter()
+                .enumerate()
+            {
+                self.account(
+                    &format!("{a}:{n}:judge{i}:{}", en.src().len()),
+                    &turn["money"],
+                );
                 self.emit(a, p, "agent.turn", n, turn);
             }
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
