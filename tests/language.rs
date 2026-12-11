@@ -6011,6 +6011,7 @@ workflow main(csv: Text = "pear, apple ,pear,fig") -> Text {
   let lines = "a\nb\nc".lines
   let n = "42".int + min(3, 9) + max(3, 9)
   let nothing = "".or("none")
+  let size = if fruit.len > 9 { yield "many" } else if fruit.len > 3 { yield "some" } else { yield "few" }
   let p = "a-b-c".replace("-", "+")
   say "{shown} | {squares.sum} | {big.take(2).first} {big.skip(1).len} | {both.len} {both.last}"
   say "{lines.len} {lines.reverse.first} | {n} | {nothing} | {p} | {fruit.count(f => f == p)}"
@@ -6020,6 +6021,7 @@ test "each does what its name says" {
   run main()
   expect done
   expect result == "apple/fig/pear 55 9 2 4 kiwi c 54 none a+b+c"
+  expect event branch.taken
 }
 "#,
     );

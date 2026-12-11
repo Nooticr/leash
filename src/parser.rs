@@ -1213,6 +1213,11 @@ impl<'s> Parser<'s> {
             && matches!(self.peek_n(2), Tok::Sym("="))
         {
             self.bump();
+            // `let x = if …`, `let xs = for …`, `let x = repeat …`: the same
+            // as without `let`, which is how anyone would first write it.
+            if matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat") {
+                return self.step(n);
+            }
             let name = self.ident()?;
             self.expect_sym("=")?;
             Ok(Step::Let(name, self.expr()?, line))
@@ -1396,7 +1401,7 @@ impl<'s> Parser<'s> {
             Ok(Step::Yield(self.expr()?, line))
         } else {
             self.err(
-                "expected a step (`task`, `workflow`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`)",
+                "expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...)",
             )
         }
     }
