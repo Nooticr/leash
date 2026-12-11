@@ -16,6 +16,8 @@ A=target/debug/aether
 $A check examples/prospection     # ce que le compilateur refuse
 $A test  examples/prospection     # joue les tests écrits en Aether (sans modèle ni réseau)
 $A plan  examples/prospection     # le plan et son empreinte
+$A fmt   examples/prospection     # une seule mise en page
+$A doctor examples/prospection    # les clés que la machine doit avoir
 $A audit examples/prospection run.jsonl   # tout le plan a-t-il été joué ?
 
 cargo test                        # les tests de l'exemple et les cas limites du langage
@@ -69,4 +71,8 @@ refusé ou si un de ses tests échoue.
 | `src/serve.rs` | le serveur HTTP |
 | `src/lib.rs` | l'API Rust, les imports |
 
-`SPEC.md` §13 liste ce que cette version ne fait pas encore.
+| `src/audit.rs` | la preuve qu'un run a joué tout son plan |
+| `src/format.rs`, `src/migrate.rs` | le formateur, la reprise sur un programme modifié |
+| `editors/vscode/` | la coloration dans l'éditeur |
+
+`SPEC.md` §13 présente les commandes, §14 ce que cette version ne fait pas encore.

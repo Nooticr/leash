@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
 
+#[derive(Clone)]
 pub struct LiveHost {
     tools: HashMap<String, Endpoint>,
     handlers: Vec<Endpoint>,
@@ -377,6 +378,11 @@ impl LiveHost {
 }
 
 impl Host for LiveHost {
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        // Its own connections and its own tool sessions; nothing is shared.
+        Some(Box::new(self.clone()))
+    }
+
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         match req.agent.provider.as_str() {
             "anthropic" => self.anthropic(req),

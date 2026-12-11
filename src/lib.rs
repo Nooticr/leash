@@ -233,7 +233,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Sees every new event of the run as it is written: the live feed.
-    pub fn on_event(mut self, f: impl FnMut(&Value) + 'a) -> Self {
+    pub fn on_event(mut self, f: impl FnMut(&Value) + Send + 'a) -> Self {
         self.observers.push(Box::new(f));
         self
     }

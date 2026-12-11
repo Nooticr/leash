@@ -1519,3 +1519,178 @@ fn errors_point_at_the_line_and_suggest_the_name() {
         "{shown}"
     );
 }
+
+// -------------------------------------------------------- side by side
+
+/// Takes a while on each turn, counts how many turns run at the same time,
+/// and can make more of itself.
+#[derive(Clone)]
+struct Slow {
+    running: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    peak: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    turns: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    can_fork: bool,
+}
+
+impl Host for Slow {
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        self.can_fork
+            .then(|| Box::new(self.clone()) as Box<dyn Host>)
+    }
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.running.fetch_add(1, SeqCst) + 1;
+        self.peak.fetch_max(now, SeqCst);
+        self.turns.fetch_add(1, SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        self.running.fetch_sub(1, SeqCst);
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .unwrap()
+            .schema["required"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // The item's own value, so results can be told apart.
+        let v = req.inputs["i"].as_i64().unwrap_or(0) * 10;
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({out: v}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("page"))
+    }
+    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+fn slow(can_fork: bool) -> Slow {
+    Slow {
+        running: Default::default(),
+        peak: Default::default(),
+        turns: Default::default(),
+        can_fork,
+    }
+}
+
+#[test]
+fn a_parallel_loop_really_runs_side_by_side_and_keeps_the_order_of_the_list() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let p = accepted(
+        &program(
+            r#"
+  budget { credits: 5 }
+  xs = for i in [1, 2, 3, 4, 5, 6] parallel 3 {
+    task t -> out: Int { goal: "{i}" tools: [] ensure out == i * 10 }
+    yield out
+  }
+  ensure xs.len == 6
+  return "ok""#,
+        )
+        .replace("budget { credits: 5 }", ""),
+    );
+    let j = scratch("par.jsonl");
+    let host = slow(true);
+    let began = std::time::Instant::now();
+    let r = Engine::new(&p, host.clone())
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let took = began.elapsed().as_millis();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.turns.load(SeqCst), 6);
+    assert_eq!(
+        host.peak.load(SeqCst),
+        3,
+        "three at a time, as written, not more"
+    );
+    assert!(
+        took < 500,
+        "six turns of 120 ms three at a time took {took} ms"
+    );
+    // The journal holds every step once, and the plan was played whole.
+    let k = kinds(&j);
+    assert_eq!(k.iter().filter(|x| *x == "task.done").count(), 6);
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+    // The values come back in the order of the list.
+    let text = std::fs::read_to_string(&j).unwrap();
+    let outputs: Vec<(String, i64)> = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["kind"] == "task.done")
+        .map(|e| {
+            (
+                e["addr"].as_str().unwrap().to_string(),
+                e["data"]["output"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    for (addr, out) in &outputs {
+        let i: i64 = addr
+            .split('[')
+            .nth(1)
+            .unwrap()
+            .trim_end_matches(']')
+            .parse()
+            .unwrap();
+        assert_eq!(*out, (i + 1) * 10, "{addr}");
+    }
+
+    // A host that cannot be in two places plays the same loop one at a time.
+    let host = slow(false);
+    let r = Engine::new(&p, host.clone())
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)));
+    assert_eq!(host.peak.load(SeqCst), 1);
+}
+
+#[test]
+fn side_by_side_never_spends_past_the_budget() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let p = accepted(
+        &(HEAD.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  budget { credits: 4 }
+  on fail { retry 0 then notify owner "x" then abort }
+  xs = for i in [1, 2, 3, 4, 5, 6, 7, 8] parallel 8 {
+    task t -> out: Int { goal: "{i}" tools: [] ensure out == i * 10 }
+    yield out
+  }
+  ensure xs.len == 8
+  return "ok"
+}"#),
+    );
+    let host = slow(true);
+    let r = Engine::new(&p, host.clone())
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    assert_eq!(
+        host.turns.load(SeqCst),
+        4,
+        "eight items rush for four credits: four turns, not one more"
+    );
+}

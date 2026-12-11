@@ -6,9 +6,10 @@
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
 use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
-use crate::journal::{key_of, Journal};
+use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -155,13 +156,15 @@ enum Flow {
 
 type R<T> = Result<T, Stop>;
 
-pub type Observer<'a> = Box<dyn FnMut(&Value) + 'a>;
+pub type Observer<'a> = Box<dyn FnMut(&Value) + Send + 'a>;
 
-pub struct Runtime<'a> {
+/// `'a` is how long the program lives, `'h` how long this host is lent for:
+/// a loop played side by side lends each item's runtime a host of its own.
+pub struct Runtime<'a, 'h> {
     file: &'a File,
-    host: &'a mut (dyn Host + 'a),
-    pub journal: Journal,
-    observers: Vec<Observer<'a>>,
+    host: &'h mut (dyn Host + 'h),
+    pub journal: Shared,
+    observers: Arc<Mutex<Vec<Observer<'a>>>>,
     /// System prompts of every enclosing workflow, outermost first.
     system: Vec<String>,
     /// The `agent:` of every enclosing workflow that names one.
@@ -183,21 +186,21 @@ pub struct Runtime<'a> {
     /// Tool calls made by `check` in the `ensure` being evaluated.
     checks: Vec<(String, Value, Result<String, String>, bool)>,
     /// Whether a person has been told or asked about this run going wrong.
-    told: bool,
+    told: Arc<AtomicBool>,
 }
 
-impl<'a> Runtime<'a> {
+impl<'a, 'h> Runtime<'a, 'h> {
     pub fn new(
         file: &'a File,
-        host: &'a mut (dyn Host + 'a),
+        host: &'h mut (dyn Host + 'h),
         journal: Journal,
         observers: Vec<Observer<'a>>,
     ) -> Self {
         Runtime {
             file,
             host,
-            journal,
-            observers,
+            journal: Shared::new(journal),
+            observers: Arc::new(Mutex::new(observers)),
             system: vec![],
             agents: vec![],
             globals: HashMap::new(),
@@ -211,12 +214,12 @@ impl<'a> Runtime<'a> {
             in_hook: false,
             trigger: 0,
             checks: vec![],
-            told: false,
+            told: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn into_journal(self) -> Journal {
-        self.journal
+        self.journal.into_inner()
     }
 
     pub fn launch(
@@ -257,7 +260,9 @@ impl<'a> Runtime<'a> {
         self.scopes = vec![scope];
         let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
             // "Done" is claimed only once the journal shows the whole plan played.
-            let check = crate::audit::audit(self.file, wf, &self.journal.events);
+            let check = self
+                .journal
+                .with(|j| crate::audit::audit(self.file, wf, &j.events));
             if check.problems.is_empty() && check.remaining.is_empty() {
                 Ok((v, check.planned))
             } else {
@@ -269,7 +274,7 @@ impl<'a> Runtime<'a> {
                 )))
             }
         });
-        if let Some(m) = self.journal.broken.clone() {
+        if let Some(m) = self.journal.broken() {
             return Outcome::Failed(m);
         }
         match result {
@@ -287,7 +292,7 @@ impl<'a> Runtime<'a> {
             Err(Stop::Failed(m)) => {
                 // No failure is silent: if no hook or question reached a
                 // person on the way, the run tells one now.
-                if !self.told {
+                if !self.told.load(Ordering::SeqCst) {
                     for role in heard_roles(wf) {
                         self.note("1", &wf.name, &role, &format!("`{}` failed: {m}", wf.name));
                     }
@@ -381,21 +386,20 @@ impl<'a> Runtime<'a> {
     /// Returns whether the event is new to this run. A resumed run walks past
     /// events it already holds: observers, hooks and handlers see each once.
     fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
-        let new = self.journal.emit(addr, path, kind, n, data);
-        if new {
-            if let Some(ev) = self.journal.events.last() {
-                for o in &mut self.observers {
-                    o(ev);
-                }
+        let event = self.journal.emit_event(addr, path, kind, n, data);
+        let new = event.is_some();
+        if let Some(ev) = &event {
+            for o in self
+                .observers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter_mut()
+            {
+                o(ev);
             }
         }
         if new && !self.in_hook {
-            let key = self
-                .journal
-                .events
-                .last()
-                .and_then(|e| e["k"].as_str())
-                .unwrap_or("");
+            let key = event.as_ref().and_then(|e| e["k"].as_str()).unwrap_or("");
             let was = std::mem::replace(&mut self.trigger, key_of(&[key]));
             for h in self.hooks.clone() {
                 if let Hook::OnEvent(k, acts) = h {
@@ -458,7 +462,7 @@ impl<'a> Runtime<'a> {
     }
 
     fn note(&mut self, addr: &str, path: &str, to: &str, message: &str) {
-        self.told = true;
+        self.told.store(true, Ordering::SeqCst);
         self.emit(
             addr,
             path,
@@ -496,18 +500,23 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    /// What stops the next model turn, if anything: a budget already spent.
-    fn spent(&self) -> Option<&'static str> {
+    /// Pays for the next model turn before it is taken, or says what is
+    /// spent. Taken one budget at a time, so two items working side by side
+    /// cannot both spend the last credit.
+    fn reserve(&self) -> Result<(), &'static str> {
         for b in &self.budgets {
             let b = b.lock().unwrap();
             if b.credits.is_some_and(|c| b.used + 1 > c) {
-                return Some("the workflow's credits are spent");
+                return Err("the workflow's credits are spent");
             }
             if b.ms.is_some_and(|m| b.used_ms >= m) {
-                return Some("the workflow's time is spent");
+                return Err("the workflow's time is spent");
             }
         }
-        None
+        for b in &self.budgets {
+            b.lock().unwrap().used += 1;
+        }
+        Ok(())
     }
 
     /// Asks a human and stops this branch until the journal holds the answer.
@@ -524,7 +533,7 @@ impl<'a> Runtime<'a> {
         context: Value,
     ) -> R<Value> {
         // Asking is telling: whoever answers, or is yet to, knows.
-        self.told = true;
+        self.told.store(true, Ordering::SeqCst);
         if let Some(a) = self.journal.answer(id, idx) {
             return Ok(a);
         }
@@ -776,20 +785,106 @@ impl<'a> Runtime<'a> {
                         f.line as u32,
                         json!({"over": f.var, "count": items.len(), "parallel": f.parallel}),
                     );
+                    // Side by side for real when the host can be in several
+                    // places at once; one after the other when it cannot.
+                    let width = (f.parallel.unwrap_or(1).max(1) as usize).min(items.len());
+                    let mut forks: Vec<Box<dyn Host + '_>> = vec![];
+                    if width > 1 {
+                        for _ in 0..width {
+                            match self.host.fork() {
+                                Some(h) => forks.push(h),
+                                None => {
+                                    forks.clear();
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     self.yields.push(vec![]);
                     let mut waiting = false;
-                    for (i, item) in items.into_iter().enumerate() {
-                        self.scopes.push(HashMap::from([(f.var.clone(), item)]));
-                        let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
-                        self.scopes.pop();
-                        match r {
-                            Ok(Flow::Next) => {}
-                            // In a parallel loop one item waiting on a human
-                            // does not hold the others back.
-                            Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
-                            other => {
-                                self.yields.pop();
-                                return other;
+                    if !forks.is_empty() {
+                        let next = AtomicUsize::new(0);
+                        let stop = AtomicBool::new(false);
+                        type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
+                        let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
+                        let items = &items;
+                        let mut workers: Vec<Runtime> = forks
+                            .iter_mut()
+                            .map(|h| Runtime {
+                                file: self.file,
+                                host: &mut **h,
+                                journal: self.journal.clone(),
+                                observers: self.observers.clone(),
+                                system: self.system.clone(),
+                                agents: self.agents.clone(),
+                                globals: self.globals.clone(),
+                                scopes: self.scopes.clone(),
+                                hooks: self.hooks.clone(),
+                                autonomy: self.autonomy.clone(),
+                                decide: self.decide.clone(),
+                                budgets: self.budgets.clone(),
+                                skew_ms: self.skew_ms,
+                                yields: vec![],
+                                in_hook: false,
+                                trigger: 0,
+                                checks: vec![],
+                                told: self.told.clone(),
+                            })
+                            .collect();
+                        std::thread::scope(|sc| {
+                            for w in workers.iter_mut() {
+                                let (next, stop, slots) = (&next, &stop, &slots);
+                                sc.spawn(move || loop {
+                                    let i = next.fetch_add(1, Ordering::SeqCst);
+                                    if i >= items.len() || stop.load(Ordering::SeqCst) {
+                                        break;
+                                    }
+                                    w.scopes
+                                        .push(HashMap::from([(f.var.clone(), items[i].clone())]));
+                                    w.yields.push(vec![]);
+                                    let r = w.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
+                                    w.scopes.pop();
+                                    let out = w.yields.pop().unwrap_or_default();
+                                    // A failure ends the loop: no new item is begun.
+                                    if matches!(r, Err(Stop::Failed(_))) {
+                                        stop.store(true, Ordering::SeqCst);
+                                    }
+                                    *slots[i].lock().unwrap() = Some((r, out));
+                                });
+                            }
+                        });
+                        drop(workers);
+                        drop(forks);
+                        // Read back in the order of the list, whatever order they ended in.
+                        for slot in slots {
+                            match slot.into_inner().unwrap_or(None) {
+                                Some((Ok(Flow::Next), out)) => {
+                                    self.yields.last_mut().unwrap().extend(out)
+                                }
+                                Some((Err(Stop::Waiting), _)) => waiting = true,
+                                Some((other, _)) => {
+                                    self.yields.pop();
+                                    return other;
+                                }
+                                // Not begun: a failure ahead of it stopped the loop.
+                                None => {}
+                            }
+                        }
+                    } else {
+                        drop(forks);
+                        for (i, item) in items.into_iter().enumerate() {
+                            self.scopes.push(HashMap::from([(f.var.clone(), item)]));
+                            let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
+                            self.scopes.pop();
+                            match r {
+                                Ok(Flow::Next) => {}
+                                // In a parallel loop one item waiting on a human
+                                // does not hold the others back.
+                                Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
+                                other => {
+                                    self.yields.pop();
+                                    return other;
+                                }
                             }
                         }
                     }
@@ -954,7 +1049,7 @@ impl<'a> Runtime<'a> {
         }
 
         loop {
-            if let Some(m) = self.journal.broken.clone() {
+            if let Some(m) = self.journal.broken() {
                 return Err(Stop::Failed(m));
             }
             let failed = self.journal.failed(&a);
@@ -1096,7 +1191,7 @@ impl<'a> Runtime<'a> {
 
         for turn in 0..max_turns {
             // A turn is paid for before it is taken: a spent budget calls no model.
-            if let Some(why) = self.spent() {
+            if let Err(why) = self.reserve() {
                 return Err(Fault::Budget(why));
             }
             let began = Instant::now();
@@ -1116,7 +1211,7 @@ impl<'a> Runtime<'a> {
                 .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns))?;
             turns += 1;
             let ms = began.elapsed().as_millis() as i64;
-            self.charge(1, ms);
+            self.charge(0, ms);
             let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
             self.emit(
                 a,

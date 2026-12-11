@@ -155,12 +155,25 @@ impl Journal {
     /// Appends an event unless this run already holds it. Returns whether it
     /// was new. `n` tells apart the attempts of a task or the asks of a step.
     pub fn emit(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
+        self.emit_event(addr, path, kind, n, data).is_some()
+    }
+
+    /// As `emit`, handing back the event when it is new: with several writers,
+    /// "the last event" is not necessarily one's own.
+    pub fn emit_event(
+        &mut self,
+        addr: &str,
+        path: &str,
+        kind: &str,
+        n: u32,
+        data: Value,
+    ) -> Option<Value> {
         let base = format!("{addr}|{kind}|{n}");
         let ord = self.ord.entry(base.clone()).or_default();
         let key = format!("{base}|{ord}");
         *ord += 1;
         if self.seen.contains(&key) {
-            return false;
+            return None;
         }
         self.seq += 1;
         let ts = std::time::SystemTime::now()
@@ -182,8 +195,8 @@ impl Journal {
         }
         self.seen.insert(key);
         self.apply(&ev);
-        self.events.push(ev);
-        true
+        self.events.push(ev.clone());
+        Some(ev)
     }
 
     pub fn done(&self, addr: &str) -> Option<Value> {
@@ -309,6 +322,74 @@ impl Journal {
             })
             .cloned()
             .collect()
+    }
+}
+
+/// One journal, held by every part of a run that works at the same time.
+/// Each call takes the journal for itself for its own length: lines are
+/// written whole and in one order, whoever writes them.
+#[derive(Clone)]
+pub struct Shared(std::sync::Arc<std::sync::Mutex<Journal>>);
+
+impl Shared {
+    pub fn new(j: Journal) -> Shared {
+        Shared(std::sync::Arc::new(std::sync::Mutex::new(j)))
+    }
+    pub fn with<T>(&self, f: impl FnOnce(&mut Journal) -> T) -> T {
+        f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+    /// The journal back, once nothing else holds it.
+    pub fn into_inner(self) -> Journal {
+        match std::sync::Arc::try_unwrap(self.0) {
+            Ok(m) => m.into_inner().unwrap_or_else(|e| e.into_inner()),
+            Err(_) => panic!("the journal is still shared"),
+        }
+    }
+    pub fn emit(&self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
+        self.with(|j| j.emit(addr, path, kind, n, data))
+    }
+    pub fn done(&self, addr: &str) -> Option<Value> {
+        self.with(|j| j.done(addr))
+    }
+    pub fn failed(&self, addr: &str) -> u32 {
+        self.with(|j| j.failed(addr))
+    }
+    pub fn started(&self, addr: &str) -> u32 {
+        self.with(|j| j.started(addr))
+    }
+    pub fn interrupted(&self, addr: &str) -> u32 {
+        self.with(|j| j.interrupted(addr))
+    }
+    pub fn cost(&self, addr: &str) -> i64 {
+        self.with(|j| j.cost(addr))
+    }
+    pub fn ms(&self, addr: &str) -> i64 {
+        self.with(|j| j.ms(addr))
+    }
+    pub fn answer(&self, id: &str, idx: u32) -> Option<Value> {
+        self.with(|j| j.answer(id, idx))
+    }
+    pub fn last_error(&self, addr: &str) -> String {
+        self.with(|j| j.last_error(addr))
+    }
+    pub fn waiting_since(&self, id: &str) -> Option<u64> {
+        self.with(|j| j.waiting_since(id))
+    }
+    pub fn pending(&self) -> Vec<Value> {
+        self.with(|j| j.pending())
+    }
+    pub fn broken(&self) -> Option<String> {
+        self.with(|j| j.broken.clone())
+    }
+    pub fn emit_event(
+        &self,
+        addr: &str,
+        path: &str,
+        kind: &str,
+        n: u32,
+        data: Value,
+    ) -> Option<Value> {
+        self.with(|j| j.emit_event(addr, path, kind, n, data))
     }
 }
 

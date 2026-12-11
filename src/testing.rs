@@ -10,6 +10,7 @@ use crate::journal::Journal;
 use crate::runtime::{Outcome, Runtime};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 pub struct TestReport {
     pub name: String,
@@ -20,9 +21,9 @@ pub struct TestReport {
 struct TestHost<'a> {
     file: &'a File,
     test: &'a TestDecl,
-    called: Vec<String>,
+    called: Arc<Mutex<Vec<String>>>,
     /// Tasks that ran although the test says nothing of them.
-    unscripted: Vec<String>,
+    unscripted: Arc<Mutex<Vec<String>>>,
 }
 
 fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
@@ -41,6 +42,16 @@ fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
 }
 
 impl Host for TestHost<'_> {
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        // The same script, and one shared record of what was called.
+        Some(Box::new(TestHost {
+            file: self.file,
+            test: self.test,
+            called: self.called.clone(),
+            unscripted: self.unscripted.clone(),
+        }))
+    }
+
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         let attempts = self
             .test
@@ -51,8 +62,9 @@ impl Host for TestHost<'_> {
                 _ => None,
             })
             .ok_or_else(|| {
-                if !self.unscripted.contains(&req.task.to_string()) {
-                    self.unscripted.push(req.task.to_string());
+                let mut seen = self.unscripted.lock().unwrap();
+                if !seen.contains(&req.task.to_string()) {
+                    seen.push(req.task.to_string());
                 }
                 format!("this test does not say what task `{}` does", req.task)
             })?;
@@ -125,7 +137,7 @@ impl Host for TestHost<'_> {
     }
 
     fn handler(&mut self, call: &Call) -> Result<(), String> {
-        self.called.push(call.handler.clone());
+        self.called.lock().unwrap().push(call.handler.clone());
         Ok(())
     }
 }
@@ -186,15 +198,16 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         let mut host = TestHost {
             file,
             test,
-            called: vec![],
-            unscripted: vec![],
+            called: Arc::default(),
+            unscripted: Arc::default(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         rt.skew_ms = skew;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         journal = rt.into_journal();
-        called.append(&mut host.called);
-        for t in host.unscripted.drain(..) {
+        called.append(&mut host.called.lock().unwrap());
+        let seen: Vec<String> = host.unscripted.lock().unwrap().drain(..).collect();
+        for t in seen {
             if !unscripted.contains(&t) {
                 unscripted.push(t);
             }

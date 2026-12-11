@@ -1,4 +1,4 @@
-# Aether — spécification v0.3
+# Aether — spécification v0.4
 
 Aether est un langage pour décrire le travail d'agents, écrit pour être lu et
 complété par des personnes. Un programme dit quels agents travaillent, quoi
@@ -158,8 +158,32 @@ contacts = for lead in leads parallel 5 {
 }
 ```
 
-Il n'y a ni `while` ni récursion. Les résultats d'une boucle sont rassemblés
-dans l'ordre des index. Un élément qui attend un humain ne bloque pas les autres.
+Avec `parallel N`, jusqu'à N éléments tournent réellement en même temps. Les
+résultats sont rassemblés dans l'ordre de la liste, quel que soit l'ordre
+d'arrivée. Un élément qui attend un humain ne bloque pas les autres ; un échec
+arrête la boucle : aucun nouvel élément n'est commencé.
+
+```
+verdict = if contacts.len > 10 {
+  ask owner -> ok: Approval { label: "Envoyer à tous ?" }
+  yield "validé"
+} else {
+  yield "petit lot"
+}
+
+final = repeat up to 3 until brouillon.len <= 300 {
+  task réécrire -> brouillon: Text { … }      // `round` vaut 1, 2, 3
+  yield brouillon
+}
+```
+
+- **`if`** : les deux branches sont dans le plan. Celle qui est jouée est
+  décidée par une valeur et écrite au journal (`branch.taken`) ; l'autre n'est
+  pas due. Ce qu'une branche produit reste dedans et sort par `yield`.
+- **`repeat up to N until …`** : au plus N tours. La condition est lue à la fin
+  de chaque tour. Si elle n'est toujours pas vraie au N-ième, le workflow échoue.
+
+Il n'y a ni `while` ni récursion : le plan reste fini.
 
 ## 7. Hooks
 
@@ -212,8 +236,13 @@ Une question (`ask`) propose des choix fermés : `retry` accorde une tentative,
 ask owner -> ok: Approval {
   label: "Valider les contacts avant envoi"
   show:  unique
+  timeout 48h then notify admin "Toujours sans réponse"   // ou : then abort
 }
 ```
+
+Passé le `timeout`, ce qui est écrit se produit une fois, et la question reste
+ouverte (ou le run s'arrête, avec `abort`). Le serveur regarde les runs en
+attente toutes les trente secondes.
 
 Un workflow imbriqué peut restreindre l'accès de son parent, jamais
 l'élargir. Un workflow qui en lance un autre par `run` ne peut pas être lancé
@@ -240,6 +269,7 @@ test "une note trop longue remonte au owner" {
 
   answer write with provide "Bonjour Louis Garnier" // ce que répond l'humain
   answer ok with approve
+  later 49h                                         // le temps passe, si personne ne répond
 
   expect done                                       // done | failed | waiting | refused
   expect result.len == 1
@@ -287,7 +317,10 @@ un tour de modèle à la fois.
 4. Tout passe : `task.done`. Sinon `task.attempt_failed` : la tentative suivante
    reçoit la raison du refus, puis la conduite d'échec s'applique.
 
-Un crédit de `budget` est un tour de modèle. Une erreur passagère du service
+Un crédit de `budget` est un tour de modèle, payé avant d'être pris : même à
+plusieurs en parallèle, le dernier crédit n'est dépensé qu'une fois. `time`
+compte le temps passé dans les tours de modèle et les appels d'outils, pas
+l'attente d'un humain. Une erreur passagère du service
 (429, 5xx, coupure réseau) est réessayée par le moteur avant de compter comme
 une tentative échouée.
 
@@ -317,6 +350,16 @@ Une dernière ligne écrite à moitié est retirée à la reprise.
 Aucun échec n'est muet : si rien n'a prévenu personne en chemin, le run prévient
 en finissant ceux qui décident, ou à défaut ceux que nomme son `on fail`.
 
+**Ce qu'un run a coûté** se lit dans son journal : `aether status` et
+`GET /runs/{id}` donnent les tours de modèle, les tokens entrés et sortis, les
+appels d'outils, les tentatives refusées et le temps occupé.
+
+**Quand le programme change pendant qu'un run attend**, `aether migrate
+<programme> <journal>` le fait passer sur la nouvelle version, à une condition :
+ce qui a déjà été joué est toujours dans le programme, à la même place et écrit
+de la même façon. Tout ce qui n'a pas encore été joué est libre de changer.
+Sinon le run finit sur le programme avec lequel il a commencé.
+
 **Reprendre un run.** Un run appartient à ce avec quoi il a été lancé : le
 reprendre avec d'autres entrées ou un autre rôle est refusé. Lire ou répondre à
 un run qui n'existe pas ne le crée pas.
@@ -340,11 +383,28 @@ qu'un run n'existe. Si `AETHER_TOKEN` est défini, chaque appel doit le porter. 
 (`as`) est celui que l'application appelante annonce : c'est elle qui connaît
 ses utilisateurs.
 
-## 13. Ce que cette version ne fait pas encore
+## 13. Les outils autour du langage
 
-- **Parallélisme réel.** `parallel N` s'exécute un élément après l'autre.
-- **Temps.** `budget.time` et `timeout` sont lus mais pas appliqués.
-- **`if`, `repeat up to N until`.** Prévus, pas écrits.
+| Commande | Ce qu'elle fait |
+|---|---|
+| `aether check` | les refus du compilateur, avec la ligne et, pour un nom mal écrit, le nom le plus proche |
+| `aether test` | joue les tests du programme |
+| `aether fmt [--check yes]` | une seule mise en page ; ne déplace que le début des lignes |
+| `aether doctor` | les clés que la machine doit avoir, et celles qui manquent |
+| `aether plan`, `status`, `audit` | le plan, l'état d'un run, la preuve que tout a été joué |
+| `aether migrate` | fait passer un run en attente sur un programme modifié |
+| `aether run`, `serve` | de vrais agents ; refusent de démarrer s'il manque une clé |
+
+Les clés ne sont jamais dans les fichiers : un programme ne nomme que les
+variables qui les portent, données par l'environnement ou par `--env-file`.
+
+`editors/vscode/` colore les fichiers `.aether`.
+
+## 14. Ce que cette version ne fait pas encore
+
+- **Parallélisme** : seules les boucles `for … parallel` tournent côte à côte.
+- **Coût en argent** : le journal compte des tokens, pas des euros.
+- **`migrate`** refuse dès qu'une étape déjà jouée a bougé ou a été réécrite.
 - **Idempotence des outils.** Une tentative interrompue en plein appel est
   rejouée ; il faudra une clé d'idempotence pour les outils qui écrivent.
 - **Ce que la tâche peut lire** est envoyé en entier au modèle, sans tri.

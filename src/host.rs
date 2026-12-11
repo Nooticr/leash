@@ -83,7 +83,15 @@ pub struct Call {
     pub scope: Value,
 }
 
-pub trait Host {
+/// A host can be handed to another thread, and can make a second self for
+/// work done at the same time.
+pub trait Host: Send {
+    /// Another host of the same kind, to work side by side with this one.
+    /// None: this host can only do one thing at a time, and loops marked
+    /// `parallel` are then played one item after the other.
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        None
+    }
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
     /// How a tool is described to a model. `full` is `set.tool`.
