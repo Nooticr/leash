@@ -294,6 +294,9 @@ pub enum Step {
     Ensure(Ensure, usize, usize, u32),
     Return(Expr, usize),
     Yield(Expr, usize),
+    /// Steps in order, in the scope around them: what runs between a `start`
+    /// and its `await`, as one branch of a `Parallel`.
+    Seq(Vec<Step>),
 }
 
 impl Step {
@@ -304,7 +307,7 @@ impl Step {
             Step::For(f) => vec![&f.steps],
             Step::If(i) => vec![&i.then, &i.els],
             Step::Repeat(r) => vec![&r.steps],
-            Step::Parallel(steps, _) => vec![steps],
+            Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             _ => vec![],
         }
     }

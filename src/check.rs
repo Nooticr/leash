@@ -382,7 +382,11 @@ impl<'a> Checker<'a> {
                         out.insert(&w.name);
                         flow_names(&w.body.steps, out);
                     }
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
+                    Step::For(_)
+                    | Step::If(_)
+                    | Step::Repeat(_)
+                    | Step::Parallel(..)
+                    | Step::Seq(_) => {
                         for b in s.blocks() {
                             flow_names(b, out);
                         }
@@ -405,7 +409,11 @@ impl<'a> Checker<'a> {
                         asks.insert(&a.out_name);
                     }
                     Step::Workflow(w) => names(&w.body.steps, tasks, asks),
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
+                    Step::For(_)
+                    | Step::If(_)
+                    | Step::Repeat(_)
+                    | Step::Parallel(..)
+                    | Step::Seq(_) => {
                         for b in s.blocks() {
                             names(b, tasks, asks);
                         }
@@ -698,7 +706,11 @@ impl<'a> Checker<'a> {
                     Step::Task(t) => out.push((&t.name, t.line)),
                     Step::Workflow(w) => out.push((&w.name, w.line)),
                     Step::Ask(a) => out.push((&a.out_name, a.line)),
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
+                    Step::For(_)
+                    | Step::If(_)
+                    | Step::Repeat(_)
+                    | Step::Parallel(..)
+                    | Step::Seq(_) => {
                         for b in s.blocks() {
                             collect(b, out);
                         }
@@ -843,6 +855,7 @@ impl<'a> Checker<'a> {
                     }
                     self.bind(scopes, &a.out_name, a.line);
                 }
+                Step::Seq(list) => self.steps(list, scopes, inh, true),
                 Step::Parallel(steps, line) => {
                     if steps.len() < 2 {
                         self.err(*line, "a `parallel` block needs at least two steps".into());
@@ -1178,7 +1191,11 @@ impl<'a> Checker<'a> {
                 match s {
                     Step::Run(r) => out.push(&r.target),
                     Step::Workflow(w) => targets(&w.body.steps, out),
-                    Step::For(_) | Step::If(_) | Step::Repeat(_) | Step::Parallel(..) => {
+                    Step::For(_)
+                    | Step::If(_)
+                    | Step::Repeat(_)
+                    | Step::Parallel(..)
+                    | Step::Seq(_) => {
                         for b in s.blocks() {
                             targets(b, out);
                         }

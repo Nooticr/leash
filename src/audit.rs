@@ -150,6 +150,7 @@ impl Walker<'_> {
                         .step(&a, &r.target, "workflow.done", after)
                         .unwrap_or(inner);
                 }
+                Step::Seq(list) => after = self.steps(list, addr, idx, after),
                 Step::Parallel(list, _) => {
                     // Side by side: each starts where the block starts, and
                     // the block ends with the last of them.

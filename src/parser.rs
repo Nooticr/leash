@@ -849,6 +849,63 @@ impl<'s> Parser<'s> {
                 line,
                 num: next_num(n),
             }))
+        } else if self.is_kw("start") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            // `start wf(args) -> job` … `await job -> out`: the workflow
+            // begins now and what is written up to its `await` goes on beside
+            // it. It is a `parallel` of the two, so nothing new can be lost:
+            // a start with no await does not compile.
+            self.bump();
+            let target = self.ident()?;
+            self.expect_sym("(")?;
+            let mut args = vec![];
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                self.eat_sym(",");
+            }
+            self.expect_sym(")")?;
+            self.expect_sym("->")?;
+            let job = self.ident()?;
+            let num = next_num(n);
+            let mut between = vec![];
+            loop {
+                if self.is_sym("}") || matches!(self.peek(), Tok::Eof) {
+                    return Err(format!(
+                        "line {line}: `start {target}(...) -> {job}` is never awaited: write `await {job} -> name` in the same block, so that nothing started is left behind"
+                    ));
+                }
+                if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    let at = self.line();
+                    self.bump();
+                    let name = self.ident()?;
+                    if name != job {
+                        return Err(format!(
+                            "line {at}: `await {name}`: `{job}` was started after it and is still open; what is started last is awaited first"
+                        ));
+                    }
+                    break;
+                }
+                let step = self.step(n)?;
+                if matches!(step, Step::Return(..) | Step::Yield(..)) {
+                    return Err(format!(
+                        "line {line}: `start {target}(...) -> {job}` is never awaited before the block hands something out: write `await {job} -> name` first"
+                    ));
+                }
+                between.push(step);
+            }
+            self.expect_sym("->")?;
+            let out_name = self.ident()?;
+            let run = Step::Run(Run {
+                target,
+                args,
+                out_name,
+                line,
+                num,
+            });
+            Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
+        } else if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {
+            Err(format!(
+                "line {line}: `await` with nothing started: `start name(...) -> job` comes first, in the same block"
+            ))
         } else if self.is_kw("ask") {
             let mut a = self.ask_step()?;
             a.num = next_num(n);

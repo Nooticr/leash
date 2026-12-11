@@ -117,10 +117,23 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 "ask     ",
                 &format!("{} decides", a.role),
             ),
+            // `start` … `await`: the started workflow, beside what follows it.
+            Step::Parallel(list, _) if matches!(list.last(), Some(Step::Seq(_))) => {
+                line(
+                    out,
+                    &format!("{addr}{idx}"),
+                    depth,
+                    "start, until its await",
+                    "",
+                    "",
+                );
+                steps(f, list, addr, depth + 1, idx, out);
+            }
             Step::Parallel(list, _) => {
                 line(out, &format!("{addr}{idx}"), depth, "parallel", "", "");
                 steps(f, list, addr, depth + 1, idx, out);
             }
+            Step::Seq(list) => steps(f, list, addr, depth, idx, out),
             Step::If(i) => {
                 line(
                     out,

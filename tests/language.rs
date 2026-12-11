@@ -3923,3 +3923,101 @@ workflow main() -> Text {{
         "`timeout` takes a duration",
     );
 }
+
+// --------------------------------------- start and await, spawn, schedule
+
+const ASYNC: &str = r#"
+  start sub("x") -> job
+  task one -> a: Int { goal: "{n}" tools: [] ensure a >= 0 }
+  task two -> b: Int { goal: "{a}" tools: [] ensure b >= 0 }
+  await job -> s
+  task after -> total: Int { goal: "{s} {a} {b}" tools: [] ensure total >= 0 }
+  ensure total >= 0
+  return "ok""#;
+
+const SUB_INT: &str = r#"
+workflow sub(x: Text) -> Int {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  task inner -> o: Int { goal: "g" tools: [] ensure o >= 0 }
+  ensure o >= 0
+  return o
+}"#;
+
+#[test]
+fn a_started_workflow_runs_beside_what_follows_until_its_await() {
+    use std::sync::atomic::Ordering::SeqCst;
+    plays(
+        &(program(ASYNC)
+            + SUB_INT
+            + r#"
+test "what was started is there after its await" {
+  run main() as owner
+  task inner returns 7
+  task one returns 1
+  task two returns a + 1
+  task after returns s + a + b
+  expect done
+  expect result == "ok"
+  expect event task.done in after
+}
+"#),
+    );
+    // For real: `inner` (120 ms) runs while `one` then `two` (240 ms) do.
+    let p = accepted(&(program(ASYNC) + SUB_INT));
+    let j = scratch("async.jsonl");
+    let host = slow(true);
+    let began = std::time::Instant::now();
+    let r = Engine::new(&p, host.clone())
+        .journal(&j)
+        .run(None, &json!({"n": 0}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.peak.load(SeqCst), 2, "the two ran at the same time");
+    assert!(
+        began.elapsed().as_millis() < 460,
+        "took {} ms",
+        began.elapsed().as_millis()
+    );
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+    assert!(p
+        .plan_text(None)
+        .unwrap()
+        .contains("start, until its await"));
+
+    // Nothing started may be left behind, read early, or awaited out of turn.
+    refused(
+        &(program(&ASYNC.replace("  await job -> s\n", "")) + SUB_INT),
+        "is never awaited",
+    );
+    refused(
+        &(program(&ASYNC.replace("goal: \"{a}\"", "goal: \"{s}\"")) + SUB_INT),
+        "`s`",
+    );
+    refused(
+        &(program(&ASYNC.replace("goal: \"{a}\"", "goal: \"{job}\"")) + SUB_INT),
+        "`job`",
+    );
+    refused(
+        &(program(&ASYNC.replace("  start sub(\"x\") -> job\n", "")) + SUB_INT),
+        "`await` with nothing started",
+    );
+    refused(
+        &(program(
+            r#"
+  start sub("x") -> j1
+  start sub("y") -> j2
+  await j1 -> s1
+  await j2 -> s2
+  ensure s1.exists
+  return s1"#,
+        ) + SUB_INT),
+        "what is started last is awaited first",
+    );
+}

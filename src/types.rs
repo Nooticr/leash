@@ -595,6 +595,7 @@ impl Typer<'_> {
                         scopes.last_mut().unwrap().insert(b.clone(), made);
                     }
                 }
+                Step::Seq(list) => self.steps(list, scopes, out, wf),
                 Step::Parallel(list, _) => {
                     let mut produced: Vec<(String, Ty)> = vec![];
                     for step in list {

@@ -860,6 +860,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&r.out_name, v);
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
+                Step::Seq(list) => match self.steps(list, addr, path, idx)? {
+                    Flow::Next => {}
+                    flow => return Ok(flow),
+                },
                 Step::Parallel(list, _) => {
                     let mut forks: Vec<Box<dyn Host + '_>> = vec![];
                     for _ in 0..list.len() {

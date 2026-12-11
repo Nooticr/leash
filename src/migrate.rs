@@ -104,7 +104,7 @@ pub fn seal(file: &mut File) {
                     steps(&mut w.body.steps, types);
                 }
                 Step::For(f) => steps(&mut f.steps, types),
-                Step::Parallel(list, _) => steps(list, types),
+                Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
                 Step::Repeat(r) => steps(&mut r.steps, types),
                 Step::If(i) => {
                     steps(&mut i.then, types);
@@ -189,7 +189,7 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                 places(file, &i.then, addr, idx, out);
                 places(file, &i.els, addr, idx, out);
             }
-            Step::Parallel(list, _) => places(file, list, addr, idx, out),
+            Step::Parallel(list, _) | Step::Seq(list) => places(file, list, addr, idx, out),
             Step::Ensure(en, _, seq, def) => {
                 out.insert(
                     format!("{addr}{idx}#{seq}"),
