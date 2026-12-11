@@ -161,6 +161,7 @@ pub fn check(f: &File) -> Vec<String> {
         let mut params = HashSet::new();
         for p in &w.params {
             c.ty(&p.ty, w.line);
+            c.not_a_global(&p.name, w.line);
             if !params.insert(&p.name) {
                 c.err(
                     w.line,
@@ -221,7 +222,21 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// An imported text and a context value are read everywhere: a step, an
+    /// input or a loop that took their name would replace them without a word.
+    fn not_a_global(&mut self, name: &str, line: usize) {
+        if self.f.texts.iter().any(|t| t.name == name) || self.f.context.iter().any(|c| c == name) {
+            self.err(
+                line,
+                format!(
+                    "`{name}` is already an imported text or a context value: choose another name"
+                ),
+            );
+        }
+    }
+
     fn bind(&mut self, scopes: &mut Scopes, name: &str, line: usize) {
+        self.not_a_global(name, line);
         if !scopes.last_mut().unwrap().insert(name.to_string()) {
             self.err(
                 line,
@@ -869,6 +884,7 @@ impl<'a> Checker<'a> {
                     if f.parallel.is_some_and(|p| p < 1) {
                         self.err(f.line, "`parallel` needs a count of at least 1".into());
                     }
+                    self.not_a_global(&f.var, f.line);
                     scopes.push(HashSet::from([f.var.clone()]));
                     self.steps(&f.steps, scopes, inh, true);
                     scopes.pop();
@@ -882,7 +898,7 @@ impl<'a> Checker<'a> {
                         self.bind(scopes, b, f.line);
                     }
                 }
-                Step::Ensure(en, line, _) => {
+                Step::Ensure(en, line, _, _) => {
                     if matches!(en, Ensure::Judge(..)) {
                         self.err(*line, "`ensure judge` belongs inside a task: a workflow has no agent to judge with".into());
                     }

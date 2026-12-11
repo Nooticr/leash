@@ -210,6 +210,49 @@ impl Journal {
     pub fn failed(&self, addr: &str) -> u32 {
         self.failed.get(addr).copied().unwrap_or(0)
     }
+    /// What has been spent at this address and below it: model turns paid
+    /// for, and time in model turns and tool calls. Everything a budget
+    /// counts is on the event that incurred it, so a resumed run starts from
+    /// the true total and not from zero.
+    pub fn spent_under(&self, prefix: &str) -> (i64, i64) {
+        let (mut credits, mut ms) = (0, 0);
+        for e in &self.events {
+            let addr = e["addr"].as_str().unwrap_or("");
+            let below = addr == prefix
+                || addr
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('.') || rest.starts_with('['));
+            if !below {
+                continue;
+            }
+            let d = &e["data"];
+            match e["kind"].as_str() {
+                Some("agent.turn") => {
+                    credits += 1;
+                    ms += d["ms"].as_i64().unwrap_or(0);
+                }
+                Some("tool.returned") => ms += d["ms"].as_i64().unwrap_or(0),
+                _ => {}
+            }
+            credits += d["credits"].as_i64().unwrap_or(0);
+        }
+        (credits, ms)
+    }
+
+    /// How the run ended, if it has: `Ok(output)` or `Err(reason)`.
+    pub fn ended(&self) -> Option<Result<Value, String>> {
+        self.events
+            .iter()
+            .rev()
+            .find_map(|e| match e["kind"].as_str() {
+                Some("run.done") => Some(Ok(e["data"]["output"].clone())),
+                Some("run.failed") => {
+                    Some(Err(e["data"]["reason"].as_str().unwrap_or("").to_string()))
+                }
+                _ => None,
+            })
+    }
+
     /// The first event written under this address, kind and number, if any.
     pub fn recorded(&self, addr: &str, kind: &str, n: u32) -> Option<Value> {
         self.by_key

@@ -44,6 +44,9 @@ tools web { … }
 use roles { owner, admin, member }
 ```
 
+An import stays inside the program's directory, and nothing else may take the
+name of an imported text.
+
 `import "x.spina"` brings in declarations. `import "x.md" as name` brings in the
 text of a file under a name: a value like any other, read by `system: name` or
 inside a text by `{name}`. The file is taken as it is (its braces are not
@@ -369,12 +372,17 @@ the refused attempts and the busy time.
 **When the program changes while a run waits**, `spina migrate <program>
 <journal>` carries it over to the new version on one condition: what has
 already been played is still in the program, at the same place, written the
-same way and fed the same way (the list a loop ran over, the condition of a
-branch taken, the type of an output). Everything not played yet is free to
-change. Otherwise the run finishes on the program it started with.
+same way, fed the same way and framed the same way: a loop or a `repeat` that
+has begun, the branch an `if` took, a workflow's own `ensure` that passed, the
+type of an output, the settings and hooks of every workflow the run has entered,
+and everything declared outside workflows (agents, tools, handlers, types,
+imported texts). Everything not reached yet is free to change. Otherwise the run
+finishes on the program it started with.
 
 **Resuming a run.** A run belongs to what it was started with: resuming it with
-other inputs or another role is refused. Reading or answering a run that does
+other inputs or another role is refused. A run that has ended stays ended:
+looking at it again changes nothing. What it spent is counted from its journal,
+so a budget holds across pauses. Reading or answering a run that does
 not exist does not create it.
 
 ## 12. The server

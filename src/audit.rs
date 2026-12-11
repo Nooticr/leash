@@ -209,7 +209,7 @@ impl Walker<'_> {
                         }
                     }
                 }
-                Step::Ensure(en, _, seq) => {
+                Step::Ensure(en, _, seq, _) => {
                     self.audit.planned += 1;
                     let key = format!("{addr}{idx}|ensure.passed|{seq}|0");
                     if self.keys.contains(&key) {

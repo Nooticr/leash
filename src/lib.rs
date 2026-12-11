@@ -92,6 +92,11 @@ impl Program {
         } else {
             PathBuf::from(path)
         };
+        let root = entry
+            .parent()
+            .unwrap_or(Path::new("."))
+            .canonicalize()
+            .unwrap_or_default();
         let mut files: Vec<String> = vec![];
         let mut seen: Vec<PathBuf> = vec![];
         let mut queue = vec![(entry, String::new())];
@@ -115,6 +120,14 @@ impl Program {
             for import in f.imports.iter().rev() {
                 let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
                 let at = format!("{shown}:{}", import.line % FILE_SPAN);
+                // A program is its directory: it does not reach outside it.
+                let inside = target.canonicalize().is_ok_and(|t| t.starts_with(&root));
+                if target.exists() && !inside {
+                    return Err(vec![format!(
+                        "{at}: import \"{}\" is outside the program's directory",
+                        import.path
+                    )]);
+                }
                 match &import.alias {
                     // A text file: its words, under a name.
                     Some(name) => {
@@ -159,7 +172,6 @@ impl Program {
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
         }
-        migrate::seal(&mut merged);
         for a in &mut merged.agents {
             if let Some(name) = &a.system_ref {
                 a.system = merged
@@ -169,6 +181,7 @@ impl Program {
                     .map(|t| t.content.clone());
             }
         }
+        migrate::seal(&mut merged);
         Ok(Program {
             file: merged,
             plan: plan::plan_hash_of(
@@ -469,11 +482,16 @@ pub fn with_source(err: &str) -> String {
 /// Where each variable set from a file came from, for `spina doctor`.
 static FROM_FILE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
+/// Names a file given on the command line has spoken for, even to say "empty".
+static DECIDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// Reads `NAME=value` lines into the process's environment. With `replace`
 /// off, a variable the machine already has is left alone: the machine wins
 /// over the file. Returns the names it set.
 pub fn load_env(file: &str, replace: bool) -> Result<Vec<String>, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    // Some editors put an invisible mark at the very start of a file.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text).to_string();
     let mut set = vec![];
     for (n, raw) in text.lines().enumerate() {
         let line = raw.trim();
@@ -496,14 +514,22 @@ pub fn load_env(file: &str, replace: bool) -> Result<Vec<String>, String> {
         }
         let value = value.trim();
         let value = match value.chars().next() {
-            Some(q @ ('"' | '\'')) if value.len() >= 2 && value.ends_with(q) => {
-                &value[1..value.len() - 1]
-            }
+            // Quoted: what is between the quotes, whatever follows them.
+            Some(q @ ('"' | '\'')) => match value[1..].find(q) {
+                Some(end) => &value[1..1 + end],
+                None => return Err(format!("{file}:{}: a quote is never closed", n + 1)),
+            },
             // Unquoted: a ` #` starts a comment.
             _ => value.split(" #").next().unwrap_or("").trim_end(),
         };
-        if !replace && std::env::var(name).is_ok_and(|v| !v.is_empty()) {
+        // The machine wins over a `.env`, and a file named on the command
+        // line wins over both, including when it says a key is empty.
+        let decided = DECIDED.lock().unwrap().iter().any(|d| d == name);
+        if !replace && (decided || std::env::var(name).is_ok_and(|v| !v.is_empty())) {
             continue;
+        }
+        if replace {
+            DECIDED.lock().unwrap().push(name.to_string());
         }
         std::env::set_var(name, value);
         FROM_FILE

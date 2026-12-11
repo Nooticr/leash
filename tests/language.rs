@@ -1441,7 +1441,7 @@ fn a_waiting_run_is_carried_over_when_only_unplayed_steps_changed() {
     let broke = three_steps("old goal", "another first");
     let problems = spina::migrate::migrate(&broke, &j).unwrap_err();
     assert!(
-        problems[0].contains("first") && problems[0].contains("rewritten since"),
+        problems[0].contains("first") && problems[0].contains("has changed since"),
         "{problems:?}"
     );
 
@@ -2006,7 +2006,7 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
     };
     refuse(
         base.replace(r#"["a", "b"]"#, r#"["z"]"#),
-        "`for i` (1) was decided, and has been rewritten",
+        "`for i` (1) was begun, and has changed since",
     );
     refuse(
         base.replace("if n > 0", "if n > 99"),
@@ -2069,8 +2069,10 @@ fn migrate_refuses_a_changed_type_of_a_played_output() {
                 "type Doc { text: Int, source: Url }",
             )),
     );
-    assert!(spina::migrate::migrate(&v2, &j).unwrap_err()[0]
-        .contains("`t` (1.1) was played, and has been rewritten"));
+    assert!(spina::migrate::migrate(&v2, &j)
+        .unwrap_err()
+        .join(" | ")
+        .contains("`t` (1.1) was played, and has changed since"));
 }
 
 /// Counts its tool calls and what its observers would see.
@@ -2256,4 +2258,441 @@ test "and closed at five and a half" {
 }
 "#),
     );
+}
+
+// -------------------------------- found by the third independent review
+
+#[test]
+fn a_run_that_ended_stays_ended() {
+    // The tool answers "nothing" once, then "page": a second look at a
+    // failed run must not find it done.
+    struct Flaky(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Host for Flaky {
+        fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+            let out = req
+                .tools
+                .iter()
+                .find(|t| t.name == "submit")
+                .unwrap()
+                .schema["required"][0]
+                .as_str()
+                .unwrap()
+                .to_string();
+            Ok(Turn {
+                calls: vec![ToolCall {
+                    id: "s".into(),
+                    name: "submit".into(),
+                    args: json!({out: "v"}),
+                }],
+                ..Default::default()
+            })
+        }
+        fn tool_spec(&mut self, full: &str) -> ToolSpec {
+            open_spec(full)
+        }
+        fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            Ok(json!(if n == 1 { "nothing" } else { "page" }))
+        }
+        fn judge(
+            &mut self,
+            _: &spina::ast::AgentDecl,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> Option<bool> {
+            Some(true)
+        }
+        fn handler(&mut self, _: &Call) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let p = accepted(&program(
+        r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure check fetch(url: "u").contains("page")
+  return out"#,
+    ));
+    let j = scratch("ended.jsonl");
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for _ in 0..3 {
+        let r = Engine::new(&p, Flaky(calls.clone()))
+            .journal(&j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    }
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the check is not made again on a run that ended"
+    );
+    assert_eq!(spina::status(&j).unwrap()["state"], "failed");
+    let k = kinds(&j);
+    assert_eq!(k.last().unwrap(), "run.failed");
+    assert_eq!(k.iter().filter(|x| *x == "run.failed").count(), 1);
+}
+
+impl Host for &mut Flaky2 {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.0 += 1;
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .unwrap()
+            .schema["required"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({out: "v"}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        std::thread::sleep(std::time::Duration::from_millis(self.2));
+        Ok(json!("page"))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        self.1 += 1;
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Counts model turns and judge calls; its tool takes a while.
+struct Flaky2(usize, usize, u64);
+
+fn wait_then_approve(p: &Program, j: &str, host: &mut Flaky2, ask: &str) -> Outcome {
+    let r = Engine::new(p, &mut *host)
+        .journal(j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    spina::answer(j, ask, "approve", None, "owner").unwrap();
+    // A new process: nothing is remembered but the journal.
+    Engine::new(p, &mut *host)
+        .journal(j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+        .outcome
+}
+
+#[test]
+fn what_a_run_spent_is_still_spent_after_a_resume() {
+    // Two credits: one turn and one judge for the first task. The second
+    // task has nothing left, in one process or across a pause.
+    let judged = accepted(
+        &(HEAD.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  budget { credits: 2 }
+  on fail { retry 0 then notify owner "x" then abort }
+  task t1 -> a1: Text { goal: "g" tools: [] ensure a1.exists ensure judge "fine" }
+  ask owner -> ok: Approval { label: "ok ?" }
+  task t2 -> a2: Text { goal: "g" tools: [] ensure a2.exists }
+  ensure a2.exists
+  return a2
+}"#),
+    );
+    let mut host = Flaky2(0, 0, 0);
+    let out = wait_then_approve(&judged, &scratch("judge-budget.jsonl"), &mut host, "1.2");
+    assert!(
+        matches!(out, Outcome::Failed(ref m) if m.contains("budget")),
+        "{out:?}"
+    );
+    assert_eq!(
+        (host.0, host.1),
+        (1, 1),
+        "one turn and one judge were paid, no third call"
+    );
+
+    // One second of time: two checks of 600 ms spend it, before and after a pause.
+    let timed = accepted(
+        &(HEAD.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  budget { time: 1s }
+  on fail { retry 0 then notify owner "x" then abort }
+  task t1 -> a1: Text { goal: "g" tools: [] ensure a1.exists }
+  ensure check fetch(url: "u").contains("page")
+  ensure check fetch(url: "v").contains("page")
+  ask owner -> ok: Approval { label: "ok ?" }
+  task t2 -> a2: Text { goal: "g" tools: [] ensure a2.exists }
+  ensure a2.exists
+  return a2
+}"#),
+    );
+    let mut host = Flaky2(0, 0, 600);
+    let out = wait_then_approve(&timed, &scratch("time-budget.jsonl"), &mut host, "1.2");
+    assert!(
+        matches!(out, Outcome::Failed(ref m) if m.contains("budget")),
+        "{out:?}"
+    );
+    assert_eq!(
+        host.0, 1,
+        "the second task takes no turn: the time is spent"
+    );
+
+    // Two credits, three items, the first waits: the other two spend both.
+    // Once the first is answered there is nothing left for it.
+    let order = accepted(
+        &(HEAD.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  budget { credits: 2 }
+  access { decide: [owner] }
+  on fail { retry 0 then notify owner "x" then abort }
+  xs = for i in [1, 2, 3] parallel 3 {
+    if i == 1 { ask owner -> ok: Approval { label: "ok ?" } }
+    task t -> o: Text { goal: "{i}" tools: [] ensure o.exists }
+    yield o
+  }
+  ensure xs.len == 3
+  return "x"
+}"#),
+    );
+    let mut host = Flaky2(0, 0, 0);
+    let out = wait_then_approve(&order, &scratch("order-budget.jsonl"), &mut host, "1.1[0]");
+    assert!(
+        matches!(out, Outcome::Failed(ref m) if m.contains("budget")),
+        "{out:?}"
+    );
+    assert_eq!(host.0, 2, "two credits, two turns, across the pause");
+}
+
+#[test]
+fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
+    let base = r#"
+  n2 = repeat up to 3 until round >= 1 { task r -> o: Text { goal: "g" tools: [] ensure o.exists } yield o }
+  xs = for i in ["a", "b"] { task t1 -> o: Text { goal: "{i}" tools: [] ensure o.exists } yield o }
+  ensure xs.len == 2
+  workflow inner -> w: Text {
+    system: "inner voice"
+    task t3 -> w: Text { goal: "g" tools: [] ensure w.exists }
+    ask owner -> ok: Approval { label: "ok ?" }
+    ensure w.exists
+  }
+  task last -> z: Text { goal: "{xs}" tools: [] ensure z.exists }
+  ensure z.exists
+  return z"#;
+    let wrap = |body: &str, head: &str| {
+        let dir = project(
+            "mig",
+            &[
+                (
+                    "main.spina",
+                    &format!(
+                        "import \"v.md\" as voice\n{}",
+                        program(body).replace(HEAD, head)
+                    ),
+                ),
+                ("v.md", "the voice"),
+            ],
+        );
+        Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")))
+    };
+    let v1 = wrap(base, HEAD);
+    let j = scratch("strict2.jsonl");
+    assert!(matches!(run(&v1, &j, "v").0, Outcome::Waiting));
+
+    let refuse = |p: Program, why: &str| {
+        assert_ne!(p.plan, v1.plan, "the change must be a change: {why}");
+        let problems = spina::migrate::migrate(&p, &j).unwrap_err().join(" | ");
+        assert!(problems.contains(why), "expected `{why}` in: {problems}");
+    };
+    // A workflow's own check that passed.
+    refuse(
+        wrap(
+            &base.replace("ensure xs.len == 2", "ensure xs.len == 99"),
+            HEAD,
+        ),
+        "`ensure xs.len == 99` (1) was passed",
+    );
+    // A step added to a loop body already played; a changed `yield`.
+    refuse(
+        wrap(
+            &base.replace(
+                "yield o }\n  xs",
+                "task extra -> e: Text { goal: \"g\" tools: [] ensure e.exists } yield o }\n  xs",
+            ),
+            HEAD,
+        ),
+        "`repeat until round >= 1` (1) was begun",
+    );
+    refuse(
+        wrap(
+            &base.replace(
+                "ensure o.exists } yield o }\n  ensure xs",
+                "ensure o.exists } yield \"changed\" }\n  ensure xs",
+            ),
+            HEAD,
+        ),
+        "`for i` (1) was begun",
+    );
+    // The settings of the run's own workflow, and of a nested one still open.
+    refuse(
+        wrap(
+            &base.replace("\n  n2 =", "\n  budget { credits: 9 }\n  n2 ="),
+            HEAD,
+        ),
+        "the settings of `main`",
+    );
+    refuse(
+        wrap(
+            &base.replace(
+                "\n  n2 =",
+                "\n  gate tool_call web.* { require n > 0 }\n  n2 =",
+            ),
+            HEAD,
+        ),
+        "the settings of `main`",
+    );
+    let defaulted = wrap(base, HEAD);
+    let _ = defaulted;
+    refuse(
+        {
+            let dir = project(
+                "mig2",
+                &[
+                    (
+                        "main.spina",
+                        &format!(
+                            "import \"v.md\" as voice\n{}",
+                            program(base).replace("n: Int = 1", "n: Int = 7")
+                        ),
+                    ),
+                    ("v.md", "the voice"),
+                ],
+            );
+            Program::load(&dir).unwrap()
+        },
+        "the settings of `main`",
+    );
+    refuse(
+        wrap(&base.replace("inner voice", "another voice"), HEAD),
+        "the settings of `inner`",
+    );
+    // What is declared outside workflows: an agent, an imported text.
+    refuse(
+        wrap(
+            base,
+            &HEAD.replace(
+                "agent a { provider: http url: \"http://agent.invalid\" }",
+                "agent a { provider: http url: \"http://elsewhere.invalid\" }",
+            ),
+        ),
+        "the declarations",
+    );
+    refuse(
+        {
+            let dir = project(
+                "mig3",
+                &[
+                    (
+                        "main.spina",
+                        &format!("import \"v.md\" as voice\n{}", program(base)),
+                    ),
+                    ("v.md", "another voice"),
+                ],
+            );
+            Program::load(&dir).unwrap()
+        },
+        "the declarations",
+    );
+    // What lies ahead is free to change.
+    let ahead = wrap(
+        &base.replace(r#"goal: "{xs}""#, r#"goal: "now with {xs}""#),
+        HEAD,
+    );
+    assert!(spina::migrate::migrate(&ahead, &j)
+        .unwrap()
+        .contains("carried over"));
+}
+
+#[test]
+fn nothing_may_take_the_name_of_an_imported_text() {
+    let load = |main: &str| {
+        let dir = project("shadow", &[("main.spina", main), ("v.md", "the voice")]);
+        Program::load(&dir).err().unwrap_or_default().join("\n")
+    };
+    let head = format!("import \"v.md\" as voice\n{HEAD}");
+    let wf = |body: &str, params: &str| {
+        format!("{head}\nworkflow main({params}) -> Text {{\n  agent: a\n  on fail {{ retry 0 then notify owner \"x\" then abort }}\n{body}\n  ensure out.exists\n  return out\n}}\n")
+    };
+    let ok = wf(
+        "  task t -> out: Text { system: voice goal: \"{voice}\" tools: [] ensure out.exists }",
+        "",
+    );
+    assert_eq!(load(&ok), "");
+    for bad in [
+        wf("  task u -> voice: Text { goal: \"g\" tools: [] ensure voice.exists }\n  task t -> out: Text { goal: \"g\" tools: [] ensure out.exists }", ""),
+        wf("  task t -> out: Text { goal: \"g\" tools: [] ensure out.exists }", "voice: Text"),
+        wf("  xs = for voice in [1] { yield voice }\n  task t -> out: Text { goal: \"g\" tools: [] ensure out.exists }", ""),
+    ] {
+        assert!(load(&bad).contains("`voice` is already an imported text"), "{}", load(&bad));
+    }
+    // A test's own words can read an imported text too.
+    let tested = format!("{ok}\ntest \"t\" {{\n  run main() as owner\n  task t returns \"said: {{voice}}\"\n  expect done\n  expect result == \"said: the voice\"\n}}\n");
+    let dir = project(
+        "shadow-test",
+        &[("main.spina", &tested), ("v.md", "the voice")],
+    );
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(
+        p.test()[0].failures.is_empty(),
+        "{:?}",
+        p.test()[0].failures
+    );
+
+    // A program does not read files outside its own directory.
+    let outside = project(
+        "outside",
+        &[
+            ("secret.md", "s"),
+            ("prog/main.spina", "import \"../secret.md\" as s\n"),
+        ],
+    );
+    assert!(Program::load(&format!("{outside}/prog")).err().unwrap()[0]
+        .contains("outside the program's directory"));
+}
+
+#[test]
+fn key_files_are_read_as_people_write_them() {
+    let dir = project(
+        "envfine",
+        &[
+            (
+                "cli.env",
+                "\u{feff}SPINA_T_BOM=bom\nSPINA_T_Q = \"quoted\" # a note\nSPINA_T_EMPTY=\n",
+            ),
+            (".env", "SPINA_T_EMPTY=from-dotenv\nSPINA_T_EQ=a=b=c\n"),
+            ("main.spina", ""),
+        ],
+    );
+    std::env::set_var("SPINA_T_EMPTY", "from-machine");
+    spina::load_env(&format!("{dir}/cli.env"), true).unwrap();
+    spina::load_dotenv(&dir).unwrap();
+    assert_eq!(std::env::var("SPINA_T_BOM").unwrap(), "bom");
+    assert_eq!(std::env::var("SPINA_T_Q").unwrap(), "quoted");
+    assert_eq!(std::env::var("SPINA_T_EQ").unwrap(), "a=b=c");
+    // The file named on the command line said "empty": the weaker `.env` does not fill it in.
+    assert_eq!(std::env::var("SPINA_T_EMPTY").unwrap(), "");
+    std::fs::write(format!("{dir}/open.env"), "K=\"never closed\n").unwrap();
+    assert!(spina::load_env(&format!("{dir}/open.env"), false)
+        .unwrap_err()
+        .contains("never closed"));
 }

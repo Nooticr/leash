@@ -31,7 +31,12 @@ fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
-    let globals = HashMap::new();
+    // What every step can read, a test can read too.
+    let globals: HashMap<String, Value> = file
+        .texts
+        .iter()
+        .map(|t| (t.name.clone(), Value::String(t.content.clone())))
+        .collect();
     let scopes = [scope];
     let env = Env {
         file,

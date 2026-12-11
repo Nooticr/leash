@@ -157,6 +157,9 @@ pub struct Body {
     pub autonomy: Option<Autonomy>,
     pub hooks: Vec<Hook>,
     pub steps: Vec<Step>,
+    /// A fingerprint of everything in the body that is not a step: its
+    /// settings and its hooks.
+    pub frame: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +181,8 @@ pub struct Workflow {
     pub num: usize,
     /// A fingerprint of the whole workflow as written.
     pub def: u32,
+    /// A fingerprint of what surrounds its steps: its header, settings and hooks.
+    pub frame: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -251,6 +256,9 @@ pub struct IfStep {
     pub seq: usize,
     /// A fingerprint of its condition.
     pub def: u32,
+    /// Fingerprints of the condition with each branch.
+    pub def_then: u32,
+    pub def_else: u32,
 }
 
 /// `repeat up to N until condition { ... }`: a loop with a ceiling, so the
@@ -276,8 +284,9 @@ pub enum Step {
     For(For),
     If(IfStep),
     Repeat(Repeat),
-    /// The check, its line, and its number among the blocks of its workflow.
-    Ensure(Ensure, usize, usize),
+    /// The check, its line, its number among the blocks of its workflow, and
+    /// its fingerprint.
+    Ensure(Ensure, usize, usize, u32),
     Return(Expr, usize),
     Yield(Expr, usize),
 }
@@ -409,6 +418,9 @@ pub struct File {
     pub types: Vec<TypeDecl>,
     pub workflows: Vec<Workflow>,
     pub tests: Vec<TestDecl>,
+    /// A fingerprint of everything declared outside workflows: agents, tools,
+    /// handlers, roles, context, types and imported texts.
+    pub decl: u32,
 }
 
 impl File {

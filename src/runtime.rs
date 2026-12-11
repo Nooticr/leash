@@ -191,6 +191,10 @@ pub struct Runtime<'a, 'h> {
     trigger: u32,
     /// Tool calls made by `check` in the `ensure` being evaluated.
     checks: Vec<(String, Value, Result<String, String>, bool)>,
+    /// Time the checks of the `ensure` being evaluated took, and model turns
+    /// its judge was paid: both go on the event that records the verdict.
+    check_ms: i64,
+    judged: i64,
     /// Whether a person has been told or asked about this run going wrong.
     told: Arc<AtomicBool>,
 }
@@ -227,6 +231,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             in_hook: false,
             trigger: 0,
             checks: vec![],
+            check_ms: 0,
+            judged: 0,
             told: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -242,6 +248,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         context: &Value,
         role: &str,
     ) -> Outcome {
+        // A run that has ended stays ended: looking at it again changes nothing.
+        match self.journal.with(|j| j.ended()) {
+            Some(Ok(v)) => return Outcome::Done(v),
+            Some(Err(m)) => return Outcome::Failed(m),
+            None => {}
+        }
         if let Err(m) = preflight(self.file, wf, inputs, context, role) {
             return Outcome::Failed(m);
         }
@@ -268,7 +280,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             &wf.name,
             "run.started",
             0,
-            json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role}),
+            json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl}),
         );
         self.scopes = vec![scope];
         let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
@@ -359,6 +371,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for b in &self.budgets {
             b.lock().unwrap().used_ms += ms;
         }
+        self.check_ms += ms;
         out
     }
 
@@ -594,10 +607,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .as_ref()
             .filter(|x| x.credits.is_some() || x.time.is_some());
         if let Some(x) = own_budget {
+            // What the run already spent under this workflow, in this process
+            // or an earlier one, is spent: the count starts from the journal.
+            let (used, used_ms) = self.journal.with(|j| j.spent_under(addr));
             self.budgets.push(Arc::new(Mutex::new(Spend {
                 credits: x.credits,
                 ms: x.time.as_deref().and_then(expr::duration_ms),
-                ..Default::default()
+                used,
+                used_ms,
             })));
         }
         if let Some(a) = b.agent.as_deref().and_then(|n| self.file.agent(n)) {
@@ -612,7 +629,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             None => false,
         };
 
-        self.emit(addr, path, "workflow.started", 0, json!({"label": b.label}));
+        self.emit(
+            addr,
+            path,
+            "workflow.started",
+            0,
+            json!({"label": b.label, "frame": wf.frame}),
+        );
         self.around(true, Target::Workflow, addr, path);
         let result = self.steps(&b.steps, addr, path, "").and_then(|flow| {
             let v = match flow {
@@ -722,8 +745,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let at = format!("{addr}{idx}");
                     // Decided once. A later look at the run reads the
                     // decision back; it does not make it again.
-                    let yes = match self.journal.recorded(&at, "branch.taken", i.seq as u32) {
-                        Some(ev) => ev["data"]["taken"] == "then",
+                    let recorded = self
+                        .journal
+                        .recorded(&at, "branch.taken", i.seq as u32)
+                        .map(|ev| (ev["data"]["taken"] == "then", ev["data"]["def"].as_u64()))
+                        // Only if it is still the branch that was taken then.
+                        .filter(|(then, def)| {
+                            *def == Some(if *then { i.def_then } else { i.def_else } as u64)
+                        });
+                    let yes = match recorded {
+                        Some((then, _)) => then,
                         None => match self.ev(&i.cond)? {
                             Value::Bool(b) => b,
                             _ => {
@@ -746,7 +777,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         path,
                         "branch.taken",
                         i.seq as u32,
-                        json!({"seq": i.seq, "def": i.def, "taken": taken, "condition": i.src}),
+                        json!({"seq": i.seq, "def": if yes { i.def_then } else { i.def_else }, "taken": taken, "condition": i.src}),
                     );
                     self.scopes.push(HashMap::new());
                     self.yields.push(vec![]);
@@ -887,6 +918,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 in_hook: false,
                                 trigger: 0,
                                 checks: vec![],
+                                check_ms: 0,
+                                judged: 0,
                                 told: self.told.clone(),
                             })
                             .collect();
@@ -955,26 +988,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.bind(b, Value::Array(out));
                     }
                 }
-                Step::Ensure(en, _, seq) => {
+                Step::Ensure(en, _, seq, def) => {
                     let a = format!("{addr}{idx}");
                     // Passed is passed: a check that held when it was made is
-                    // not made again each time the run is looked at.
-                    if self
-                        .journal
-                        .recorded(&a, "ensure.passed", *seq as u32)
-                        .is_some()
-                    {
+                    // not made again each time the run is looked at. It must
+                    // be this very check: one rewritten since is made anew.
+                    let passed = self.journal.recorded(&a, "ensure.passed", *seq as u32);
+                    if passed.is_some_and(|ev| ev["data"]["def"] == *def) {
                         continue;
                     }
                     let (ok, why) = self.verdict(en, None, "", &Value::Null);
                     self.flush_checks(&a, path, *seq as u32);
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
+                    let paid = std::mem::take(&mut self.judged);
                     self.emit(
                         &a,
                         path,
                         kind,
                         *seq as u32,
-                        json!({"ensure": en.src(), "why": why}),
+                        json!({"ensure": en.src(), "why": why, "seq": seq, "def": def, "credits": paid}),
                     );
                     if !ok {
                         let m = format!("ensure failed: {}", en.src());
@@ -1016,12 +1048,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Ok(t) => (true, t),
                 Err(t) => (false, t),
             };
+            // The batch's time goes on its first call.
+            let spent = std::mem::take(&mut self.check_ms);
             self.emit(
                 addr,
                 path,
                 "tool.returned",
                 n,
-                json!({"tool": tool, "ok": ok, "result": expr::short(&Value::from(text), 400), "by": "ensure"}),
+                json!({"tool": tool, "ok": ok, "result": expr::short(&Value::from(text), 400), "by": "ensure",
+                    "ms": spent}),
             );
         }
     }
@@ -1045,6 +1080,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Err(why) = self.reserve() {
                     return (false, why.to_string());
                 }
+                self.judged += 1;
                 match agent.and_then(|a| self.host.judge(a, task, &prompt, output)) {
                     Some(b) => (b, String::new()),
                     None => (false, "no judge answered".into()),
@@ -1058,8 +1094,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
         let a = format!("{addr}.{}{idx}", t.num);
         let p = format!("{path}/{}{idx}", t.name);
-        // What earlier processes of this run spent here still counts.
-        self.charge(self.journal.cost(&a), self.journal.ms(&a));
         if let Some(v) = self.journal.done(&a) {
             self.bind(&t.out_name, v);
             return Ok(());
@@ -1421,7 +1455,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let (ok, why) = self.verdict(en, agent, &t.name, v);
             self.flush_checks(a, p, n);
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
-            self.emit(a, p, kind, n, json!({"ensure": en.src(), "why": why}));
+            let paid = std::mem::take(&mut self.judged);
+            self.emit(
+                a,
+                p,
+                kind,
+                n,
+                json!({"ensure": en.src(), "why": why, "credits": paid}),
+            );
             if !ok {
                 res = Err(format!("ensure failed: {}", en.src()));
                 break;

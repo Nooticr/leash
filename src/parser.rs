@@ -507,10 +507,12 @@ impl<'s> Parser<'s> {
                 None
             };
         let out_type = self.ty()?;
+        let header = self.fingerprint(start);
         self.expect_sym("{")?;
         // Blocks are numbered within their own workflow.
         let outer = std::mem::replace(&mut self.blocks, 0);
         let body = self.body()?;
+        let body_frame = body.frame;
         self.blocks = outer;
         self.expect_sym("}")?;
         let def = self.fingerprint(start);
@@ -523,13 +525,16 @@ impl<'s> Parser<'s> {
             line,
             num: 0,
             def,
+            frame: crate::journal::key_of(&[&header.to_string(), &body_frame.to_string()]),
         })
     }
 
     fn body(&mut self) -> PResult<Body> {
         let mut b = Body::default();
         let mut n = 0usize;
+        let mut frame = String::new();
         while !self.is_sym("}") {
+            let (at, steps_before) = (self.pos, b.steps.len());
             if self.setting("label")? {
                 b.label = Some(self.label()?);
             } else if self.setting("agent")? {
@@ -582,7 +587,13 @@ impl<'s> Parser<'s> {
             } else {
                 b.steps.push(self.step(&mut n)?);
             }
+            // Whatever was just read and is not a step frames the steps.
+            if b.steps.len() == steps_before {
+                frame.push_str(&self.fingerprint_range(at, self.pos).to_string());
+                frame.push(' ');
+            }
         }
+        b.frame = crate::journal::key_of(&[&frame]);
         Ok(b)
     }
 
@@ -775,8 +786,9 @@ impl<'s> Parser<'s> {
                 Ok(Step::Repeat(self.repeat(Some(bind), n)?))
             }
         } else if self.is_kw("ensure") {
-            let seq = self.next_block();
-            Ok(Step::Ensure(self.ensure()?, line, seq))
+            let (seq, at) = (self.next_block(), self.pos);
+            let en = self.ensure()?;
+            Ok(Step::Ensure(en, line, seq, self.fingerprint(at)))
         } else if self.eat_kw("return") {
             Ok(Step::Return(self.expr()?, line))
         } else if self.eat_kw("yield") {
@@ -792,6 +804,20 @@ impl<'s> Parser<'s> {
     /// not characters: a comment or a new layout changes nothing.
     fn fingerprint(&self, start: usize) -> u32 {
         let words: Vec<String> = self.toks[start..self.pos]
+            .iter()
+            .map(|t| match &t.tok {
+                Tok::Ident(s) | Tok::Dur(s) => s.clone(),
+                Tok::Str(s) => format!("{s:?}"),
+                Tok::Int(n) => n.to_string(),
+                Tok::Sym(s) => s.to_string(),
+                Tok::Eof => String::new(),
+            })
+            .collect();
+        crate::journal::key_of(&[&words.join(" ")])
+    }
+
+    fn fingerprint_range(&self, start: usize, end: usize) -> u32 {
+        let words: Vec<String> = self.toks[start..end]
             .iter()
             .map(|t| match &t.tok {
                 Tok::Ident(s) | Tok::Dur(s) => s.clone(),
@@ -821,17 +847,24 @@ impl<'s> Parser<'s> {
 
     fn if_step(&mut self, bind: Option<String>, n: &mut usize) -> PResult<IfStep> {
         let line = self.line();
-        let start = self.pos;
+        // `name = if`: the name is part of what the block is.
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("if")?;
         let (cond, src) = self.expr_src()?;
-        let def = self.fingerprint(start);
+        let head = self.fingerprint(start);
+        let then_at = self.pos;
         let then = self.block(n)?;
+        let else_at = self.pos;
         let els = if self.eat_kw("else") {
             self.block(n)?
         } else {
             vec![]
         };
+        let side = |p: &Self, a: usize, b: usize| {
+            crate::journal::key_of(&[&head.to_string(), &p.fingerprint_range(a, b).to_string()])
+        };
+        let (def_then, def_else) = (side(self, then_at, else_at), side(self, else_at, self.pos));
         Ok(IfStep {
             bind,
             cond,
@@ -840,13 +873,15 @@ impl<'s> Parser<'s> {
             els,
             line,
             seq,
-            def,
+            def: head,
+            def_then,
+            def_else,
         })
     }
 
     fn repeat(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Repeat> {
         let line = self.line();
-        let start = self.pos;
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("repeat")?;
         self.expect_kw("up")?;
@@ -854,8 +889,9 @@ impl<'s> Parser<'s> {
         let max = self.int()?;
         self.expect_kw("until")?;
         let (until, src) = self.expr_src()?;
-        let def = self.fingerprint(start);
         let steps = self.block(n)?;
+        // The whole of it: once a round has been played, its body is history.
+        let def = self.fingerprint(start);
         Ok(Repeat {
             bind,
             max,
@@ -870,7 +906,7 @@ impl<'s> Parser<'s> {
 
     fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<For> {
         let line = self.line();
-        let start = self.pos;
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("for")?;
         let var = self.ident()?;
@@ -881,8 +917,8 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        let def = self.fingerprint(start);
         let steps = self.block(n)?;
+        let def = self.fingerprint(start);
         Ok(For {
             bind,
             var,

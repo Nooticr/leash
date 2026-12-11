@@ -1,7 +1,8 @@
 //! Carrying a run over to a program that changed while it was waiting. The
-//! rule is the one a person would apply: what has already been played must
-//! still be in the program, at the same place, written the same way and fed
-//! the same way. Everything not played yet is free to change.
+//! rule is the one a person would apply: what has already been played or
+//! decided must still be in the program, at the same place, written the same
+//! way, fed the same way and framed the same way. Everything not reached yet
+//! is free to change.
 
 use crate::ast::*;
 use crate::journal::{key_of, Journal};
@@ -29,8 +30,52 @@ fn spelled(t: &Type, file: &File) -> String {
     }
 }
 
-/// Folds the full shape of each step's output into its fingerprint. Done once
-/// the whole program is known, since a type may be declared in another file.
+/// Everything declared outside workflows, as one number: the agents and what
+/// they are told, the tools and where they live, the handlers, the roles, the
+/// context, the types and the imported texts. A run starts with these, and is
+/// carried over only to a program that still has them as they were.
+fn declarations(file: &File) -> u32 {
+    let mut all = String::new();
+    for a in &file.agents {
+        all.push_str(&format!(
+            "agent {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+            a.name,
+            a.provider,
+            a.model,
+            a.url,
+            a.key,
+            a.system,
+            a.thinking,
+            a.max_tokens,
+            a.max_turns
+        ));
+    }
+    for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {
+        for e in sets {
+            all.push_str(&format!(
+                "{kind} {} {:?} {:?} {:?}\n",
+                e.name, e.url, e.key, e.names
+            ));
+        }
+    }
+    let (mut roles, mut context) = (file.roles.clone(), file.context.clone());
+    roles.sort();
+    context.sort();
+    all.push_str(&format!("roles {roles:?} context {context:?}\n"));
+    for t in &file.types {
+        all.push_str(&format!(
+            "type {}\n",
+            spelled(&Type::Named(t.name.clone()), file)
+        ));
+    }
+    for t in &file.texts {
+        all.push_str(&format!("text {} {:?}\n", t.name, t.content));
+    }
+    key_of(&[&all])
+}
+
+/// Folds what is only known once the whole program is read into the
+/// fingerprints: the full shape of each output, and the declarations.
 pub fn seal(file: &mut File) {
     fn steps(list: &mut [Step], types: &File) {
         for s in list {
@@ -54,6 +99,7 @@ pub fn seal(file: &mut File) {
         }
     }
     let types = file.clone();
+    file.decl = declarations(&types);
     for w in &mut file.workflows {
         // A workflow's fingerprint also covers the types of what flows in.
         let ins: Vec<String> = w.params.iter().map(|p| spelled(&p.ty, &types)).collect();
@@ -66,15 +112,12 @@ pub fn seal(file: &mut File) {
     }
 }
 
+type Places = HashMap<String, (String, u32)>;
+
 /// Everything of a workflow that a journal can point at, by its place, loops
-/// left open: `1.2.1[].2` for a step, `1.2[]#3` for the third block there.
-fn places(
-    file: &File,
-    steps: &[Step],
-    addr: &str,
-    idx: &str,
-    out: &mut HashMap<String, (String, u32)>,
-) {
+/// left open: `1.2.1[].2` for a step, `1.2[]#3` for the third block there,
+/// `1.2@frame` for a workflow's settings.
+fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) {
     for s in steps {
         match s {
             Step::Task(t) => {
@@ -88,12 +131,20 @@ fn places(
             }
             Step::Workflow(w) => {
                 let a = format!("{addr}.{}{idx}", w.num);
+                out.insert(
+                    format!("{a}@frame"),
+                    (format!("the settings of `{}`", w.name), w.frame),
+                );
                 out.insert(a.clone(), (w.name.clone(), w.def));
                 places(file, &w.body.steps, &a, "", out);
             }
             Step::Run(r) => {
                 if let Some(target) = file.workflow(&r.target) {
                     let a = format!("{addr}.{}{idx}", r.num);
+                    out.insert(
+                        format!("{a}@frame"),
+                        (format!("the settings of `{}`", target.name), target.frame),
+                    );
                     out.insert(a.clone(), (target.name.clone(), target.def));
                     places(file, &target.body.steps, &a, "", out);
                 }
@@ -113,12 +164,20 @@ fn places(
                 places(file, &r.steps, addr, &format!("{idx}[]"), out);
             }
             Step::If(i) => {
+                let label = format!("if {}", i.src);
                 out.insert(
-                    format!("{addr}{idx}#{}", i.seq),
-                    (format!("if {}", i.src), i.def),
+                    format!("{addr}{idx}#{}then", i.seq),
+                    (label.clone(), i.def_then),
                 );
+                out.insert(format!("{addr}{idx}#{}else", i.seq), (label, i.def_else));
                 places(file, &i.then, addr, idx, out);
                 places(file, &i.els, addr, idx, out);
+            }
+            Step::Ensure(en, _, seq, def) => {
+                out.insert(
+                    format!("{addr}{idx}#{seq}"),
+                    (format!("ensure {}", en.src()), *def),
+                );
             }
             _ => {}
         }
@@ -155,10 +214,7 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
     if old == program.plan {
         return Ok("this run is already on this version of the program".into());
     }
-    if j.events
-        .iter()
-        .any(|e| e["kind"] == "run.done" || e["kind"] == "run.failed")
-    {
+    if j.ended().is_some() {
         return Err(vec![
             "this run has ended: there is nothing to carry over".into()
         ]);
@@ -172,7 +228,18 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
             "the program no longer has a workflow `{name}`"
         )]);
     };
-    let mut now = HashMap::new();
+    let mut now: Places = HashMap::new();
+    now.insert(
+        "1@frame".into(),
+        (format!("the settings of `{}`", wf.name), wf.frame),
+    );
+    now.insert(
+        "@decl".into(),
+        (
+            "the declarations (agents, tools, handlers, types, imported texts)".into(),
+            program.file.decl,
+        ),
+    );
     places(&program.file, &wf.body.steps, "1", "", &mut now);
 
     let mut problems: Vec<String> = vec![];
@@ -181,23 +248,42 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
         let addr = ev["addr"].as_str().unwrap_or("");
         let path = ev["path"].as_str().unwrap_or("");
         let d = &ev["data"];
-        // What each kind of record points at: a step, or a block by number.
-        let place = match ev["kind"].as_str() {
-            Some("task.done" | "ask.done") => open_loops(addr),
+        let seq = d["seq"].as_u64().unwrap_or(0);
+        let kind = ev["kind"].as_str().unwrap_or("");
+        // What each kind of record points at, and where it keeps its fingerprint.
+        let (place, field, what) = match kind {
+            "run.started" => ("@decl".to_string(), "decl", "in force when the run began"),
+            "workflow.started" => (
+                format!("{}@frame", open_loops(addr)),
+                "frame",
+                "in force when it began",
+            ),
+            "task.done" | "ask.done" => (open_loops(addr), "def", "played"),
             // The run's own workflow is still open: it is the one changing.
-            Some("workflow.done") if addr != "1" => open_loops(addr),
-            Some("loop.expanded" | "branch.taken" | "repeat.round") => {
-                format!("{}#{}", open_loops(addr), d["seq"].as_u64().unwrap_or(0))
+            "workflow.done" if addr != "1" => (open_loops(addr), "def", "played"),
+            "loop.expanded" | "repeat.round" => {
+                (format!("{}#{seq}", open_loops(addr)), "def", "begun")
+            }
+            "branch.taken" => (
+                format!(
+                    "{}#{seq}{}",
+                    open_loops(addr),
+                    d["taken"].as_str().unwrap_or("")
+                ),
+                "def",
+                "decided",
+            ),
+            // A workflow's own check, passed. A task's checks are part of the task.
+            "ensure.passed" if d["seq"].is_u64() => {
+                (format!("{}#{seq}", open_loops(addr)), "def", "passed")
             }
             _ => continue,
         };
-        let what = if place.contains('#') {
-            "decided"
-        } else {
-            "played"
-        };
-        let Some(was) = d["def"].as_u64() else {
-            problems.push(format!("`{path}` was recorded by an older Spina that kept no fingerprint: this run cannot be carried over"));
+        let Some(was) = d[field].as_u64() else {
+            let p = "this run was recorded by an older Spina that kept no fingerprints: it cannot be carried over".to_string();
+            if !problems.contains(&p) {
+                problems.push(p);
+            }
             continue;
         };
         let problem = match now.get(&place) {
@@ -205,14 +291,14 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
                 "`{path}` ({addr}) was {what}, and is no longer at that place in the program"
             )),
             Some((label, def)) if *def as u64 != was => Some(format!(
-                "`{label}` ({addr}) was {what}, and has been rewritten since"
+                "`{label}` ({addr}) was {what}, and has changed since"
             )),
             Some(_) => None,
         };
         match problem {
             Some(p) if !problems.contains(&p) => problems.push(p),
             Some(_) => {}
-            None if !place.contains('#') => kept += 1,
+            None if matches!(kind, "task.done" | "ask.done") => kept += 1,
             None => {}
         }
     }
