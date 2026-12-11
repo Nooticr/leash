@@ -13,6 +13,8 @@ pub struct Parser<'s> {
     /// Blocks (`for`, `if`, `repeat`, workflow-level `ensure`) seen so far in
     /// the workflow being read.
     blocks: usize,
+    /// `explore: N` and `pick: "..."` of the task just read, if it had them.
+    explore: (Option<i64>, Option<String>),
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -29,6 +31,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         pos: 0,
         line_off,
         blocks: 0,
+        explore: (None, None),
     };
     p.file()
 }
@@ -1062,9 +1065,21 @@ impl<'s> Parser<'s> {
     fn step(&mut self, n: &mut usize) -> PResult<Step> {
         let line = self.line();
         if self.is_kw("task") {
+            self.explore = (None, None);
             let mut t = self.task()?;
             t.num = next_num(n);
-            Ok(Step::Task(t))
+            match std::mem::take(&mut self.explore) {
+                (None, None) => Ok(Step::Task(t)),
+                (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
+                    Ok(self.explored(t, count, criterion, n))
+                }
+                (Some(_), Some(_)) => Err(format!(
+                    "line {line}: `explore` takes 2 to 8 candidates"
+                )),
+                _ => Err(format!(
+                    "line {line}: `explore: N` and `pick: \"what makes one better\"` go together: several candidates, and how the best is told"
+                )),
+            }
         } else if self.is_kw("workflow") {
             let mut w = self.workflow(false)?;
             w.num = next_num(n);
@@ -1368,6 +1383,107 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// An open task: `explore: N` candidates of the same task, written side
+    /// by side, then one more turn that picks the best by the `pick`
+    /// criterion. It is built from what the language already has (a loop,
+    /// a task, a branch), so every candidate is held to the task's own
+    /// `ensure`s, and all of it is on the plan, in the journal and in the
+    /// audit like anything else.
+    fn explored(&mut self, t: Task, count: i64, criterion: String, n: &mut usize) -> Step {
+        let line = t.line;
+        let out = t.out_name.clone();
+        let (list, index, choice) = (
+            format!("{out}_candidates"),
+            format!("{out}_number"),
+            format!("{out}_choice"),
+        );
+        let mut candidate = t.clone();
+        candidate.goal.push(Part::Lit(
+            "\n\nSeveral candidates are being written side by side and the best one is kept; this is number "
+                .to_string(),
+        ));
+        candidate.goal.push(Part::Expr(Expr::Var(index.clone())));
+        candidate.goal.push(Part::Lit(format!(
+            " of {count}. Take an approach of your own rather than the most obvious one."
+        )));
+        let candidates = Step::For(For {
+            bind: Some(list.clone()),
+            var: index,
+            iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
+            parallel: Some(count),
+            steps: vec![
+                Step::Task(candidate),
+                Step::Yield(Expr::Var(out.clone()), line),
+            ],
+            line,
+            seq: self.next_block(),
+            def: crate::journal::key_of(&[&t.def.to_string(), "candidates"]),
+        });
+        let mut goal = vec![Part::Lit(
+            "Several candidates were written for this task:\n\n".to_string(),
+        )];
+        goal.extend(t.goal.iter().cloned());
+        goal.push(Part::Lit(format!(
+            "\n\nThey are in `{list}`, in order, the first being number 1. Choose the one that best meets this: {criterion}\nHand in its number."
+        )));
+        let within = Expr::Binary(
+            Box::new(Expr::Binary(
+                Box::new(Expr::Var(choice.clone())),
+                ">=",
+                Box::new(Expr::Lit(Value::from(1))),
+            )),
+            "&&",
+            Box::new(Expr::Binary(
+                Box::new(Expr::Var(choice.clone())),
+                "<=",
+                Box::new(Expr::Lit(Value::from(count))),
+            )),
+        );
+        let picker = Step::Task(Task {
+            name: format!("{}_pick", t.name),
+            out_name: choice.clone(),
+            out_type: Type::Int,
+            label: None,
+            by: t.by.clone(),
+            system: t.system.clone(),
+            goal,
+            tools: vec![],
+            reads: vec![list.clone()],
+            autonomy: t.autonomy,
+            ensures: vec![Ensure::Expr(
+                within,
+                format!("{choice} >= 1 && {choice} <= {count}"),
+            )],
+            on_fail: t.on_fail.clone(),
+            line,
+            num: next_num(n),
+            def: crate::journal::key_of(&[&t.def.to_string(), "pick", &criterion]),
+        });
+        let kept = || {
+            vec![Step::Yield(
+                Expr::Call(
+                    Box::new(Expr::Var(list.clone())),
+                    "at".to_string(),
+                    vec![Arg::Expr(Expr::Var(choice.clone()))],
+                ),
+                line,
+            )]
+        };
+        let keep = Step::If(IfStep {
+            bind: Some(out),
+            cond: Expr::Lit(Value::Bool(true)),
+            src: "true".to_string(),
+            then: kept(),
+            els: kept(),
+            line,
+            seq: self.next_block(),
+            def: crate::journal::key_of(&[&t.def.to_string(), "keep"]),
+            def_then: crate::journal::key_of(&[&t.def.to_string(), "keep", "then"]),
+            def_else: crate::journal::key_of(&[&t.def.to_string(), "keep", "else"]),
+        });
+        Step::Seq(vec![candidates, picker, keep])
+    }
+
     fn task(&mut self) -> PResult<Task> {
         let line = self.line();
         let start = self.pos;
@@ -1410,6 +1526,10 @@ impl<'s> Parser<'s> {
                 t.tools = self.ident_list()?;
             } else if self.setting("reads")? {
                 t.reads = self.ident_list()?;
+            } else if self.setting("explore")? {
+                self.explore.0 = Some(self.int()?);
+            } else if self.setting("pick")? {
+                self.explore.1 = Some(self.label()?);
             } else if self.setting("autonomy")? {
                 t.autonomy = Some(self.autonomy()?);
             } else if self.is_kw("ensure") {
@@ -1683,6 +1803,7 @@ impl<'s> Parser<'s> {
                 pos: 0,
                 line_off: line.saturating_sub(1),
                 blocks: 0,
+                explore: (None, None),
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {

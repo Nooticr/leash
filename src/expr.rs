@@ -339,6 +339,22 @@ pub fn eval(
                         _ => false,
                     })
                 }
+                // The n-th of a list, the first being 1.
+                ("at", [Arg::Expr(x)]) => {
+                    let n = eval(x, env, locals, host)?;
+                    match (&recv, n.as_i64()) {
+                        (Value::Array(items), Some(i)) if i >= 1 && (i as usize) <= items.len() => {
+                            items[i as usize - 1].clone()
+                        }
+                        (Value::Array(items), _) => {
+                            return Err(format!(
+                                "`.at({n})`: the list has {} item(s), numbered from 1",
+                                items.len()
+                            ))
+                        }
+                        _ => return Err("`.at` needs a list".into()),
+                    }
+                }
                 _ => return Err(format!("unknown method `.{method}`")),
             }
         }

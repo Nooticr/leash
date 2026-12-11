@@ -104,6 +104,13 @@ emit signup_spike(Spike { … })
 on signal signup_spike as marketing           // in another
 ```
 
+A task can be left open: several candidates written side by side, one kept
+(SPEC.md §4).
+
+```
+task draft -> text: Text { goal: "…" explore: 3 pick: "the most specific" ensure text.words <= 30 }
+```
+
 What must hold for every run goes in one place, the policy (SPEC.md §8):
 
 ```

@@ -1590,13 +1590,14 @@ impl<'a> Checker<'a> {
                 match method.as_str() {
                     "all" | "any" if lambda => {}
                     "all" | "any" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
-                    "contains" | "starts_with" | "ends_with" if value => {}
+                    "contains" | "starts_with" | "ends_with" | "at" if value => {}
+                    "at" => self.err(line, "`.at` takes a number: `.at(1)` is the first".into()),
                     "contains" | "starts_with" | "ends_with" => {
                         self.err(line, format!("`.{method}` takes one value"))
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist: there is all, any, contains, starts_with, ends_with"),
+                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, starts_with, ends_with"),
                     ),
                 }
                 self.names(o, scopes, locals, line);

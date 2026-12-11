@@ -446,6 +446,24 @@ impl Typer<'_> {
                             (None, _) => {}
                         }
                     }
+                    ("at", [Arg::Expr(x)]) => {
+                        let n = self.expr(x, scopes, locals, line);
+                        self.fits(&n, &Type::Int, line, "the number given to `.at`");
+                        return match of {
+                            Some(Type::List(inner)) => Some(*inner),
+                            Some(other) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.at` takes from a list, and this is {}",
+                                        article(&other)
+                                    ),
+                                );
+                                None
+                            }
+                            None => None,
+                        };
+                    }
                     _ => {
                         for a in args {
                             if let Arg::Expr(x) = a {

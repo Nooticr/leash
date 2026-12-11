@@ -5407,3 +5407,133 @@ test "a spike begins the campaign, from where the team stands" {
         "no such workflow",
     );
 }
+
+// --------------------------------------------------------- open tasks
+
+const OPEN: &str = r#"
+  task draft -> text: Text {
+    goal: "a slogan about {n}"
+    tools: []
+    explore: 3
+    pick: "the one a customer would remember"
+    ensure text.words <= 5
+  }
+  ensure text.exists
+  return text"#;
+
+/// Writes a different idea for each candidate, and picks the second.
+struct Chooser(Vec<(String, String)>);
+
+impl Host for &mut Chooser {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let user = match req.messages.first() {
+            Some(spina::host::Msg::User(t)) => t.clone(),
+            _ => String::new(),
+        };
+        self.0.push((req.task.to_string(), user));
+        let args = match req.task {
+            "draft" => json!({"text": format!("idea number {}", req.inputs["text_number"])}),
+            _ => json!({"text_choice": 2}),
+        };
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args,
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("ok"))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_open_task_writes_several_candidates_and_keeps_one() {
+    let p = accepted(&program(OPEN));
+    let j = scratch("open.jsonl");
+    let mut host = Chooser(vec![]);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({"n": 7}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "idea number 2"),
+        "{:?}",
+        r.outcome
+    );
+    // Three candidates of the same task, each told it is one of several.
+    let drafts: Vec<&(String, String)> = host.0.iter().filter(|(t, _)| t == "draft").collect();
+    assert_eq!(drafts.len(), 3);
+    assert!(
+        drafts[0].1.contains("a slogan about 7")
+            && drafts[0].1.contains("this is number 1 of 3")
+            && drafts[0].1.contains("- text.words <= 5"),
+        "{}",
+        drafts[0].1
+    );
+    // One more turn sees them all and the criterion, and hands in a number.
+    let pick = &host.0.iter().find(|(t, _)| t == "draft_pick").unwrap().1;
+    assert!(
+        pick.contains("idea number 1")
+            && pick.contains("idea number 3")
+            && pick
+                .contains("Choose the one that best meets this: the one a customer would remember"),
+        "{pick}"
+    );
+    // All of it is on the plan and in the audit, like anything else.
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+    let plan = p.plan_text(None).unwrap();
+    assert!(plan.contains("draft_pick"), "{plan}");
+
+    plays(
+        &(program(OPEN)
+            + r#"
+test "each candidate is held to the task's own checks" {
+  run main(n: 7) as owner
+  task draft returns "far too many words for a slogan, candidate {text_number}"
+    then returns "candidate {text_number}"
+  task draft_pick returns 3
+  expect done
+  expect result == "candidate 3"
+  expect event ensure.failed in draft
+}
+test "a pick outside the candidates is refused" {
+  run main(n: 7) as owner
+  task draft returns "candidate {text_number}"
+  task draft_pick returns 9 then returns 1
+  expect done
+  expect result == "candidate 1"
+  expect event ensure.failed in draft_pick
+}
+"#),
+    );
+    refused(
+        &program(&OPEN.replace("    pick: \"the one a customer would remember\"\n", "")),
+        "go together",
+    );
+    refused(
+        &program(&OPEN.replace("explore: 3", "explore: 40")),
+        "2 to 8 candidates",
+    );
+    refused(
+        &program(&OPEN.replace("return text", "return text.at(1)")),
+        "`.at` takes from a list",
+    );
+}

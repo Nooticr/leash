@@ -43,12 +43,12 @@
       "match": "\\b(run|start|await|spawn|schedule|cron|every|zone|overlap|ask|for|in|parallel|if|else|repeat|up|to|until|yield|return|ensure|check|judge|import|use)\\b"
     },
     "setting": {
-      "match": "\\b(label|goal|tools|reads|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|tool_calls|price|input|output|currency|credits|time|decide|watch)(?=\\s*:)",
+      "match": "\\b(label|goal|tools|reads|explore|pick|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|tool_calls|price|input|output|currency|credits|time|decide|watch)(?=\\s*:)",
       "name": "variable.parameter.spina"
     },
     "keyword": {
       "name": "keyword.other.spina",
-      "match": "\\b(team|metric|target|emit|post|signal|policy|approve|limit|turns|money|on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
+      "match": "\\b(team|metric|target|emit|post|signal|policy|approve|limit|per|day|begun|turns|money|on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
     },
     "constant": {
       "name": "constant.language.spina",

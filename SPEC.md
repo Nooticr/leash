@@ -176,6 +176,29 @@ workflows around it (outermost first), its own.
 Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, and those declared
 with `type Name { field: Type }`.
 
+### Open tasks: several candidates, one kept
+
+```
+task draft -> text: Text {
+  goal:    "An opening line for {lead.name}"
+  explore: 3                                  // three candidates, side by side
+  pick:    "the one most specific to this company"
+  ensure text.words <= 30
+}
+```
+
+The engine fixes what is done and what counts as done; how a task gets there
+is the model's. An open task gives it more room: `explore: N` (2 to 8) has the
+same task written N times, each attempt told it is one of several and to take
+an approach of its own, and `pick` says how the best is told. One more turn
+sees all the candidates and hands in the number of the one it keeps.
+
+Nothing new holds this up: it is a loop over the task, a task that picks, and
+the result bound to the task's name. So every candidate is held to the task's
+own `ensure`s, a pick outside the candidates is refused, and all of it is on
+the plan, in the journal and in the audit. The candidates are also there as a
+list, `text_candidates`. It costs N times the task, plus a turn.
+
 ## 5. `ensure`: what "ready" means
 
 ```
@@ -411,11 +434,12 @@ that has ended leaves no question open.
 
 ```
 policy {
-  approve tool_call mail.* by owner                     // a person says yes to each call
+  approve tool_call mail.* by owner timeout 24h         // a person says yes to each call
   gate tool_call linkedin.* { require quota.week < 400 } // a condition, everywhere
   limit tool_call mail.* to 20                           // calls per run
   limit turns 300                                        // model turns per run
   limit money "2.00" USD                                 // per run
+  limit money "20.00" USD per day                        // every run together
 }
 ```
 
@@ -430,11 +454,14 @@ imported add their lines to it.
   and makes it. On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must. Asked again with other arguments, it is another call and
-  another question.
+  another question. With `timeout`, a question nobody answered in that time
+  is a no, said in the engine's name: a run does not wait on a person for
+  ever, and a schedule is not held up by one forgotten question.
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and nothing else.
 - **`limit tool_call`**: the call one too many is refused to the agent, as a
-  gate would.
+  gate would. A gate that is shut, or a limit that is reached, is not tried
+  again: the task fails on it at once.
 - **`limit turns`** and **`limit money`** are looked at before each model
   turn, a judge's included: a turn begun is not cut, the next is not taken.
   The count of turns is exact, even with tasks side by side. Money is only
@@ -444,7 +471,11 @@ imported add their lines to it.
   limited if it is counted: every agent needs a `price` in that currency.
 
 What is spent is read from the journal, so a limit holds across resumes. A
-spawned or scheduled run is a run of its own, with its own count.
+spawned or scheduled run is a run of its own, with its own count. `limit
+money … per day` is the exception, and the one limit for a whole team: every
+run of the program adds what it spends to the same total for the day (UTC),
+kept on the board beside the journals, and no run takes a turn once the total
+has reached the limit. As with the limit per run, a turn under way is not cut.
 
 The compiler refuses a line that could never apply: a tool that does not
 exist, a role that is not declared, a currency no agent is priced in.
@@ -509,6 +540,19 @@ team's as it is each member's. A gate of the policy may read the figures:
 `gate tool_call social.* { require open_incidents == 0 }` stops every post
 while an incident is open, including one from a run that began before it.
 
+A signal can also come from outside the program: `spina emit <program>
+<signal> --as role --value '{…}'`, or `POST /signals {signal, value, as}` on
+the server. The value is held to the signal's type, and every workflow that
+listens begins a run, as it would for a signal emitted by a workflow. This is
+how the application says that something happened (a webhook, a mail, a
+payment) without naming who should care.
+
+Every run records what began it on its first line: the run and the step that
+spawned it or emitted the signal, the schedule and its moment, or who said it
+from outside. `spina status` shows it, and `spina team <program> --runs DIR`
+(or `GET /team`) lists every run of the team with its state and what began
+it, beside the figures, the targets and the day's spending.
+
 What a team cannot do, on purpose: no agent sends a message to another, and
 no workflow reads another's results except through a signal's value or a
 figure. Everything that passes between them is typed, on record, and in the
@@ -542,6 +586,23 @@ test "a note that is too long goes up to the owner" {
 }
 ```
 
+A team is tested the same way. `given` also sets one of the team's figures as
+it stands when the run begins; an expectation reads the figures as the run
+left them; `expect begun name` says a workflow was begun by a `spawn` or a
+signal (it is put on record, not played: it is a run of its own, with tests of
+its own).
+
+```
+test "a spike begins the campaign, from where the team stands" {
+  run watch() as owner
+  given signups_this_week = 400
+  task measure returns Stats { day: "Thursday", signups: 120, errors: 0 }
+  expect done
+  expect begun celebrate
+  expect signups_this_week == 520
+}
+```
+
 `spina test` plays them all. A test cannot pass by accident:
 
 - it is refused at compile time if it names a task, a tool, an input, a step or
@@ -564,7 +625,23 @@ test "a note that is too long goes up to the owner" {
 - a method that does not exist (`.size(…)`), an event that does not exist
   (`on event task.finished`), a `gate` that matches no declared tool;
 - a root workflow whose failure nobody would hear of;
-- a test that speaks of what does not exist, or expects nothing.
+- a test that speaks of what does not exist, or expects nothing;
+- a `start` with no `await` in the same block, a result read before its
+  `await`, an `await` out of turn;
+- a workflow that would begin itself again, through a `spawn` or a ring of
+  signals;
+- a `schedule` or an `on signal` in a nested workflow, for a role that may not
+  run it, or on a workflow with an input nobody would be there to give;
+- a cron that never comes, a time zone that does not exist;
+- a `rule` that reads anything but what it is given, calls a tool, or asks
+  itself; a rule asked with the wrong number or type of values;
+- a line of the `policy` that could never apply: a tool or a role that does
+  not exist, a money limit in a currency no agent is priced in, or with an
+  agent that has no price;
+- a signal emitted with the wrong type, a listener whose first input is not
+  the signal, a metric posted with the wrong type, a `target` that is not a
+  condition on the metrics;
+- `explore` without `pick`, or with fewer than 2 or more than 8 candidates.
 
 Errors show the line and, for a misspelt name, the closest one.
 
@@ -607,6 +684,15 @@ side by side, the last credit is spent only once. `time` counts the time spent
 in model turns and tool calls, not the wait for a person. A passing error from
 the service (429, 5xx, a dropped connection) is retried by the engine before it
 counts as a failed attempt.
+
+### One process plays a run
+
+While a process plays a run it holds a mark beside the journal
+(`run.jsonl.playing`, with its process number). A second process that tries to
+play the same run is refused and told who holds it; a mark whose process is
+gone is taken over. Reading a run and answering one of its questions take no
+mark. Without it, a run killed right after a `spawn` began its child a second
+time, on a journal the first was still writing.
 
 ### The plan and the journal
 
@@ -665,7 +751,8 @@ spina serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen
 
 GET  /workflows                 what the program can start
 GET  /schedules                 the scheduled workflows and when each begins next
-GET  /team                      the team's goal, its figures and whether each target holds
+GET  /team                      the team's goal, figures, targets, spending and runs
+POST /signals                   {signal, value, as}   -> the runs it began
 GET  /runs?as=role&state=       the runs this role may watch
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
@@ -692,7 +779,8 @@ the one the calling application announces: it is the one that knows its users.
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
 | `spina schedule` | when each scheduled workflow begins next |
-| `spina team [--runs DIR]` | the team's goal, figures and targets, and who listens to which signal |
+| `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
+| `spina emit <signal>` | says from outside that something happened |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:
@@ -713,3 +801,17 @@ come, in order of authority, from:
   in credits and time.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
+- **Schedules** are begun by `spina serve` only, and what was due while it was
+  down is not made up for. Their time limits are looked at when a run is
+  looked at: by the server every half minute, by the command line when a run
+  is played again.
+- **The server's roles** are those the calling application announces; the
+  server checks the token, not who is behind a role.
+- **A spawned or signalled run** tells its own people when it fails; the run
+  that began it is not told.
+- **An open task** fails if one candidate cannot meet the task's checks: all N
+  must get there for one to be picked.
+- **`approve`** covers the calls agents make, not the `check`s the engine makes
+  in an `ensure`.
+- **In a test**, a workflow begun by a `spawn` or a signal is put on record and
+  not played.
