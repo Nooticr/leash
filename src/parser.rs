@@ -228,6 +228,32 @@ impl<'s> Parser<'s> {
                 f.imports.push(Import { path, alias, line });
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
+            } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                let line = self.line();
+                self.bump();
+                let name = self.ident()?;
+                self.expect_sym("(")?;
+                let mut params = vec![];
+                while !self.is_sym(")") {
+                    let pname = self.ident()?;
+                    self.expect_sym(":")?;
+                    params.push(Param {
+                        name: pname,
+                        ty: self.ty()?,
+                        default: None,
+                    });
+                    self.eat_sym(",");
+                }
+                self.expect_sym(")")?;
+                self.expect_sym("=")?;
+                let (body, src) = self.expr_src()?;
+                f.rules.push(RuleDecl {
+                    name,
+                    params,
+                    body,
+                    src,
+                    line,
+                });
             } else if self.is_kw("workflow") {
                 f.workflows.push(self.workflow(true)?);
             } else if self.is_kw("agent") {
@@ -1403,6 +1429,17 @@ impl<'s> Parser<'s> {
                         return Ok(Expr::Check(tool, self.named_args()?));
                     }
                     _ => {}
+                }
+                // `name(a, b)`: a rule of the file, asked about these values.
+                if self.is_sym("(") {
+                    self.bump();
+                    let mut args = vec![];
+                    while !self.is_sym(")") {
+                        args.push(self.expr()?);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym(")")?;
+                    return Ok(Expr::Rule(name, args));
                 }
                 // A capitalised name followed by `{` builds a value of that type.
                 let upper = name.chars().next().is_some_and(|c| c.is_uppercase());

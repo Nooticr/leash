@@ -203,6 +203,32 @@ Expressions are pure and small: comparisons, `&& || !`, `+ - *`, `.len`,
 `.ends_with(x)`, `.all(x => …)`, `.any(x => …)`, `Type { ...source, field: v }`.
 Anything heavier is a tool.
 
+### Rules: a condition with a name
+
+```
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+rule signed(t: Text) = t.ends_with("Tiphaine") && brief(t, 40)
+
+task write -> note: Text {
+  goal:   "A note to {lead.name}"
+  ensure signed(note)
+}
+```
+
+An `ensure` says what one result must be. A `rule` is the same kind of
+condition, written once at the level of the file, given a name, and asked
+wherever a condition goes: an `ensure`, an `if`, a `repeat … until`, a gate's
+`require`, another rule. It adds no power, it removes the copies: the house
+style, the legal limits, what "a valid lead" means are written in one place
+and changed in one place.
+
+A rule is a plain condition on the values it is given: it reads nothing around
+it, calls no tool and no model (`check` and `judge` stay in `ensure`), and
+cannot ask itself. Its values are typed, and its result is true or false; the
+compiler checks both where it is declared and where it is asked. An agent held
+to a rule is told what the rule means, before it starts and in every refusal:
+a name alone would tell it nothing.
+
 ## 6. Order, loops and branches
 
 The order of the text is the order of execution.

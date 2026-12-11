@@ -73,6 +73,19 @@ fn declarations(file: &File) -> u32 {
             ));
         }
     }
+    for r in &file.rules {
+        let params: Vec<String> = r
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", p.name, spelled(&p.ty, file)))
+            .collect();
+        all.push_str(&format!(
+            "rule {}({}) = {}\n",
+            r.name,
+            params.join(", "),
+            r.src
+        ));
+    }
     let (mut roles, mut context) = (file.roles.clone(), file.context.clone());
     roles.sort();
     context.sort();

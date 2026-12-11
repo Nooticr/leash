@@ -101,6 +101,7 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
         }
         Expr::List(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
+        Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Struct(_, items) => {
             for i in items {
                 match i {
@@ -136,6 +137,8 @@ pub fn parts_read(parts: &[Part], bound: &mut Vec<String>, out: &mut Vec<String>
 pub fn has_check(e: &Expr) -> bool {
     match e {
         Expr::Check(..) => true,
+        // A rule is a plain condition: the compiler keeps `check` out of it.
+        Expr::Rule(_, args) => args.iter().any(has_check),
         Expr::Lit(_) | Expr::Var(_) => false,
         Expr::Str(parts) => parts
             .iter()
@@ -194,6 +197,26 @@ pub fn eval(
                 out.push(eval(i, env, locals, host)?);
             }
             Value::Array(out)
+        }
+        Expr::Rule(name, args) => {
+            let rule = env
+                .file
+                .rule(name)
+                .ok_or_else(|| format!("no rule `{name}`"))?;
+            // A rule sees what it is given and nothing else.
+            let mut given: Locals = vec![];
+            for (p, a) in rule.params.iter().zip(args) {
+                given.push((p.name.clone(), eval(a, env, locals, host)?));
+            }
+            let inner = Env {
+                file: env.file,
+                globals: env.globals,
+                scopes: &[],
+            };
+            Value::Bool(boolean(
+                eval(&rule.body, &inner, &mut given, host)?,
+                &format!("the rule `{name}`"),
+            )?)
         }
         Expr::Check(tool, args) => {
             let mut obj = Map::new();
@@ -463,5 +486,30 @@ pub fn matches_text(e: &Expr) -> bool {
         Expr::Binary(l, op, r) if matches!(*op, "&&" | "||") => matches_text(l) || matches_text(r),
         Expr::Not(o) => matches_text(o),
         _ => false,
+    }
+}
+
+/// The rules a condition asks, through its `&&`, `||` and `!`: what must be
+/// spelled out to whoever is held to it, a name alone saying nothing.
+pub fn rules_asked(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Rule(name, _) => {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        Expr::Binary(l, op, r) if matches!(*op, "&&" | "||") => {
+            rules_asked(l, out);
+            rules_asked(r, out);
+        }
+        Expr::Not(o) => rules_asked(o, out),
+        Expr::Call(o, _, args) => {
+            rules_asked(o, out);
+            for a in args {
+                let (Arg::Lambda(_, x) | Arg::Expr(x)) = a;
+                rules_asked(x, out);
+            }
+        }
+        _ => {}
     }
 }

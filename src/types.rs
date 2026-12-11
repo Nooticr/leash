@@ -25,6 +25,15 @@ pub fn check(f: &File) -> Vec<String> {
         errs: vec![],
         yields: vec![],
     };
+    for r in &f.rules {
+        let scopes: Scopes = vec![r
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), Some(p.ty.clone())))
+            .collect()];
+        let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
+        t.boolean(&got, r.line, &format!("the rule `{}`", r.name));
+    }
     for w in &f.workflows {
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
@@ -216,6 +225,21 @@ impl Typer<'_> {
                     self.expr(a, scopes, locals, line);
                 }
                 None
+            }
+            Expr::Rule(name, args) => {
+                let rule = self.f.rule(name);
+                for (i, a) in args.iter().enumerate() {
+                    let got = self.expr(a, scopes, locals, line);
+                    if let Some(p) = rule.and_then(|r| r.params.get(i)) {
+                        self.fits(
+                            &got,
+                            &p.ty,
+                            line,
+                            &format!("`{}`, given to the rule `{name}`,", p.name),
+                        );
+                    }
+                }
+                Some(Type::Bool)
             }
             Expr::Struct(name, items) => {
                 let decl = self.f.type_decl(name);

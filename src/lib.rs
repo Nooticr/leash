@@ -167,6 +167,7 @@ impl Program {
             merged.roles.extend(f.roles);
             merged.context.extend(f.context);
             merged.types.extend(f.types);
+            merged.rules.extend(f.rules);
             merged.workflows.extend(f.workflows);
             merged.tests.extend(f.tests);
         }

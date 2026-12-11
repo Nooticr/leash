@@ -124,6 +124,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.agents();
     c.tests();
     c.schedules();
+    c.rules();
     for t in &f.types {
         if !c.types.insert(&t.name) {
             c.errs.push(format!(
@@ -197,6 +198,64 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 impl<'a> Checker<'a> {
+    /// A rule is a plain condition on what it is given: no tool, no model,
+    /// nothing read from around it, and never itself.
+    fn rules(&mut self) {
+        let mut seen = HashSet::new();
+        for r in &self.f.rules {
+            if !seen.insert(&r.name) {
+                self.err(r.line, format!("rule `{}` is declared twice", r.name));
+            }
+            for p in &r.params {
+                self.ty(&p.ty, r.line);
+            }
+            let scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
+            self.names(&r.body, &scopes, &mut vec![], r.line);
+        }
+        fn asks<'b>(e: &'b Expr, out: &mut Vec<&'b str>) {
+            match e {
+                Expr::Rule(n, args) => {
+                    out.push(n);
+                    args.iter().for_each(|a| asks(a, out));
+                }
+                Expr::Binary(l, _, r) => {
+                    asks(l, out);
+                    asks(r, out);
+                }
+                Expr::Not(o) | Expr::Neg(o) | Expr::Field(o, _) => asks(o, out),
+                Expr::Call(o, _, args) => {
+                    asks(o, out);
+                    for a in args {
+                        let (Arg::Lambda(_, x) | Arg::Expr(x)) = a;
+                        asks(x, out);
+                    }
+                }
+                Expr::List(items) => items.iter().for_each(|a| asks(a, out)),
+                _ => {}
+            }
+        }
+        for r in &self.f.rules {
+            // Follow what it asks; coming back to itself would never end.
+            let (mut todo, mut met) = (vec![], HashSet::new());
+            asks(&r.body, &mut todo);
+            let mut circular = false;
+            while let Some(n) = todo.pop() {
+                if n == r.name {
+                    circular = true;
+                    break;
+                }
+                if met.insert(n) {
+                    if let Some(next) = self.f.rule(n) {
+                        asks(&next.body, &mut todo);
+                    }
+                }
+            }
+            if circular {
+                self.err(r.line, format!("rule `{}` asks itself", r.name));
+            }
+        }
+    }
+
     /// A schedule starts a whole run with nobody there: it belongs to a
     /// workflow of the file, one that needs nothing it is not given.
     fn schedules(&mut self) {
@@ -1200,6 +1259,25 @@ impl<'a> Checker<'a> {
             Expr::List(items) => items
                 .iter()
                 .for_each(|x| self.names(x, scopes, locals, line)),
+            Expr::Rule(name, args) => {
+                match self.f.rule(name) {
+                    None => {
+                        let hint = near(name, self.f.rules.iter().map(|r| r.name.as_str()));
+                        self.err(line, format!("`{name}(...)`: no rule of that name{hint}"));
+                    }
+                    Some(r) if r.params.len() != args.len() => self.err(
+                        line,
+                        format!(
+                            "rule `{name}` takes {} value(s), got {}",
+                            r.params.len(),
+                            args.len()
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+            }
             Expr::Check(tool, args) => {
                 if !self.in_ensure {
                     self.err(

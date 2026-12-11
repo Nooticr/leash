@@ -4235,3 +4235,103 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
         "not in one nested in another",
     );
 }
+
+// ------------------------------------------------------------- rules
+
+const RULES: &str = r#"
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+rule signed(t: Text) = t.ends_with("Tiphaine") && brief(t, 12)
+type Note { body: Text, score: Int }
+"#;
+
+fn with_rules(body: &str) -> String {
+    format!("{RULES}{}", program(body))
+}
+
+#[test]
+fn a_rule_is_written_once_and_asked_wherever_a_condition_goes() {
+    let body = r#"
+  task write -> note: Text {
+    goal: "a note"
+    tools: []
+    ensure signed(note)
+  }
+  kind = if brief(note, 3) { yield "short" } else { yield "long" }
+  ensure brief(kind, n)
+  return kind"#;
+    plays(
+        &(with_rules(body)
+            + r#"
+test "a rule refuses, then lets through" {
+  run main() as owner
+  task write returns "far too many words to be let through by any rule at all, Tiphaine"
+    then returns "Bien a vous, Tiphaine"
+  expect done
+  expect result == "long"
+  expect event ensure.failed in write
+}
+"#),
+    );
+
+    // The agent is told what the rule means, before and after a refusal: a
+    // name alone says nothing to it.
+    let p = accepted(&with_rules(body));
+    let mut host = Listening(vec!["no signature here", "Bien a vous, Tiphaine"], vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert!(
+        host.1[0].contains("- signed(note)")
+            && host.1[0]
+                .contains("where signed(t) means: t.ends_with(\"Tiphaine\") && brief(t, 12)"),
+        "{}",
+        host.1[0]
+    );
+    assert!(
+        host.1[1].contains("- attempt 1: ensure failed: signed(note)")
+            && host.1[1].contains("signed(t) means:"),
+        "{}",
+        host.1[1]
+    );
+
+    for (from, to, why) in [
+        (
+            "signed(note)",
+            "sined(note)",
+            "no rule of that name (did you mean `signed`?)",
+        ),
+        (
+            "signed(note)",
+            "signed(note, 3)",
+            "rule `signed` takes 1 value(s), got 2",
+        ),
+        (
+            "brief(kind, n)",
+            "brief(n, kind)",
+            "given to the rule `brief`,",
+        ),
+    ] {
+        refused(&with_rules(&body.replace(from, to)), why);
+    }
+    // A rule is a plain condition on what it is given.
+    for (rule, why) in [
+        ("rule odd(t: Text) = t.words", "the rule `odd`"),
+        ("rule odd(t: Text) = t.len > n", "`n`"),
+        (
+            "rule odd(t: Text) = check fetch(url: t).contains(\"x\")",
+            "belongs in an `ensure`",
+        ),
+        (
+            "rule odd(t: Text) = even(t)\nrule even(t: Text) = odd(t)",
+            "asks itself",
+        ),
+        (
+            "rule brief(t: Text, most: Int) = t.len > most",
+            "rule `brief` is declared twice",
+        ),
+        ("rule odd(t: Nope) = t.exists", "Nope"),
+    ] {
+        refused(&format!("{rule}\n{}", with_rules(body)), why);
+    }
+}

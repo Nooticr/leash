@@ -29,6 +29,8 @@ pub enum Expr {
     List(Vec<Expr>),
     /// `check tool(name: value)`: the runtime itself calls a tool to verify a result.
     Check(String, Vec<(String, Expr)>),
+    /// `name(a, b)`: a `rule` of the file, asked about these values.
+    Rule(String, Vec<Expr>),
 }
 
 #[derive(Debug, Clone)]
@@ -162,6 +164,26 @@ pub struct Body {
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `rule short(t: Text) = t.words <= 40`: a condition with a name, written
+/// once and asked wherever a condition goes.
+#[derive(Debug, Clone)]
+pub struct RuleDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: Expr,
+    /// The condition as written, for the people and the agents it is shown to.
+    pub src: String,
+    pub line: usize,
+}
+
+impl RuleDecl {
+    /// `short(t) means: t.words <= 40`
+    pub fn meaning(&self) -> String {
+        let names: Vec<&str> = self.params.iter().map(|p| p.name.as_str()).collect();
+        format!("{}({}) means: {}", self.name, names.join(", "), self.src)
+    }
 }
 
 /// `schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner`
@@ -479,6 +501,7 @@ pub struct File {
     pub roles: Vec<String>,
     pub context: Vec<String>,
     pub types: Vec<TypeDecl>,
+    pub rules: Vec<RuleDecl>,
     pub workflows: Vec<Workflow>,
     pub tests: Vec<TestDecl>,
     /// A fingerprint of everything declared outside workflows: agents, tools,
@@ -490,6 +513,10 @@ impl File {
     pub fn workflow(&self, name: &str) -> Option<&Workflow> {
         self.workflows.iter().find(|w| w.name == name)
     }
+    pub fn rule(&self, name: &str) -> Option<&RuleDecl> {
+        self.rules.iter().find(|r| r.name == name)
+    }
+
     pub fn type_decl(&self, name: &str) -> Option<&TypeDecl> {
         self.types.iter().find(|t| t.name == name)
     }

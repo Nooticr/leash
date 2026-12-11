@@ -78,6 +78,14 @@ await job -> profile
 spawn archive(note) -> child   // background: a run of its own
 ```
 
+A condition used in several places is given a name once (SPEC.md §5):
+
+```
+rule brief(t: Text, most: Int) = t.words <= most
+…
+ensure brief(note, 40)
+```
+
 `spina run … --journal run.jsonl --background yes` begins a run and returns at
 once; `spina schedule <program>` says when each schedule fires next.
 

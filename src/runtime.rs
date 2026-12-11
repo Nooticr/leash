@@ -1341,6 +1341,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if expr::matches_text(e) {
             said.push("text is matched exactly, capital letters included".into());
         }
+        let mut asked = vec![];
+        expr::rules_asked(e, &mut asked);
+        for name in asked {
+            if let Some(r) = self.file.rule(&name) {
+                said.push(r.meaning());
+            }
+        }
         if said.is_empty() {
             String::new()
         } else {
@@ -1623,8 +1630,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "\n\n`{}` is accepted only if every one of these holds:",
                 t.out_name
             ));
+            let mut asked = vec![];
             for en in &t.ensures {
                 prompt.push_str(&format!("\n- {}", en.src()));
+                if let Ensure::Expr(e, _) = en {
+                    expr::rules_asked(e, &mut asked);
+                }
+            }
+            // A rule's name says nothing to an agent: its condition does.
+            for name in asked {
+                if let Some(r) = self.file.rule(&name) {
+                    prompt.push_str(&format!("\n  where {}", r.meaning()));
+                }
             }
         }
         // Every refusal so far, not the last alone: told only the last, an

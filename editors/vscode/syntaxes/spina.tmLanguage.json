@@ -32,7 +32,7 @@
       ]
     },
     "declaration": {
-      "match": "\\b(workflow|task|agent|tools|handlers|type|test)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+      "match": "\\b(workflow|task|agent|tools|handlers|type|test|rule)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
       "captures": {
         "1": { "name": "keyword.declaration.spina" },
         "2": { "name": "entity.name.function.spina" }
@@ -40,7 +40,7 @@
     },
     "step": {
       "name": "keyword.control.spina",
-      "match": "\\b(run|ask|for|in|parallel|if|else|repeat|up|to|until|yield|return|ensure|check|judge|import|use)\\b"
+      "match": "\\b(run|start|await|spawn|schedule|cron|every|zone|overlap|ask|for|in|parallel|if|else|repeat|up|to|until|yield|return|ensure|check|judge|import|use)\\b"
     },
     "setting": {
       "match": "\\b(label|goal|tools|reads|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|tool_calls|price|input|output|currency|credits|time|decide|watch)(?=\\s*:)",
