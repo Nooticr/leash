@@ -285,3 +285,25 @@ every ticket marked urgent; an empty receipt. Each was refused by its check,
 tried again where the program says so, and ended as a failed run. Not tried:
 the tool server or the HTTP service broken, any other small model, a larger
 context.
+
+### Again, after verified tools and their review (11 and 12 December 2026)
+
+On the engine with tool contracts and the lock, before the review's fixes: a
+program with one contracted, locked tool under `tools verified only` ended 5
+done out of 5. The 26-run plan was stopped at 14 runs for one broken rule,
+the first on this model: on a `ledger` run the model called `record_entry`,
+answered in a shape the engine did not read (`{"submit": {...}}`), and called
+`record_entry` again, three times in one task. By the rule for a call asked
+twice in an attempt each was a call of its own, with its own key, and the
+ledger held the entry three times.
+
+Two changes came of it. A tool's contract can say `once`: the same call is
+then not made twice in a task; the agent is told it is done and nothing is
+sent. `programs/ledger` now says it of `record_entry`. And `{"tool": {args}}`
+is read as the call it is.
+
+After those and the review's fixes: the contracted program again 5 of 5, and
+the 26 runs (18 clean, 8 with the engine killed) ended 15 done, 11 failed, no
+rule broken. `research` ended done once, for the first time. In these 26
+runs the model never asked for the same entry twice, so `once` was not
+called on: it rests on its test.
