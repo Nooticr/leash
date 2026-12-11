@@ -511,13 +511,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // After the program: a workflow's name, and inputs written `name=value`.
     let mut named = flags.get("workflow").cloned();
     let mut inputs = json_flag(flags, "input")?;
+    let mut given: Vec<(String, String)> = vec![];
     for w in words {
         match w.split_once('=') {
-            Some((k, v)) => {
-                // A number, `true`, a list: read as written; anything else is text.
-                inputs[k] =
-                    serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()));
-            }
+            Some((k, v)) => given.push((k.to_string(), v.to_string())),
             None if named.is_none() => named = Some(w.clone()),
             None => {
                 return Err(format!(
@@ -540,6 +537,20 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         named = d["workflow"].as_str().map(String::from);
     }
     let wf = program.workflow(named.as_deref())?;
+    // Each input is read as what the workflow says it is: `name=42` is the
+    // text "42" where a Text is expected, and the number where an Int is.
+    for (k, v) in given {
+        let text = wf
+            .params
+            .iter()
+            .find(|p| p.name == k)
+            .is_some_and(|p| matches!(p.ty, spina::ast::Type::Text | spina::ast::Type::Url));
+        inputs[k.as_str()] = if text {
+            Value::String(v)
+        } else {
+            serde_json::from_str(&v).unwrap_or(Value::String(v))
+        };
+    }
     // Who runs it: said with --as, or else the first role allowed to, or
     // the program's first role. A program with no roles needs none.
     let role = match (
@@ -557,7 +568,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             .unwrap_or_default(),
     };
     let role = &role;
-    let quiet = flags.contains_key("quiet");
+    let quiet = flags
+        .get("quiet")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     let context = json_flag(flags, "context")?;
     if let Some(m) = program.missing_keys() {
         return Err(m);

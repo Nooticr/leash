@@ -15,6 +15,9 @@ pub struct Parser<'s> {
     blocks: usize,
     /// `explore: N` and `pick: "..."` of the task just read, if it had them.
     explore: (Option<i64>, Option<String>),
+    /// The hidden name of the `else if` about to be read, when the chain it
+    /// belongs to has a name on its left.
+    chained: Option<String>,
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -32,6 +35,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         line_off,
         blocks: 0,
         explore: (None, None),
+        chained: None,
     };
     p.file()
 }
@@ -1453,6 +1457,8 @@ impl<'s> Parser<'s> {
 
     fn if_step(&mut self, bind: Option<String>, n: &mut usize) -> PResult<IfStep> {
         let line = self.line();
+        // A link of a named chain hands on what the chain is named for.
+        let chained = self.chained.take();
         // `name = if`: the name is part of what the block is.
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
@@ -1466,10 +1472,11 @@ impl<'s> Parser<'s> {
             if self.is_kw("if") {
                 // `else if`: another choice, made only when this one said no.
                 // With a name on the left, what it hands out is handed on.
-                match &bind {
+                match bind.as_ref().or(chained.as_ref()) {
                     Some(name) => {
                         let inner = format!("{name}\u{b7}else");
                         let l = self.line();
+                        self.chained = Some(inner.clone());
                         let mut nested = self.if_step(None, n)?;
                         nested.bind = Some(inner.clone());
                         vec![Step::If(nested), Step::Yield(Expr::Var(inner), l)]
@@ -1981,6 +1988,7 @@ impl<'s> Parser<'s> {
                 line_off: line.saturating_sub(1),
                 blocks: 0,
                 explore: (None, None),
+                chained: None,
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {

@@ -446,32 +446,7 @@ pub fn answer(
     // Reading what is open and writing the answer are one gesture: two
     // people answering the same question at once are served in turn, and
     // the second is told the question is no longer open.
-    let turn = std::path::PathBuf::from(format!("{journal}.answering"));
-    let began = std::time::Instant::now();
-    loop {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&turn)
-        {
-            Ok(_) => break,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = std::fs::metadata(&turn)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|t| t.elapsed().ok())
-                    .is_some_and(|age| age > std::time::Duration::from_secs(10));
-                if stale {
-                    let _ = std::fs::remove_file(&turn);
-                } else if began.elapsed() > std::time::Duration::from_secs(15) {
-                    return Err(format!("{journal}: someone else is answering; try again"));
-                } else {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-            }
-            Err(e) => return Err(format!("{}: {e}", turn.display())),
-        }
-    }
+    let _turn = journal::take_turn(journal)?;
     let out = (|| {
         let mut j = Journal::existing(journal)?;
         if j.events.is_empty() {
@@ -479,7 +454,6 @@ pub fn answer(
         }
         j.record_answer(id, answer, value, role)
     })();
-    let _ = std::fs::remove_file(&turn);
     out
 }
 
@@ -576,6 +550,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "plan": plan, "state": run, "events": j.events.len(), "cost": cost,
         "workflow": j.events[0]["data"]["workflow"], "steps": steps,
         "origin": j.events[0]["data"]["origin"],
+        // Lines of the file that are not events: none, or what a crash cut.
+        "unread_lines": j.unread,
         "pending": pending, "output": output, "reason": reason,
     }))
 }

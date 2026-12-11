@@ -499,7 +499,17 @@ impl Typer<'_> {
                     ("count", [Arg::Lambda(p, body)]) => {
                         let item = match &of {
                             Some(Type::List(inner)) => Some((**inner).clone()),
-                            _ => None,
+                            Some(other) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.count` goes through a list, and this is {}",
+                                        article(other)
+                                    ),
+                                );
+                                None
+                            }
+                            None => None,
                         };
                         locals.push((p.clone(), item));
                         let cond = self.expr(body, scopes, locals, line);
@@ -824,8 +834,26 @@ impl Typer<'_> {
                 Step::Wait(_) => {}
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
-                    for (_, x) in &c.args {
-                        self.expr(x, scopes, &mut vec![], c.line);
+                    // An api's tool says what it takes: held to it here,
+                    // not on the wire.
+                    let declared = self
+                        .f
+                        .tools
+                        .iter()
+                        .flat_map(|e| &e.apis)
+                        .find(|t| t.name == c.tool);
+                    for (name, x) in &c.args {
+                        let got = self.expr(x, scopes, &mut vec![], c.line);
+                        if let Some((_, want)) =
+                            declared.and_then(|t| t.inputs.iter().find(|(n, _)| n == name))
+                        {
+                            self.fits(
+                                &got,
+                                want,
+                                c.line,
+                                &format!("`{name}`, given to `call {}`,", c.tool),
+                            );
+                        }
                     }
                     scopes
                         .last_mut()

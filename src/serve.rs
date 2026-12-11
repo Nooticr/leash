@@ -562,9 +562,14 @@ fn begin(
         .open(&path)
     {
         Ok(_) => {}
+        // Created by an earlier call. If it holds its first line, the run
+        // is begun and is picked up; if it is still empty (the server died
+        // right after creating it), it begins now, with what it is given.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            spawn_run(server, id.to_string(), None);
-            return Ok(());
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+                spawn_run(server, id.to_string(), None);
+                return Ok(());
+            }
         }
         Err(e) => return Err(format!("cannot create the run's journal: {e}")),
     }

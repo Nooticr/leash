@@ -39,6 +39,48 @@ impl Drop for Held {
     }
 }
 
+/// The turn to add a line to a run from outside its player: an answer, or
+/// the cut `play` makes of a half-written last line. One at a time, so an
+/// answer is never written into what is being cut off.
+pub struct Turn(std::path::PathBuf);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn take_turn(journal: &str) -> Result<Turn, String> {
+    let turn = std::path::PathBuf::from(format!("{journal}.answering"));
+    let began = std::time::Instant::now();
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&turn)
+        {
+            Ok(_) => return Ok(Turn(turn)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Held for a few milliseconds at most: one left by a process
+                // that died does not block for ever.
+                let stale = std::fs::metadata(&turn)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(10));
+                if stale {
+                    let _ = std::fs::remove_file(&turn);
+                } else if began.elapsed() > std::time::Duration::from_secs(15) {
+                    return Err(format!("{journal}: someone else is answering; try again"));
+                } else {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            Err(e) => return Err(format!("{}: {e}", turn.display())),
+        }
+    }
+}
+
 /// The marks this very process holds: its own number in a mark it does not
 /// hold is someone else's (another machine sharing the directory, where
 /// process numbers repeat), or what an earlier process left.
@@ -116,6 +158,9 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
 pub struct Journal {
     /// Held while this process plays the run; see `play`.
     held: Option<Held>,
+    /// Lines that are not events: what a crash cut. More than a crash or
+    /// two would explain means the file was damaged some other way.
+    pub unread: usize,
     /// The file ends on half a line, left by a crash: the next line written
     /// starts on a line of its own.
     ragged: bool,
@@ -151,6 +196,7 @@ impl Journal {
     pub fn open(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
         let mut j = Journal {
             held: None,
+            unread: 0,
             ragged: false,
             out: None,
             plan: plan.to_string(),
@@ -189,9 +235,11 @@ impl Journal {
                     // is not one is what a crash cut, with a newline added
                     // after it by a later writer: never a recorded event.
                     let Ok(mut ev) = serde_json::from_str::<Value>(line) else {
+                        j.unread += 1;
                         continue;
                     };
                     if !ev.is_object() || !ev["kind"].is_string() {
+                        j.unread += 1;
                         continue;
                     }
                     // The order of the lines is the order of the run: an
@@ -274,7 +322,17 @@ impl Journal {
                         .open(&taking)
                     {
                         Ok(_) => {
-                            if held_by_another(&mark).is_none() {
+                            // Looked at again, now that the turn is ours:
+                            // another taker may have put its own mark there
+                            // meanwhile, still empty for an instant.
+                            let fresh = std::fs::metadata(&mark).is_ok_and(|m| {
+                                m.len() == 0
+                                    && m.modified()
+                                        .ok()
+                                        .and_then(|t| t.elapsed().ok())
+                                        .is_some_and(|age| age < std::time::Duration::from_secs(2))
+                            });
+                            if !fresh && held_by_another(&mark).is_none() {
                                 let _ = std::fs::remove_file(&mark);
                             }
                             let _ = std::fs::remove_file(&taking);
@@ -298,7 +356,9 @@ impl Journal {
             }
         };
         // Under the mark, and only there: what a crash left half written is
-        // cut off, so the next line is not glued to it.
+        // cut off, so the next line is not glued to it. In the turn that
+        // answers take too: an answer landing now is not cut off with it.
+        let _turn = take_turn(p)?;
         if let Ok(text) = std::fs::read_to_string(p) {
             let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
             if complete < text.len() {
@@ -752,6 +812,15 @@ impl Shared {
     }
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         self.with(|j| j.approvals(addr))
+    }
+    /// Says the run is still being played, when nothing is being written:
+    /// a long wait must not look like a player that went away.
+    pub fn beat(&self) {
+        self.with(|j| {
+            if let Some(h) = &j.held {
+                h.beat();
+            }
+        })
     }
     pub fn time_out(&self, id: &str) {
         self.with(|j| j.time_out(id))

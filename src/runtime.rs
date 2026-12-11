@@ -630,7 +630,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // No failure is silent: if no hook or question reached a
                 // person on the way, the run tells one now.
                 if !self.told.load(Ordering::SeqCst) {
-                    for role in heard_roles(wf) {
+                    let mut roles = heard_roles(wf);
+                    // A workflow that names nobody (plain computing needs no
+                    // failure policy) was still started as someone: a
+                    // schedule's role, a spawn's, a caller's. With no one at
+                    // a terminal to see it end, that is who hears.
+                    if roles.is_empty() && !self.role.is_empty() {
+                        roles.push(self.role.clone());
+                    }
+                    for role in roles {
                         self.note("1", &wf.name, &role, &format!("`{}` failed: {m}", wf.name));
                     }
                 }
@@ -1233,10 +1241,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .and_then(|e| e["data"]["until"].as_u64())
                             .unwrap_or(0);
                         let left = until.saturating_sub(now_ms() + self.skew_ms);
-                        if left > 0 && !self.no_sleep {
-                            std::thread::sleep(std::time::Duration::from_millis(
-                                left.min(3_600_000),
-                            ));
+                        if !self.no_sleep {
+                            // In short stretches, saying each time that the
+                            // run is still being played.
+                            let mut left = left.min(3_600_000);
+                            while left > 0 {
+                                let nap = left.min(30_000);
+                                std::thread::sleep(std::time::Duration::from_millis(nap));
+                                self.journal.beat();
+                                left -= nap;
+                            }
                         }
                         self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
                     }
@@ -2664,6 +2678,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         by: &str,
         level: Autonomy,
     ) {
+        // The task got there: what was said about its trouble is settled,
+        // and says nothing of a failure that may come later. (A review found
+        // that after an answered failure question, a later failure of
+        // something else was told to nobody.)
+        self.told.store(false, Ordering::SeqCst);
         self.emit(
             a,
             p,

@@ -696,6 +696,13 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        // The day and the moment the run began are the language's own.
+        if matches!(name, "today" | "started") {
+            self.err(
+                line,
+                format!("`{name}` is the language's own (when the run began): choose another name"),
+            );
+        }
         if self.f.metric(name).is_some() {
             self.err(
                 line,
@@ -1365,6 +1372,36 @@ impl<'a> Checker<'a> {
                     }
                     for (_, x) in &c.args {
                         self.names(x, scopes, &mut vec![], c.line);
+                    }
+                    // An api's tool says what it takes: all of it, and
+                    // nothing else. (An MCP server's tools say so themselves,
+                    // when they are called.)
+                    if let Some(t) = self
+                        .f
+                        .tools
+                        .iter()
+                        .flat_map(|e| &e.apis)
+                        .find(|t| t.name == c.tool)
+                    {
+                        for (name, _) in &t.inputs {
+                            if !c.args.iter().any(|(n, _)| n == name) {
+                                self.err(c.line, format!("`call {}` needs `{name}`", c.tool));
+                            }
+                        }
+                        for (name, _) in &c.args {
+                            if !t.inputs.iter().any(|(n, _)| n == name) {
+                                let known: Vec<&str> =
+                                    t.inputs.iter().map(|(n, _)| n.as_str()).collect();
+                                self.err(
+                                    c.line,
+                                    format!(
+                                        "`call {}` takes no `{name}` (it takes: {})",
+                                        c.tool,
+                                        known.join(", ")
+                                    ),
+                                );
+                            }
+                        }
                     }
                     self.ty(&c.out_type, c.line);
                     self.bind(scopes, &c.out_name, c.line);

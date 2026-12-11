@@ -6361,3 +6361,157 @@ fn a_killed_process_does_not_hold_its_run() {
     );
     assert!(!dir.join("r.jsonl.playing").exists());
 }
+
+// ------------------------------------------ what the sixth review found
+
+#[test]
+fn a_later_failure_is_told_even_after_a_failure_question_was_settled() {
+    // A task fails, its person is asked and gives the result: that trouble
+    // is over. Something else then fails, and nobody was told, because the
+    // run still remembered having told someone.
+    plays(
+        &(program(
+            r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out == "good" }
+  let z = 10 / n
+  ensure out.exists
+  return "{z}""#,
+        ) + r#"
+test "the second failure is heard too" {
+  run main(n: 0) as owner
+  task t returns "bad" then returns "bad"
+  answer t with provide "good"
+  expect failed
+  expect event task.done in t
+  expect event notify.sent
+}
+"#),
+    );
+}
+
+#[test]
+fn a_run_nobody_watches_tells_who_started_it() {
+    // A workflow that asks no agent needs no failure policy: whoever runs it
+    // sees it end. But a schedule, a spawn or a server call has nobody at a
+    // terminal: there, the role it was started as is told.
+    let p = accepted(
+        "use roles { owner }\nworkflow main(n: Int = 0) -> Int {\n  schedule every 6h as owner\n  let z = 10 / n\n  return z\n}\n",
+    );
+    let j = scratch("unwatched.jsonl");
+    let r = Engine::new(&p, spina::host::NoHost)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        text.contains("\"notify.sent\"") && text.contains("\"to\":\"owner\""),
+        "{text}"
+    );
+    // Run by nobody in particular, at a terminal, there is nobody to write to.
+    let j = scratch("watched.jsonl");
+    Engine::new(&p, spina::host::NoHost)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "")
+        .unwrap();
+    assert!(!std::fs::read_to_string(&j).unwrap().contains("notify.sent"));
+}
+
+#[test]
+fn small_things_the_sixth_review_found() {
+    // A named chain of choices, however long.
+    plays(
+        r#"
+workflow main(i: Int = 2) -> Text {
+  size = if i > 4 { yield "big" } else if i > 2 { yield "mid" } else if i > 1 { yield "two" } else if i > 0 { yield "one" } else { yield "none" }
+  return size
+}
+test "five" { run main(i: 5) expect result == "big" }
+test "three" { run main(i: 3) expect result == "mid" }
+test "two" { run main() expect result == "two" }
+test "one" { run main(i: 1) expect result == "one" }
+test "zero" { run main(i: 0) expect result == "none" }
+"#,
+    );
+    // What an api's tool takes is checked before anything runs.
+    let ok = with_api(
+        "http://x.invalid",
+        "  call add_note(id: 1, body: \"b\") -> n: Text\n  ensure n.exists\n  return n",
+    );
+    accepted(&ok);
+    for (to, why) in [
+        ("call add_note(body: \"b\")", "`call add_note` needs `id`"),
+        (
+            "call add_note(id: \"one\", body: \"b\")",
+            "`id`, given to `call add_note`,",
+        ),
+        (
+            "call add_note(id: 1, body: \"b\", loud: true)",
+            "takes no `loud` (it takes: id, body)",
+        ),
+    ] {
+        refused(&ok.replace("call add_note(id: 1, body: \"b\")", to), why);
+    }
+    // A text is not a list to count through; the language's own names stay its own.
+    for (src, why) in [
+        (
+            "workflow main() -> Int {\n  let n = \"abc\".count(c => true)\n  return n\n}\n",
+            "`.count` goes through a list",
+        ),
+        (
+            "workflow main(today: Text = \"x\") -> Text {\n  return today\n}\n",
+            "`today` is the language's own",
+        ),
+        (
+            "workflow main() -> Text {\n  let started = \"x\"\n  return started\n}\n",
+            "`started` is the language's own",
+        ),
+    ] {
+        refused(src, why);
+    }
+    // A line that is not an event is counted, so a damaged file does not
+    // read as a sound one.
+    let p = two_tasks();
+    let j = scratch("damaged.jsonl");
+    run(&p, &j, "v");
+    assert_eq!(spina::status(&j).unwrap()["unread_lines"], 0);
+    let text = std::fs::read_to_string(&j).unwrap();
+    let mut lines: Vec<&str> = text.lines().collect();
+    lines.insert(3, "{\"ts\":1,\"kind\":\"task.do");
+    std::fs::write(&j, lines.join("\n") + "\n").unwrap();
+    assert_eq!(spina::status(&j).unwrap()["unread_lines"], 1);
+}
+
+#[test]
+fn inputs_on_the_command_line_are_read_as_what_they_are_declared() {
+    use std::process::Command;
+    let bin = env!("CARGO_BIN_EXE_spina");
+    let dir = std::path::PathBuf::from(scratch("cli-inputs"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("main.spina"),
+        "workflow main(name: Text = \"x\", n: Int = 1, on: Bool = false) -> Text {\n  say \"{name} {n + 1} {on}\"\n  return name\n}\n",
+    )
+    .unwrap();
+    let out = |args: &[&str]| {
+        let o = Command::new(bin)
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)
+    };
+    // `42`, `true` and `null` are texts where a text is asked for.
+    assert_eq!(
+        out(&["run", "name=42", "n=41", "on=true", "--quiet", "yes"]),
+        "42 42 true\n42\n"
+    );
+    assert_eq!(
+        out(&["run", "name=null", "--quiet", "yes"]),
+        "null 2 false\nnull\n"
+    );
+    assert!(out(&["run", "n=many"]).contains("input `n`"));
+    // `--quiet no` is not quiet.
+    assert!(out(&["run", "--quiet", "no"]).contains("run.done"));
+}

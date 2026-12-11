@@ -52,7 +52,12 @@ answer it or play it again.
 
 A workflow that hands nothing to an agent and asks nobody anything is plain
 computing: it needs no agent, no role, no `ensure`, no failure policy. The
-demands of §4 and §10 begin with the first `task` or `ask`.
+demands of §4 and §10 begin with the first `task` or `ask`. If such a
+workflow fails where nobody is watching (begun by a schedule, a `spawn`, a
+signal, the server), the role it was started as is told.
+
+An input given as `name=value` is read as what the workflow declares it to
+be: `name=42` is the text "42" for a `Text`, the number for an `Int`.
 
 Five steps need no agent:
 
@@ -186,6 +191,9 @@ use roles   { owner, admin, member }  // who exists
 use context { quota }                 // values given when a run starts
 ```
 
+A `call` to an `api` tool is checked before anything runs: every input the
+tool declares, of its type, and nothing else.
+
 A tool of an `api` is one HTTP request, and a tool like any other: an agent is
 offered it in a task's `tools:`, the engine uses it in a `check` or a `call`,
 and the policy's gates, limits and approvals apply to it as `crm.add_note`.
@@ -300,6 +308,10 @@ is played).
 | text | `.split(", ")`, `.replace("a", "b")`, `.lines`, `.int` (the number it spells) |
 | lists | `.sort`, `.unique`, `.reverse`, `.take(n)`, `.skip(n)`, `.count(x => …)`, `a + b` (end to end) |
 | anything | `.or(other)`: the value, or `other` when there is none |
+
+`.int`, `.first`, `.last` and `.sum` give no value when there is none to give
+(a text that spells no number, an empty list): follow them with `.or(…)`
+where that can happen. `today` and `started` are the language's own names.
 
 A text written inside `{…}` cannot itself hold a quoted text: give the value a
 name with `let` first.
