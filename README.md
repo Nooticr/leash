@@ -1,10 +1,11 @@
 # Aether
 
-Un langage pour les workflows d'agents : un plan figé, une complétion vérifiée
-par le runtime, un journal suivi en direct, et l'humain dans le déroulement.
+Un langage pour les workflows d'agents, écrit pour être lu par des personnes :
+des agents déclarés dans le fichier, un plan figé, une complétion vérifiée par
+le moteur, des tests écrits dans le langage, et un serveur qu'on appelle.
 
 - La spécification : [`SPEC.md`](SPEC.md)
-- Un exemple complet : [`examples/prospection.aether`](examples/prospection.aether)
+- Un programme complet : [`examples/prospection/`](examples/prospection/), à lire depuis `main.aether`
 
 ## Essayer
 
@@ -12,42 +13,43 @@ par le runtime, un journal suivi en direct, et l'humain dans le déroulement.
 cargo build
 A=target/debug/aether
 
-$A check examples/prospection.aether      # ce que le compilateur refuse
-$A plan  examples/prospection.aether      # le plan et son empreinte
-
-# Lancer. L'hôte scripté joue les agents ; le journal est l'exécution.
-$A run examples/prospection.aether --host examples/host.json --as owner \
-   --journal run.jsonl --input '{"segment":{"name":"PME industrielles"}}'
+$A check examples/prospection     # ce que le compilateur refuse
+$A test  examples/prospection     # joue les tests écrits en Aether (sans modèle ni réseau)
+$A plan  examples/prospection     # le plan et son empreinte
 ```
 
-L'exemple s'arrête deux fois pour un humain (code de sortie 2) :
+## Faire tourner de vrais agents
 
 ```bash
-$A status run.jsonl                       # où en est-on, qui est attendu
+export ANTHROPIC_API_KEY=…        # ou la variable nommée par `key:` dans l'agent
+$A serve examples/prospection --port 7700 --runs runs/
 
-# Une note trop longue après trois tentatives : le owner fournit la sienne.
-$A answer run.jsonl '1.2.1[3].2' provide --as owner \
-   --value '"Bonjour Louis Garnier, j ai vu que Meca Est équipe 300 ateliers. Un échange ?"'
-$A run ... --journal run.jsonl            # reprend où il s'était arrêté
+curl -X POST localhost:7700/runs -d '{
+  "workflow": "prospection",
+  "inputs":   {"segment": {"name": "PME industrielles"}, "n": 5},
+  "context":  {"quota": {"week": 120}},
+  "as":       "owner"
+}'                                                   # → {"id": "r…"}
 
-# L'étape d'accord avant envoi.
-$A answer run.jsonl 1.4 approve --as owner
-$A run ... --journal run.jsonl            # termine
+curl "localhost:7700/runs/r…?as=owner"               # où on en est, qui est attendu
+curl -N "localhost:7700/runs/r…/events?as=owner"     # le suivi en direct
+curl -X POST localhost:7700/runs/r…/answers \
+  -d '{"ask": "1.4", "answer": "approve", "as": "owner"}'
 ```
 
-Relancer avec le même journal reprend l'exécution : rien de ce qui est fait
-n'est rejoué, rien n'est écrit deux fois.
+`aether run <programme> --as owner --input '{…}'` fait la même chose sans
+serveur, pour un essai.
 
-## Dans un programme Rust
+L'exemple pointe ses outils et son application sur des adresses locales
+(`127.0.0.1:7801`, `:7802`) : remplace-les par tes serveurs MCP et ton
+application.
 
-```bash
-cargo run --example embed
-```
+## Depuis un programme Rust
 
-[`examples/embed.rs`](examples/embed.rs) embarque Aether : il enregistre le code
-Rust derrière `call alert_ops` (`on error`) et `call archive_run`
-(`on finalize`), suit les événements en direct et répond aux questions. La
-section 11 de `SPEC.md` décrit l'API.
+Aether est aussi un crate : `Program::load`, `Program::test`, `Engine`,
+`aether::answer`, `aether::status`. Dans un `build.rs`,
+`aether::build_check("flows")` fait échouer `cargo build` si le programme est
+refusé ou si un de ses tests échoue.
 
 ## Le code
 
@@ -56,9 +58,12 @@ section 11 de `SPEC.md` décrit l'API.
 | `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` | du texte à l'arbre |
 | `src/check.rs` | les refus du compilateur |
 | `src/plan.rs` | les adresses et l'empreinte du plan |
-| `src/runtime.rs` | l'exécution : tentatives, `ensure`, hooks, humain |
+| `src/runtime.rs` | l'exécution : la boucle de l'agent, `ensure`, hooks, humain |
 | `src/journal.rs` | les événements, la reprise |
-| `src/host.rs` | l'interface vers les agents et les outils, et l'hôte scripté |
-| `src/lib.rs` | l'API Rust : `Program`, `Engine`, `answer`, `build_check` |
+| `src/host.rs` | ce que le moteur demande au monde extérieur |
+| `src/live.rs` | les vrais modèles (Anthropic, compatible OpenAI, HTTP), MCP, handlers |
+| `src/testing.rs` | les tests écrits en Aether |
+| `src/serve.rs` | le serveur HTTP |
+| `src/lib.rs` | l'API Rust, les imports |
 
-`SPEC.md` §12 liste ce que ce prototype ne fait pas encore.
+`SPEC.md` §13 liste ce que cette version ne fait pas encore.

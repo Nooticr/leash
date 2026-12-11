@@ -1,0 +1,4 @@
+type Segment { name: Text }
+type Lead    { name: Text, title: Text, company: Text, company_domain: Text, profile_url: Url }
+type Fact    { text: Text, source: Url, quote: Text }
+type Contact { name: Text, title: Text, company: Text, fact: Text, source: Url, note: Text }

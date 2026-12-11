@@ -27,8 +27,8 @@ pub enum Expr {
     Binary(Box<Expr>, &'static str, Box<Expr>),
     Struct(String, Vec<StructItem>),
     List(Vec<Expr>),
-    /// `check tool(args)`: the runtime itself calls a tool to verify a result.
-    Check(String, Vec<Expr>),
+    /// `check tool(name: value)`: the runtime itself calls a tool to verify a result.
+    Check(String, Vec<(String, Expr)>),
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +148,8 @@ pub struct Access {
 #[derive(Debug, Clone, Default)]
 pub struct Body {
     pub label: Option<String>,
+    /// The agent that performs the tasks below, unless a task names its own.
+    pub agent: Option<String>,
     /// The system prompt every task below receives, outermost first.
     pub system: Option<Vec<Part>>,
     pub budget: Option<Budget>,
@@ -182,6 +184,8 @@ pub struct Task {
     pub out_name: String,
     pub out_type: Type,
     pub label: Option<String>,
+    /// `by: name`: the agent for this task.
+    pub by: Option<String>,
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
     pub tools: Vec<String>,
@@ -242,16 +246,91 @@ pub struct TypeDecl {
     pub line: usize,
 }
 
+/// An agent, described entirely in the file: which model, how it is reached,
+/// what it is told and how hard it thinks.
+#[derive(Debug, Clone, Default)]
+pub struct AgentDecl {
+    pub name: String,
+    /// `anthropic`, `openai` (any compatible endpoint) or `http` (any agent
+    /// behind a URL that speaks Aether's turn contract).
+    pub provider: String,
+    pub model: String,
+    pub url: Option<String>,
+    /// The NAME of an environment variable on the server, never a secret.
+    pub key: Option<String>,
+    pub system: Option<String>,
+    /// `off`, `low`, `medium`, `high`, `xhigh` or `max`.
+    pub thinking: Option<String>,
+    pub max_tokens: Option<i64>,
+    /// Model turns allowed for one attempt at a task.
+    pub max_turns: Option<i64>,
+    pub line: usize,
+}
+
+/// A named set of tools or handlers and where they live.
+#[derive(Debug, Clone, Default)]
+pub struct Endpoint {
+    pub name: String,
+    pub url: Option<String>,
+    pub key: Option<String>,
+    pub names: Vec<String>,
+    pub line: usize,
+}
+
+/// One scripted attempt of an agent in a test.
+#[derive(Debug, Clone, Default)]
+pub struct ScriptAttempt {
+    pub calls: Vec<(String, Vec<(String, Expr)>)>,
+    pub returns: Option<Expr>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Expectation {
+    /// `done`, `failed` or `waiting`.
+    Outcome(String),
+    Expr(Expr, String),
+    Called(String),
+    /// An event of this kind, optionally `in` a step of this name.
+    Event(String, Option<String>),
+}
+
+#[derive(Debug, Clone)]
+pub enum TestStep {
+    Given(String, Expr),
+    Tool(String, Expr),
+    Judge(String, bool),
+    Task(String, Vec<ScriptAttempt>),
+    /// Step name, choice, value for `provide`.
+    Answer(String, String, Option<Expr>),
+    Expect(Expectation, usize),
+}
+
+/// A whole run played inside the language: scripted agents, scripted humans,
+/// and what must be true at the end.
+#[derive(Debug, Clone)]
+pub struct TestDecl {
+    pub name: String,
+    pub workflow: String,
+    pub args: Vec<(String, Expr)>,
+    pub role: String,
+    pub steps: Vec<TestStep>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct File {
-    /// (namespace, tool names): `use tools linkedin { search_people }`.
-    pub tools: Vec<(String, Vec<String>)>,
+    /// `import "other.aether"`, relative to the importing file.
+    pub imports: Vec<(String, usize)>,
+    pub agents: Vec<AgentDecl>,
+    pub tools: Vec<Endpoint>,
+    pub handler_sets: Vec<Endpoint>,
+    /// Every handler name a `call` may reach, from all `handlers` blocks.
+    pub handlers: Vec<String>,
     pub roles: Vec<String>,
     pub context: Vec<String>,
-    /// Names of Rust closures a `call` may reach: `use handlers { ... }`.
-    pub handlers: Vec<String>,
     pub types: Vec<TypeDecl>,
     pub workflows: Vec<Workflow>,
+    pub tests: Vec<TestDecl>,
 }
 
 impl File {
@@ -261,11 +340,14 @@ impl File {
     pub fn type_decl(&self, name: &str) -> Option<&TypeDecl> {
         self.types.iter().find(|t| t.name == name)
     }
+    pub fn agent(&self, name: &str) -> Option<&AgentDecl> {
+        self.agents.iter().find(|a| a.name == name)
+    }
     /// `search_people` -> `linkedin.search_people`.
     pub fn full_tool(&self, short: &str) -> Option<String> {
         self.tools
             .iter()
-            .find(|(_, names)| names.iter().any(|n| n == short))
-            .map(|(ns, _)| format!("{ns}.{short}"))
+            .find(|e| e.names.iter().any(|n| n == short))
+            .map(|e| format!("{}.{short}", e.name))
     }
 }

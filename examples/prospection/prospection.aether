@@ -1,39 +1,22 @@
-// prospection.aether : préparer des contacts LinkedIn.
-// Un exemple, pas le langage : rien ici (Contact, linkedin, owner) n'est un
-// mot-clé d'Aether. Tout vient des `use` et des `type` de ce fichier.
-
-use tools linkedin { search_people }
-use tools web      { fetch_page }
-use roles   { owner, admin, member }
-use context { quota }
-use handlers { alert_ops, archive_run }   // du code Rust, enregistré par le programme hôte
-
-type Segment { name: Text }
-type Lead    { name: Text, title: Text, company: Text, company_domain: Text, profile_url: Url }
-type Fact    { text: Text, source: Url, quote: Text }
-type Contact { name: Text, title: Text, company: Text, fact: Text, source: Url, note: Text }
+// Préparer des contacts LinkedIn pour un segment.
 
 workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
   label: "Prospection LinkedIn"
-  system: "Tu prospectes pour une PME française. Tu vouvoies et tu ne promets rien."
+  agent: chercheur
   budget { credits: 200, time: 30m }
   access {
     run:    [owner, admin]
     watch:  [owner, admin, member]
     decide: [owner]
   }
-  autonomy: auto
 
-  // Hooks : valables pour tout ce qui est en dessous.
   before task { log audit }
   on fail {
     retry 2
     then ask owner "La tâche n'aboutit pas" { retry | provide | abort }
   }
   gate tool_call linkedin.* { require quota.week < 400 }
-  on event workflow.done { log progress }
 
-  // Fin du workflow : le relais passe à du code Rust.
   on error    { notify owner "La prospection a échoué" call alert_ops }
   on finalize { call archive_run }
 
@@ -45,23 +28,21 @@ workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
     ensure leads.all(l => l.profile_url.exists)
   }
 
-  // Workflow imbriqué, défini sur place.
   workflow prepare -> contacts: List<Contact> {
     label: "Préparer les contacts"
 
     contacts = for lead in leads parallel 5 {
 
-      // Workflow imbriqué dans le workflow imbriqué.
       workflow one_contact -> contact: Contact {
         task research -> fact: Fact {
           goal:  "Un fait précis sur {lead.company}, tiré de son site"
           tools: [fetch_page]
           ensure fact.source.host == lead.company_domain
-          ensure check fetch_page(fact.source).contains(fact.quote)
+          ensure check fetch_page(url: fact.source).contains(fact.quote)
         }
 
         task write -> note: Text {
-          system: "Tu écris une note de connexion de 300 caractères au plus."
+          by:    redacteur
           goal:  "Note de connexion pour {lead.name} qui ouvre sur {fact.text}"
           tools: []
           ensure note.len <= 300
@@ -78,10 +59,8 @@ workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
     ensure contacts.len >= n
   }
 
-  // Workflow défini ailleurs, réutilisé.
   run dedupe(contacts) -> unique
 
-  // Une étape faite par un humain, à sa place dans l'ordre.
   ask owner -> ok: Approval {
     label: "Valider les contacts avant envoi"
     show:  unique
@@ -89,19 +68,5 @@ workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
   }
 
   ensure unique.len >= n
-  return unique
-}
-
-workflow dedupe(contacts: List<Contact>) -> List<Contact> {
-  on fail { retry 1 then notify owner "Dédoublonnage impossible" then abort }
-
-  task merge -> unique: List<Contact> {
-    goal:  "Retirer les doublons"
-    tools: []
-    ensure unique.len >= 1
-    ensure unique.len <= contacts.len
-  }
-
-  ensure unique.len >= 1
   return unique
 }

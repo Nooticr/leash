@@ -1,0 +1,463 @@
+//! The live host: real models, real tools, real handlers, all reached by HTTP.
+//! An agent is whatever its declaration says. Three ways in cover the field:
+//! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
+//! (any agent behind a URL that answers one turn at a time).
+
+use crate::ast::{AgentDecl, Endpoint, File};
+use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::time::Duration;
+
+pub struct LiveHost {
+    tools: HashMap<String, Endpoint>,
+    handlers: Vec<Endpoint>,
+    specs: HashMap<String, Vec<ToolSpec>>,
+    /// MCP session id per tool set, once the server has been greeted.
+    sessions: HashMap<String, Option<String>>,
+    http: ureq::Agent,
+    /// For this machine's own addresses, which no proxy can reach.
+    local: ureq::Agent,
+    next_id: u64,
+}
+
+struct Reply {
+    ctype: String,
+    body: String,
+    session: Option<String>,
+}
+
+fn key_of(name: &Option<String>, default: &str) -> Option<String> {
+    let var = name.as_deref().unwrap_or(default);
+    if var.is_empty() {
+        return None;
+    }
+    std::env::var(var).ok().filter(|v| !v.is_empty())
+}
+
+impl LiveHost {
+    pub fn new(file: &File) -> LiveHost {
+        LiveHost {
+            tools: file
+                .tools
+                .iter()
+                .map(|e| (e.name.clone(), e.clone()))
+                .collect(),
+            handlers: file.handler_sets.clone(),
+            specs: HashMap::new(),
+            sessions: HashMap::new(),
+            http: ureq::AgentBuilder::new()
+                .try_proxy_from_env(true)
+                .timeout(Duration::from_secs(600))
+                .build(),
+            local: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(600))
+                .build(),
+            next_id: 0,
+        }
+    }
+
+    fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Reply, String> {
+        let host = url
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split(['/', ':'])
+            .next()
+            .unwrap_or("");
+        let agent = if matches!(host, "127.0.0.1" | "localhost") {
+            &self.local
+        } else {
+            &self.http
+        };
+        let mut req = agent.post(url).set("content-type", "application/json");
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        let resp = match req.send_string(&body.to_string()) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, r)) => {
+                let text = r.into_string().unwrap_or_default();
+                let short: String = text.chars().take(300).collect();
+                return Err(format!("HTTP {code} from {url}: {short}"));
+            }
+            Err(e) => return Err(format!("{url}: {e}")),
+        };
+        let ctype = resp.header("content-type").unwrap_or("").to_string();
+        let session = resp.header("mcp-session-id").map(String::from);
+        let body = resp.into_string().map_err(|e| format!("{url}: {e}"))?;
+        Ok(Reply {
+            ctype,
+            body,
+            session,
+        })
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+    ) -> Result<Value, String> {
+        let r = self.post(url, headers, body)?;
+        serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))
+    }
+
+    // ---- models ----
+
+    fn anthropic(&self, req: &TurnRequest) -> Result<Turn, String> {
+        let a = req.agent;
+        let messages: Vec<Value> = req
+            .messages
+            .iter()
+            .map(|m| match m {
+                Msg::User(t) => json!({"role": "user", "content": t}),
+                // The model's own blocks, reasoning included, go back unchanged.
+                Msg::Assistant { raw, .. } => json!({"role": "assistant", "content": raw}),
+                Msg::ToolResults(rs) => json!({"role": "user", "content": rs.iter().map(|r| json!({
+                    "type": "tool_result", "tool_use_id": r.id, "content": r.content, "is_error": r.is_error,
+                })).collect::<Vec<_>>()}),
+            })
+            .collect();
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(
+                |t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}),
+            )
+            .collect();
+        let mut body = json!({
+            "model": a.model,
+            "max_tokens": a.max_tokens.unwrap_or(16000),
+            "messages": messages,
+            "tools": tools,
+        });
+        if !req.system.is_empty() {
+            body["system"] = json!(req.system);
+        }
+        // Depth is an effort level; the model decides when to think. `off`
+        // and unset both leave the model's own default in place.
+        if let Some(level) = a.thinking.as_deref().filter(|l| *l != "off") {
+            body["thinking"] = json!({"type": "adaptive"});
+            body["output_config"] = json!({"effort": level});
+        }
+        let base = a
+            .url
+            .as_deref()
+            .unwrap_or("https://api.anthropic.com")
+            .trim_end_matches('/');
+        let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
+        if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
+            headers.push(("x-api-key", k));
+        }
+        let v = self.post_json(&format!("{base}/v1/messages"), &headers, &body)?;
+        match v["stop_reason"].as_str() {
+            Some("refusal") => {
+                return Err(format!(
+                    "the model declined ({})",
+                    v["stop_details"]["category"]
+                ))
+            }
+            Some("max_tokens") => return Err("the model's answer was cut at max_tokens".into()),
+            _ => {}
+        }
+        let mut turn = Turn {
+            raw: v["content"].clone(),
+            ..Default::default()
+        };
+        for block in v["content"]
+            .as_array()
+            .ok_or("the model returned no content")?
+        {
+            match block["type"].as_str() {
+                Some("text") => turn.text.push_str(block["text"].as_str().unwrap_or("")),
+                Some("tool_use") => turn.calls.push(ToolCall {
+                    id: block["id"].as_str().unwrap_or("").to_string(),
+                    name: block["name"].as_str().unwrap_or("").to_string(),
+                    args: block["input"].clone(),
+                }),
+                _ => {}
+            }
+        }
+        Ok(turn)
+    }
+
+    fn openai(&self, req: &TurnRequest) -> Result<Turn, String> {
+        let a = req.agent;
+        let mut messages = vec![];
+        if !req.system.is_empty() {
+            messages.push(json!({"role": "system", "content": req.system}));
+        }
+        for m in req.messages {
+            match m {
+                Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
+                Msg::Assistant { raw, .. } => messages.push(raw.clone()),
+                Msg::ToolResults(rs) => {
+                    for r in rs {
+                        messages.push(
+                            json!({"role": "tool", "tool_call_id": r.id, "content": r.content}),
+                        );
+                    }
+                }
+            }
+        }
+        let tools: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| json!({"type": "function", "function": {"name": t.name, "description": t.description, "parameters": t.schema}}))
+            .collect();
+        let mut body = json!({"model": a.model, "messages": messages, "tools": tools});
+        if let Some(level) = a.thinking.as_deref().filter(|l| *l != "off") {
+            body["reasoning_effort"] = json!(level);
+        }
+        if let Some(n) = a.max_tokens {
+            body["max_completion_tokens"] = json!(n);
+        }
+        let base = a
+            .url
+            .as_deref()
+            .unwrap_or("https://api.openai.com/v1")
+            .trim_end_matches('/');
+        let mut headers = vec![];
+        if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
+            headers.push(("authorization", format!("Bearer {k}")));
+        }
+        let v = self.post_json(&format!("{base}/chat/completions"), &headers, &body)?;
+        let msg = &v["choices"][0]["message"];
+        if !msg.is_object() {
+            return Err("the model returned no message".into());
+        }
+        let mut turn = Turn {
+            raw: msg.clone(),
+            text: msg["content"].as_str().unwrap_or("").to_string(),
+            ..Default::default()
+        };
+        for c in msg["tool_calls"].as_array().into_iter().flatten() {
+            let raw_args = c["function"]["arguments"].as_str().unwrap_or("{}");
+            turn.calls.push(ToolCall {
+                id: c["id"].as_str().unwrap_or("").to_string(),
+                name: c["function"]["name"].as_str().unwrap_or("").to_string(),
+                args: serde_json::from_str(raw_args)
+                    .map_err(|e| format!("the model's tool arguments are not JSON ({e})"))?,
+            });
+        }
+        Ok(turn)
+    }
+
+    /// Any agent at all: it receives the turn as JSON and answers with
+    /// `{"text": "...", "calls": [{"id", "name", "args"}]}`.
+    fn custom(&self, req: &TurnRequest) -> Result<Turn, String> {
+        let a = req.agent;
+        let messages: Vec<Value> = req
+            .messages
+            .iter()
+            .map(|m| match m {
+                Msg::User(t) => json!({"role": "user", "text": t}),
+                Msg::Assistant { text, calls, .. } => json!({"role": "assistant", "text": text,
+                    "calls": calls.iter().map(|c| json!({"id": c.id, "name": c.name, "args": c.args})).collect::<Vec<_>>()}),
+                Msg::ToolResults(rs) => json!({"role": "tool_results", "results": rs.iter().map(|r| json!({
+                    "id": r.id, "name": r.name, "content": r.content, "is_error": r.is_error})).collect::<Vec<_>>()}),
+            })
+            .collect();
+        let body = json!({
+            "agent": a.name, "model": a.model, "thinking": a.thinking,
+            "task": req.task, "path": req.path, "attempt": req.attempt, "turn": req.turn,
+            "system": req.system, "messages": messages, "inputs": req.inputs,
+            "tools": req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "schema": t.schema})).collect::<Vec<_>>(),
+        });
+        let mut headers = vec![];
+        if let Some(k) = key_of(&a.key, "") {
+            headers.push(("authorization", format!("Bearer {k}")));
+        }
+        let v = self.post_json(a.url.as_deref().unwrap_or(""), &headers, &body)?;
+        let mut turn = Turn {
+            raw: v.clone(),
+            text: v["text"].as_str().unwrap_or("").to_string(),
+            ..Default::default()
+        };
+        for (i, c) in v["calls"].as_array().into_iter().flatten().enumerate() {
+            turn.calls.push(ToolCall {
+                id: c["id"]
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("call_{i}")),
+                name: c["name"].as_str().unwrap_or("").to_string(),
+                args: c["args"].clone(),
+            });
+        }
+        Ok(turn)
+    }
+
+    // ---- tools: MCP over HTTP ----
+
+    fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
+        let ep = self
+            .tools
+            .get(set)
+            .ok_or_else(|| format!("no tool set `{set}`"))?;
+        let url = ep
+            .url
+            .clone()
+            .ok_or_else(|| format!("tools `{set}` has no `url`"))?;
+        let mut headers = vec![("accept", "application/json, text/event-stream".to_string())];
+        if let Some(k) = key_of(&ep.key, "") {
+            headers.push(("authorization", format!("Bearer {k}")));
+        }
+        if !self.sessions.contains_key(set) {
+            // Greet the server once. One that needs no greeting just errors here.
+            self.sessions.insert(set.to_string(), None);
+            let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "aether", "version": env!("CARGO_PKG_VERSION")}}});
+            if let Ok(r) = self.post(&url, &headers, &hello) {
+                let mut h = headers.clone();
+                if let Some(s) = &r.session {
+                    h.push(("mcp-session-id", s.clone()));
+                }
+                let _ = self.post(
+                    &url,
+                    &h,
+                    &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                );
+                self.sessions.insert(set.to_string(), r.session);
+            }
+        }
+        if let Some(Some(s)) = self.sessions.get(set) {
+            headers.push(("mcp-session-id", s.clone()));
+        }
+        self.next_id += 1;
+        let body =
+            json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
+        let r = self.post(&url, &headers, &body)?;
+        let v: Value = if r.ctype.contains("text/event-stream") {
+            r.body
+                .lines()
+                .filter_map(|l| l.strip_prefix("data:"))
+                .filter_map(|d| serde_json::from_str::<Value>(d.trim()).ok())
+                .find(|v| v.get("result").is_some() || v.get("error").is_some())
+                .ok_or_else(|| format!("{url}: no answer in the event stream"))?
+        } else {
+            serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))?
+        };
+        if let Some(e) = v.get("error") {
+            return Err(format!(
+                "{set}: {}",
+                e["message"].as_str().unwrap_or("error")
+            ));
+        }
+        Ok(v["result"].clone())
+    }
+}
+
+impl Host for LiveHost {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        match req.agent.provider.as_str() {
+            "anthropic" => self.anthropic(req),
+            "openai" => self.openai(req),
+            "http" => self.custom(req),
+            other => Err(format!("unknown provider `{other}`")),
+        }
+    }
+
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        let (set, name) = full.split_once('.').unwrap_or(("", full));
+        if !self.specs.contains_key(set) {
+            let list = self.rpc(set, "tools/list", json!({})).ok();
+            let specs = list
+                .and_then(|l| l["tools"].as_array().cloned())
+                .unwrap_or_default()
+                .iter()
+                .map(|t| ToolSpec {
+                    name: t["name"].as_str().unwrap_or("").to_string(),
+                    description: t["description"].as_str().unwrap_or("").to_string(),
+                    schema: if t["inputSchema"].is_object() {
+                        t["inputSchema"].clone()
+                    } else {
+                        json!({"type": "object"})
+                    },
+                })
+                .collect();
+            self.specs.insert(set.to_string(), specs);
+        }
+        self.specs[set]
+            .iter()
+            .find(|s| s.name == name)
+            .cloned()
+            .unwrap_or_else(|| open_spec(full))
+    }
+
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        let (set, name) = full.split_once('.').unwrap_or(("", full));
+        let r = self.rpc(set, "tools/call", json!({"name": name, "arguments": args}))?;
+        let text: Vec<&str> = r["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|c| c["text"].as_str())
+            .collect();
+        if r["isError"] == true {
+            return Err(text.join("\n"));
+        }
+        if !r["structuredContent"].is_null() {
+            return Ok(r["structuredContent"].clone());
+        }
+        Ok(Value::String(text.join("\n")))
+    }
+
+    fn judge(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        prompt: &str,
+        output: &Value,
+    ) -> Option<bool> {
+        let question = format!(
+            "Judge this result.\n\nCriterion: {prompt}\n\nResult:\n{}\n\nCall `verdict` with pass true or false.",
+            serde_json::to_string_pretty(output).unwrap_or_default()
+        );
+        let tools = [ToolSpec {
+            name: "verdict".into(),
+            description: "Give the verdict.".into(),
+            schema: json!({"type": "object", "properties": {"pass": {"type": "boolean"}}, "required": ["pass"]}),
+        }];
+        let turn = self
+            .turn(&TurnRequest {
+                agent,
+                path: task,
+                task,
+                attempt: 1,
+                turn: 0,
+                system: "You check a result against one criterion. Be strict.",
+                messages: &[Msg::User(question)],
+                tools: &tools,
+                inputs: &Value::Null,
+            })
+            .ok()?;
+        turn.calls
+            .iter()
+            .find(|c| c.name == "verdict")
+            .and_then(|c| c.args["pass"].as_bool())
+    }
+
+    fn handler(&mut self, call: &Call) -> Result<(), String> {
+        let Some(ep) = self
+            .handlers
+            .iter()
+            .find(|e| e.names.contains(&call.handler))
+        else {
+            return Err("no such handler".into());
+        };
+        let Some(url) = &ep.url else {
+            return Err(format!("handlers `{}` has no `url`", ep.name));
+        };
+        let mut headers = vec![];
+        if let Some(k) = key_of(&ep.key, "") {
+            headers.push(("authorization", format!("Bearer {k}")));
+        }
+        let body = json!({
+            "handler": call.handler, "hook": call.hook, "addr": call.addr, "path": call.path,
+            "status": call.status, "reason": call.reason, "output": call.output, "scope": call.scope,
+        });
+        self.post(url, &headers, &body).map(|_| ())
+    }
+}

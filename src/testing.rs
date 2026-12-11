@@ -1,0 +1,273 @@
+//! Tests written in Aether. A `test` block plays a whole run: the agents and
+//! the humans are scripted in the file, the runtime is the real one. It is how
+//! a person checks the entire loop (order, tools, `ensure`, retries, questions,
+//! hooks) without a model, a key or a network.
+
+use crate::ast::*;
+use crate::expr::{self, Env};
+use crate::host::{open_spec, Call, Host, NoHost, ToolCall, ToolSpec, Turn, TurnRequest};
+use crate::journal::Journal;
+use crate::runtime::{Outcome, Runtime};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+
+pub struct TestReport {
+    pub name: String,
+    pub failures: Vec<String>,
+    pub events: usize,
+}
+
+struct TestHost<'a> {
+    file: &'a File,
+    test: &'a TestDecl,
+    called: Vec<String>,
+}
+
+fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
+    let scope: HashMap<String, Value> = vars
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let globals = HashMap::new();
+    let scopes = [scope];
+    let env = Env {
+        file,
+        globals: &globals,
+        scopes: &scopes,
+    };
+    expr::eval(e, &env, &mut Vec::new(), &mut NoHost)
+}
+
+impl Host for TestHost<'_> {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let attempts = self
+            .test
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                TestStep::Task(n, a) if n == req.task => Some(a),
+                _ => None,
+            })
+            .ok_or_else(|| format!("this test does not say what task `{}` does", req.task))?;
+        let script = &attempts[(req.attempt as usize - 1).min(attempts.len() - 1)];
+        // First the scripted tool calls, then the result on the next turn.
+        if req.turn == 0 && !script.calls.is_empty() {
+            let mut calls = vec![];
+            for (i, (tool, args)) in script.calls.iter().enumerate() {
+                let mut obj = Map::new();
+                for (name, e) in args {
+                    obj.insert(name.clone(), eval_in(self.file, e, req.inputs)?);
+                }
+                calls.push(ToolCall {
+                    id: format!("call_{i}"),
+                    name: tool.clone(),
+                    args: Value::Object(obj),
+                });
+            }
+            return Ok(Turn {
+                calls,
+                ..Default::default()
+            });
+        }
+        let Some(e) = &script.returns else {
+            return Ok(Turn {
+                text: "(nothing handed in)".into(),
+                ..Default::default()
+            });
+        };
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .and_then(|t| t.schema["required"][0].as_str())
+            .unwrap_or("result")
+            .to_string();
+        let value = eval_in(self.file, e, req.inputs)?;
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "submit".into(),
+                name: "submit".into(),
+                args: json!({out: value}),
+            }],
+            ..Default::default()
+        })
+    }
+
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+
+    fn tool(&mut self, full: &str, _: &Value) -> Result<Value, String> {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        self.test
+            .steps
+            .iter()
+            .find_map(|s| match s {
+                TestStep::Tool(n, e) if n == short => Some(e),
+                _ => None,
+            })
+            .ok_or_else(|| format!("this test does not say what tool `{short}` returns"))
+            .and_then(|e| eval_in(self.file, e, &Value::Null))
+    }
+
+    fn judge(&mut self, _: &AgentDecl, task: &str, _: &str, _: &Value) -> Option<bool> {
+        self.test.steps.iter().find_map(|s| match s {
+            TestStep::Judge(n, v) if n == task => Some(*v),
+            _ => None,
+        })
+    }
+
+    fn handler(&mut self, call: &Call) -> Result<(), String> {
+        self.called.push(call.handler.clone());
+        Ok(())
+    }
+}
+
+/// `prospection/prepare/one_contact[3]/write` -> `write`
+fn step_name(path: &str) -> &str {
+    let last = path.rsplit('/').next().unwrap_or(path);
+    last.split('[').next().unwrap_or(last)
+}
+
+pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
+    let mut report = TestReport {
+        name: test.name.clone(),
+        failures: vec![],
+        events: 0,
+    };
+    let fail = |report: &mut TestReport, m: String| report.failures.push(m);
+    let Some(wf) = file.workflow(&test.workflow) else {
+        fail(&mut report, format!("no workflow `{}`", test.workflow));
+        return report;
+    };
+    let mut inputs = Map::new();
+    for (name, e) in &test.args {
+        match eval_in(file, e, &Value::Null) {
+            Ok(v) => {
+                inputs.insert(name.clone(), v);
+            }
+            Err(m) => fail(&mut report, format!("input `{name}`: {m}")),
+        }
+    }
+    let mut context = Map::new();
+    for s in &test.steps {
+        if let TestStep::Given(name, e) = s {
+            match eval_in(file, e, &Value::Null) {
+                Ok(v) => {
+                    context.insert(name.clone(), v);
+                }
+                Err(m) => fail(&mut report, format!("given `{name}`: {m}")),
+            }
+        }
+    }
+    if !report.failures.is_empty() {
+        return report;
+    }
+    let (inputs, context) = (Value::Object(inputs), Value::Object(context));
+
+    let mut journal = Journal::open(None, plan, false).expect("an in-memory journal");
+    let mut called = vec![];
+    let mut used = vec![false; test.steps.len()];
+    let mut outcome;
+    // Run, answer what the test answers, resume: as a real run would be.
+    loop {
+        let mut host = TestHost {
+            file,
+            test,
+            called: vec![],
+        };
+        let mut rt = Runtime::new(file, &mut host, journal, vec![]);
+        outcome = rt.launch(wf, &inputs, &context, &test.role);
+        journal = rt.into_journal();
+        called.append(&mut host.called);
+        if !matches!(outcome, Outcome::Waiting) {
+            break;
+        }
+        let mut answered = false;
+        for ask in journal.pending() {
+            let d = &ask["data"];
+            let name = step_name(ask["path"].as_str().unwrap_or(""));
+            let next =
+                test.steps.iter().enumerate().find(|(i, s)| {
+                    !used[*i] && matches!(s, TestStep::Answer(n, _, _) if n == name)
+                });
+            let Some((i, TestStep::Answer(_, choice, value))) = next else {
+                continue;
+            };
+            used[i] = true;
+            let value = match value.as_ref().map(|e| eval_in(file, e, &Value::Null)) {
+                Some(Ok(v)) => Some(v),
+                Some(Err(m)) => {
+                    fail(&mut report, format!("answer `{name}`: {m}"));
+                    None
+                }
+                None => None,
+            };
+            let role = d["roles"][0].as_str().unwrap_or("").to_string();
+            match journal.record_answer(d["id"].as_str().unwrap_or(""), choice, value, &role) {
+                Ok(()) => answered = true,
+                Err(m) => fail(&mut report, format!("answer `{name}`: {m}")),
+            }
+        }
+        if !answered {
+            break;
+        }
+        journal.rewind();
+    }
+    report.events = journal.events.len();
+
+    let (state, result, reason) = match &outcome {
+        Outcome::Done(v) => ("done", v.clone(), String::new()),
+        Outcome::Waiting => ("waiting", Value::Null, String::new()),
+        Outcome::Failed(m) => ("failed", Value::Null, m.clone()),
+    };
+    for s in &test.steps {
+        let TestStep::Expect(e, line) = s else {
+            continue;
+        };
+        let problem = match e {
+            Expectation::Outcome(want) if want == state => None,
+            Expectation::Outcome(want) => {
+                let mut m = format!("expected {want}, the run is {state}");
+                if !reason.is_empty() {
+                    m.push_str(&format!(" ({reason})"));
+                }
+                for ask in journal.pending() {
+                    m.push_str(&format!(
+                        " (waiting on `{}`: {})",
+                        step_name(ask["path"].as_str().unwrap_or("")),
+                        ask["data"]["message"].as_str().unwrap_or("")
+                    ));
+                }
+                Some(m)
+            }
+            Expectation::Expr(x, src) => match eval_in(file, x, &json!({"result": result})) {
+                Ok(Value::Bool(true)) => None,
+                Ok(v) => Some(format!("expected {src}, it is {v}")),
+                Err(m) => Some(format!("expected {src}: {m}")),
+            },
+            Expectation::Called(h) if called.contains(h) => None,
+            Expectation::Called(h) => Some(format!("handler `{h}` was never called")),
+            Expectation::Event(kind, step) => {
+                let hit = journal.events.iter().any(|ev| {
+                    ev["kind"] == kind.as_str()
+                        && step
+                            .as_ref()
+                            .is_none_or(|s| step_name(ev["path"].as_str().unwrap_or("")) == s)
+                });
+                if hit {
+                    None
+                } else {
+                    Some(match step {
+                        Some(s) => format!("no `{kind}` event in `{s}`"),
+                        None => format!("no `{kind}` event"),
+                    })
+                }
+            }
+        };
+        if let Some(m) = problem {
+            report.failures.push(format!("line {line}: {m}"));
+        }
+    }
+    report
+}

@@ -1,28 +1,9 @@
 //! Aether: a workflow language for agents.
 //!
-//! A Rust program embeds it in three steps: load a [`Program`] (the file is
-//! parsed and checked once), build an [`Engine`] around a [`Host`], and
-//! [`Engine::run`] a workflow. Everything a workflow needs from the outside
-//! world comes through the host and the handlers registered on the engine,
-//! which is how Rust code gets called from inside a run.
-//!
-//! ```no_run
-//! use aether::{Engine, Outcome, Program, ScriptHost};
-//!
-//! let program = Program::load("flows/prospection.aether").expect("valid program");
-//! let host = ScriptHost::load("host.json").unwrap();
-//! let run = Engine::new(&program, host)
-//!     .journal("run.jsonl")
-//!     .handler("alert_ops", |call| eprintln!("{} failed: {:?}", call.path, call.reason))
-//!     .on_event(|event| println!("{}", event["kind"]))
-//!     .run(None, &serde_json::json!({"segment": {"name": "PME"}}), "owner")
-//!     .unwrap();
-//! match run.outcome {
-//!     Outcome::Done(output) => println!("{output}"),
-//!     Outcome::Waiting => println!("{} question(s) for a human", run.pending.len()),
-//!     Outcome::Failed(reason) => eprintln!("{reason}"),
-//! }
-//! ```
+//! A project is a `main.aether` that imports as many files of workflows as it
+//! likes. [`Program::load`] reads and checks all of it once. From there a
+//! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
+//! ([`serve::serve`]).
 
 pub mod ast;
 pub mod check;
@@ -30,28 +11,57 @@ pub mod expr;
 pub mod host;
 pub mod journal;
 pub mod lexer;
+pub mod live;
 pub mod parser;
 pub mod plan;
 pub mod runtime;
+pub mod serve;
+pub mod testing;
 
-pub use host::{Attempt, Host, ScriptHost, TaskCall};
+pub use host::{Call, Host};
 pub use journal::Journal;
-pub use runtime::{Call, Outcome};
+pub use live::LiveHost;
+pub use runtime::Outcome;
 pub use serde_json::Value;
+pub use testing::TestReport;
 
-use runtime::{Handler, Observer, Runtime};
-use serde_json::json;
-use std::collections::HashMap;
+use runtime::{Observer, Runtime};
+use std::path::{Path, PathBuf};
 
-/// A parsed and checked `.aether` file. Holding one means the compiler's rules
+/// Lines of the n-th file of a program are numbered from n million, so one
+/// number says both which file and which line.
+const FILE_SPAN: usize = 1_000_000;
+
+/// A parsed and checked program. Holding one means the compiler's rules
 /// passed: every task has its `ensure`, every failure reaches a human.
 pub struct Program {
     pub file: ast::File,
     /// The fingerprint a run records and refuses to resume without.
     pub plan: String,
+    /// The files it was read from, the entry first.
+    pub files: Vec<String>,
+}
+
+fn locate(err: &str, files: &[String]) -> String {
+    let parsed = err
+        .strip_prefix("line ")
+        .and_then(|r| r.split_once(':'))
+        .and_then(|(n, rest)| n.parse::<usize>().ok().map(|n| (n, rest)));
+    match parsed {
+        Some((n, rest)) => {
+            let file = files
+                .get(n / FILE_SPAN)
+                .or(files.first())
+                .map(String::as_str)
+                .unwrap_or("");
+            format!("{file}:{}:{rest}", n % FILE_SPAN)
+        }
+        None => format!("{}: {err}", files.first().map(String::as_str).unwrap_or("")),
+    }
 }
 
 impl Program {
+    /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
         let file = parser::parse_file(src).map_err(|e| vec![e])?;
         let errs = check::check(&file);
@@ -61,32 +71,103 @@ impl Program {
         Ok(Program {
             file,
             plan: plan::plan_hash(src),
+            files: vec![],
         })
     }
 
+    /// A file, or a directory holding a `main.aether`, with everything it imports.
     pub fn load(path: &str) -> Result<Program, Vec<String>> {
-        let src = std::fs::read_to_string(path).map_err(|e| vec![format!("{path}: {e}")])?;
-        Program::parse(&src).map_err(|errs| errs.iter().map(|e| format!("{path}: {e}")).collect())
+        let entry = if Path::new(path).is_dir() {
+            Path::new(path).join("main.aether")
+        } else {
+            PathBuf::from(path)
+        };
+        let mut files: Vec<String> = vec![];
+        let mut seen: Vec<PathBuf> = vec![];
+        let mut queue = vec![(entry, String::new())];
+        let mut merged = ast::File::default();
+        let mut sources = String::new();
+        while let Some((p, from)) = queue.pop() {
+            let canon = p.canonicalize().unwrap_or(p.clone());
+            if seen.contains(&canon) {
+                continue;
+            }
+            seen.push(canon);
+            let shown = p.to_string_lossy().to_string();
+            let src =
+                std::fs::read_to_string(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
+            let idx = files.len();
+            files.push(shown.clone());
+            let f = parser::parse_file_at(&src, idx * FILE_SPAN)
+                .map_err(|e| vec![locate(&e, &files)])?;
+            // Reversed, so the stack hands them back in the order written.
+            for (import, line) in f.imports.iter().rev() {
+                let target = p.parent().unwrap_or(Path::new(".")).join(import);
+                queue.push((target, format!("{shown}:{}: import: ", line % FILE_SPAN)));
+            }
+            sources.push_str(&src);
+            sources.push('\n');
+            merged.agents.extend(f.agents);
+            merged.tools.extend(f.tools);
+            merged.handler_sets.extend(f.handler_sets);
+            merged.handlers.extend(f.handlers);
+            merged.roles.extend(f.roles);
+            merged.context.extend(f.context);
+            merged.types.extend(f.types);
+            merged.workflows.extend(f.workflows);
+            merged.tests.extend(f.tests);
+        }
+        merged.roles.sort();
+        merged.roles.dedup();
+        merged.context.sort();
+        merged.context.dedup();
+        let errs = check::check(&merged);
+        if !errs.is_empty() {
+            return Err(errs.iter().map(|e| locate(e, &files)).collect());
+        }
+        Ok(Program {
+            file: merged,
+            plan: plan::plan_hash(&sources),
+            files,
+        })
     }
 
-    /// The named workflow, or the first of the file.
+    /// The named workflow, or the one called `main`, or the first.
     pub fn workflow(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
         match name {
-            Some(n) => self
-                .file
-                .workflow(n)
-                .ok_or_else(|| format!("no workflow `{n}` in this file")),
+            Some(n) => self.file.workflow(n).ok_or_else(|| {
+                let known: Vec<&str> = self
+                    .file
+                    .workflows
+                    .iter()
+                    .map(|w| w.name.as_str())
+                    .collect();
+                format!("no workflow `{n}`. This program has: {}", known.join(", "))
+            }),
             None => self
                 .file
-                .workflows
-                .first()
-                .ok_or_else(|| "this file has no workflow".to_string()),
+                .workflow("main")
+                .or(self.file.workflows.first())
+                .ok_or_else(|| "this program has no workflow".to_string()),
         }
     }
 
     /// Every step with the address it keeps for the whole run.
     pub fn plan_text(&self, workflow: Option<&str>) -> Result<String, String> {
         Ok(plan::render(&self.file, self.workflow(workflow)?))
+    }
+
+    /// Plays every `test` block. Nothing leaves the process.
+    pub fn test(&self) -> Vec<TestReport> {
+        self.file
+            .tests
+            .iter()
+            .map(|t| {
+                let mut r = testing::run_test(&self.file, &self.plan, t);
+                r.failures = r.failures.iter().map(|f| locate(f, &self.files)).collect();
+                r
+            })
+            .collect()
     }
 }
 
@@ -105,7 +186,6 @@ pub struct Engine<'a> {
     host: Box<dyn Host + 'a>,
     journal: Option<String>,
     print: bool,
-    handlers: HashMap<String, Handler<'a>>,
     observers: Vec<Observer<'a>>,
 }
 
@@ -116,9 +196,13 @@ impl<'a> Engine<'a> {
             host: Box::new(host),
             journal: None,
             print: false,
-            handlers: HashMap::new(),
             observers: vec![],
         }
+    }
+
+    /// With real models and tools, as the file declares them.
+    pub fn live(program: &'a Program) -> Self {
+        Engine::new(program, LiveHost::new(&program.file))
     }
 
     /// Where the run is written. Running again on the same file resumes it.
@@ -133,43 +217,26 @@ impl<'a> Engine<'a> {
         self
     }
 
-    /// The Rust code behind a `call name` in the file. It runs at most once
-    /// per run for a given hook, however many times the run is resumed.
-    pub fn handler(mut self, name: &str, f: impl FnMut(&Call) + 'a) -> Self {
-        self.handlers.insert(name.to_string(), Box::new(f));
-        self
-    }
-
     /// Sees every new event of the run as it is written: the live feed.
     pub fn on_event(mut self, f: impl FnMut(&Value) + 'a) -> Self {
         self.observers.push(Box::new(f));
         self
     }
 
-    pub fn run(self, workflow: Option<&str>, inputs: &Value, role: &str) -> Result<Run, String> {
+    pub fn run(
+        mut self,
+        workflow: Option<&str>,
+        inputs: &Value,
+        context: &Value,
+        role: &str,
+    ) -> Result<Run, String> {
         let wf = self.program.workflow(workflow)?;
-        // A run must be able to do everything its file says: a `call` with no
-        // Rust behind it is refused before the first step, not found mid-run.
-        let missing: Vec<&str> = self
-            .program
-            .file
-            .handlers
-            .iter()
-            .filter(|h| !self.handlers.contains_key(*h))
-            .map(String::as_str)
-            .collect();
-        if !missing.is_empty() {
-            return Err(format!(
-                "no Rust handler registered for: {}",
-                missing.join(", ")
-            ));
-        }
         let journal = Journal::open(self.journal.as_deref(), &self.program.plan, self.print)?;
         if let Some(old) = journal.first_plan() {
             if old != self.program.plan {
                 return Err(format!(
-                    "this run was started on plan {} and the file is now plan {}.\n\
-                     A run finishes on the plan it started with: use the original file, or start a new run.",
+                    "this run was started on plan {} and the program is now plan {}.\n\
+                     A run finishes on the plan it started with: use the original files, or start a new run.",
                     &old[..12.min(old.len())],
                     &self.program.plan[..12]
                 ));
@@ -182,14 +249,8 @@ impl<'a> Engine<'a> {
             }
         }
         let resumed_from = journal.loaded;
-        let mut rt = Runtime::new(
-            &self.program.file,
-            self.host,
-            journal,
-            self.handlers,
-            self.observers,
-        );
-        let outcome = rt.launch(wf, inputs, role);
+        let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
+        let outcome = rt.launch(wf, inputs, context, role);
         Ok(Run {
             outcome,
             pending: rt.journal.pending(),
@@ -216,81 +277,69 @@ pub fn answer(
     j.plan = j
         .first_plan()
         .ok_or_else(|| format!("{journal}: no run in this journal"))?;
-    let pending = j.pending();
-    let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
-        let open: Vec<&str> = pending
-            .iter()
-            .filter_map(|e| e["data"]["id"].as_str())
-            .collect();
-        return Err(format!(
-            "nothing is waiting under `{id}`. Waiting now: {}",
-            open.join(", ")
-        ));
-    };
-    let d = &ask["data"];
-    let list = |v: &Value, sep: &str| {
-        v.as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str())
-                    .collect::<Vec<_>>()
-                    .join(sep)
-            })
-            .unwrap_or_default()
-    };
-    if !d["roles"]
-        .as_array()
-        .is_some_and(|r| r.iter().any(|x| x == role))
-    {
-        return Err(format!(
-            "role `{role}` may not decide this: it is for {}",
-            list(&d["roles"], ", ")
-        ));
-    }
-    if !d["choices"]
-        .as_array()
-        .is_some_and(|c| c.iter().any(|x| x == answer))
-    {
-        return Err(format!(
-            "`{answer}` is not offered here: choose {}",
-            list(&d["choices"], " | ")
-        ));
-    }
-    if answer == "provide" && value.is_none() {
-        return Err("`provide` needs a value".into());
-    }
-    let n = d["n"].as_u64().unwrap_or(0) as u32;
-    let (addr, path) = (
-        ask["addr"].as_str().unwrap_or("").to_string(),
-        ask["path"].as_str().unwrap_or("").to_string(),
-    );
-    j.emit(
-        &addr,
-        &path,
-        "ask.answered",
-        n,
-        json!({"id": id, "answer": answer, "value": value, "by": role}),
-    );
-    Ok(())
+    j.record_answer(id, answer, value, role)
 }
 
-/// For a `build.rs`: checks every `.aether` file under `dir` and fails the
-/// build on the first invalid one, so a Rust binary never ships a workflow
-/// the compiler would refuse.
-pub fn build_check(dir: &str) {
-    println!("cargo:rerun-if-changed={dir}");
-    let mut stack = vec![std::path::PathBuf::from(dir)];
-    while let Some(d) = stack.pop() {
-        let entries = std::fs::read_dir(&d).unwrap_or_else(|e| panic!("{}: {e}", d.display()));
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "aether") {
-                if let Err(errs) = Program::load(&p.to_string_lossy()) {
-                    panic!("\n{}\n", errs.join("\n"));
-                }
+/// Where a run stands, from its journal alone: its state, every step reached
+/// with its own state, the questions open, and the output or the reason.
+pub fn status(journal: &str) -> Result<Value, String> {
+    use serde_json::json;
+    let j = Journal::open(Some(journal), "", false)?;
+    let plan = j
+        .first_plan()
+        .ok_or_else(|| format!("{journal}: no run in this journal"))?;
+    let mut order: Vec<String> = vec![];
+    let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
+    let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
+    for ev in &j.events {
+        let p = ev["path"].as_str().unwrap_or("").to_string();
+        let s = match ev["kind"].as_str().unwrap_or("") {
+            "run.done" => {
+                run = "done";
+                output = ev["data"]["output"].clone();
+                continue;
             }
+            "run.failed" => {
+                run = "failed";
+                reason = ev["data"]["reason"].clone();
+                continue;
+            }
+            "workflow.started" | "task.started" | "ask.answered" => "running",
+            "task.attempt_failed" => "retrying",
+            "workflow.done" | "task.done" | "ask.done" => "done",
+            "workflow.failed" | "task.failed" | "ask.rejected" => "failed",
+            "ask.waiting" => "waiting",
+            _ => continue,
+        };
+        if !state.contains_key(&p) {
+            order.push(p.clone());
+        }
+        state.insert(p, (s, ev["addr"].as_str().unwrap_or("").to_string()));
+    }
+    let pending: Vec<Value> = j.pending().iter().map(|e| e["data"].clone()).collect();
+    if run == "running" && !pending.is_empty() {
+        run = "waiting";
+    }
+    let steps: Vec<Value> = order
+        .iter()
+        .map(|p| json!({"addr": state[p].1, "path": p, "state": state[p].0}))
+        .collect();
+    Ok(json!({
+        "plan": plan, "state": run, "events": j.events.len(),
+        "workflow": j.events[0]["data"]["workflow"], "steps": steps,
+        "pending": pending, "output": output, "reason": reason,
+    }))
+}
+
+/// For a `build.rs`: checks the program at `path` (a file, or a directory with
+/// a `main.aether`) and plays its tests. The build fails on the first refusal,
+/// so a Rust binary never ships a workflow the compiler or its tests reject.
+pub fn build_check(path: &str) {
+    println!("cargo:rerun-if-changed={path}");
+    let program = Program::load(path).unwrap_or_else(|errs| panic!("\n{}\n", errs.join("\n")));
+    for r in program.test() {
+        if !r.failures.is_empty() {
+            panic!("\ntest \"{}\" failed:\n{}\n", r.name, r.failures.join("\n"));
         }
     }
 }

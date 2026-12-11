@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
 struct Inherited<'a> {
+    has_agent: bool,
     has_fail: bool,
     can_decide: bool,
     autonomy: Autonomy,
@@ -29,13 +30,19 @@ pub fn check(f: &File) -> Vec<String> {
         tools: HashSet::new(),
         types: HashSet::new(),
     };
-    for (_, names) in &f.tools {
-        for n in names {
+    for e in &f.tools {
+        for n in &e.names {
+            if n == "submit" {
+                c.errs.push(format!("line {}: `submit` is the name agents hand their result in with: a tool cannot take it", e.line));
+            }
             if !c.tools.insert(n) {
-                c.errs.push(format!("tool `{n}` is imported twice"));
+                c.errs
+                    .push(format!("line {}: tool `{n}` is declared twice", e.line));
             }
         }
     }
+    c.agents();
+    c.tests();
     for t in &f.types {
         if !c.types.insert(&t.name) {
             c.errs.push(format!(
@@ -63,6 +70,7 @@ pub fn check(f: &File) -> Vec<String> {
             c.ty(&p.ty, w.line);
         }
         let inh = Inherited {
+            has_agent: false,
             has_fail: false,
             can_decide: false,
             autonomy: Autonomy::Auto,
@@ -107,6 +115,146 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn agent_ref(&mut self, name: &str, line: usize) {
+        if self.f.agent(name).is_none() {
+            self.err(line, format!("agent `{name}` is not declared"));
+        }
+    }
+
+    fn agents(&mut self) {
+        let mut seen = HashSet::new();
+        for a in &self.f.agents {
+            if !seen.insert(&a.name) {
+                self.err(a.line, format!("agent `{}` is declared twice", a.name));
+            }
+            match a.provider.as_str() {
+                "anthropic" | "openai" if a.model.is_empty() => {
+                    self.err(a.line, format!("agent `{}` needs a `model`", a.name))
+                }
+                "anthropic" | "openai" => {}
+                "http" if a.url.is_none() => self.err(
+                    a.line,
+                    format!("agent `{}` is `http`: it needs a `url`", a.name),
+                ),
+                "http" => {}
+                "" => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}` needs a `provider`: anthropic, openai or http",
+                        a.name
+                    ),
+                ),
+                other => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: unknown provider `{other}` (anthropic, openai or http)",
+                        a.name
+                    ),
+                ),
+            }
+            if let Some(t) = &a.thinking {
+                if !["off", "low", "medium", "high", "xhigh", "max"].contains(&t.as_str()) {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: thinking is off, low, medium, high, xhigh or max",
+                            a.name
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    /// A test may only script what exists: a typo in a task name would
+    /// otherwise make a test pass for the wrong reason.
+    fn tests(&mut self) {
+        fn names<'s>(steps: &'s [Step], tasks: &mut HashSet<&'s str>, asks: &mut HashSet<&'s str>) {
+            for s in steps {
+                match s {
+                    Step::Task(t) => {
+                        tasks.insert(&t.name);
+                    }
+                    Step::Ask(a) => {
+                        asks.insert(&a.out_name);
+                    }
+                    Step::Workflow(w) => names(&w.body.steps, tasks, asks),
+                    Step::For(f) => names(&f.steps, tasks, asks),
+                    _ => {}
+                }
+            }
+        }
+        let (mut tasks, mut asks) = (HashSet::new(), HashSet::new());
+        for w in &self.f.workflows {
+            names(&w.body.steps, &mut tasks, &mut asks);
+        }
+        let mut seen = HashSet::new();
+        for t in &self.f.tests {
+            if !seen.insert(&t.name) {
+                self.err(t.line, format!("test \"{}\" is declared twice", t.name));
+            }
+            self.role(&t.role, t.line);
+            match self.f.workflow(&t.workflow) {
+                None => self.err(
+                    t.line,
+                    format!("test \"{}\": no workflow `{}`", t.name, t.workflow),
+                ),
+                Some(w) => {
+                    for (arg, _) in &t.args {
+                        if !w.params.iter().any(|p| &p.name == arg) {
+                            self.err(
+                                t.line,
+                                format!(
+                                    "test \"{}\": `{}` has no input `{arg}`",
+                                    t.name, t.workflow
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            let mut expects = 0;
+            for s in &t.steps {
+                match s {
+                    TestStep::Task(n, _) | TestStep::Judge(n, _) if !tasks.contains(n.as_str()) => {
+                        self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
+                    }
+                    TestStep::Tool(n, _) if !self.tools.contains(n.as_str()) => {
+                        self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
+                    }
+                    TestStep::Given(n, _) if !self.f.context.contains(n) => self.err(
+                        t.line,
+                        format!("test \"{}\": `{n}` is not in `use context`", t.name),
+                    ),
+                    TestStep::Answer(n, _, _)
+                        if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
+                    {
+                        self.err(
+                            t.line,
+                            format!("test \"{}\": no task or ask `{n}` to answer", t.name),
+                        )
+                    }
+                    TestStep::Expect(e, line) => {
+                        expects += 1;
+                        match e {
+                            Expectation::Called(h) if !self.f.handlers.contains(h) => {
+                                self.err(*line, format!("`expect called {h}`: no such handler"))
+                            }
+                            Expectation::Outcome(_)
+                            | Expectation::Called(_)
+                            | Expectation::Event(..)
+                            | Expectation::Expr(..) => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if expects == 0 {
+                self.err(t.line, format!("test \"{}\" expects nothing", t.name));
+            }
+        }
+    }
+
     /// A failure policy must end with a human hearing about it.
     fn policy(&mut self, acts: &[Action], line: usize) {
         let mut heard = false;
@@ -145,7 +293,7 @@ impl<'a> Checker<'a> {
                 Action::Call(h) => {
                     if !self.f.handlers.contains(h) {
                         self.errs.push(format!(
-                            "`call {h}`: handler is not declared (`use handlers {{ {h} }}`)"
+                            "`call {h}`: handler is not declared (`handlers name {{ use: [{h}] }}`)"
                         ));
                     }
                 }
@@ -214,6 +362,10 @@ impl<'a> Checker<'a> {
         }
         if let Some(s) = &b.system {
             self.parts(s, scopes, w.line);
+        }
+        if let Some(a) = &b.agent {
+            self.agent_ref(a, w.line);
+            inh.has_agent = true;
         }
         for h in &b.hooks {
             match h {
@@ -368,7 +520,7 @@ impl<'a> Checker<'a> {
             if !self.tools.contains(tool.as_str()) {
                 self.err(
                     t.line,
-                    format!("tool `{tool}` is not imported (`use tools ... {{ {tool} }}`)"),
+                    format!("tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`)"),
                 );
             }
         }
@@ -404,6 +556,17 @@ impl<'a> Checker<'a> {
                     ),
                 );
             }
+        }
+        match &t.by {
+            Some(a) => self.agent_ref(a, t.line),
+            None if !inh.has_agent => self.err(
+                t.line,
+                format!(
+                    "task `{}` has no agent: add `by: name`, or `agent: name` on a workflow above",
+                    t.name
+                ),
+            ),
+            None => {}
         }
         self.parts(&t.goal, scopes, t.line);
         if let Some(s) = &t.system {
@@ -454,10 +617,10 @@ impl<'a> Checker<'a> {
                     self.err(line, format!("`check {tool}`: tool is not imported"));
                 }
                 args.iter()
-                    .for_each(|x| self.names(x, scopes, locals, line));
+                    .for_each(|(_, x)| self.names(x, scopes, locals, line));
             }
             Expr::Struct(name, items) => {
-                if !self.types.contains(name.as_str()) {
+                if !name.is_empty() && !self.types.contains(name.as_str()) {
                     self.err(line, format!("type `{name}` is not declared"));
                 }
                 for it in items {

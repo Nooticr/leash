@@ -5,7 +5,7 @@
 
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
-use crate::host::{Host, TaskCall};
+use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::Journal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -23,6 +23,13 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// Why an attempt did not produce a result.
+enum Fault {
+    /// A reason, and the model turns it cost.
+    Attempt(String, i64),
+    Budget,
+}
+
 enum Flow {
     Next,
     Return(Value),
@@ -30,33 +37,17 @@ enum Flow {
 
 type R<T> = Result<T, Stop>;
 
-/// What a Rust handler receives when a hook says `call name`.
-#[derive(Debug, Clone)]
-pub struct Call {
-    pub handler: String,
-    /// `on error`, `on finalize`, `before`, `after`, `on event task.done`...
-    pub hook: String,
-    pub addr: String,
-    pub path: String,
-    /// `done` or `failed` in `on error` and `on finalize`; `running` elsewhere.
-    pub status: String,
-    pub reason: Option<String>,
-    pub output: Option<Value>,
-    /// Every value visible where the hook fired.
-    pub scope: Value,
-}
-
-pub type Handler<'a> = Box<dyn FnMut(&Call) + 'a>;
 pub type Observer<'a> = Box<dyn FnMut(&Value) + 'a>;
 
 pub struct Runtime<'a> {
     file: &'a File,
-    host: Box<dyn Host + 'a>,
+    host: &'a mut (dyn Host + 'a),
     pub journal: Journal,
-    handlers: HashMap<String, Handler<'a>>,
     observers: Vec<Observer<'a>>,
     /// System prompts of every enclosing workflow, outermost first.
     system: Vec<String>,
+    /// The `agent:` of every enclosing workflow that names one.
+    agents: Vec<&'a AgentDecl>,
     globals: HashMap<String, Value>,
     scopes: Vec<HashMap<String, Value>>,
     /// Hooks of every enclosing workflow, outermost first.
@@ -72,24 +63,18 @@ pub struct Runtime<'a> {
 impl<'a> Runtime<'a> {
     pub fn new(
         file: &'a File,
-        host: Box<dyn Host + 'a>,
+        host: &'a mut (dyn Host + 'a),
         journal: Journal,
-        handlers: HashMap<String, Handler<'a>>,
         observers: Vec<Observer<'a>>,
     ) -> Self {
-        let globals = file
-            .context
-            .iter()
-            .filter_map(|n| host.context(n).map(|v| (n.clone(), v)))
-            .collect();
         Runtime {
             file,
             host,
             journal,
-            handlers,
             observers,
             system: vec![],
-            globals,
+            agents: vec![],
+            globals: HashMap::new(),
             scopes: vec![],
             hooks: vec![],
             autonomy: vec![Autonomy::Auto],
@@ -100,7 +85,25 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    pub fn launch(&mut self, wf: &'a Workflow, inputs: &Value, role: &str) -> Outcome {
+    pub fn into_journal(self) -> Journal {
+        self.journal
+    }
+
+    pub fn launch(
+        &mut self,
+        wf: &'a Workflow,
+        inputs: &Value,
+        context: &Value,
+        role: &str,
+    ) -> Outcome {
+        for name in &self.file.context {
+            match context.get(name) {
+                Some(v) => {
+                    self.globals.insert(name.clone(), v.clone());
+                }
+                None => return Outcome::Failed(format!("context value `{name}` is missing")),
+            }
+        }
         if let Some(acc) = &wf.body.access {
             if !acc.run.is_empty() && !acc.run.iter().any(|r| r == role) {
                 return Outcome::Failed(format!("role `{role}` may not run `{}`", wf.name));
@@ -126,7 +129,7 @@ impl<'a> Runtime<'a> {
             &wf.name,
             "run.started",
             0,
-            json!({"workflow": wf.name, "inputs": inputs, "by": role}),
+            json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role}),
         );
         self.scopes = vec![scope];
         match self.workflow(wf, "1", &wf.name) {
@@ -150,7 +153,7 @@ impl<'a> Runtime<'a> {
             globals: &self.globals,
             scopes: &self.scopes,
         };
-        expr::eval(e, &env, &mut Vec::new(), &mut *self.host)
+        expr::eval(e, &env, &mut Vec::new(), self.host)
     }
 
     fn ev(&mut self, e: &Expr) -> R<Value> {
@@ -247,8 +250,14 @@ impl<'a> Runtime<'a> {
                             output: end.get("output").cloned(),
                             scope: self.snapshot(),
                         };
-                        if let Some(f) = self.handlers.get_mut(name) {
-                            f(&call);
+                        if let Err(m) = self.host.handler(&call) {
+                            self.emit(
+                                addr,
+                                path,
+                                "handler.failed",
+                                0,
+                                json!({"handler": name, "reason": m}),
+                            );
                         }
                     }
                 }
@@ -341,6 +350,9 @@ impl<'a> Runtime<'a> {
         if let Some(c) = own_budget {
             self.budgets.push((c, 0));
         }
+        if let Some(a) = b.agent.as_deref().and_then(|n| self.file.agent(n)) {
+            self.agents.push(a);
+        }
         let own_system = match &b.system {
             Some(parts) => {
                 let s = self.render(parts);
@@ -400,6 +412,9 @@ impl<'a> Runtime<'a> {
         }
         if own_system {
             self.system.pop();
+        }
+        if b.agent.is_some() {
+            self.agents.pop();
         }
 
         self.hooks.truncate(hooks_len);
@@ -492,7 +507,7 @@ impl<'a> Runtime<'a> {
                 }
                 Step::Ensure(en, line) => {
                     let a = format!("{addr}{idx}");
-                    let (ok, why) = self.verdict(en, path, "", &Value::Null);
+                    let (ok, why) = self.verdict(en, None, "", &Value::Null);
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
                     self.emit(
                         &a,
@@ -517,7 +532,13 @@ impl<'a> Runtime<'a> {
         Ok(Flow::Next)
     }
 
-    fn verdict(&mut self, en: &Ensure, path: &str, name: &str, output: &Value) -> (bool, String) {
+    fn verdict(
+        &mut self,
+        en: &Ensure,
+        agent: Option<&AgentDecl>,
+        task: &str,
+        output: &Value,
+    ) -> (bool, String) {
         match en {
             Ensure::Expr(e, _) => match self.eval(e) {
                 Ok(Value::Bool(b)) => (b, String::new()),
@@ -526,7 +547,7 @@ impl<'a> Runtime<'a> {
             },
             Ensure::Judge(parts, _) => {
                 let prompt = self.render(parts);
-                match self.host.judge(path, name, &prompt, output) {
+                match agent.and_then(|a| self.host.judge(a, task, &prompt, output)) {
                     Some(b) => (b, String::new()),
                     None => (false, "no judge answered".into()),
                 }
@@ -574,6 +595,15 @@ impl<'a> Runtime<'a> {
             .iter()
             .map(|x| if let Action::Retry(n) = x { *n } else { 0 })
             .sum();
+        let agent: &'a AgentDecl = match t
+            .by
+            .as_deref()
+            .and_then(|n| self.file.agent(n))
+            .or(self.agents.last().copied())
+        {
+            Some(a) => a,
+            None => return self.task_failed(&a, &p, "no agent for this task"),
+        };
         let mut granted = 0u32;
         let mut asked = 0u32;
         let mut notified = false;
@@ -616,7 +646,10 @@ impl<'a> Runtime<'a> {
                     // A human's answer is held to the same `ensure` as an agent's.
                     Some("provide") => {
                         let v = ans["value"].clone();
-                        if self.validate(t, &v, &a, &p, 1000 + asked).is_ok() {
+                        if self
+                            .validate(t, Some(agent), &v, &a, &p, 1000 + asked)
+                            .is_ok()
+                        {
                             let by = ans["by"].as_str().unwrap_or("human").to_string();
                             self.finish(t, &a, &p, v, 0, 0, &by, level);
                             return Ok(());
@@ -628,84 +661,203 @@ impl<'a> Runtime<'a> {
             }
 
             let attempt = failed + 1;
-            let goal = self.render(&t.goal);
-            let mut system = self.system.clone();
-            if let Some(parts) = &t.system {
-                system.push(self.render(parts));
-            }
-            let system = system.join("\n\n");
-            self.emit(
-                &a,
-                &p,
-                "task.started",
-                attempt,
-                json!({"attempt": attempt, "system": system, "goal": goal, "tools": t.tools}),
-            );
-            let inputs = self.snapshot();
-            let att = self.host.perform(&TaskCall {
-                path: &p,
-                name: &t.name,
-                attempt,
-                system: &system,
-                goal: &goal,
-                inputs: &inputs,
-                tools: &t.tools,
-            });
-            if !self.charge(att.cost) {
-                self.emit(
-                    &a,
-                    &p,
-                    "budget.exceeded",
-                    attempt,
-                    json!({"reason": "the workflow's credits are spent"}),
-                );
-                self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
-                return self.task_failed(&a, &p, "budget exceeded");
-            }
-            let mut err = None;
-            for (tool, args) in &att.calls {
-                if !t.tools.contains(tool) {
-                    self.emit(&a, &p, "tool.denied", attempt, json!({"tool": tool}));
-                    err = Some(format!("called `{tool}`, which this task may not use"));
-                    break;
+            match self.attempt(t, agent, &a, &p, attempt) {
+                Ok((output, turns)) => {
+                    self.finish(t, &a, &p, output, attempt, turns, &agent.name, level);
+                    return Ok(());
                 }
-                let full = self.file.full_tool(tool).unwrap_or_else(|| tool.clone());
-                if let Some(src) = self.gate(&full) {
+                Err(Fault::Budget) => {
                     self.emit(
                         &a,
                         &p,
-                        "gate.blocked",
+                        "budget.exceeded",
                         attempt,
-                        json!({"tool": full, "require": src}),
+                        json!({"reason": "the workflow's credits are spent"}),
                     );
-                    err = Some(format!("`{full}` blocked by gate: {src}"));
-                    break;
+                    self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
+                    return self.task_failed(&a, &p, "budget exceeded");
                 }
-                self.emit(
-                    &a,
-                    &p,
-                    "tool.called",
-                    attempt,
-                    json!({"tool": full, "args": args}),
-                );
-            }
-            if err.is_none() {
-                err = self.validate(t, &att.output, &a, &p, attempt).err();
-            }
-            match err {
-                None => {
-                    self.finish(t, &a, &p, att.output, attempt, att.cost, "agent", level);
-                    return Ok(());
-                }
-                Some(m) => self.emit(
+                Err(Fault::Attempt(m, turns)) => self.emit(
                     &a,
                     &p,
                     "task.attempt_failed",
                     attempt,
-                    json!({"attempt": attempt, "reason": m, "cost": att.cost}),
+                    json!({"attempt": attempt, "reason": m, "cost": turns}),
                 ),
             }
         }
+    }
+
+    /// One attempt: the agent's whole loop, driven from here. The model is
+    /// asked for one turn at a time; each tool it wants is checked against
+    /// the task's list and the gates, then called by the runtime, never by
+    /// the model. The attempt ends when the model hands in its result.
+    fn attempt(
+        &mut self,
+        t: &'a Task,
+        agent: &'a AgentDecl,
+        a: &str,
+        p: &str,
+        attempt: u32,
+    ) -> Result<(Value, i64), Fault> {
+        let goal = self.render(&t.goal);
+        let mut system: Vec<String> = agent.system.iter().cloned().collect();
+        system.extend(self.system.iter().cloned());
+        if let Some(parts) = &t.system {
+            system.push(self.render(parts));
+        }
+        let system = system.join("\n\n");
+        self.emit(
+            a,
+            p,
+            "task.started",
+            attempt,
+            json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": goal, "tools": t.tools}),
+        );
+
+        let inputs = self.snapshot();
+        let mut tools: Vec<ToolSpec> = vec![];
+        for short in &t.tools {
+            let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
+            let mut spec = self.host.tool_spec(&full);
+            spec.name = short.clone();
+            tools.push(spec);
+        }
+        tools.push(ToolSpec {
+            name: "submit".into(),
+            description: format!(
+                "Hand in the result of this task. Call it once, when `{}` is ready.",
+                t.out_name
+            ),
+            schema: json!({
+                "type": "object",
+                "properties": {t.out_name.clone(): expr::schema(&t.out_type, self.file)},
+                "required": [t.out_name],
+            }),
+        });
+
+        let mut prompt = format!(
+            "{goal}\n\nWhat you can read:\n{}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
+            serde_json::to_string_pretty(&inputs).unwrap_or_default(),
+            t.out_name
+        );
+        if attempt > 1 {
+            // The runtime's own verdict on the last try is the best brief for the next.
+            prompt.push_str(&format!(
+                "\n\nYour previous attempt was rejected: {}",
+                self.journal.last_error(a)
+            ));
+        }
+        let mut messages = vec![Msg::User(prompt)];
+        let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
+        let mut turns = 0i64;
+
+        for turn in 0..max_turns {
+            let reply = self
+                .host
+                .turn(&TurnRequest {
+                    agent,
+                    path: p,
+                    task: &t.name,
+                    attempt,
+                    turn,
+                    system: &system,
+                    messages: &messages,
+                    tools: &tools,
+                    inputs: &inputs,
+                })
+                .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns))?;
+            turns += 1;
+            if !self.charge(1) {
+                return Err(Fault::Budget);
+            }
+            let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
+            self.emit(
+                a,
+                p,
+                "agent.turn",
+                attempt,
+                json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names}),
+            );
+            messages.push(Msg::Assistant {
+                raw: reply.raw.clone(),
+                text: reply.text.clone(),
+                calls: reply.calls.clone(),
+            });
+            if reply.calls.is_empty() {
+                messages.push(Msg::User(
+                    "Call `submit` with the result, or a tool you need first.".into(),
+                ));
+                continue;
+            }
+            let mut results = vec![];
+            let mut submitted = None;
+            for call in &reply.calls {
+                if call.name == "submit" {
+                    submitted = Some(call.args.get(&t.out_name).cloned().unwrap_or(Value::Null));
+                    continue;
+                }
+                if !t.tools.contains(&call.name) {
+                    self.emit(a, p, "tool.denied", attempt, json!({"tool": call.name}));
+                    return Err(Fault::Attempt(
+                        format!("called `{}`, which this task may not use", call.name),
+                        turns,
+                    ));
+                }
+                let full = self
+                    .file
+                    .full_tool(&call.name)
+                    .unwrap_or_else(|| call.name.clone());
+                if let Some(src) = self.gate(&full) {
+                    self.emit(
+                        a,
+                        p,
+                        "gate.blocked",
+                        attempt,
+                        json!({"tool": full, "require": src}),
+                    );
+                    return Err(Fault::Attempt(
+                        format!("`{full}` blocked by gate: {src}"),
+                        turns,
+                    ));
+                }
+                self.emit(
+                    a,
+                    p,
+                    "tool.called",
+                    attempt,
+                    json!({"tool": full, "args": call.args}),
+                );
+                let (content, is_error) = match self.host.tool(&full, &call.args) {
+                    Ok(v) => (expr::text(&v), false),
+                    Err(m) => (m, true),
+                };
+                self.emit(
+                    a,
+                    p,
+                    "tool.returned",
+                    attempt,
+                    json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400)}),
+                );
+                results.push(ToolResult {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    content,
+                    is_error,
+                });
+            }
+            if let Some(output) = submitted {
+                return match self.validate(t, Some(agent), &output, a, p, attempt) {
+                    Ok(()) => Ok((output, turns)),
+                    Err(m) => Err(Fault::Attempt(m, turns)),
+                };
+            }
+            messages.push(Msg::ToolResults(results));
+        }
+        Err(Fault::Attempt(
+            format!("no result after {max_turns} turns"),
+            turns,
+        ))
     }
 
     fn gate(&mut self, full: &str) -> Option<String> {
@@ -723,7 +875,15 @@ impl<'a> Runtime<'a> {
         None
     }
 
-    fn validate(&mut self, t: &'a Task, v: &Value, a: &str, p: &str, n: u32) -> Result<(), String> {
+    fn validate(
+        &mut self,
+        t: &'a Task,
+        agent: Option<&AgentDecl>,
+        v: &Value,
+        a: &str,
+        p: &str,
+        n: u32,
+    ) -> Result<(), String> {
         if let Err(m) = conform(v, &t.out_type, self.file) {
             let m = format!(
                 "`{}` is not a {}: {m}",
@@ -737,7 +897,7 @@ impl<'a> Runtime<'a> {
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
         let mut res = Ok(());
         for en in &t.ensures {
-            let (ok, why) = self.verdict(en, p, &t.name, v);
+            let (ok, why) = self.verdict(en, agent, &t.name, v);
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
             self.emit(a, p, kind, n, json!({"ensure": en.src(), "why": why}));
             if !ok {

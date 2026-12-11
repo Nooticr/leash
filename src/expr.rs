@@ -108,11 +108,12 @@ pub fn eval(
             Value::Array(out)
         }
         Expr::Check(tool, args) => {
-            let mut vals = vec![];
-            for a in args {
-                vals.push(eval(a, env, locals, host)?);
+            let mut obj = Map::new();
+            for (name, a) in args {
+                obj.insert(name.clone(), eval(a, env, locals, host)?);
             }
-            host.tool(tool, &vals)?
+            let full = env.file.full_tool(tool).unwrap_or_else(|| tool.clone());
+            host.tool(&full, &Value::Object(obj))?
         }
         Expr::Struct(name, items) => {
             let mut m = Map::new();
@@ -261,6 +262,30 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("expected {}, got {}", type_name(t), short(v, 40)))
+    }
+}
+
+/// The JSON Schema a model is given for an output of this type.
+pub fn schema(t: &Type, f: &File) -> Value {
+    use serde_json::json;
+    match t {
+        Type::Text => json!({"type": "string"}),
+        Type::Int => json!({"type": "integer"}),
+        Type::Bool | Type::Approval => json!({"type": "boolean"}),
+        Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
+        Type::List(inner) => json!({"type": "array", "items": schema(inner, f)}),
+        Type::Named(name) => match f.type_decl(name) {
+            Some(decl) => {
+                let props: Map<String, Value> = decl
+                    .fields
+                    .iter()
+                    .map(|(n, ty)| (n.clone(), schema(ty, f)))
+                    .collect();
+                let required: Vec<&String> = decl.fields.iter().map(|(n, _)| n).collect();
+                json!({"type": "object", "properties": props, "required": required})
+            }
+            None => json!({"type": "object"}),
+        },
     }
 }
 

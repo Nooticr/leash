@@ -1,0 +1,371 @@
+//! Aether as a server. An application starts a run, follows it, and passes on
+//! what humans answer, with four calls. It keeps nothing of Aether in its own
+//! process: the journals on disk are the runs.
+//!
+//!   POST /runs                 {workflow?, inputs, context?, as}  -> {id}
+//!   GET  /runs/{id}?as=role    where the run stands
+//!   GET  /runs/{id}/events     the live feed (server-sent events)
+//!   POST /runs/{id}/answers    {ask, answer, value?, as}
+//!   GET  /workflows            what this program can run
+
+use crate::{Engine, Outcome, Program};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+struct Server {
+    program: Program,
+    runs: String,
+    /// Runs a thread is working on right now.
+    active: Mutex<HashSet<String>>,
+    /// If set, every call must carry it as a bearer token.
+    token: Option<String>,
+    counter: AtomicU64,
+}
+
+struct Request {
+    method: String,
+    path: String,
+    query: String,
+    token: Option<String>,
+    body: Value,
+}
+
+pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
+    std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let token = std::env::var("AETHER_TOKEN").ok().filter(|t| !t.is_empty());
+    println!(
+        "aether: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
+        program.file.workflows.len(),
+        &program.plan[..12],
+        if token.is_some() {
+            ""
+        } else {
+            "  (no AETHER_TOKEN: open to anyone who can reach it)"
+        }
+    );
+    let server = Arc::new(Server {
+        program,
+        runs: runs.to_string(),
+        active: Mutex::new(HashSet::new()),
+        token,
+        counter: AtomicU64::new(0),
+    });
+    for stream in listener.incoming().flatten() {
+        let server = server.clone();
+        std::thread::spawn(move || {
+            let _ = handle(&server, stream);
+        });
+    }
+    Ok(())
+}
+
+fn read_request(stream: &TcpStream) -> Option<Request> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next()?.to_string();
+    let target = parts.next()?.to_string();
+    let (path, query) = target.split_once('?').unwrap_or((&target, ""));
+    let (mut length, mut token) = (0usize, None);
+    loop {
+        let mut h = String::new();
+        reader.read_line(&mut h).ok()?;
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            match k.to_ascii_lowercase().as_str() {
+                "content-length" => length = v.trim().parse().unwrap_or(0),
+                "authorization" => token = v.trim().strip_prefix("Bearer ").map(String::from),
+                _ => {}
+            }
+        }
+    }
+    let mut raw = vec![0u8; length.min(16 * 1024 * 1024)];
+    reader.read_exact(&mut raw).ok()?;
+    let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    Some(Request {
+        method,
+        path: path.to_string(),
+        query: query.to_string(),
+        token,
+        body,
+    })
+}
+
+fn respond(mut stream: &TcpStream, status: u16, body: &Value) -> std::io::Result<()> {
+    let text = body.to_string();
+    let reason = match status {
+        200 => "OK",
+        201 => "Created",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        _ => "Error",
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+        text.len()
+    )
+}
+
+fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
+    query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v)
+}
+
+fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
+    let Some(req) = read_request(&stream) else {
+        return respond(&stream, 400, &json!({"error": "cannot read the request"}));
+    };
+    if server.token.is_some() && req.token != server.token {
+        return respond(
+            &stream,
+            401,
+            &json!({"error": "missing or wrong bearer token"}),
+        );
+    }
+    let segments: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    match (req.method.as_str(), segments.as_slice()) {
+        ("GET", ["workflows"]) => {
+            let list: Vec<Value> = server
+                .program
+                .file
+                .workflows
+                .iter()
+                .map(|w| {
+                    json!({
+                        "name": w.name, "label": w.body.label,
+                        "inputs": w.params.iter().map(|p| json!({
+                            "name": p.name, "type": crate::expr::type_name(&p.ty), "required": p.default.is_none(),
+                        })).collect::<Vec<_>>(),
+                        "output": crate::expr::type_name(&w.out_type),
+                        "access": w.body.access.as_ref().map(|a| json!({"run": a.run, "watch": a.watch, "decide": a.decide})),
+                    })
+                })
+                .collect();
+            respond(
+                &stream,
+                200,
+                &json!({"plan": server.program.plan, "workflows": list}),
+            )
+        }
+        ("POST", ["runs"]) => start(server, &stream, &req),
+        ("GET", ["runs", id]) => match readable(server, id, &req) {
+            Ok(path) => match crate::status(&path) {
+                Ok(mut s) => {
+                    s["id"] = json!(id);
+                    respond(&stream, 200, &s)
+                }
+                Err(m) => respond(&stream, 404, &json!({"error": m})),
+            },
+            Err((code, m)) => respond(&stream, code, &json!({"error": m})),
+        },
+        ("GET", ["runs", id, "events"]) => match readable(server, id, &req) {
+            Ok(path) => events(&stream, &path),
+            Err((code, m)) => respond(&stream, code, &json!({"error": m})),
+        },
+        ("POST", ["runs", id, "answers"]) => {
+            let Some(path) = journal_path(server, id) else {
+                return respond(&stream, 404, &json!({"error": "no such run"}));
+            };
+            let b = &req.body;
+            let (ask, answer, role) = (
+                b["ask"].as_str().unwrap_or(""),
+                b["answer"].as_str().unwrap_or(""),
+                b["as"].as_str().unwrap_or(""),
+            );
+            let value = if b["value"].is_null() {
+                None
+            } else {
+                Some(b["value"].clone())
+            };
+            match crate::answer(&path, ask, answer, value, role) {
+                Ok(()) => {
+                    spawn_run(server, id.to_string(), None);
+                    respond(&stream, 200, &json!({"recorded": true}))
+                }
+                Err(m) => respond(&stream, 400, &json!({"error": m})),
+            }
+        }
+        _ => respond(&stream, 404, &json!({"error": "no such route"})),
+    }
+}
+
+fn journal_path(server: &Server, id: &str) -> Option<String> {
+    let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    let path = format!("{}/{id}.jsonl", server.runs);
+    (safe && std::path::Path::new(&path).exists()).then_some(path)
+}
+
+/// The run's journal, if this caller's role may watch its workflow.
+fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, String)> {
+    let path = journal_path(server, id).ok_or((404, "no such run".to_string()))?;
+    let first = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .next()
+                .and_then(|l| serde_json::from_str::<Value>(l).ok())
+        })
+        .unwrap_or(Value::Null);
+    let wf = first["data"]["workflow"]
+        .as_str()
+        .and_then(|n| server.program.file.workflow(n));
+    if let Some(acc) = wf.and_then(|w| w.body.access.as_ref()) {
+        let role = query_value(&req.query, "as").unwrap_or("");
+        let allowed = acc
+            .watch
+            .iter()
+            .chain(&acc.run)
+            .chain(&acc.decide)
+            .any(|r| r == role);
+        if !acc.watch.is_empty() && !allowed {
+            return Err((
+                403,
+                format!("role `{role}` may not watch this run (pass ?as=role)"),
+            ));
+        }
+    }
+    Ok(path)
+}
+
+fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Result<()> {
+    let b = &req.body;
+    let wf = match server.program.workflow(b["workflow"].as_str()) {
+        Ok(w) => w,
+        Err(m) => return respond(stream, 400, &json!({"error": m})),
+    };
+    let role = b["as"].as_str().unwrap_or("").to_string();
+    if let Some(acc) = &wf.body.access {
+        if !acc.run.is_empty() && !acc.run.contains(&role) {
+            return respond(
+                stream,
+                403,
+                &json!({"error": format!("role `{role}` may not run `{}`", wf.name)}),
+            );
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let id = format!(
+        "r{now:x}{:03x}",
+        server.counter.fetch_add(1, Ordering::SeqCst) % 4096
+    );
+    let inputs = if b["inputs"].is_null() {
+        json!({})
+    } else {
+        b["inputs"].clone()
+    };
+    let context = if b["context"].is_null() {
+        json!({})
+    } else {
+        b["context"].clone()
+    };
+    spawn_run(
+        server,
+        id.clone(),
+        Some((wf.name.clone(), inputs, context, role)),
+    );
+    respond(
+        stream,
+        201,
+        &json!({"id": id, "workflow": wf.name, "plan": server.program.plan}),
+    )
+}
+
+type Launch = (String, Value, Value, String);
+
+/// Works on a run until it ends or waits for a human. A resumed run reads
+/// what it was started with from its own journal.
+fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
+    if !server.active.lock().unwrap().insert(id.clone()) {
+        return;
+    }
+    let server = server.clone();
+    std::thread::spawn(move || {
+        let path = format!("{}/{id}.jsonl", server.runs);
+        let launch = launch.or_else(|| {
+            let text = std::fs::read_to_string(&path).ok()?;
+            let first: Value = serde_json::from_str(text.lines().next()?).ok()?;
+            let d = &first["data"];
+            Some((
+                d["workflow"].as_str()?.to_string(),
+                d["inputs"].clone(),
+                d["context"].clone(),
+                d["by"].as_str()?.to_string(),
+            ))
+        });
+        if let Some((wf, inputs, context, role)) = launch {
+            loop {
+                let run = Engine::live(&server.program).journal(&path).run(
+                    Some(&wf),
+                    &inputs,
+                    &context,
+                    &role,
+                );
+                match run {
+                    // An answer can land while the run is still walking: if
+                    // nothing is left open, there is more to do.
+                    Ok(r) if matches!(r.outcome, Outcome::Waiting) && r.pending.is_empty() => {
+                        continue
+                    }
+                    Ok(_) => break,
+                    Err(m) => {
+                        eprintln!("aether: run {id}: {m}");
+                        break;
+                    }
+                }
+            }
+        }
+        server.active.lock().unwrap().remove(&id);
+    });
+}
+
+/// Streams the journal as it grows, one event per line, until the run ends
+/// or the reader leaves.
+fn events(mut stream: &TcpStream, path: &str) -> std::io::Result<()> {
+    write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n")?;
+    let mut sent = 0usize;
+    let mut idle = 0u32;
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut ended = false;
+        for line in lines.iter().skip(sent) {
+            write!(stream, "data: {line}\n\n")?;
+            ended |=
+                line.contains("\"kind\":\"run.done\"") || line.contains("\"kind\":\"run.failed\"");
+        }
+        stream.flush()?;
+        if ended {
+            return Ok(());
+        }
+        if lines.len() == sent {
+            idle += 1;
+            // A comment line: it costs nothing and finds a reader who left.
+            if idle.is_multiple_of(50) {
+                write!(stream, ": waiting\n\n")?;
+            }
+        } else {
+            idle = 0;
+        }
+        sent = lines.len();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}

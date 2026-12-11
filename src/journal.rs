@@ -147,6 +147,71 @@ impl Journal {
         self.last_err.get(addr).cloned().unwrap_or_default()
     }
 
+    /// Forget how far this process has walked: the next walk of the plan
+    /// starts from the top and must meet the same events again.
+    pub fn rewind(&mut self) {
+        self.ord.clear();
+    }
+
+    /// Records a human's answer to a pending question.
+    pub fn record_answer(
+        &mut self,
+        id: &str,
+        answer: &str,
+        value: Option<Value>,
+        role: &str,
+    ) -> Result<(), String> {
+        let pending = self.pending();
+        let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
+            let open: Vec<&str> = pending
+                .iter()
+                .filter_map(|e| e["data"]["id"].as_str())
+                .collect();
+            return Err(format!(
+                "nothing is waiting under `{id}`. Waiting now: {}",
+                open.join(", ")
+            ));
+        };
+        let d = &ask["data"];
+        if !d["roles"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x == role))
+        {
+            return Err(format!(
+                "role `{role}` may not decide this: it is for {}",
+                list(&d["roles"])
+            ));
+        }
+        if !d["choices"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == answer))
+        {
+            return Err(format!(
+                "`{answer}` is not offered here: choose {}",
+                list(&d["choices"])
+            ));
+        }
+        if answer == "provide" && value.is_none() {
+            return Err("`provide` needs a value".into());
+        }
+        // An approval and a failure question can share a step and an index.
+        let n = d["n"].as_u64().unwrap_or(0) as u32 + if id.contains('#') { 1000 } else { 0 };
+        let (addr, path) = (
+            ask["addr"].as_str().unwrap_or("").to_string(),
+            ask["path"].as_str().unwrap_or("").to_string(),
+        );
+        // Keyed by the question, not by this process's walk of the plan.
+        self.ord.remove(&format!("{addr}|ask.answered|{n}"));
+        self.emit(
+            &addr,
+            &path,
+            "ask.answered",
+            n,
+            json!({"id": id, "answer": answer, "value": value, "by": role}),
+        );
+        Ok(())
+    }
+
     /// The asks nobody has answered yet.
     pub fn pending(&self) -> Vec<Value> {
         self.events
@@ -174,8 +239,22 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&ev["plan"], 12)
         ),
         "run.done" => short(&d["output"], 70),
-        "task.started" => format!("attempt {}", d["attempt"]),
+        "task.started" => format!("attempt {}  agent {}", d["attempt"], s(&d["agent"])),
         "tool.called" => format!("{}({})", s(&d["tool"]), short(&d["args"], 50)),
+        "agent.turn" => {
+            let calls = list(&d["calls"]);
+            if calls.is_empty() {
+                short(&d["text"], 60)
+            } else {
+                format!("turn {} -> {calls}", d["turn"])
+            }
+        }
+        "tool.returned" => format!(
+            "{}  {}",
+            if d["ok"] == true { "ok" } else { "error" },
+            short(&d["result"], 50)
+        ),
+        "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
         "ensure.passed" => s(&d["ensure"]),

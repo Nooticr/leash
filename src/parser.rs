@@ -13,14 +13,30 @@ pub struct Parser<'s> {
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
-    let toks = lex(src)?;
+    parse_file_at(src, 0)
+}
+
+/// `line_off` is added to every line number, so the files of one program can
+/// be told apart in its errors.
+pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
+    let toks = lex(src).map_err(|e| shift(&e, line_off))?;
     let mut p = Parser {
         src,
         toks,
         pos: 0,
-        line_off: 0,
+        line_off,
     };
     p.file()
+}
+
+fn shift(err: &str, off: usize) -> String {
+    match err.strip_prefix("line ").and_then(|r| r.split_once(':')) {
+        Some((n, rest)) => match n.parse::<usize>() {
+            Ok(n) => format!("line {}:{rest}", n + off),
+            Err(_) => err.to_string(),
+        },
+        None => err.to_string(),
+    }
 }
 
 fn describe(t: &Tok) -> String {
@@ -141,28 +157,206 @@ impl<'s> Parser<'s> {
             if self.eat_kw("use") {
                 let what = self.ident()?;
                 match what.as_str() {
-                    "tools" => {
-                        let ns = self.ident()?;
-                        let names = self.ident_block()?;
-                        f.tools.push((ns, names));
-                    }
                     "roles" => f.roles.extend(self.ident_block()?),
                     "context" => f.context.extend(self.ident_block()?),
-                    "handlers" => f.handlers.extend(self.ident_block()?),
-                    _ => {
-                        return self
-                            .err("expected `tools`, `roles`, `context` or `handlers` after `use`")
-                    }
+                    _ => return self.err("expected `roles` or `context` after `use`"),
                 }
+            } else if self.eat_kw("import") {
+                let line = self.line();
+                f.imports.push((self.string()?, line));
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
             } else if self.is_kw("workflow") {
                 f.workflows.push(self.workflow(true)?);
+            } else if self.is_kw("agent") {
+                f.agents.push(self.agent()?);
+            } else if self.eat_kw("tools") {
+                f.tools.push(self.endpoint()?);
+            } else if self.eat_kw("handlers") {
+                let e = self.endpoint()?;
+                f.handlers.extend(e.names.iter().cloned());
+                f.handler_sets.push(e);
+            } else if self.is_kw("test") {
+                f.tests.push(self.test()?);
             } else {
-                return self.err("expected `use`, `type` or `workflow`");
+                return self.err(
+                    "expected `import`, `agent`, `tools`, `handlers`, `use`, `type`, `workflow` or `test`",
+                );
             }
         }
         Ok(f)
+    }
+
+    fn agent(&mut self) -> PResult<AgentDecl> {
+        let mut a = AgentDecl {
+            line: self.line(),
+            ..Default::default()
+        };
+        self.bump();
+        a.name = self.ident()?;
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match key.as_str() {
+                "provider" => a.provider = self.ident()?,
+                "model" => a.model = self.string()?,
+                "url" => a.url = Some(self.string()?),
+                "key" => a.key = Some(self.ident()?),
+                "system" => a.system = Some(self.string()?),
+                "thinking" => a.thinking = Some(self.ident()?),
+                "max_tokens" => a.max_tokens = Some(self.int()?),
+                "max_turns" => a.max_turns = Some(self.int()?),
+                _ => {
+                    return Err(format!(
+                        "line {}: an agent takes `provider`, `model`, `url`, `key`, `system`, `thinking`, `max_tokens` and `max_turns`, not `{key}`",
+                        self.line()
+                    ))
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(a)
+    }
+
+    /// `tools web { url: "..." key: WEB_TOKEN use: [fetch_page] }`
+    fn endpoint(&mut self) -> PResult<Endpoint> {
+        let mut e = Endpoint {
+            line: self.line(),
+            ..Default::default()
+        };
+        e.name = self.ident()?;
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match key.as_str() {
+                "url" => e.url = Some(self.string()?),
+                "key" => e.key = Some(self.ident()?),
+                "use" => e.names = self.ident_list()?,
+                _ => {
+                    return Err(format!(
+                        "line {}: expected `url`, `key` or `use`, not `{key}`",
+                        self.line()
+                    ))
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(e)
+    }
+
+    fn named_args(&mut self) -> PResult<Vec<(String, Expr)>> {
+        self.expect_sym("(")?;
+        let mut args = vec![];
+        while !self.is_sym(")") {
+            let name = self.ident()?;
+            self.expect_sym(":")?;
+            args.push((name, self.expr()?));
+            self.eat_sym(",");
+        }
+        self.expect_sym(")")?;
+        Ok(args)
+    }
+
+    fn test(&mut self) -> PResult<TestDecl> {
+        let line = self.line();
+        self.bump();
+        let name = self.string()?;
+        self.expect_sym("{")?;
+        let mut t = TestDecl {
+            name,
+            workflow: String::new(),
+            args: vec![],
+            role: String::new(),
+            steps: vec![],
+            line,
+        };
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.eat_kw("run") {
+                t.workflow = self.ident()?;
+                t.args = self.named_args()?;
+                self.expect_kw("as")?;
+                t.role = self.ident()?;
+            } else if self.eat_kw("given") {
+                let n = self.ident()?;
+                self.expect_sym("=")?;
+                t.steps.push(TestStep::Given(n, self.expr()?));
+            } else if self.eat_kw("tool") {
+                let n = self.ident()?;
+                self.expect_kw("returns")?;
+                t.steps.push(TestStep::Tool(n, self.expr()?));
+            } else if self.eat_kw("judge") {
+                let n = self.ident()?;
+                self.expect_kw("returns")?;
+                let v = match self.ident()?.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return self.err("a judge returns `true` or `false`"),
+                };
+                t.steps.push(TestStep::Judge(n, v));
+            } else if self.eat_kw("task") {
+                let n = self.ident()?;
+                let mut attempts = vec![];
+                loop {
+                    let mut a = ScriptAttempt::default();
+                    while self.eat_kw("calls") {
+                        let tool = self.ident()?;
+                        a.calls.push((tool, self.named_args()?));
+                    }
+                    if self.eat_kw("returns") {
+                        a.returns = Some(self.expr()?);
+                    }
+                    attempts.push(a);
+                    if !self.eat_kw("then") {
+                        break;
+                    }
+                }
+                t.steps.push(TestStep::Task(n, attempts));
+            } else if self.eat_kw("answer") {
+                let n = self.ident()?;
+                self.expect_kw("with")?;
+                let choice = self.ident()?;
+                let value = if choice == "provide" {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                t.steps.push(TestStep::Answer(n, choice, value));
+            } else if self.eat_kw("expect") {
+                let e = if self.is_kw("done") || self.is_kw("failed") || self.is_kw("waiting") {
+                    Expectation::Outcome(self.ident()?)
+                } else if self.eat_kw("called") {
+                    Expectation::Called(self.ident()?)
+                } else if self.eat_kw("event") {
+                    let kind = self.dotted()?;
+                    let step = if self.eat_kw("in") {
+                        Some(self.ident()?)
+                    } else {
+                        None
+                    };
+                    Expectation::Event(kind, step)
+                } else {
+                    let (e, src) = self.expr_src()?;
+                    Expectation::Expr(e, src)
+                };
+                t.steps.push(TestStep::Expect(e, l));
+            } else {
+                return self.err(
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer` and `expect`",
+                );
+            }
+        }
+        self.expect_sym("}")?;
+        if t.workflow.is_empty() {
+            return Err(format!(
+                "line {line}: this test has no `run workflow(...) as role`"
+            ));
+        }
+        Ok(t)
     }
 
     fn ident_block(&mut self) -> PResult<Vec<String>> {
@@ -280,6 +474,8 @@ impl<'s> Parser<'s> {
         while !self.is_sym("}") {
             if self.setting("label")? {
                 b.label = Some(self.string()?);
+            } else if self.setting("agent")? {
+                b.agent = Some(self.ident()?);
             } else if self.setting("system")? {
                 let l = self.line();
                 let s = self.string()?;
@@ -566,6 +762,7 @@ impl<'s> Parser<'s> {
             out_type,
             label: None,
             goal: vec![],
+            by: None,
             system: None,
             tools: vec![],
             autonomy: None,
@@ -578,6 +775,8 @@ impl<'s> Parser<'s> {
             let l = self.line();
             if self.setting("label")? {
                 t.label = Some(self.string()?);
+            } else if self.setting("by")? {
+                t.by = Some(self.ident()?);
             } else if self.setting("system")? {
                 let s = self.string()?;
                 t.system = Some(self.parts(&s, l)?);
@@ -595,7 +794,7 @@ impl<'s> Parser<'s> {
                 t.on_fail = Some(self.actions_block()?);
             } else {
                 return self.err(
-                    "a task takes `label`, `system`, `goal`, `tools`, `autonomy`, `ensure` and `on fail`",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `autonomy`, `ensure` and `on fail`",
                 );
             }
         }
@@ -764,6 +963,19 @@ impl<'s> Parser<'s> {
                 self.expect_sym(")")?;
                 Ok(e)
             }
+            // `{ week: 120 }`: a value with no declared type.
+            Tok::Sym("{") => {
+                self.bump();
+                let mut items = vec![];
+                while !self.is_sym("}") {
+                    let f = self.ident()?;
+                    self.expect_sym(":")?;
+                    items.push(StructItem::Field(f, self.expr()?));
+                    self.eat_sym(",");
+                }
+                self.expect_sym("}")?;
+                Ok(Expr::Struct(String::new(), items))
+            }
             Tok::Sym("[") => {
                 self.bump();
                 let mut items = vec![];
@@ -781,14 +993,7 @@ impl<'s> Parser<'s> {
                     "false" => return Ok(Expr::Lit(Value::Bool(false))),
                     "check" if matches!(self.peek(), Tok::Ident(_)) => {
                         let tool = self.ident()?;
-                        self.expect_sym("(")?;
-                        let mut args = vec![];
-                        while !self.is_sym(")") {
-                            args.push(self.expr()?);
-                            self.eat_sym(",");
-                        }
-                        self.expect_sym(")")?;
-                        return Ok(Expr::Check(tool, args));
+                        return Ok(Expr::Check(tool, self.named_args()?));
                     }
                     _ => {}
                 }

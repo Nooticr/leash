@@ -1,0 +1,100 @@
+// Les tests : un run entier joué dans le langage.
+// Les agents et les humains sont écrits ici ; le moteur est le vrai.
+// `aether test examples/prospection` les lance, sans modèle, sans clé, sans réseau.
+
+test "tout se passe bien" {
+  run prospection(segment: Segment { name: "PME industrielles" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "Depuis 2019, l'entreprise équipe 300 ateliers en Europe."
+
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Camille Roy", title: "COO", company: "Atelier Nord",
+           company_domain: "ateliernord.example", profile_url: "https://linkedin.example/in/camille-roy" }
+  ]
+  task research calls fetch_page(url: "https://{lead.company_domain}/about") returns
+    Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/about", quote: "équipe 300 ateliers" }
+  task write returns "Bonjour {lead.name}, j'ai vu que {fact.text}. Seriez-vous ouverte à un échange ?"
+  task merge returns contacts
+
+  answer ok with approve
+
+  expect done
+  expect result.len == 1
+  expect result.all(c => c.note.contains("Camille Roy"))
+  expect called archive_run
+  expect event tool.called in research
+}
+
+test "un outil interdit est refusé, la tentative suivante passe" {
+  run prospection(segment: Segment { name: "PME" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "L'entreprise équipe 300 ateliers."
+
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Hugo Marchand", title: "Achats", company: "Brico Sud",
+           company_domain: "bricosud.example", profile_url: "https://linkedin.example/in/hugo" }
+  ]
+  // La recherche n'a droit qu'à fetch_page : son premier essai triche.
+  task research
+    calls search_people(segment: lead.company) returns
+      Fact { text: "x", source: "https://{lead.company_domain}/a", quote: "équipe" }
+    then calls fetch_page(url: "https://{lead.company_domain}/a") returns
+      Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/a", quote: "équipe 300 ateliers" }
+  task write returns "Bonjour {lead.name}, {fact.text}."
+  task merge returns contacts
+  answer ok with approve
+
+  expect done
+  expect event tool.denied in research
+  expect event task.attempt_failed in research
+}
+
+test "une note trop longue remonte au owner, qui fournit la sienne" {
+  run prospection(segment: Segment { name: "PME" }, n: 1) as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "L'entreprise équipe 300 ateliers."
+
+  task find calls search_people(segment: segment.name) returns [
+    Lead { name: "Louis Garnier", title: "Directeur", company: "Meca Est",
+           company_domain: "mecaest.example", profile_url: "https://linkedin.example/in/louis" }
+  ]
+  task research calls fetch_page(url: "https://{lead.company_domain}/a") returns
+    Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/a", quote: "équipe 300 ateliers" }
+  task write returns "Bonjour {lead.name}, je me permets de vous écrire très longuement parce que j'ai vu que {fact.text}, et que cela m'a rappelé de très nombreux échanges que nous avons eus avec des entreprises comparables, dont je voudrais vous parler en détail, en commençant par notre histoire, nos valeurs, notre équipe, puis nos tarifs et nos références."
+  task merge returns contacts
+
+  // Le owner essaie d'abord une note sans le nom : le même `ensure` la refuse.
+  answer write with provide "Bonjour, un échange ?"
+  answer write with provide "Bonjour Louis Garnier, un échange sur vos ateliers ?"
+  answer ok with approve
+
+  expect done
+  expect event ask.waiting in write
+  expect result.all(c => c.note.len <= 300)
+}
+
+test "le owner abandonne : le workflow échoue et l'application est prévenue" {
+  run prospection(segment: Segment { name: "PME" }, n: 1) as owner
+  given quota = { week: 120 }
+  task find calls search_people(segment: segment.name) returns []
+  answer find with abort
+
+  expect failed
+  expect called alert_ops
+  expect called archive_run
+}
+
+test "le quota LinkedIn bloque l'appel avant qu'il parte" {
+  run prospection(segment: Segment { name: "PME" }, n: 1) as owner
+  given quota = { week: 400 }
+  task find calls search_people(segment: segment.name) returns []
+
+  expect waiting
+  expect event gate.blocked in find
+}
+
+test "un membre ne peut pas lancer la prospection" {
+  run prospection(segment: Segment { name: "PME" }, n: 1) as member
+  given quota = { week: 0 }
+  expect failed
+}
