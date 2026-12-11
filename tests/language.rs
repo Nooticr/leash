@@ -4021,3 +4021,98 @@ test "what was started is there after its await" {
         "what is started last is awaited first",
     );
 }
+
+const SPAWNING: &str = r#"
+  spawn sub("for later") -> child
+  ask owner -> ok: Approval { label: "go?" }
+  task t -> out: Text { goal: "{child}" tools: [] ensure out.exists }
+  ensure out.exists
+  return child"#;
+
+#[test]
+fn a_spawned_run_is_begun_once_and_not_waited_for() {
+    let p = accepted(&(program(SPAWNING) + SUB));
+    let j = scratch("spawn.jsonl");
+    let asked = std::sync::Mutex::new(vec![]);
+    let go = || {
+        let mut host = Fixed(json!("v"), 0);
+        Engine::new(&p, &mut host)
+            .journal(&j)
+            .on_spawn(|req| {
+                asked.lock().unwrap().push(req.clone());
+                Ok(())
+            })
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    // The run goes on past its spawn, to the question, without the child.
+    assert!(matches!(go(), Outcome::Waiting));
+    spina::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    let done = go();
+    let asked = asked.into_inner().unwrap();
+    assert_eq!(
+        asked.len(),
+        1,
+        "played again from its journal, it spawns nothing new"
+    );
+    let req = &asked[0];
+    assert_eq!(req.workflow, "sub");
+    assert_eq!(req.inputs, json!({"x": "for later"}));
+    assert_eq!(req.role, "owner");
+    // What the step hands on is the child's id, the one it was begun under.
+    assert!(
+        matches!(done, Outcome::Done(ref v) if v == &json!(req.id)),
+        "{done:?}"
+    );
+    assert!(kinds(&j).contains(&"run.spawned".to_string()));
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+    assert!(p.plan_text(None).unwrap().contains("spawn"));
+
+    // With nothing to begin it, the step fails and says so: never a silent skip.
+    let mut host = Fixed(json!("v"), 0);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("nothing here can begin a background run")),
+        "{:?}",
+        r.outcome
+    );
+
+    plays(
+        &(program(SPAWNING)
+            + SUB
+            + r#"
+test "the spawn is on record" {
+  run main() as owner
+  answer ok with approve
+  task t returns "x"
+  expect done
+  expect event run.spawned
+}
+"#),
+    );
+    // A workflow that spawned itself would never stop.
+    refused(
+        &program(
+            r#"
+  spawn main() -> again
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out"#,
+        ),
+        "main",
+    );
+    // The id is text, not the child's result.
+    refused(
+        &(program(&SPAWNING.replace("goal: \"{child}\"", "goal: \"{child.text}\"")) + SUB),
+        "a Text has no `.text`",
+    );
+}

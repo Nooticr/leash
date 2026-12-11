@@ -215,6 +215,9 @@ pub struct Run {
     pub out_name: String,
     pub line: usize,
     pub num: usize,
+    /// `spawn`: a run of its own, begun and not waited for. The name it
+    /// gives is that run's id.
+    pub background: bool,
 }
 
 #[derive(Debug, Clone)]

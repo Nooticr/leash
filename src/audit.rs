@@ -140,6 +140,12 @@ impl Walker<'_> {
                         .step(&a, &w.name, "workflow.done", after)
                         .unwrap_or(inner);
                 }
+                Step::Run(r) if r.background => {
+                    let a = format!("{addr}.{}{idx}", r.num);
+                    if let Some(pos) = self.step(&a, &r.target, "run.spawned", after) {
+                        after = pos;
+                    }
+                }
                 Step::Run(r) => {
                     let a = format!("{addr}.{}{idx}", r.num);
                     let Some(target) = self.file.workflow(&r.target) else {

@@ -154,6 +154,8 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                 out.insert(a.clone(), (w.name.clone(), w.def));
                 places(file, &w.body.steps, &a, "", out);
             }
+            // A spawned run is a run of its own: its steps are not this one's.
+            Step::Run(r) if r.background => {}
             Step::Run(r) => {
                 if let Some(target) = file.workflow(&r.target) {
                     let a = format!("{addr}.{}{idx}", r.num);

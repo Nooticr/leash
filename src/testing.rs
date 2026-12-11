@@ -207,6 +207,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             unscripted: Arc::default(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
+        // In a test a spawned run is put on record and not played: it is a
+        // run of its own, with tests of its own.
+        rt.spawner(Arc::new(|_| Ok(())));
         rt.skew_ms = skew;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         journal = rt.into_journal();

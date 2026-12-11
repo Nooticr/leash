@@ -371,29 +371,47 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         "r{now:x}{:03x}",
         server.counter.fetch_add(1, Ordering::SeqCst) % 4096
     );
-    server
-        .starting
-        .lock()
-        .unwrap()
-        .insert(id.clone(), wf.name.clone());
-    // The journal exists from this moment: the run can be read at once.
-    if let Err(e) = std::fs::File::create(format!("{}/{id}.jsonl", server.runs)) {
-        return respond(
-            stream,
-            500,
-            &json!({"error": format!("cannot create the run's journal: {e}")}),
-        );
+    if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role) {
+        return respond(stream, 500, &json!({"error": e}));
     }
-    spawn_run(
-        server,
-        id.clone(),
-        Some((wf.name.clone(), inputs, context, role)),
-    );
     respond(
         stream,
         201,
         &json!({"id": id, "workflow": wf.name, "plan": server.program.plan}),
     )
+}
+
+/// Begins a run under a given id: asked for over HTTP, by a `spawn` step or
+/// by a schedule. An id that already has a journal is a run already begun:
+/// it is picked up where it is, never begun twice.
+fn begin(
+    server: &Arc<Server>,
+    id: &str,
+    workflow: &str,
+    inputs: Value,
+    context: Value,
+    role: &str,
+) -> Result<(), String> {
+    let path = format!("{}/{id}.jsonl", server.runs);
+    // Begun for good once its first line is written; a journal created and
+    // still empty is a run that was about to begin, and begins now.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+        spawn_run(server, id.to_string(), None);
+        return Ok(());
+    }
+    server
+        .starting
+        .lock()
+        .unwrap()
+        .insert(id.to_string(), workflow.to_string());
+    // The journal exists from this moment: the run can be read at once.
+    std::fs::File::create(&path).map_err(|e| format!("cannot create the run's journal: {e}"))?;
+    spawn_run(
+        server,
+        id.to_string(),
+        Some((workflow.to_string(), inputs, context, role.to_string())),
+    );
+    Ok(())
 }
 
 type Launch = (String, Value, Value, String);
@@ -420,12 +438,21 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
         });
         if let Some((wf, inputs, context, role)) = launch {
             loop {
-                let run = Engine::live(&server.program).journal(&path).run(
-                    Some(&wf),
-                    &inputs,
-                    &context,
-                    &role,
-                );
+                // A `spawn` step begins another run on this same server.
+                let again = server.clone();
+                let run = Engine::live(&server.program)
+                    .journal(&path)
+                    .on_spawn(move |req| {
+                        begin(
+                            &again,
+                            &req.id,
+                            &req.workflow,
+                            req.inputs.clone(),
+                            json!({}),
+                            &req.role,
+                        )
+                    })
+                    .run(Some(&wf), &inputs, &context, &role);
                 let waiting_on = match run {
                     Ok(r) if matches!(r.outcome, Outcome::Waiting) => r.pending.len(),
                     Ok(_) => break,

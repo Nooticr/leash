@@ -97,6 +97,14 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 "workflow",
                 out,
             ),
+            Step::Run(r) if r.background => line(
+                out,
+                &format!("{addr}.{}{idx}", r.num),
+                depth,
+                &r.target,
+                "spawn   ",
+                "a run of its own, not waited for",
+            ),
             Step::Run(r) => {
                 if let Some(target) = f.workflow(&r.target) {
                     workflow(

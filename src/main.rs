@@ -9,6 +9,7 @@ const USAGE: &str = "spina: a workflow language for agents
   spina plan   <program> [--workflow NAME]
   spina run    <program> --as ROLE [--workflow NAME] [--input JSON]
                 [--context JSON] [--journal RUN.jsonl]      (real agents)
+                [--background yes]     start it and return at once
   spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
   spina status <RUN.jsonl>
@@ -271,7 +272,39 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     if let Some(m) = program.missing_keys() {
         return Err(m);
     }
-    let mut engine = Engine::live(&program).print_events(true);
+    if flags.contains_key("background") {
+        return run_in_background(flags);
+    }
+    // A `spawn` step begins a process of its own, on a journal beside this
+    // run's, and this run goes on without it.
+    let beside = flags
+        .get("journal")
+        .and_then(|j| std::path::Path::new(j).parent().map(|d| d.to_path_buf()))
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let env_file = flags.get("env-file").cloned();
+    let program_path = path.to_string();
+    let mut engine = Engine::live(&program)
+        .print_events(true)
+        .on_spawn(move |req| {
+            let journal = beside.join(format!("{}.jsonl", req.id));
+            let mut args = vec![
+                "run".to_string(),
+                program_path.clone(),
+                "--workflow".into(),
+                req.workflow.clone(),
+                "--as".into(),
+                req.role.clone(),
+                "--input".into(),
+                req.inputs.to_string(),
+                "--journal".into(),
+                journal.to_string_lossy().to_string(),
+            ];
+            if let Some(f) = &env_file {
+                args.extend(["--env-file".to_string(), f.clone()]);
+            }
+            detached(&args, &journal.with_extension("log").to_string_lossy())
+        });
     if let Some(j) = flags.get("journal") {
         engine = engine.journal(j);
     }
@@ -301,6 +334,50 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
             Ok(1)
         }
     }
+}
+
+/// Starts this same program again with `args`, cut loose from this process:
+/// it goes on after we are gone, and what it prints goes to `log`.
+fn detached(args: &[String], log: &str) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let out = std::fs::File::create(log).map_err(|e| format!("{log}: {e}"))?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(exe);
+    cmd.args(args).stdin(Stdio::null()).stdout(out).stderr(err);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A group of its own: closing the terminal does not take it along.
+        cmd.process_group(0);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// `spina run ... --background yes`: the run is begun and the command returns.
+fn run_in_background(flags: &HashMap<String, String>) -> Result<i32, String> {
+    let journal = flags.get("journal").ok_or(
+        "--background needs --journal FILE: the journal is how the run is followed and answered",
+    )?;
+    let mut args: Vec<String> = vec![];
+    let mut it = std::env::args().skip(1);
+    while let Some(a) = it.next() {
+        if a == "--background" {
+            it.next();
+        } else {
+            args.push(a);
+        }
+    }
+    let log = std::path::Path::new(journal)
+        .with_extension("log")
+        .to_string_lossy()
+        .to_string();
+    detached(&args, &log)?;
+    println!("-- started in the background");
+    println!("   journal: {journal}");
+    println!("   output:  {log}");
+    println!("   follow it with: spina status {journal}");
+    Ok(0)
 }
 
 fn strs(v: &Value, sep: &str) -> String {

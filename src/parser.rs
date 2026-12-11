@@ -831,7 +831,12 @@ impl<'s> Parser<'s> {
             let mut w = self.workflow(false)?;
             w.num = next_num(n);
             Ok(Step::Workflow(w))
-        } else if self.eat_kw("run") {
+        } else if self.is_kw("run")
+            || (self.is_kw("spawn") && matches!(self.peek_n(1), Tok::Ident(_)))
+        {
+            // `spawn wf(args) -> id`: a run of its own, in the background.
+            let background = self.is_kw("spawn");
+            self.bump();
             let target = self.ident()?;
             self.expect_sym("(")?;
             let mut args = vec![];
@@ -848,6 +853,7 @@ impl<'s> Parser<'s> {
                 out_name,
                 line,
                 num: next_num(n),
+                background,
             }))
         } else if self.is_kw("start") && matches!(self.peek_n(1), Tok::Ident(_)) {
             // `start wf(args) -> job` … `await job -> out`: the workflow
@@ -900,6 +906,7 @@ impl<'s> Parser<'s> {
                 out_name,
                 line,
                 num,
+                background: false,
             });
             Ok(Step::Parallel(vec![run, Step::Seq(between)], line))
         } else if self.is_kw("await") && matches!(self.peek_n(1), Tok::Ident(_)) {

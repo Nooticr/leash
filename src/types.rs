@@ -509,10 +509,13 @@ impl Typer<'_> {
                             );
                         }
                     }
-                    scopes
-                        .last_mut()
-                        .unwrap()
-                        .insert(r.out_name.clone(), target.map(|t| t.out_type.clone()));
+                    // A spawned run hands back its id, not its result.
+                    let made = if r.background {
+                        Some(Type::Text)
+                    } else {
+                        target.map(|t| t.out_type.clone())
+                    };
+                    scopes.last_mut().unwrap().insert(r.out_name.clone(), made);
                 }
                 Step::Ask(a) => {
                     if let Some(e) = &a.show {

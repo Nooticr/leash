@@ -268,6 +268,7 @@ pub struct Engine<'a> {
     journal: Option<String>,
     print: bool,
     observers: Vec<Observer<'a>>,
+    spawner: Option<runtime::Spawner<'a>>,
 }
 
 impl<'a> Engine<'a> {
@@ -278,6 +279,7 @@ impl<'a> Engine<'a> {
             journal: None,
             print: false,
             observers: vec![],
+            spawner: None,
         }
     }
 
@@ -301,6 +303,17 @@ impl<'a> Engine<'a> {
     /// Sees every new event of the run as it is written: the live feed.
     pub fn on_event(mut self, f: impl FnMut(&Value) + Send + 'a) -> Self {
         self.observers.push(Box::new(f));
+        self
+    }
+
+    /// How the runs asked for by `spawn` steps begin. The command line starts
+    /// a process for each and the server a thread; an application gives its
+    /// own. Without one, a `spawn` step fails, and says so.
+    pub fn on_spawn(
+        mut self,
+        f: impl Fn(&runtime::Spawn) -> Result<(), String> + Send + Sync + 'a,
+    ) -> Self {
+        self.spawner = Some(std::sync::Arc::new(f));
         self
     }
 
@@ -365,6 +378,9 @@ impl<'a> Engine<'a> {
             None => (wf, inputs, context, role),
         };
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
+        if let Some(s) = self.spawner {
+            rt.spawner(s);
+        }
         let outcome = rt.launch(wf, inputs, context, role);
         Ok(Run {
             outcome,

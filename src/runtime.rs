@@ -224,6 +224,21 @@ type R<T> = Result<T, Stop>;
 
 pub type Observer<'a> = Box<dyn FnMut(&Value) + Send + 'a>;
 
+/// A run to begin on its own, asked for by a `spawn` step.
+#[derive(Debug, Clone)]
+pub struct Spawn {
+    /// The id of the new run. The same step of the same run always asks for
+    /// the same id: begun twice, it is still one run.
+    pub id: String,
+    pub workflow: String,
+    pub inputs: Value,
+    pub role: String,
+}
+
+/// What begins a spawned run: a process, a thread, a queue. The engine does
+/// not choose; whoever embeds it does.
+pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 'a>;
+
 /// `'a` is how long the program lives, `'h` how long this host is lent for:
 /// a loop played side by side lends each item's runtime a host of its own.
 pub struct Runtime<'a, 'h> {
@@ -246,6 +261,9 @@ pub struct Runtime<'a, 'h> {
     till: Arc<Mutex<()>>,
     /// What names this run in the keys of its tool calls.
     run_id: String,
+    /// Who started the run: a spawned run is started by the same role.
+    role: String,
+    spawner: Option<Spawner<'a>>,
     /// The names each enclosing `repeat` condition reads.
     round_reads: Vec<Vec<String>>,
     /// A judge's turn, kept until the event that records it can be written.
@@ -297,6 +315,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_turns: vec![],
             till: Arc::new(Mutex::new(())),
             run_id: String::new(),
+            role: String::new(),
+            spawner: None,
             rounds: vec![],
             skew_ms: 0,
             yields: vec![],
@@ -312,6 +332,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// A second runtime for work done at the same time as this one's: it
     /// stands where this one stands and sees what it sees, with a host of
     /// its own. The journal, the budgets and the people told are shared.
+    /// How this run begins the runs its `spawn` steps ask for.
+    pub fn spawner(&mut self, s: Spawner<'a>) {
+        self.spawner = Some(s);
+    }
+
     fn worker<'w>(&self, host: &'w mut (dyn Host + 'w)) -> Runtime<'a, 'w> {
         Runtime {
             file: self.file,
@@ -328,6 +353,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             budgets: self.budgets.clone(),
             till: self.till.clone(),
             run_id: self.run_id.clone(),
+            role: self.role.clone(),
+            spawner: self.spawner.clone(),
             rounds: self.rounds.clone(),
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
@@ -353,6 +380,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         context: &Value,
         role: &str,
     ) -> Outcome {
+        self.role = role.to_string();
         // A run that has ended stays ended: looking at it again changes nothing.
         match self.journal.with(|j| j.ended()) {
             Some(Ok(v)) => return Outcome::Done(v),
@@ -832,6 +860,53 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if let Some(n) = &w.out_name {
                         self.bind(n, v);
                     }
+                }
+                Step::Run(r) if r.background => {
+                    let target = self
+                        .file
+                        .workflow(&r.target)
+                        .expect("checked at compile time");
+                    let a = format!("{addr}.{}{idx}", r.num);
+                    let p = format!("{path}/{}{idx}", target.name);
+                    // Begun once: a run played again from its journal does
+                    // not begin its children again.
+                    if let Some(ev) = self.journal.recorded(&a, "run.spawned", 0) {
+                        self.bind(&r.out_name, ev["data"]["child"].clone());
+                        continue;
+                    }
+                    let mut inputs = serde_json::Map::new();
+                    for (e, param) in r.args.iter().zip(&target.params) {
+                        let v = self.ev(e)?;
+                        conform(&v, &param.ty, self.file).map_err(|m| {
+                            Stop::Failed(format!("`spawn {}`, `{}`: {m}", r.target, param.name))
+                        })?;
+                        inputs.insert(param.name.clone(), v);
+                    }
+                    let place: String = a
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                        .collect();
+                    let req = Spawn {
+                        id: format!("{}-{place}", self.run_id),
+                        workflow: target.name.clone(),
+                        inputs: Value::Object(inputs),
+                        role: self.role.clone(),
+                    };
+                    let begun = match &self.spawner {
+                        Some(begin) => begin(&req),
+                        None => Err("nothing here can begin a background run".to_string()),
+                    };
+                    if let Err(m) = begun {
+                        return Err(Stop::Failed(format!("`spawn {}`: {m}", r.target)));
+                    }
+                    self.emit(
+                        &a,
+                        &p,
+                        "run.spawned",
+                        0,
+                        json!({"workflow": req.workflow, "inputs": req.inputs, "child": req.id}),
+                    );
+                    self.bind(&r.out_name, Value::String(req.id));
                 }
                 Step::Run(r) => {
                     let target = self
