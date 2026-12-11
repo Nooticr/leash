@@ -23,6 +23,8 @@ pub struct Journal {
     /// Set when a line could not be written: a run must not go on unrecorded.
     pub broken: Option<String>,
     cost: HashMap<String, i64>,
+    /// Time spent in model turns and tool calls, per task.
+    ms: HashMap<String, i64>,
     answers: HashMap<String, Vec<Value>>,
     last_err: HashMap<String, String>,
     pub events: Vec<Value>,
@@ -44,6 +46,7 @@ impl Journal {
             interrupted: HashMap::new(),
             broken: None,
             cost: HashMap::new(),
+            ms: HashMap::new(),
             answers: HashMap::new(),
             last_err: HashMap::new(),
             events: vec![],
@@ -103,6 +106,18 @@ impl Journal {
         Ok(j)
     }
 
+    /// The plan this run is on: the one it started with, unless it has been
+    /// carried over to a later version of the program since.
+    pub fn plan_now(&self) -> String {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| e["kind"] == "run.migrated")
+            .and_then(|e| e["data"]["to"].as_str().map(String::from))
+            .or_else(|| self.first_plan())
+            .unwrap_or_default()
+    }
+
     pub fn first_plan(&self) -> Option<String> {
         self.events
             .first()
@@ -119,6 +134,9 @@ impl Journal {
                 self.done.insert(addr, d["output"].clone());
             }
             "task.started" => *self.started.entry(addr).or_default() += 1,
+            "agent.turn" | "tool.returned" => {
+                *self.ms.entry(addr).or_default() += d["ms"].as_i64().unwrap_or(0)
+            }
             "task.attempt_interrupted" => *self.interrupted.entry(addr).or_default() += 1,
             "task.attempt_failed" => {
                 *self.failed.entry(addr.clone()).or_default() += 1;
@@ -179,6 +197,16 @@ impl Journal {
     }
     pub fn interrupted(&self, addr: &str) -> u32 {
         self.interrupted.get(addr).copied().unwrap_or(0)
+    }
+    pub fn ms(&self, addr: &str) -> i64 {
+        self.ms.get(addr).copied().unwrap_or(0)
+    }
+    /// When a question was first put, in milliseconds since 1970.
+    pub fn waiting_since(&self, id: &str) -> Option<u64> {
+        self.events
+            .iter()
+            .find(|e| e["kind"] == "ask.waiting" && e["data"]["id"] == id)
+            .and_then(|e| e["ts"].as_u64())
     }
     pub fn cost(&self, addr: &str) -> i64 {
         self.cost.get(addr).copied().unwrap_or(0)
@@ -328,6 +356,19 @@ pub fn fmt_event(ev: &Value) -> String {
         "task.attempt_interrupted" => {
             format!("attempt {} was cut short: it is run again", d["attempt"])
         }
+        "branch.taken" => format!("{}  ({} branch)", s(&d["condition"]), s(&d["taken"])),
+        "repeat.round" => format!(
+            "round {} of {}: {}",
+            d["round"],
+            d["of"],
+            if d["met"] == true {
+                "condition met"
+            } else {
+                "not yet"
+            }
+        ),
+        "ask.timeout" => format!("no answer after {}", s(&d["after"])),
+        "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
         "ensure.passed" => s(&d["ensure"]),

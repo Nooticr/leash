@@ -14,6 +14,11 @@ const USAGE: &str = "aether: a workflow language for agents
   aether status <RUN.jsonl>
   aether audit  <program> <RUN.jsonl>     was the whole plan played?
   aether serve  <program> [--port 7700] [--runs DIR]
+  aether migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
+  aether doctor <program>                 the keys this machine must hold
+  aether fmt    <file-or-dir> [--check yes]   one layout for every program
+
+Any command takes --env-file FILE (lines of NAME=value) for the keys.
 
 <program> is a .aether file, or a directory holding a main.aether.
 Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
@@ -39,6 +44,26 @@ fn real_main() -> i32 {
             i += 1;
         }
     }
+    if let Some(file) = flags.get("env-file") {
+        match std::fs::read_to_string(file) {
+            Ok(text) => {
+                for line in text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                {
+                    if let Some((name, value)) = line.split_once('=') {
+                        let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
+                        std::env::set_var(name.trim().trim_start_matches("export "), value);
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{file}: {e}");
+                return 1;
+            }
+        }
+    }
     let result = match pos.first().map(String::as_str) {
         Some("check") if pos.len() == 2 => load(&pos[1]).map(|p| {
             println!(
@@ -57,6 +82,9 @@ fn real_main() -> i32 {
         Some("status") if pos.len() == 2 => cmd_status(&pos[1]),
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
+        Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
+        Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         _ => {
             eprintln!("{USAGE}");
             return 1;
@@ -73,12 +101,107 @@ fn real_main() -> i32 {
 
 fn load(path: &str) -> Result<Program, String> {
     Program::load(path).map_err(|errs| {
+        let shown: Vec<String> = errs.iter().map(|e| aether::with_source(e)).collect();
         format!(
             "{}\n{} error(s): nothing was run",
-            errs.join("\n"),
+            shown.join("\n"),
             errs.len()
         )
     })
+}
+
+fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
+    let program = load(program)?;
+    match aether::migrate::migrate(&program, journal) {
+        Ok(summary) => {
+            println!("{summary}");
+            Ok(0)
+        }
+        Err(problems) => Err(format!(
+            "this run cannot be carried over:\n  {}\nIt can still finish on the program it started with.",
+            problems.join("\n  ")
+        )),
+    }
+}
+
+fn cmd_doctor(path: &str) -> Result<i32, String> {
+    let program = load(path)?;
+    let needs = program.needs();
+    if needs.is_empty() {
+        println!("this program names no key");
+    }
+    for n in &needs {
+        let state = match (n.set, n.required) {
+            (true, _) => "set",
+            (false, true) => "MISSING",
+            (false, false) => "not set (a local model may not need it)",
+        };
+        println!("{:<24} {:<26} {state}", n.what, n.var);
+    }
+    for a in &program.file.agents {
+        println!(
+            "agent {:<18} {} {}{}",
+            a.name,
+            a.provider,
+            a.model,
+            a.url
+                .as_deref()
+                .map(|u| format!(" at {u}"))
+                .unwrap_or_default()
+        );
+    }
+    for e in program.file.tools.iter().chain(&program.file.handler_sets) {
+        println!(
+            "{:<24} {}",
+            e.name,
+            e.url.as_deref().unwrap_or("(no url: usable in tests only)")
+        );
+    }
+    Ok(if program.missing_keys().is_some() {
+        1
+    } else {
+        0
+    })
+}
+
+fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
+    let mut files = vec![];
+    let mut stack = vec![std::path::PathBuf::from(path)];
+    while let Some(p) = stack.pop() {
+        if p.is_dir() {
+            for e in std::fs::read_dir(&p)
+                .map_err(|e| format!("{}: {e}", p.display()))?
+                .flatten()
+            {
+                stack.push(e.path());
+            }
+        } else if p.extension().is_some_and(|x| x == "aether") {
+            files.push(p);
+        }
+    }
+    files.sort();
+    let mut changed = 0;
+    for f in &files {
+        let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let out = aether::format::format(&src).map_err(|e| format!("{}: {e}", f.display()))?;
+        if out != src {
+            changed += 1;
+            println!(
+                "{} {}",
+                if check { "would format" } else { "formatted" },
+                f.display()
+            );
+            if !check {
+                std::fs::write(f, out).map_err(|e| format!("{}: {e}", f.display()))?;
+            }
+        }
+    }
+    println!(
+        "{} file(s), {changed} {}",
+        files.len(),
+        if check { "to format" } else { "formatted" }
+    );
+    Ok(if check && changed > 0 { 1 } else { 0 })
 }
 
 fn cmd_test(path: &str) -> Result<i32, String> {
@@ -127,6 +250,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
         .get("as")
         .ok_or("--as ROLE is required: who is running this?")?;
     let (inputs, context) = (json_flag(flags, "input")?, json_flag(flags, "context")?);
+    if let Some(m) = program.missing_keys() {
+        return Err(m);
+    }
     let mut engine = Engine::live(&program).print_events(true);
     if let Some(j) = flags.get("journal") {
         engine = engine.journal(j);
@@ -206,6 +332,16 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         s["state"].as_str().unwrap_or(""),
         s["events"]
     );
+    let c = &s["cost"];
+    println!(
+        "cost: {} model turn(s), {} tokens in, {} out, {} tool call(s), {} attempt(s) refused, {:.1}s busy",
+        c["model_turns"],
+        c["input_tokens"],
+        c["output_tokens"],
+        c["tool_calls"],
+        c["attempts_refused"],
+        c["busy_ms"].as_u64().unwrap_or(0) as f64 / 1000.0
+    );
     for step in s["steps"].as_array().into_iter().flatten() {
         let (state, path) = (
             step["state"].as_str().unwrap_or(""),
@@ -250,6 +386,10 @@ fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
 
 fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
+    // Found now, by whoever starts the server, not by the first run at night.
+    if let Some(m) = program.missing_keys() {
+        return Err(m);
+    }
     let port = flags.get("port").map(String::as_str).unwrap_or("7700");
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     aether::serve::serve(program, runs, &format!("127.0.0.1:{port}"))?;

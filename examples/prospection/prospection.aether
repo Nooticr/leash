@@ -13,7 +13,7 @@ workflow prospection(segment: Segment, n: Int = 5) -> List<Contact> {
   before task { log audit }
   on fail {
     retry 2
-    then ask owner "La tâche n'aboutit pas" { retry | provide | abort }
+      then ask owner "La tâche n'aboutit pas" { retry | provide | abort }
   }
   gate tool_call linkedin.* { require quota.week < 400 }
 

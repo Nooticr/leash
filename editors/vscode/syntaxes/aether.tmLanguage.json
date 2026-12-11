@@ -1,0 +1,61 @@
+{
+  "name": "Aether",
+  "scopeName": "source.aether",
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#string" },
+    { "include": "#declaration" },
+    { "include": "#step" },
+    { "include": "#setting" },
+    { "include": "#keyword" },
+    { "include": "#constant" },
+    { "include": "#type" },
+    { "include": "#number" },
+    { "include": "#operator" }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.double-slash.aether", "match": "//.*$" },
+    "string": {
+      "name": "string.quoted.double.aether",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.aether", "match": "\\\\[n\"\\\\{}]" },
+        {
+          "name": "meta.interpolation.aether",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.aether" } },
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.aether" } },
+          "patterns": [{ "name": "variable.other.aether", "match": "[\\p{L}_][\\p{L}\\p{N}_.]*" }]
+        }
+      ]
+    },
+    "declaration": {
+      "match": "\\b(workflow|task|agent|tools|handlers|type|test)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": {
+        "1": { "name": "keyword.declaration.aether" },
+        "2": { "name": "entity.name.function.aether" }
+      }
+    },
+    "step": {
+      "name": "keyword.control.aether",
+      "match": "\\b(run|ask|for|in|parallel|if|else|repeat|up|to|until|yield|return|ensure|check|judge|import|use)\\b"
+    },
+    "setting": {
+      "match": "\\b(label|goal|tools|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|credits|time|decide|watch)(?=\\s*:)",
+      "name": "variable.parameter.aether"
+    },
+    "keyword": {
+      "name": "keyword.other.aether",
+      "match": "\\b(on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
+    },
+    "constant": {
+      "name": "constant.language.aether",
+      "match": "\\b(true|false|auto|done|failed|waiting|refused|approve|reject|anthropic|openai|http|off|low|medium|high|xhigh|max)\\b"
+    },
+    "type": { "name": "support.type.aether", "match": "\\b(Text|Int|Bool|Url|Approval|List|\\p{Lu}[\\p{L}\\p{N}_]*)\\b" },
+    "number": { "name": "constant.numeric.aether", "match": "\\b\\d+(s|m|h|d)?\\b" },
+    "operator": { "name": "keyword.operator.aether", "match": "->|=>|==|!=|>=|<=|&&|\\|\\||[<>!+\\-*=]" }
+  }
+}

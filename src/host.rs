@@ -62,6 +62,9 @@ pub struct Turn {
     pub text: String,
     pub calls: Vec<ToolCall>,
     pub raw: Value,
+    /// What the turn cost, as the provider counts it. 0 when it does not say.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 /// What a handler receives when a hook says `call name`.

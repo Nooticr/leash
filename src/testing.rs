@@ -177,6 +177,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     let refusal = crate::runtime::preflight(file, wf, &inputs, &context, &test.role).err();
     let mut journal = Journal::open(None, plan, false).expect("an in-memory journal");
     let mut called = vec![];
+    let mut skew = 0u64;
     let mut unscripted: Vec<String> = vec![];
     let mut used = vec![false; test.steps.len()];
     let mut outcome;
@@ -189,6 +190,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             unscripted: vec![],
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
+        rt.skew_ms = skew;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         journal = rt.into_journal();
         called.append(&mut host.called);
@@ -227,7 +229,15 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             }
         }
         if !answered {
-            break;
+            // Nobody answers: if the test says time goes by, it does, once
+            // per `later`, and the run is looked at again.
+            let wait = test.steps.iter().enumerate().find_map(|(i, s)| match s {
+                TestStep::Later(d) if !used[i] => Some((i, d)),
+                _ => None,
+            });
+            let Some((i, d)) = wait else { break };
+            used[i] = true;
+            skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
         }
         journal.rewind();
     }

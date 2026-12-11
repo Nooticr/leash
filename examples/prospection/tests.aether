@@ -9,10 +9,10 @@ test "tout se passe bien" {
 
   task find calls search_people(segment: segment.name) returns [
     Lead { name: "Camille Roy", title: "COO", company: "Atelier Nord",
-           company_domain: "ateliernord.example", profile_url: "https://linkedin.example/in/camille-roy" }
+      company_domain: "ateliernord.example", profile_url: "https://linkedin.example/in/camille-roy" }
   ]
   task research calls fetch_page(url: "https://{lead.company_domain}/about") returns
-    Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/about", quote: "équipe 300 ateliers" }
+      Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/about", quote: "équipe 300 ateliers" }
   task write returns "Bonjour {lead.name}, j'ai vu que {fact.text}. Seriez-vous ouverte à un échange ?"
   task merge returns contacts
 
@@ -32,7 +32,7 @@ test "un outil interdit est refusé, la tentative suivante passe" {
 
   task find calls search_people(segment: segment.name) returns [
     Lead { name: "Hugo Marchand", title: "Achats", company: "Brico Sud",
-           company_domain: "bricosud.example", profile_url: "https://linkedin.example/in/hugo" }
+      company_domain: "bricosud.example", profile_url: "https://linkedin.example/in/hugo" }
   ]
   // La recherche n'a droit qu'à fetch_page : son premier essai triche.
   task research
@@ -56,10 +56,10 @@ test "une note trop longue remonte au owner, qui fournit la sienne" {
 
   task find calls search_people(segment: segment.name) returns [
     Lead { name: "Louis Garnier", title: "Directeur", company: "Meca Est",
-           company_domain: "mecaest.example", profile_url: "https://linkedin.example/in/louis" }
+      company_domain: "mecaest.example", profile_url: "https://linkedin.example/in/louis" }
   ]
   task research calls fetch_page(url: "https://{lead.company_domain}/a") returns
-    Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/a", quote: "équipe 300 ateliers" }
+      Fact { text: "{lead.company} équipe 300 ateliers", source: "https://{lead.company_domain}/a", quote: "équipe 300 ateliers" }
   task write returns "Bonjour {lead.name}, je me permets de vous écrire très longuement parce que j'ai vu que {fact.text}, et que cela m'a rappelé de très nombreux échanges que nous avons eus avec des entreprises comparables, dont je voudrais vous parler en détail, en commençant par notre histoire, nos valeurs, notre équipe, puis nos tarifs et nos références."
   task merge returns contacts
 

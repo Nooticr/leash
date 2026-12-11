@@ -25,9 +25,42 @@ struct Checker<'a> {
 
 type Scopes = Vec<HashSet<String>>;
 
+/// " (did you mean `x`?)" when a known name is one or two keystrokes away.
+fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
+    fn distance(a: &str, b: &str) -> usize {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut prev = row[0];
+            row[0] = i;
+            for j in 1..=b.len() {
+                let cur = row[j];
+                row[j] = (prev + usize::from(a[i - 1] != b[j - 1]))
+                    .min(row[j] + 1)
+                    .min(row[j - 1] + 1);
+                prev = cur;
+            }
+        }
+        row[b.len()]
+    }
+    let best = known
+        .filter(|k| *k != name)
+        .map(|k| (distance(name, k), k))
+        .filter(|(d, k)| *d <= 2 && *d < k.chars().count().max(name.chars().count()))
+        .min();
+    match best {
+        Some((_, k)) => format!(" (did you mean `{k}`?)"),
+        None => String::new(),
+    }
+}
+
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 29] = [
+pub const EVENT_KINDS: [&str; 33] = [
+    "run.migrated",
+    "branch.taken",
+    "repeat.round",
+    "ask.timeout",
     "run.started",
     "run.done",
     "run.failed",
@@ -155,7 +188,8 @@ impl<'a> Checker<'a> {
         match t {
             Type::List(inner) => self.ty(inner, line),
             Type::Named(n) if !self.types.contains(n.as_str()) => {
-                self.err(line, format!("type `{n}` is not declared"))
+                let hint = near(n, self.types.iter().copied());
+                self.err(line, format!("type `{n}` is not declared{hint}"))
             }
             _ => {}
         }
@@ -165,7 +199,10 @@ impl<'a> Checker<'a> {
         if !self.f.roles.iter().any(|x| x == r) {
             self.err(
                 line,
-                format!("role `{r}` is not declared (`use roles {{ ... }}`)"),
+                format!(
+                    "role `{r}` is not declared (`use roles {{ ... }}`){}",
+                    near(r, self.f.roles.iter().map(String::as_str))
+                ),
             );
         }
     }
@@ -193,9 +230,8 @@ impl<'a> Checker<'a> {
             "run.started" => "use `before workflow`",
             "run.done" => "use `on finalize`",
             "run.failed" => "use `on error`",
-            "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" => {
-                "no hook can see it"
-            }
+            "ask.answered" | "hook.fired" | "handler.called" | "handler.failed"
+            | "run.migrated" => "no hook can see it",
             _ => return,
         };
         self.err(line, format!("`on event {kind}` would never fire: {hint}"));
@@ -233,7 +269,8 @@ impl<'a> Checker<'a> {
 
     fn agent_ref(&mut self, name: &str, line: usize) {
         if self.f.agent(name).is_none() {
-            self.err(line, format!("agent `{name}` is not declared"));
+            let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
+            self.err(line, format!("agent `{name}` is not declared{hint}"));
         }
     }
 
@@ -292,7 +329,11 @@ impl<'a> Checker<'a> {
                         out.insert(&w.name);
                         flow_names(&w.body.steps, out);
                     }
-                    Step::For(f) => flow_names(&f.steps, out),
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                        for b in s.blocks() {
+                            flow_names(b, out);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -311,7 +352,11 @@ impl<'a> Checker<'a> {
                         asks.insert(&a.out_name);
                     }
                     Step::Workflow(w) => names(&w.body.steps, tasks, asks),
-                    Step::For(f) => names(&f.steps, tasks, asks),
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                        for b in s.blocks() {
+                            names(b, tasks, asks);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -522,6 +567,14 @@ impl<'a> Checker<'a> {
             }
             inh.access = Some(acc);
         }
+        if let Some(t) = b.budget.as_ref().and_then(|x| x.time.as_deref()) {
+            if crate::expr::duration_ms(t).is_none() {
+                self.err(
+                    w.line,
+                    format!("`time: {t}`: a duration is a number and s, m, h or d"),
+                );
+            }
+        }
         if let Some(a) = b.autonomy {
             if a < inh.autonomy {
                 self.err(
@@ -592,7 +645,11 @@ impl<'a> Checker<'a> {
                     Step::Task(t) => out.push((&t.name, t.line)),
                     Step::Workflow(w) => out.push((&w.name, w.line)),
                     Step::Ask(a) => out.push((&a.out_name, a.line)),
-                    Step::For(f) => collect(&f.steps, out),
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                        for b in s.blocks() {
+                            collect(b, out);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -654,7 +711,14 @@ impl<'a> Checker<'a> {
                 }
                 Step::Run(r) => {
                     match self.f.workflow(&r.target) {
-                        None => self.err(r.line, format!("`run {}`: no such workflow", r.target)),
+                        None => {
+                            let hint =
+                                near(&r.target, self.f.workflows.iter().map(|w| w.name.as_str()));
+                            self.err(
+                                r.line,
+                                format!("`run {}`: no such workflow{hint}", r.target),
+                            )
+                        }
                         Some(target) => {
                             let required =
                                 target.params.iter().filter(|p| p.default.is_none()).count();
@@ -704,10 +768,76 @@ impl<'a> Checker<'a> {
                     if let Some(e) = &a.show {
                         self.names(e, scopes, &mut vec![], a.line);
                     }
-                    if let Some((_, acts)) = &a.timeout {
-                        self.observers(acts, "timeout");
+                    if let Some((after, acts)) = &a.timeout {
+                        if crate::expr::duration_ms(after).is_none() {
+                            self.err(
+                                a.line,
+                                format!(
+                                    "`timeout {after}`: a duration is a number and s, m, h or d"
+                                ),
+                            );
+                        }
+                        // Time running out may tell people, or end the run.
+                        let told: Vec<Action> = acts
+                            .iter()
+                            .filter(|x| !matches!(x, Action::Abort))
+                            .cloned()
+                            .collect();
+                        self.observers(&told, "timeout");
+                        if acts.is_empty() {
+                            self.err(a.line, "`timeout` needs what to do then: `then notify ...` or `then abort`".into());
+                        }
                     }
                     self.bind(scopes, &a.out_name, a.line);
+                }
+                Step::If(i) => {
+                    self.names(&i.cond, scopes, &mut vec![], i.line);
+                    let yields = |b: &[Step]| b.iter().any(|s| matches!(s, Step::Yield(..)));
+                    for branch in [&i.then, &i.els] {
+                        // What a branch produces exists only if it was taken:
+                        // it stays inside, and comes out through `yield`.
+                        scopes.push(HashSet::new());
+                        self.steps(branch, scopes, inh, true);
+                        scopes.pop();
+                    }
+                    match &i.bind {
+                        Some(b) => {
+                            if !yields(&i.then) || !yields(&i.els) {
+                                self.err(i.line, format!("`{b} = if ...` needs a `yield` in both branches, and an `else`"));
+                            }
+                            self.bind(scopes, b, i.line);
+                        }
+                        None if yields(&i.then) || yields(&i.els) => self.err(
+                            i.line,
+                            "this `if` yields a value: give it a name (`name = if ...`)".into(),
+                        ),
+                        None => {}
+                    }
+                }
+                Step::Repeat(r) => {
+                    if r.max < 1 {
+                        self.err(r.line, "`repeat up to` needs at least 1 round".into());
+                    }
+                    scopes.push(HashSet::from(["round".to_string()]));
+                    self.steps(&r.steps, scopes, inh, true);
+                    // The condition is read at the end of a round, with what it produced.
+                    self.names(&r.until, scopes, &mut vec![], r.line);
+                    scopes.pop();
+                    let yields = r.steps.iter().any(|s| matches!(s, Step::Yield(..)));
+                    match &r.bind {
+                        Some(b) => {
+                            if !yields {
+                                self.err(r.line, format!("`{b} = repeat ...` never yields"));
+                            }
+                            self.bind(scopes, b, r.line);
+                        }
+                        None if yields => self.err(
+                            r.line,
+                            "this `repeat` yields a value: give it a name (`name = repeat ...`)"
+                                .into(),
+                        ),
+                        None => {}
+                    }
                 }
                 Step::For(f) => {
                     self.names(&f.iter, scopes, &mut vec![], f.line);
@@ -736,13 +866,13 @@ impl<'a> Checker<'a> {
                 Step::Return(e, line) => {
                     self.names(e, scopes, &mut vec![], *line);
                     if in_for {
-                        self.err(*line, "`return` inside a `for`: use `yield`".into());
+                        self.err(*line, "`return` inside a block: a workflow returns at its end (use `yield` to hand a value out of the block)".into());
                     }
                 }
                 Step::Yield(e, line) => {
                     self.names(e, scopes, &mut vec![], *line);
                     if !in_for {
-                        self.err(*line, "`yield` outside a `for`".into());
+                        self.err(*line, "`yield` outside a `for`, `if` or `repeat`".into());
                     }
                 }
             }
@@ -786,7 +916,10 @@ impl<'a> Checker<'a> {
             if !self.tools.contains(tool.as_str()) {
                 self.err(
                     t.line,
-                    format!("tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`)"),
+                    format!(
+                        "tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`){}",
+                        near(tool, self.tools.iter().copied())
+                    ),
                 );
             }
         }
@@ -860,7 +993,17 @@ impl<'a> Checker<'a> {
             Expr::Lit(_) => {}
             Expr::Var(n) => {
                 if !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) {
-                    self.err(line, format!("`{n}` is read before anything produces it"));
+                    let known: Vec<&str> = scopes
+                        .iter()
+                        .flatten()
+                        .map(String::as_str)
+                        .chain(locals.iter().map(String::as_str))
+                        .collect();
+                    let hint = near(n, known.into_iter());
+                    self.err(
+                        line,
+                        format!("`{n}` is read before anything produces it{hint}"),
+                    );
                 }
             }
             Expr::Str(parts) => {
@@ -940,7 +1083,11 @@ impl<'a> Checker<'a> {
                 match s {
                     Step::Run(r) => out.push(&r.target),
                     Step::Workflow(w) => targets(&w.body.steps, out),
-                    Step::For(f) => targets(&f.steps, out),
+                    Step::For(_) | Step::If(_) | Step::Repeat(_) => {
+                        for b in s.blocks() {
+                            targets(b, out);
+                        }
+                    }
                     _ => {}
                 }
             }

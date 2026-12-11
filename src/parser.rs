@@ -346,6 +346,13 @@ impl<'s> Parser<'s> {
                     None
                 };
                 t.steps.push(TestStep::Answer(n, choice, value));
+            } else if self.eat_kw("later") {
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => {
+                        t.steps.push(TestStep::Later(d))
+                    }
+                    _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
+                }
             } else if self.eat_kw("expect") {
                 let e = if self.is_kw("done")
                     || self.is_kw("failed")
@@ -370,7 +377,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer` and `expect`",
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later` and `expect`",
                 );
             }
         }
@@ -724,13 +731,23 @@ impl<'s> Parser<'s> {
             Ok(Step::Ask(a))
         } else if self.is_kw("for") {
             Ok(Step::For(self.for_loop(None, n)?))
+        } else if self.is_kw("if") {
+            Ok(Step::If(self.if_step(None, n)?))
+        } else if self.is_kw("repeat") {
+            Ok(Step::Repeat(self.repeat(None, n)?))
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
-            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for")
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat")
         {
             let bind = self.ident()?;
             self.bump();
-            Ok(Step::For(self.for_loop(Some(bind), n)?))
+            if self.is_kw("for") {
+                Ok(Step::For(self.for_loop(Some(bind), n)?))
+            } else if self.is_kw("if") {
+                Ok(Step::If(self.if_step(Some(bind), n)?))
+            } else {
+                Ok(Step::Repeat(self.repeat(Some(bind), n)?))
+            }
         } else if self.is_kw("ensure") {
             Ok(Step::Ensure(self.ensure()?, line))
         } else if self.eat_kw("return") {
@@ -739,9 +756,66 @@ impl<'s> Parser<'s> {
             Ok(Step::Yield(self.expr()?, line))
         } else {
             self.err(
-                "expected a step (`task`, `workflow`, `run`, `ask`, `for`, `ensure`, `return`)",
+                "expected a step (`task`, `workflow`, `run`, `ask`, `for`, `if`, `repeat`, `ensure`, `return`)",
             )
         }
+    }
+
+    /// What was written from `start` to the token just read, with its
+    /// spacing flattened, as a number.
+    fn fingerprint(&self, start: usize) -> u32 {
+        let end = self.toks[self.pos - 1].end;
+        let flat: Vec<&str> = self.src[start..end].split_whitespace().collect();
+        crate::journal::key_of(&[&flat.join(" ")])
+    }
+
+    fn block(&mut self, n: &mut usize) -> PResult<Vec<Step>> {
+        self.expect_sym("{")?;
+        let mut steps = vec![];
+        while !self.is_sym("}") {
+            steps.push(self.step(n)?);
+        }
+        self.expect_sym("}")?;
+        Ok(steps)
+    }
+
+    fn if_step(&mut self, bind: Option<String>, n: &mut usize) -> PResult<IfStep> {
+        let line = self.line();
+        self.expect_kw("if")?;
+        let (cond, src) = self.expr_src()?;
+        let then = self.block(n)?;
+        let els = if self.eat_kw("else") {
+            self.block(n)?
+        } else {
+            vec![]
+        };
+        Ok(IfStep {
+            bind,
+            cond,
+            src,
+            then,
+            els,
+            line,
+        })
+    }
+
+    fn repeat(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Repeat> {
+        let line = self.line();
+        self.expect_kw("repeat")?;
+        self.expect_kw("up")?;
+        self.expect_kw("to")?;
+        let max = self.int()?;
+        self.expect_kw("until")?;
+        let (until, src) = self.expr_src()?;
+        let steps = self.block(n)?;
+        Ok(Repeat {
+            bind,
+            max,
+            until,
+            src,
+            steps,
+            line,
+        })
     }
 
     fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<For> {
@@ -773,6 +847,7 @@ impl<'s> Parser<'s> {
 
     fn task(&mut self) -> PResult<Task> {
         let line = self.line();
+        let start = self.toks[self.pos].start;
         self.expect_kw("task")?;
         let name = self.ident()?;
         self.expect_sym("->")?;
@@ -794,6 +869,7 @@ impl<'s> Parser<'s> {
             on_fail: None,
             line,
             num: 0,
+            def: 0,
         };
         while !self.is_sym("}") {
             let l = self.line();
@@ -823,11 +899,13 @@ impl<'s> Parser<'s> {
             }
         }
         self.expect_sym("}")?;
+        t.def = self.fingerprint(start);
         Ok(t)
     }
 
     fn ask_step(&mut self) -> PResult<AskStep> {
         let line = self.line();
+        let start = self.toks[self.pos].start;
         self.expect_kw("ask")?;
         let role = self.ident()?;
         self.expect_sym("->")?;
@@ -844,6 +922,7 @@ impl<'s> Parser<'s> {
             timeout: None,
             line,
             num: 0,
+            def: 0,
         };
         while !self.is_sym("}") {
             if self.setting("label")? {
@@ -861,6 +940,7 @@ impl<'s> Parser<'s> {
             }
         }
         self.expect_sym("}")?;
+        a.def = self.fingerprint(start);
         Ok(a)
     }
 

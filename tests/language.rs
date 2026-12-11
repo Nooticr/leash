@@ -701,7 +701,7 @@ fn a_run_refuses_another_plan_and_bad_inputs() {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap_err();
-    assert!(err.contains("started on plan"), "{err}");
+    assert!(err.contains("is on plan"), "{err}");
 
     for (inputs, why) in [
         (json!({"m": 1}), "has no input `m`"),
@@ -1168,5 +1168,354 @@ fn a_run_resumes_as_it_was_started_and_reading_creates_nothing() {
     assert!(
         !std::path::Path::new(&ghost).exists(),
         "asking about a run does not create it"
+    );
+}
+
+// ------------------------------------------------------------ if, repeat
+
+#[test]
+fn if_plays_one_branch_and_says_which() {
+    let body = r#"
+  task t -> size: Int { goal: "g" tools: [] ensure size >= 0 }
+  verdict = if size > 10 {
+    task big -> b: Text { goal: "g" tools: [] ensure b.exists }
+    yield b
+  } else {
+    yield "small"
+  }
+  if size > 100 {
+    ask owner -> ok: Approval { label: "Vraiment ?" }
+  }
+  ensure verdict.exists
+  return verdict"#;
+    plays(
+        &(program(body)
+            + r#"
+test "the then branch" {
+  run main() as owner
+  task t returns 50
+  task big returns "BIG"
+  expect done
+  expect result == "BIG"
+  expect event branch.taken
+}
+test "the else branch: the task of the other is not owed" {
+  run main() as owner
+  task t returns 3
+  expect done
+  expect result == "small"
+}
+test "a step inside a branch taken is owed like any other" {
+  run main() as owner
+  task t returns 500
+  task big returns "HUGE"
+  expect waiting
+  expect event ask.waiting in ok
+}
+"#),
+    );
+    refused(
+        &program(
+            r#"
+  task t -> size: Int { goal: "g" tools: [] ensure size >= 0 }
+  if size > 1 { task inner -> x: Text { goal: "g" tools: [] ensure x.exists } }
+  ensure x.exists
+  return "a""#,
+        ),
+        "`x` is read before",
+    );
+    refused(
+        &program(
+            r#"
+  v = if n > 1 { yield "a" }
+  ensure v.exists
+  return v"#,
+        ),
+        "needs a `yield` in both branches",
+    );
+    refused(
+        &program(
+            r#"
+  if n > 1 { return "a" }
+  ensure n > 0
+  return "b""#,
+        ),
+        "`return` inside a block",
+    );
+}
+
+#[test]
+fn repeat_stops_when_its_condition_holds_or_fails_at_its_ceiling() {
+    let body = r#"
+  final = repeat up to 3 until draft.len <= 5 {
+    task write -> draft: Text { goal: "round {round}" tools: [] ensure draft.exists }
+    yield draft
+  }
+  ensure final.len <= 5
+  return final"#;
+    plays(
+        &(program(body).replace(
+            "retry 1 then ask owner \"help\" { retry | provide | abort }",
+            "retry 0 then notify owner \"x\" then abort",
+        ) + r#"
+test "never short enough: the ceiling holds" {
+  run main() as owner
+  task write returns "much too long" then returns "x"
+  expect failed
+}
+"#),
+    );
+    // Each round is its own attempt 1: script by round through the goal.
+    let p = accepted(&program(body));
+    let j = scratch("repeat.jsonl");
+    let mut host = Seq(vec!["much too long", "still long", "ok"], 0, vec![]);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "ok"),
+        "{:?}",
+        r.outcome
+    );
+    let k = kinds(&j);
+    assert_eq!(k.iter().filter(|x| *x == "repeat.round").count(), 3);
+    assert_eq!(k.iter().filter(|x| *x == "task.done").count(), 3);
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+    // Resuming replays nothing and keeps the rounds.
+    let before = k.len();
+    let mut host = Seq(vec!["zzz"], 0, vec![]);
+    Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert_eq!(kinds(&j).len(), before);
+    assert_eq!(host.1, 0);
+
+    let j = scratch("repeat-never.jsonl");
+    let mut host = Seq(vec!["always too long"], 0, vec![]);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("after 3 round(s)")),
+        "{:?}",
+        r.outcome
+    );
+    assert!(
+        kinds(&j).contains(&"notify.sent".to_string()),
+        "someone hears"
+    );
+    assert_eq!(host.1, 3, "three rounds, not one more");
+}
+
+// -------------------------------------------------------- time and cost
+
+#[test]
+fn a_question_left_unanswered_times_out() {
+    let body = |then: &str| {
+        program(&format!(
+            r#"
+  task t -> out: Text {{ goal: "g" tools: [] ensure out.exists }}
+  ask owner -> ok: Approval {{ label: "ok ?" timeout 48h then {then} }}
+  ensure out.exists
+  return out"#
+        ))
+    };
+    plays(
+        &(body("notify member \"toujours rien\"")
+            + r#"
+test "before the timeout nothing happens" {
+  run main() as owner
+  task t returns "x"
+  later 47h
+  expect waiting
+  expect event ask.waiting in ok
+}
+test "after it, someone else is told, once, and the question stays open" {
+  run main() as owner
+  task t returns "x"
+  later 49h
+  later 49h
+  expect waiting
+  expect event ask.timeout in ok
+  expect event notify.sent in ok
+}
+"#),
+    );
+    plays(
+        &(body("abort")
+            + r#"
+test "or the run ends" {
+  run main() as owner
+  task t returns "x"
+  later 3d
+  expect failed
+  expect event ask.timeout
+}
+"#),
+    );
+    refused(
+        &body("log x").replace("timeout 48h", "timeout 48parsecs"),
+        "a duration is",
+    );
+    refused(
+        &program(TASK).replace("  agent: a\n", "  agent: a\n  budget { time: 5weeks }\n"),
+        "a duration is",
+    );
+
+    // "once": the notification is not repeated at each later look.
+    let p = accepted(
+        &(body("notify member \"toujours rien\"")
+            + r#"
+test "t" { run main() as owner task t returns "x" later 49h later 49h later 49h expect waiting }"#),
+    );
+    assert!(p.test()[0].failures.is_empty());
+}
+
+#[test]
+fn the_cost_of_a_run_is_read_from_its_journal() {
+    let p = two_tasks();
+    let j = scratch("cost.jsonl");
+    run(&p, &j, "v");
+    let s = aether::status(&j).unwrap();
+    assert_eq!(s["cost"]["model_turns"], 2);
+    assert_eq!(s["cost"]["tool_calls"], 0);
+    assert_eq!(s["cost"]["attempts_refused"], 0);
+    assert!(s["cost"]["input_tokens"].is_u64());
+}
+
+// ------------------------------------------- tools around the language
+
+#[test]
+fn the_formatter_only_moves_the_start_of_lines() {
+    let messy = "// top\n\n\n\nworkflow w( n : Int ) -> Text {\n      agent: a   // who\n   on fail { retry 1\n then notify owner \"x {n}\" }\n\n\n  task t -> out: Text {\ngoal: \"two\n   lines { kept }\"\n        tools: []\n    ensure out.exists\n}\n  return out\n     }\n";
+    let once = aether::format::format(messy).unwrap();
+    assert_eq!(
+        once,
+        "// top\n\nworkflow w( n : Int ) -> Text {\n  agent: a   // who\n  on fail { retry 1\n      then notify owner \"x {n}\" }\n\n  task t -> out: Text {\n    goal: \"two\n   lines { kept }\"\n    tools: []\n    ensure out.exists\n  }\n  return out\n}\n"
+    );
+    assert_eq!(
+        aether::format::format(&once).unwrap(),
+        once,
+        "formatting twice changes nothing"
+    );
+    assert!(aether::format::format("workflow w() -> Text { return \"x").is_err());
+}
+
+fn three_steps(second_goal: &str, first_goal: &str) -> Program {
+    accepted(&program(&format!(
+        r#"
+  task first -> a: Text {{ goal: "{first_goal}" tools: [] ensure a.exists }}
+  ask owner -> ok: Approval {{ label: "go ?" }}
+  task second -> b: Text {{ goal: "{second_goal}" tools: [] ensure b.exists }}
+  ensure b.exists
+  return b"#
+    )))
+}
+
+#[test]
+fn a_waiting_run_is_carried_over_when_only_unplayed_steps_changed() {
+    let v1 = three_steps("old goal", "g");
+    let j = scratch("migrate.jsonl");
+    let (out, _) = run(&v1, &j, "v");
+    assert!(matches!(out, Outcome::Waiting));
+
+    // The program changes while the run waits.
+    let v2 = three_steps("new goal, rewritten", "g");
+    let mut host = Fixed(json!("v"), 0);
+    let err = Engine::new(&v2, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap_err();
+    assert!(err.contains("aether migrate"), "{err}");
+
+    // A change to a step already played is refused, and says which.
+    let broke = three_steps("old goal", "another first");
+    let problems = aether::migrate::migrate(&broke, &j).unwrap_err();
+    assert!(
+        problems[0].contains("first") && problems[0].contains("rewritten since"),
+        "{problems:?}"
+    );
+
+    let summary = aether::migrate::migrate(&v2, &j).unwrap();
+    assert!(summary.contains("1 step(s) already played"), "{summary}");
+    aether::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    let (out, turns) = run(&v2, &j, "v2");
+    assert!(matches!(out, Outcome::Done(ref v) if v == "v2"), "{out:?}");
+    assert_eq!(
+        turns, 1,
+        "only the step not yet played runs, as the new program says"
+    );
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert!(text.contains("new goal, rewritten") && text.contains("run.migrated"));
+    assert!(v2.audit(&j).unwrap().problems.is_empty());
+    // The old program no longer owns this run.
+    let mut host = Fixed(json!("v"), 0);
+    assert!(Engine::new(&v1, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .is_err());
+    assert!(aether::migrate::migrate(&v1, &j).unwrap_err()[0].contains("has ended"));
+}
+
+#[test]
+fn the_keys_a_program_names_are_checked_before_it_runs() {
+    let p = accepted(
+        r#"
+agent claude { provider: anthropic model: "m" key: AETHER_TEST_KEY_A }
+agent local { provider: openai model: "m" url: "http://127.0.0.1:9/v1" }
+tools web { url: "http://x" key: AETHER_TEST_KEY_B use: [fetch] }
+use roles { owner }
+workflow w() -> Text {
+  agent: claude
+  on fail { retry 0 then notify owner "x" then abort }
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure out.exists
+  return out
+}"#,
+    );
+    let missing = p.missing_keys().unwrap();
+    assert!(
+        missing.contains("AETHER_TEST_KEY_A") && missing.contains("AETHER_TEST_KEY_B"),
+        "{missing}"
+    );
+    assert!(
+        !missing.contains("OPENAI_API_KEY"),
+        "a local model is not asked for a key"
+    );
+    std::env::set_var("AETHER_TEST_KEY_A", "x");
+    std::env::set_var("AETHER_TEST_KEY_B", "y");
+    assert!(p.missing_keys().is_none());
+}
+
+#[test]
+fn errors_point_at_the_line_and_suggest_the_name() {
+    refused(
+        &program(TASK).replace("agent: a", "agent: aa"),
+        "agent `aa` is not declared (did you mean `a`?)",
+    );
+    refused(
+        &program(TASK).replace("ensure out.len > 0", "ensure oot.len > 0"),
+        "did you mean `out`?",
+    );
+    let dir = std::env::temp_dir().join(format!("aether-src-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.aether");
+    std::fs::write(&file, program(TASK).replace("tools: []", "tools: [fetsh]")).unwrap();
+    let errs = Program::load(&dir.to_string_lossy()).err().unwrap();
+    let shown = aether::with_source(&errs[0]);
+    assert!(
+        shown.contains("did you mean `fetch`?")
+            && shown.contains("| ")
+            && shown.contains("task t -> out"),
+        "{shown}"
     );
 }

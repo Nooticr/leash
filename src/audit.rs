@@ -24,6 +24,10 @@ struct Walker<'a> {
     /// Keys of the events, for the checks that are told apart by line.
     keys: HashSet<String>,
     loops: HashMap<String, usize>,
+    /// (address, line) -> the branch an `if` took.
+    branches: HashMap<(String, u64), String>,
+    /// (address, line) -> for each round played, whether its condition was met.
+    rounds: HashMap<(String, u64), Vec<bool>>,
     expected: HashSet<String>,
     audit: Audit,
 }
@@ -34,6 +38,8 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         at: HashMap::new(),
         keys: HashSet::new(),
         loops: HashMap::new(),
+        branches: HashMap::new(),
+        rounds: HashMap::new(),
         expected: HashSet::new(),
         audit: Audit {
             planned: 0,
@@ -55,6 +61,21 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                     ev["data"]["count"].as_u64().unwrap_or(0) as usize,
                 );
             }
+        }
+        let at_line = (addr.clone(), ev["data"]["line"].as_u64().unwrap_or(0));
+        match kind.as_str() {
+            "branch.taken" => {
+                w.branches.insert(
+                    at_line,
+                    ev["data"]["taken"].as_str().unwrap_or("").to_string(),
+                );
+            }
+            "repeat.round" => w
+                .rounds
+                .entry(at_line)
+                .or_default()
+                .push(ev["data"]["met"] == true),
+            _ => {}
         }
         w.at.entry((addr, kind)).or_insert(i);
     }
@@ -128,6 +149,40 @@ impl Walker<'_> {
                     after = self
                         .step(&a, &r.target, "workflow.done", after)
                         .unwrap_or(inner);
+                }
+                Step::If(i) => {
+                    let taken = self
+                        .branches
+                        .get(&(format!("{addr}{idx}"), i.line as u64))
+                        .cloned();
+                    match taken.as_deref() {
+                        // Only the branch taken is owed: the other is on
+                        // record as not taken, which is its whole part.
+                        Some("then") => after = self.steps(&i.then, addr, idx, after),
+                        Some(_) => after = self.steps(&i.els, addr, idx, after),
+                        None => {
+                            self.audit.planned += 1;
+                            self.audit
+                                .remaining
+                                .push(format!("{addr}{idx} if {} (not decided yet)", i.src));
+                        }
+                    }
+                }
+                Step::Repeat(r) => {
+                    let rounds = self
+                        .rounds
+                        .get(&(format!("{addr}{idx}"), r.line as u64))
+                        .cloned()
+                        .unwrap_or_default();
+                    for i in 0..rounds.len() {
+                        after = self.steps(&r.steps, addr, &format!("{idx}[{i}]"), after);
+                    }
+                    if rounds.last() != Some(&true) {
+                        self.audit.planned += 1;
+                        self.audit
+                            .remaining
+                            .push(format!("{addr}{idx} repeat until {} (not met yet)", r.src));
+                    }
                 }
                 Step::For(f) => {
                     let key = format!("{addr}{idx}|loop.expanded|{}", f.line);

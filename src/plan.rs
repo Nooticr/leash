@@ -96,6 +96,41 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 "ask     ",
                 &format!("{} decides", a.role),
             ),
+            Step::If(i) => {
+                line(
+                    out,
+                    &format!("{addr}{idx}"),
+                    depth,
+                    &format!("if {}", i.src),
+                    "",
+                    "",
+                );
+                steps(f, &i.then, addr, depth + 1, idx, out);
+                if !i.els.is_empty() {
+                    line(out, &format!("{addr}{idx}"), depth, "else", "", "");
+                    steps(f, &i.els, addr, depth + 1, idx, out);
+                }
+            }
+            Step::Repeat(r) => {
+                let letter =
+                    (b'i' + (addr.matches('[').count() + idx.matches('[').count()) as u8) as char;
+                line(
+                    out,
+                    &format!("{addr}{idx}"),
+                    depth,
+                    &format!("repeat up to {} until {}", r.max, r.src),
+                    "",
+                    "",
+                );
+                steps(
+                    f,
+                    &r.steps,
+                    addr,
+                    depth + 1,
+                    &format!("{idx}[{letter}]"),
+                    out,
+                );
+            }
             Step::For(l) => {
                 // One letter per nesting level: [i], then [i][j].
                 let letter =

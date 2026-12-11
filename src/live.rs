@@ -184,6 +184,8 @@ impl LiveHost {
         }
         let mut turn = Turn {
             raw: v["content"].clone(),
+            input_tokens: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
             ..Default::default()
         };
         for block in v["content"]
@@ -251,6 +253,8 @@ impl LiveHost {
         let mut turn = Turn {
             raw: msg.clone(),
             text: msg["content"].as_str().unwrap_or("").to_string(),
+            input_tokens: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
             ..Default::default()
         };
         for c in msg["tool_calls"].as_array().into_iter().flatten() {
@@ -294,6 +298,8 @@ impl LiveHost {
         let mut turn = Turn {
             raw: v.clone(),
             text: v["text"].as_str().unwrap_or("").to_string(),
+            input_tokens: v["input_tokens"].as_u64().unwrap_or(0),
+            output_tokens: v["output_tokens"].as_u64().unwrap_or(0),
             ..Default::default()
         };
         for (i, c) in v["calls"].as_array().into_iter().flatten().enumerate() {

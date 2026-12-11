@@ -194,6 +194,9 @@ pub struct Task {
     pub on_fail: Option<Vec<Action>>,
     pub line: usize,
     pub num: usize,
+    /// A fingerprint of the task as written, blind to layout: a run records
+    /// it, and a changed program can tell which played steps it still agrees with.
+    pub def: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -215,6 +218,7 @@ pub struct AskStep {
     pub timeout: Option<(String, Vec<Action>)>,
     pub line: usize,
     pub num: usize,
+    pub def: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -227,6 +231,30 @@ pub struct For {
     pub line: usize,
 }
 
+/// `if condition { ... } else { ... }`. Both branches are in the plan; the
+/// one not taken is recorded as such, with the condition that decided.
+#[derive(Debug, Clone)]
+pub struct IfStep {
+    pub bind: Option<String>,
+    pub cond: Expr,
+    pub src: String,
+    pub then: Vec<Step>,
+    pub els: Vec<Step>,
+    pub line: usize,
+}
+
+/// `repeat up to N until condition { ... }`: a loop with a ceiling, so the
+/// plan stays finite.
+#[derive(Debug, Clone)]
+pub struct Repeat {
+    pub bind: Option<String>,
+    pub max: i64,
+    pub until: Expr,
+    pub src: String,
+    pub steps: Vec<Step>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone)]
 pub enum Step {
     Task(Task),
@@ -234,9 +262,24 @@ pub enum Step {
     Run(Run),
     Ask(AskStep),
     For(For),
+    If(IfStep),
+    Repeat(Repeat),
     Ensure(Ensure, usize),
     Return(Expr, usize),
     Yield(Expr, usize),
+}
+
+impl Step {
+    /// The lists of steps this step holds in its own workflow (a nested
+    /// workflow is a world of its own and is not one of them).
+    pub fn blocks(&self) -> Vec<&[Step]> {
+        match self {
+            Step::For(f) => vec![&f.steps],
+            Step::If(i) => vec![&i.then, &i.els],
+            Step::Repeat(r) => vec![&r.steps],
+            _ => vec![],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -302,6 +345,8 @@ pub enum TestStep {
     Task(String, Vec<ScriptAttempt>),
     /// Step name, choice, value for `provide`.
     Answer(String, String, Option<Expr>),
+    /// `later 49h`: when nobody answers, this much time goes by.
+    Later(String),
     Expect(Expectation, usize),
 }
 

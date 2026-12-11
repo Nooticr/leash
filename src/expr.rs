@@ -70,6 +70,20 @@ fn number(v: &Value) -> Result<f64, String> {
     v.as_f64().ok_or_else(|| format!("{v} is not a number"))
 }
 
+/// `30s`, `10m`, `48h`, `2d` in milliseconds.
+pub fn duration_ms(d: &str) -> Option<i64> {
+    let digits = d.trim_end_matches(|c: char| c.is_alphabetic());
+    let n: i64 = digits.parse().ok()?;
+    let unit = match &d[digits.len()..] {
+        "s" => 1_000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return None,
+    };
+    n.checked_mul(unit)
+}
+
 /// Does the expression call a tool (`check ...`)?
 pub fn has_check(e: &Expr) -> bool {
     match e {

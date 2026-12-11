@@ -57,6 +57,26 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
         counter: AtomicU64::new(0),
     });
     resume_unfinished(&server);
+    // Time passes for the runs that wait: each is looked at again now and
+    // then, so a question's `timeout` does what it says without a visitor.
+    let sweeper = server.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(30));
+        let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
+            continue;
+        };
+        for entry in dir.flatten() {
+            let path = entry.path();
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(String::from) else {
+                continue;
+            };
+            let waiting =
+                crate::status(&path.to_string_lossy()).is_ok_and(|s| s["state"] == "waiting");
+            if waiting && path.extension().is_some_and(|x| x == "jsonl") {
+                spawn_run(&sweeper, id, None);
+            }
+        }
+    });
     for stream in listener.incoming().flatten() {
         let server = server.clone();
         std::thread::spawn(move || {

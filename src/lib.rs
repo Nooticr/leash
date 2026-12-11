@@ -9,10 +9,12 @@ pub mod ast;
 pub mod audit;
 pub mod check;
 pub mod expr;
+pub mod format;
 pub mod host;
 pub mod journal;
 pub mod lexer;
 pub mod live;
+pub mod migrate;
 pub mod parser;
 pub mod plan;
 pub mod runtime;
@@ -245,12 +247,14 @@ impl<'a> Engine<'a> {
     ) -> Result<Run, String> {
         let wf = self.program.workflow(workflow)?;
         let journal = Journal::open(self.journal.as_deref(), &self.program.plan, self.print)?;
-        if let Some(old) = journal.first_plan() {
+        if journal.first_plan().is_some() {
+            let old = journal.plan_now();
             if old != self.program.plan {
                 return Err(format!(
-                    "this run was started on plan {} and the program is now plan {}.\n\
-                     A run finishes on the plan it started with: use the original files, or start a new run.",
-                    &old[..12.min(old.len())],
+                    "this run is on plan {} and the program is now plan {}.\n\
+                     A run finishes on the plan it started with. If the change only touches steps\n\
+                     not played yet, `aether migrate <program> <journal>` carries the run over.",
+                    old.get(..12).unwrap_or(&old),
                     &self.program.plan[..12]
                 ));
             }
@@ -334,7 +338,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     if j.events.is_empty() {
         return Ok(json!({"state": "starting", "events": 0, "steps": [], "pending": []}));
     }
-    let plan = j.first_plan().unwrap_or_default();
+    let plan = j.plan_now();
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
     let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
@@ -374,11 +378,116 @@ pub fn status(journal: &str) -> Result<Value, String> {
         .iter()
         .map(|a| json!({"addr": a, "path": state[a].1, "state": state[a].0}))
         .collect();
+    // What the run has cost so far, counted from its own record.
+    let sum = |kind: &str, field: &str| -> u64 {
+        j.events
+            .iter()
+            .filter(|e| e["kind"] == kind)
+            .map(|e| e["data"][field].as_u64().unwrap_or(0))
+            .sum()
+    };
+    let count = |kind: &str| j.events.iter().filter(|e| e["kind"] == kind).count();
+    let cost = json!({
+        "model_turns": count("agent.turn"),
+        "input_tokens": sum("agent.turn", "input_tokens"),
+        "output_tokens": sum("agent.turn", "output_tokens"),
+        "tool_calls": count("tool.called"),
+        "attempts_refused": count("task.attempt_failed"),
+        "busy_ms": sum("agent.turn", "ms") + sum("tool.returned", "ms"),
+    });
     Ok(json!({
-        "plan": plan, "state": run, "events": j.events.len(),
+        "plan": plan, "state": run, "events": j.events.len(), "cost": cost,
         "workflow": j.events[0]["data"]["workflow"], "steps": steps,
         "pending": pending, "output": output, "reason": reason,
     }))
+}
+
+/// An error with the line it points at shown under it.
+pub fn with_source(err: &str) -> String {
+    let mut parts = err.splitn(3, ':');
+    let (Some(file), Some(line)) = (
+        parts.next(),
+        parts.next().and_then(|n| n.trim().parse::<usize>().ok()),
+    ) else {
+        return err.to_string();
+    };
+    match std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| t.lines().nth(line.saturating_sub(1)).map(String::from))
+    {
+        Some(text) if !text.trim().is_empty() => {
+            format!("{err}\n    {line:>4} | {}", text.trim_end())
+        }
+        _ => err.to_string(),
+    }
+}
+
+/// What a program needs from the machine it runs on.
+pub struct Need {
+    /// `agent redacteur`, `tools web`...
+    pub what: String,
+    pub var: String,
+    pub set: bool,
+    /// Whether the program cannot work without it.
+    pub required: bool,
+}
+
+impl Program {
+    /// Every key the program names, and whether this machine has it. Keys
+    /// are never in the files: only the names of the variables that hold them.
+    pub fn needs(&self) -> Vec<Need> {
+        let has = |v: &str| std::env::var(v).is_ok_and(|x| !x.is_empty());
+        let mut out = vec![];
+        for a in &self.file.agents {
+            let default = match a.provider.as_str() {
+                "anthropic" => Some("ANTHROPIC_API_KEY"),
+                "openai" => Some("OPENAI_API_KEY"),
+                _ => None,
+            };
+            // A model on this very machine may well ask for no key at all.
+            let local = a
+                .url
+                .as_deref()
+                .is_some_and(|u| u.contains("://127.0.0.1") || u.contains("://localhost"));
+            if let Some(var) = a.key.as_deref().or(default) {
+                out.push(Need {
+                    what: format!("agent {}", a.name),
+                    var: var.to_string(),
+                    set: has(var),
+                    required: a.key.is_some() || !local,
+                });
+            }
+        }
+        for (kind, sets) in [
+            ("tools", &self.file.tools),
+            ("handlers", &self.file.handler_sets),
+        ] {
+            for e in sets {
+                if let Some(var) = &e.key {
+                    out.push(Need {
+                        what: format!("{kind} {}", e.name),
+                        var: var.clone(),
+                        set: has(var),
+                        required: true,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// The keys that are named and missing, as one message, or nothing.
+    pub fn missing_keys(&self) -> Option<String> {
+        let missing: Vec<String> = self
+            .needs()
+            .iter()
+            .filter(|n| n.required && !n.set)
+            .map(|n| format!("  {} needs the variable {}", n.what, n.var))
+            .collect();
+        (!missing.is_empty()).then(|| {
+            format!("this machine is missing {} key(s):\n{}\nSet them in the environment, or in a file given with --env-file.", missing.len(), missing.join("\n"))
+        })
+    }
 }
 
 /// For a `build.rs`: checks the program at `path` (a file, or a directory with

@@ -1,0 +1,100 @@
+//! `aether fmt`: one layout for every program, so people read each other's
+//! files without effort. It only moves the start of lines and removes spare
+//! blank ones; it never touches what a line says, and it refuses to write
+//! anything that would change the program.
+
+use crate::lexer::lex;
+
+/// Words that continue the step above them, in a test's script.
+const CONTINUES: [&str; 3] = ["calls", "returns", "then"];
+
+pub fn format(src: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut depth: usize = 0;
+    let mut in_string = false;
+    let mut blank = true; // swallows blank lines at the top
+    let mut hanging = false; // the line above ended on `returns`
+    for raw in src.lines() {
+        if in_string {
+            // Inside a string that spans lines: every character is content.
+            out.push_str(raw);
+            out.push('\n');
+            in_string = scan(raw, &mut depth, true);
+            continue;
+        }
+        let line = raw.trim();
+        if line.is_empty() {
+            if !blank {
+                out.push('\n');
+            }
+            blank = true;
+            continue;
+        }
+        blank = false;
+        let closers = line
+            .chars()
+            .take_while(|c| matches!(c, '}' | ']' | ')'))
+            .count();
+        let first = line
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        let mut indent = depth.saturating_sub(closers);
+        if CONTINUES.contains(&first) {
+            indent += 1;
+        } else if hanging {
+            indent += 2;
+        }
+        out.push_str(&"  ".repeat(indent));
+        out.push_str(line);
+        out.push('\n');
+        in_string = scan(line, &mut depth, false);
+        hanging = !in_string && code_part(line).trim_end().ends_with("returns");
+    }
+    while out.ends_with("\n\n") {
+        out.pop();
+    }
+    // The proof it is only layout: the same words, in the same order.
+    let words = |s: &str| lex(s).map(|t| t.into_iter().map(|t| t.tok).collect::<Vec<_>>());
+    match (words(src), words(&out)) {
+        (Ok(a), Ok(b)) if a == b => Ok(out),
+        (Err(e), _) => Err(e),
+        _ => Err("formatting would change the program: nothing was written".into()),
+    }
+}
+
+/// The line without its trailing comment.
+fn code_part(line: &str) -> &str {
+    let mut in_str = false;
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
+}
+
+/// Follows braces and strings along a line. Returns whether the line ends
+/// inside a string.
+fn scan(line: &str, depth: &mut usize, mut in_str: bool) -> bool {
+    let b = line.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => break,
+            b'{' | b'[' | b'(' if !in_str => *depth += 1,
+            b'}' | b']' | b')' if !in_str => *depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    in_str
+}

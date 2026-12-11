@@ -9,6 +9,8 @@ use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 pub enum Stop {
     /// A human has to answer before this branch can go on.
@@ -23,11 +25,28 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// What a workflow's budget allows and what has been spent of it. Shared by
+/// everything the workflow contains, side by side or not.
+#[derive(Default)]
+pub struct Spend {
+    credits: Option<i64>,
+    used: i64,
+    ms: Option<i64>,
+    used_ms: i64,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Why an attempt did not produce a result.
 enum Fault {
     /// A reason, and the model turns it cost.
     Attempt(String, i64),
-    Budget,
+    Budget(&'static str),
 }
 
 /// The host as an `ensure` sees it: tools only, behind the gates, on record.
@@ -154,7 +173,9 @@ pub struct Runtime<'a> {
     autonomy: Vec<Autonomy>,
     decide: Vec<Vec<String>>,
     /// (limit, spent) for every enclosing workflow that set a budget.
-    budgets: Vec<(i64, i64)>,
+    budgets: Vec<Arc<Mutex<Spend>>>,
+    /// Added to the clock: a test moves time forward with it.
+    pub skew_ms: u64,
     yields: Vec<Vec<Value>>,
     in_hook: bool,
     /// What tells apart the events a hook writes: the event that set it off.
@@ -185,6 +206,7 @@ impl<'a> Runtime<'a> {
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             budgets: vec![],
+            skew_ms: 0,
             yields: vec![],
             in_hook: false,
             trigger: 0,
@@ -466,13 +488,26 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    fn charge(&mut self, cost: i64) -> bool {
-        let mut within = true;
-        for b in &mut self.budgets {
-            b.1 += cost;
-            within &= b.1 <= b.0;
+    fn charge(&mut self, turns: i64, ms: i64) {
+        for b in &self.budgets {
+            let mut b = b.lock().unwrap();
+            b.used += turns;
+            b.used_ms += ms;
         }
-        within
+    }
+
+    /// What stops the next model turn, if anything: a budget already spent.
+    fn spent(&self) -> Option<&'static str> {
+        for b in &self.budgets {
+            let b = b.lock().unwrap();
+            if b.credits.is_some_and(|c| b.used + 1 > c) {
+                return Some("the workflow's credits are spent");
+            }
+            if b.ms.is_some_and(|m| b.used_ms >= m) {
+                return Some("the workflow's time is spent");
+            }
+        }
+        None
     }
 
     /// Asks a human and stops this branch until the journal holds the answer.
@@ -517,9 +552,16 @@ impl<'a> Runtime<'a> {
             _ => self.decide.last().cloned().unwrap_or_default(),
         };
         self.decide.push(decide);
-        let own_budget = b.budget.as_ref().and_then(|x| x.credits);
-        if let Some(c) = own_budget {
-            self.budgets.push((c, 0));
+        let own_budget = b
+            .budget
+            .as_ref()
+            .filter(|x| x.credits.is_some() || x.time.is_some());
+        if let Some(x) = own_budget {
+            self.budgets.push(Arc::new(Mutex::new(Spend {
+                credits: x.credits,
+                ms: x.time.as_deref().and_then(expr::duration_ms),
+                ..Default::default()
+            })));
         }
         if let Some(a) = b.agent.as_deref().and_then(|n| self.file.agent(n)) {
             self.agents.push(a);
@@ -639,6 +681,89 @@ impl<'a> Runtime<'a> {
                     self.bind(&r.out_name, v);
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
+                Step::If(i) => {
+                    let Value::Bool(yes) = self.ev(&i.cond)? else {
+                        return Err(Stop::Failed(format!(
+                            "`if {}`: the condition is not true or false",
+                            i.src
+                        )));
+                    };
+                    let (branch, taken) = if yes {
+                        (&i.then, "then")
+                    } else {
+                        (&i.els, "else")
+                    };
+                    // The plan holds both branches. Which one is played is
+                    // decided here, by a value, and written down with it.
+                    self.emit(
+                        &format!("{addr}{idx}"),
+                        path,
+                        "branch.taken",
+                        i.line as u32,
+                        json!({"line": i.line, "taken": taken, "condition": i.src}),
+                    );
+                    self.scopes.push(HashMap::new());
+                    self.yields.push(vec![]);
+                    let r = self.steps(branch, addr, path, idx);
+                    self.scopes.pop();
+                    let out = self.yields.pop().unwrap();
+                    r?;
+                    if let Some(b) = &i.bind {
+                        self.bind(b, out.into_iter().last().unwrap_or(Value::Null));
+                    }
+                }
+                Step::Repeat(r) => {
+                    let mut met = false;
+                    let mut last = Value::Null;
+                    for round in 0..r.max.max(0) as usize {
+                        self.scopes
+                            .push(HashMap::from([("round".to_string(), json!(round + 1))]));
+                        self.yields.push(vec![]);
+                        let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
+                        let verdict = match &body {
+                            Ok(_) => Some(self.eval(&r.until)),
+                            Err(_) => None,
+                        };
+                        self.scopes.pop();
+                        let out = self.yields.pop().unwrap();
+                        body?;
+                        met = match verdict {
+                            Some(Ok(Value::Bool(b))) => b,
+                            Some(Ok(v)) => {
+                                return Err(Stop::Failed(format!(
+                                    "`until {}` is {v}, not true or false",
+                                    r.src
+                                )))
+                            }
+                            Some(Err(m)) => {
+                                return Err(Stop::Failed(format!("`until {}`: {m}", r.src)))
+                            }
+                            None => false,
+                        };
+                        self.emit(
+                            &format!("{addr}{idx}"),
+                            path,
+                            "repeat.round",
+                            key_of(&[&r.line.to_string(), &round.to_string()]),
+                            json!({"line": r.line, "round": round + 1, "of": r.max, "met": met}),
+                        );
+                        if let Some(v) = out.into_iter().last() {
+                            last = v;
+                        }
+                        if met {
+                            break;
+                        }
+                    }
+                    if !met {
+                        return Err(Stop::Failed(format!(
+                            "after {} round(s), still not: {}",
+                            r.max, r.src
+                        )));
+                    }
+                    if let Some(b) = &r.bind {
+                        self.bind(b, last);
+                    }
+                }
                 Step::For(f) => {
                     let Value::Array(items) = self.ev(&f.iter)? else {
                         return Err(Stop::Failed(format!("line {}: `for` needs a list", f.line)));
@@ -767,7 +892,7 @@ impl<'a> Runtime<'a> {
         let a = format!("{addr}.{}{idx}", t.num);
         let p = format!("{path}/{}{idx}", t.name);
         // What earlier processes of this run spent here still counts.
-        self.charge(self.journal.cost(&a));
+        self.charge(self.journal.cost(&a), self.journal.ms(&a));
         if let Some(v) = self.journal.done(&a) {
             self.bind(&t.out_name, v);
             return Ok(());
@@ -889,14 +1014,8 @@ impl<'a> Runtime<'a> {
                     self.finish(t, &a, &p, output, attempt, turns, &agent.name, level);
                     return Ok(());
                 }
-                Err(Fault::Budget) => {
-                    self.emit(
-                        &a,
-                        &p,
-                        "budget.exceeded",
-                        attempt,
-                        json!({"reason": "the workflow's credits are spent"}),
-                    );
+                Err(Fault::Budget(why)) => {
+                    self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
                     self.note_deciders(&a, &p, "Budget spent: the workflow stops here");
                     return self.task_failed(&a, &p, "budget exceeded");
                 }
@@ -977,9 +1096,10 @@ impl<'a> Runtime<'a> {
 
         for turn in 0..max_turns {
             // A turn is paid for before it is taken: a spent budget calls no model.
-            if self.budgets.iter().any(|b| b.1 + 1 > b.0) {
-                return Err(Fault::Budget);
+            if let Some(why) = self.spent() {
+                return Err(Fault::Budget(why));
             }
+            let began = Instant::now();
             let reply = self
                 .host
                 .turn(&TurnRequest {
@@ -995,14 +1115,16 @@ impl<'a> Runtime<'a> {
                 })
                 .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns))?;
             turns += 1;
-            self.charge(1);
+            let ms = began.elapsed().as_millis() as i64;
+            self.charge(1, ms);
             let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
             self.emit(
                 a,
                 p,
                 "agent.turn",
                 attempt,
-                json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names}),
+                json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
+                    "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens}),
             );
             messages.push(Msg::Assistant {
                 raw: reply.raw.clone(),
@@ -1053,16 +1175,19 @@ impl<'a> Runtime<'a> {
                     attempt,
                     json!({"tool": full, "args": call.args}),
                 );
+                let began = Instant::now();
                 let (content, is_error) = match self.host.tool(&full, &call.args) {
                     Ok(v) => (expr::text(&v), false),
                     Err(m) => (m, true),
                 };
+                let ms = began.elapsed().as_millis() as i64;
+                self.charge(0, ms);
                 self.emit(
                     a,
                     p,
                     "tool.returned",
                     attempt,
-                    json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400)}),
+                    json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
                 );
                 results.push(ToolResult {
                     id: call.id.clone(),
@@ -1152,7 +1277,7 @@ impl<'a> Runtime<'a> {
             p,
             "task.done",
             attempt,
-            json!({"output": v, "attempt": attempt, "by": by, "cost": cost}),
+            json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def}),
         );
         self.bind(&t.out_name, v);
         self.around(false, Target::Task, a, p);
@@ -1193,7 +1318,27 @@ impl<'a> Runtime<'a> {
                 &label,
                 choices,
                 json!({"show": show}),
-            )?;
+            );
+            // Still unanswered after its `timeout`: what the step says to do
+            // then happens once, whenever the run is next looked at.
+            if let (Err(Stop::Waiting), Some((after, acts))) = (&ans, &s.timeout) {
+                let since = self.journal.waiting_since(&a).unwrap_or(u64::MAX);
+                let limit = expr::duration_ms(after).unwrap_or(i64::MAX) as u64;
+                if (now_ms() + self.skew_ms).saturating_sub(since) >= limit {
+                    self.emit(
+                        &a,
+                        &p,
+                        "ask.timeout",
+                        key_of(&[&a]),
+                        json!({"after": after}),
+                    );
+                    self.actions(acts, &a, &p, "timeout", &Value::Null);
+                    if acts.iter().any(|x| matches!(x, Action::Abort)) {
+                        return Err(Stop::Failed(format!("{p}: no answer after {after}")));
+                    }
+                }
+            }
+            let ans = ans?;
             asked += 1;
             let value = if approval {
                 if ans["answer"] != "approve" {
@@ -1212,7 +1357,7 @@ impl<'a> Runtime<'a> {
             };
             match conform(&value, &s.out_type, self.file) {
                 Ok(()) => {
-                    self.emit(&a, &p, "ask.done", 0, json!({}));
+                    self.emit(&a, &p, "ask.done", 0, json!({"def": s.def}));
                     self.bind(&s.out_name, value);
                     return Ok(());
                 }
