@@ -66,7 +66,7 @@ fn locate(err: &str, files: &[String]) -> String {
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
-        let file = parser::parse_file(src).map_err(|e| vec![e])?;
+        let mut file = parser::parse_file(src).map_err(|e| vec![e])?;
         if let Some(i) = file.imports.first() {
             return Err(vec![format!(
                 "line {}: `import` needs files: load the program from disk",
@@ -77,6 +77,7 @@ impl Program {
         if !errs.is_empty() {
             return Err(errs);
         }
+        migrate::seal(&mut file);
         Ok(Program {
             file,
             plan: plan::plan_hash(src),
@@ -158,6 +159,7 @@ impl Program {
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
         }
+        migrate::seal(&mut merged);
         for a in &mut merged.agents {
             if let Some(name) = &a.system_ref {
                 a.system = merged
@@ -483,6 +485,12 @@ pub fn load_env(file: &str, replace: bool) -> Result<Vec<String>, String> {
             return Err(format!("{file}:{}: expected NAME=value", n + 1));
         };
         let name = name.trim();
+        if value.contains('\0') {
+            return Err(format!(
+                "{file}:{}: a value cannot hold a NUL character",
+                n + 1
+            ));
+        }
         if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
             return Err(format!("{file}:{}: `{name}` is not a variable name", n + 1));
         }

@@ -193,20 +193,25 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
         }
     }
     files.sort();
-    let mut changed = 0;
+    // Every file is formatted before any is written: one that cannot be
+    // done leaves the others as they were.
+    let mut todo = vec![];
     for f in &files {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
         let out = aether::format::format(&src).map_err(|e| format!("{}: {e}", f.display()))?;
         if out != src {
-            changed += 1;
-            println!(
-                "{} {}",
-                if check { "would format" } else { "formatted" },
-                f.display()
-            );
-            if !check {
-                std::fs::write(f, out).map_err(|e| format!("{}: {e}", f.display()))?;
-            }
+            todo.push((f, out));
+        }
+    }
+    let changed = todo.len();
+    for (f, out) in todo {
+        println!(
+            "{} {}",
+            if check { "would format" } else { "formatted" },
+            f.display()
+        );
+        if !check {
+            std::fs::write(f, out).map_err(|e| format!("{}: {e}", f.display()))?;
         }
     }
     println!(
@@ -346,7 +351,8 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         s["events"]
     );
     let c = &s["cost"];
-    println!(
+    if c.is_object() {
+        println!(
         "cost: {} model turn(s), {} tokens in, {} out, {} tool call(s), {} attempt(s) refused, {:.1}s busy",
         c["model_turns"],
         c["input_tokens"],
@@ -355,6 +361,7 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         c["attempts_refused"],
         c["busy_ms"].as_u64().unwrap_or(0) as f64 / 1000.0
     );
+    }
     for step in s["steps"].as_array().into_iter().flatten() {
         let (state, path) = (
             step["state"].as_str().unwrap_or(""),

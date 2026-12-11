@@ -24,9 +24,9 @@ struct Walker<'a> {
     /// Keys of the events, for the checks that are told apart by line.
     keys: HashSet<String>,
     loops: HashMap<String, usize>,
-    /// (address, line) -> the branch an `if` took.
+    /// (address, block number) -> the branch an `if` took.
     branches: HashMap<(String, u64), String>,
-    /// (address, line) -> for each round played, whether its condition was met.
+    /// (address, block number) -> for each round played, whether its condition was met.
     rounds: HashMap<(String, u64), Vec<bool>>,
     expected: HashSet<String>,
     audit: Audit,
@@ -62,7 +62,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 );
             }
         }
-        let at_line = (addr.clone(), ev["data"]["line"].as_u64().unwrap_or(0));
+        let at_line = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
         match kind.as_str() {
             "branch.taken" => {
                 w.branches.insert(
@@ -153,7 +153,7 @@ impl Walker<'_> {
                 Step::If(i) => {
                     let taken = self
                         .branches
-                        .get(&(format!("{addr}{idx}"), i.line as u64))
+                        .get(&(format!("{addr}{idx}"), i.seq as u64))
                         .cloned();
                     match taken.as_deref() {
                         // Only the branch taken is owed: the other is on
@@ -171,7 +171,7 @@ impl Walker<'_> {
                 Step::Repeat(r) => {
                     let rounds = self
                         .rounds
-                        .get(&(format!("{addr}{idx}"), r.line as u64))
+                        .get(&(format!("{addr}{idx}"), r.seq as u64))
                         .cloned()
                         .unwrap_or_default();
                     for i in 0..rounds.len() {
@@ -185,7 +185,7 @@ impl Walker<'_> {
                     }
                 }
                 Step::For(f) => {
-                    let key = format!("{addr}{idx}|loop.expanded|{}", f.line);
+                    let key = format!("{addr}{idx}|loop.expanded|{}", f.seq);
                     match self.loops.get(&key).copied() {
                         Some(count) => {
                             // Items may run side by side: each starts where
@@ -209,9 +209,9 @@ impl Walker<'_> {
                         }
                     }
                 }
-                Step::Ensure(en, line) => {
+                Step::Ensure(en, _, seq) => {
                     self.audit.planned += 1;
-                    let key = format!("{addr}{idx}|ensure.passed|{line}|0");
+                    let key = format!("{addr}{idx}|ensure.passed|{seq}|0");
                     if self.keys.contains(&key) {
                         self.audit.done += 1;
                     } else {

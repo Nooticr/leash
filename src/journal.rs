@@ -14,6 +14,8 @@ pub struct Journal {
     /// Keys of events already written. A resumed run walks the same plan from
     /// the top, and this is what stops it writing a step twice.
     seen: HashSet<String>,
+    /// Where each event sits, by its key.
+    by_key: HashMap<String, usize>,
     ord: HashMap<String, u32>,
     done: HashMap<String, Value>,
     failed: HashMap<String, u32>,
@@ -39,6 +41,7 @@ impl Journal {
             plan: plan.to_string(),
             seq: 0,
             seen: HashSet::new(),
+            by_key: HashMap::new(),
             ord: HashMap::new(),
             done: HashMap::new(),
             failed: HashMap::new(),
@@ -79,6 +82,7 @@ impl Journal {
                     ev["seq"] = json!(j.seq);
                     if let Some(k) = ev["k"].as_str() {
                         j.seen.insert(k.to_string());
+                        j.by_key.insert(k.to_string(), j.events.len());
                     }
                     j.apply(&ev);
                     j.events.push(ev);
@@ -193,6 +197,7 @@ impl Journal {
         if self.print {
             println!("{}", fmt_event(&ev));
         }
+        self.by_key.insert(key.clone(), self.events.len());
         self.seen.insert(key);
         self.apply(&ev);
         self.events.push(ev.clone());
@@ -205,6 +210,12 @@ impl Journal {
     pub fn failed(&self, addr: &str) -> u32 {
         self.failed.get(addr).copied().unwrap_or(0)
     }
+    /// The first event written under this address, kind and number, if any.
+    pub fn recorded(&self, addr: &str, kind: &str, n: u32) -> Option<Value> {
+        self.by_key
+            .get(&format!("{addr}|{kind}|{n}|0"))
+            .map(|i| self.events[*i].clone())
+    }
     pub fn started(&self, addr: &str) -> u32 {
         self.started.get(addr).copied().unwrap_or(0)
     }
@@ -214,12 +225,15 @@ impl Journal {
     pub fn ms(&self, addr: &str) -> i64 {
         self.ms.get(addr).copied().unwrap_or(0)
     }
-    /// When a question was first put, in milliseconds since 1970.
+    /// When the open question was put, in milliseconds since 1970.
     pub fn waiting_since(&self, id: &str) -> Option<u64> {
+        // The question now open: an earlier one, answered wrongly and put
+        // again, has had its time.
         self.events
             .iter()
+            .rev()
             .find(|e| e["kind"] == "ask.waiting" && e["data"]["id"] == id)
-            .and_then(|e| e["ts"].as_u64())
+            .and_then(|e| e["data"]["at"].as_u64().or(e["ts"].as_u64()))
     }
     pub fn cost(&self, addr: &str) -> i64 {
         self.cost.get(addr).copied().unwrap_or(0)
@@ -353,6 +367,9 @@ impl Shared {
     }
     pub fn failed(&self, addr: &str) -> u32 {
         self.with(|j| j.failed(addr))
+    }
+    pub fn recorded(&self, addr: &str, kind: &str, n: u32) -> Option<Value> {
+        self.with(|j| j.recorded(addr, kind, n))
     }
     pub fn started(&self, addr: &str) -> u32 {
         self.with(|j| j.started(addr))

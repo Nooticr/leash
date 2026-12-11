@@ -55,6 +55,7 @@ struct Guard<'g> {
     inner: &'g mut dyn Host,
     blocked: &'g HashMap<String, String>,
     log: &'g mut Vec<(String, Value, Result<String, String>, bool)>,
+    ms: &'g mut i64,
 }
 
 impl Host for Guard<'_> {
@@ -70,7 +71,9 @@ impl Host for Guard<'_> {
                 .push((full.to_string(), args.clone(), Err(src.clone()), true));
             return Err(format!("`{full}` blocked by gate: {src}"));
         }
+        let began = Instant::now();
         let r = self.inner.tool(full, args);
+        *self.ms += began.elapsed().as_millis() as i64;
         let shown = match &r {
             Ok(v) => Ok(expr::text(v)),
             Err(m) => Err(m.clone()),
@@ -177,6 +180,7 @@ pub struct Runtime<'a, 'h> {
     decide: Vec<Vec<String>>,
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
+    till: Arc<Mutex<()>>,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// Added to the clock: a test moves time forward with it.
@@ -216,6 +220,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             budgets: vec![],
+            till: Arc::new(Mutex::new(())),
             rounds: vec![],
             skew_ms: 0,
             yields: vec![],
@@ -342,12 +347,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             globals: &self.globals,
             scopes: &self.scopes,
         };
+        let mut ms = 0i64;
         let mut guard = Guard {
             inner: &mut *self.host,
             blocked: &blocked,
             log: &mut self.checks,
+            ms: &mut ms,
         };
-        expr::eval(e, &env, &mut Vec::new(), &mut guard)
+        let out = expr::eval(e, &env, &mut Vec::new(), &mut guard);
+        // The time a check takes is the workflow's time too.
+        for b in &self.budgets {
+            b.lock().unwrap().used_ms += ms;
+        }
+        out
     }
 
     fn ev(&mut self, e: &Expr) -> R<Value> {
@@ -394,18 +406,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Returns whether the event is new to this run. A resumed run walks past
     /// events it already holds: observers, hooks and handlers see each once.
     fn emit_new(&mut self, addr: &str, path: &str, kind: &str, n: u32, data: Value) -> bool {
-        let event = self.journal.emit_event(addr, path, kind, n, data);
-        let new = event.is_some();
-        if let Some(ev) = &event {
-            for o in self
-                .observers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter_mut()
-            {
-                o(ev);
+        // Written and shown under the same lock: observers receive events in
+        // the order of the journal, even with several writers.
+        let observers = self.observers.clone();
+        let event = self.journal.with(|j| {
+            let ev = j.emit_event(addr, path, kind, n, data);
+            if let Some(ev) = &ev {
+                for o in observers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter_mut()
+                {
+                    o(ev);
+                }
             }
-        }
+            ev
+        });
+        let new = event.is_some();
         if new && !self.in_hook {
             let key = event.as_ref().and_then(|e| e["k"].as_str()).unwrap_or("");
             let was = std::mem::replace(&mut self.trigger, key_of(&[key]));
@@ -512,6 +529,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// spent. Taken one budget at a time, so two items working side by side
     /// cannot both spend the last credit.
     fn reserve(&self) -> Result<(), &'static str> {
+        // One till for the whole run: looking and paying are one gesture.
+        let _till = self.till.lock().unwrap_or_else(|e| e.into_inner());
         for b in &self.budgets {
             let b = b.lock().unwrap();
             if b.credits.is_some_and(|c| b.used + 1 > c) {
@@ -550,7 +569,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             path,
             "ask.waiting",
             key_of(&[id]).wrapping_add(idx),
-            json!({"id": id, "n": idx, "roles": roles, "message": message, "choices": choices, "context": context}),
+            json!({"id": id, "n": idx, "roles": roles, "message": message, "choices": choices, "context": context,
+                "at": now_ms() + self.skew_ms}),
         );
         Err(Stop::Waiting)
     }
@@ -613,7 +633,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         match &result {
             Ok(_) => {
                 self.around(false, Target::Workflow, addr, path);
-                self.emit(addr, path, "workflow.done", 0, json!({}));
+                self.emit(addr, path, "workflow.done", 0, json!({"def": wf.def}));
             }
             Err(Stop::Failed(m)) => {
                 self.emit(addr, path, "workflow.failed", 0, json!({"reason": m}))
@@ -699,11 +719,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 Step::Ask(a) => self.ask_step(a, addr, path, idx)?,
                 Step::If(i) => {
-                    let Value::Bool(yes) = self.ev(&i.cond)? else {
-                        return Err(Stop::Failed(format!(
-                            "`if {}`: the condition is not true or false",
-                            i.src
-                        )));
+                    let at = format!("{addr}{idx}");
+                    // Decided once. A later look at the run reads the
+                    // decision back; it does not make it again.
+                    let yes = match self.journal.recorded(&at, "branch.taken", i.seq as u32) {
+                        Some(ev) => ev["data"]["taken"] == "then",
+                        None => match self.ev(&i.cond)? {
+                            Value::Bool(b) => b,
+                            _ => {
+                                return Err(Stop::Failed(format!(
+                                    "`if {}`: the condition is not true or false",
+                                    i.src
+                                )))
+                            }
+                        },
                     };
                     let (branch, taken) = if yes {
                         (&i.then, "then")
@@ -713,11 +742,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // The plan holds both branches. Which one is played is
                     // decided here, by a value, and written down with it.
                     self.emit(
-                        &format!("{addr}{idx}"),
+                        &at,
                         path,
                         "branch.taken",
-                        i.line as u32,
-                        json!({"line": i.line, "taken": taken, "condition": i.src}),
+                        i.seq as u32,
+                        json!({"seq": i.seq, "def": i.def, "taken": taken, "condition": i.src}),
                     );
                     self.scopes.push(HashMap::new());
                     self.yields.push(vec![]);
@@ -752,9 +781,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.rounds.push(note);
                         let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
                         self.rounds.pop();
-                        let verdict = match &body {
-                            Ok(_) => Some(self.eval(&r.until)),
-                            Err(_) => None,
+                        let at = format!("{addr}{idx}");
+                        let key = key_of(&[&r.seq.to_string(), &round.to_string()]);
+                        let verdict = match (&body, self.journal.recorded(&at, "repeat.round", key))
+                        {
+                            (Err(_), _) => None,
+                            // A round already judged keeps its verdict.
+                            (Ok(_), Some(ev)) => Some(Ok(ev["data"]["met"].clone())),
+                            (Ok(_), None) => Some(self.eval(&r.until)),
                         };
                         self.scopes.pop();
                         let out = self.yields.pop().unwrap();
@@ -773,11 +807,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             None => false,
                         };
                         self.emit(
-                            &format!("{addr}{idx}"),
+                            &at,
                             path,
                             "repeat.round",
-                            key_of(&[&r.line.to_string(), &round.to_string()]),
-                            json!({"line": r.line, "round": round + 1, "of": r.max, "met": met}),
+                            key,
+                            json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": r.max, "met": met}),
                         );
                         if let Some(v) = out.into_iter().last() {
                             last = v;
@@ -805,8 +839,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &format!("{addr}{idx}"),
                         path,
                         "loop.expanded",
-                        f.line as u32,
-                        json!({"over": f.var, "count": items.len(), "parallel": f.parallel}),
+                        f.seq as u32,
+                        json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": f.parallel}),
                     );
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
@@ -846,6 +880,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 autonomy: self.autonomy.clone(),
                                 decide: self.decide.clone(),
                                 budgets: self.budgets.clone(),
+                                till: self.till.clone(),
                                 rounds: self.rounds.clone(),
                                 skew_ms: self.skew_ms,
                                 yields: vec![],
@@ -920,16 +955,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.bind(b, Value::Array(out));
                     }
                 }
-                Step::Ensure(en, line) => {
+                Step::Ensure(en, _, seq) => {
                     let a = format!("{addr}{idx}");
+                    // Passed is passed: a check that held when it was made is
+                    // not made again each time the run is looked at.
+                    if self
+                        .journal
+                        .recorded(&a, "ensure.passed", *seq as u32)
+                        .is_some()
+                    {
+                        continue;
+                    }
                     let (ok, why) = self.verdict(en, None, "", &Value::Null);
-                    self.flush_checks(&a, path, *line as u32);
+                    self.flush_checks(&a, path, *seq as u32);
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
                     self.emit(
                         &a,
                         path,
                         kind,
-                        *line as u32,
+                        *seq as u32,
                         json!({"ensure": en.src(), "why": why}),
                     );
                     if !ok {
@@ -997,6 +1041,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             },
             Ensure::Judge(parts, _) => {
                 let prompt = self.render(parts);
+                // A judge is a model turn like another: it is paid for.
+                if let Err(why) = self.reserve() {
+                    return (false, why.to_string());
+                }
                 match agent.and_then(|a| self.host.judge(a, task, &prompt, output)) {
                     Some(b) => (b, String::new()),
                     None => (false, "no judge answered".into()),

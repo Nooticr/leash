@@ -176,6 +176,8 @@ pub struct Workflow {
     pub line: usize,
     /// Position among its parent's steps; the plan address is built from it.
     pub num: usize,
+    /// A fingerprint of the whole workflow as written.
+    pub def: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -229,6 +231,9 @@ pub struct For {
     pub parallel: Option<i64>,
     pub steps: Vec<Step>,
     pub line: usize,
+    pub seq: usize,
+    /// A fingerprint of what it loops over.
+    pub def: u32,
 }
 
 /// `if condition { ... } else { ... }`. Both branches are in the plan; the
@@ -241,6 +246,11 @@ pub struct IfStep {
     pub then: Vec<Step>,
     pub els: Vec<Step>,
     pub line: usize,
+    /// Which block of its workflow this is, counted as written. A block has
+    /// no address of its own: this number is its identity in the journal.
+    pub seq: usize,
+    /// A fingerprint of its condition.
+    pub def: u32,
 }
 
 /// `repeat up to N until condition { ... }`: a loop with a ceiling, so the
@@ -253,6 +263,8 @@ pub struct Repeat {
     pub src: String,
     pub steps: Vec<Step>,
     pub line: usize,
+    pub seq: usize,
+    pub def: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -264,7 +276,8 @@ pub enum Step {
     For(For),
     If(IfStep),
     Repeat(Repeat),
-    Ensure(Ensure, usize),
+    /// The check, its line, and its number among the blocks of its workflow.
+    Ensure(Ensure, usize, usize),
     Return(Expr, usize),
     Yield(Expr, usize),
 }

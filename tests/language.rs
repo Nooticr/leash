@@ -1915,3 +1915,310 @@ fn keys_come_from_a_dot_env_beside_the_program_and_the_machine_wins() {
         .contains("expected NAME=value"));
     assert_eq!(aether::load_dotenv("/nonexistent/place").unwrap(), None);
 }
+
+// ------------------------------- found by the second independent review
+
+#[test]
+fn blocks_are_told_apart_by_their_number_not_their_line() {
+    // Two `if`, two `repeat` and two `for` on one line each.
+    plays(
+        &(program(
+            r#"
+  x = if n > 0 { yield "a" } else { task w -> o: Text { goal: "g" tools: [] ensure o.exists } yield o }  y = if n > 5 { yield "b" } else { task w2 -> o: Text { goal: "g" tools: [] ensure o.exists } yield o }
+  p = repeat up to 2 until d.exists { task r1 -> d: Text { goal: "g" tools: [] ensure d.exists } yield d }  q = repeat up to 2 until d.exists { task r2 -> d: Text { goal: "g" tools: [] ensure d.exists } yield d }
+  f = for i in [1] { task f1 -> o: Int { goal: "g" tools: [] ensure o == i } yield o }  g = for i in [1, 2] { task f2 -> o: Int { goal: "g" tools: [] ensure o == i } yield o }
+  ensure x == "a"  ensure y.exists
+  ensure g.len == 2
+  return y"#,
+        ) + r#"
+test "one line, six blocks" {
+  run main() as owner
+  task w2 returns "second"
+  task r1 returns "p"
+  task r2 returns "q"
+  task f1 returns i
+  task f2 returns i
+  expect done
+  expect result == "second"
+}
+"#),
+    );
+
+    // A layout change while the run waits must not move a block's identity.
+    let src = |gap: &str| {
+        program(&format!(
+            r#"{gap}
+  a = if n > 0 {{ task ta -> o: Text {{ goal: "g" tools: [] ensure o.exists }} yield o }} else {{ yield "no" }}
+
+  b = if n > 5 {{ yield "big" }} else {{ task tb -> o: Text {{ goal: "g" tools: [] ensure o.exists }} yield o }}
+  ask owner -> ok: Approval {{ label: "ok ?" }}
+  ensure a.exists
+  ensure b.exists
+  return b"#
+        ))
+    };
+    let (loose, tight) = (accepted(&src("\n\n")), accepted(&src("")));
+    assert_eq!(loose.plan, tight.plan, "layout is not part of the plan");
+    let j = scratch("shift.jsonl");
+    assert!(matches!(run(&loose, &j, "v").0, Outcome::Waiting));
+    aether::answer(&j, "1.3", "approve", None, "owner").unwrap();
+    let (out, turns) = run(&tight, &j, "v");
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(turns, 0);
+}
+
+fn waiting_run(body: &str, name: &str) -> (Program, String) {
+    let p = accepted(&(program(body) + SUB));
+    let j = scratch(name);
+    assert!(
+        matches!(run(&p, &j, "v").0, Outcome::Waiting),
+        "the run should wait on its ask"
+    );
+    (p, j)
+}
+
+const SUB: &str = r#"
+type Doc { text: Text }
+workflow sub(x: Text) -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  task inner -> o: Text { goal: "g" tools: [] ensure o.exists }
+  ensure o.exists
+  return o
+}"#;
+
+#[test]
+fn migrate_refuses_a_change_under_what_was_already_played() {
+    let base = r#"
+  xs = for i in ["a", "b"] { task t1 -> o: Text { goal: "{i}" tools: [] ensure o.exists } yield o }
+  v = if n > 0 { task t2 -> o: Text { goal: "g" tools: [] ensure o.exists } yield o } else { yield "skip" }
+  run sub(v) -> s
+  ask owner -> ok: Approval { label: "ok ?" }
+  task last -> z: Text { goal: "later" tools: [] ensure z.exists }
+  ensure z.exists
+  return z"#;
+    let (v1, j) = waiting_run(base, "strict.jsonl");
+    let refuse = |changed: String, why: &str| {
+        let p = accepted(&(program(&changed) + SUB));
+        assert_ne!(p.plan, v1.plan);
+        let problems = aether::migrate::migrate(&p, &j).unwrap_err().join(" | ");
+        assert!(problems.contains(why), "expected `{why}` in: {problems}");
+    };
+    refuse(
+        base.replace(r#"["a", "b"]"#, r#"["z"]"#),
+        "`for i` (1) was decided, and has been rewritten",
+    );
+    refuse(
+        base.replace("if n > 0", "if n > 99"),
+        "`if n > 99` (1) was decided",
+    );
+    refuse(base.replace(r#"goal: "{i}""#, r#"goal: "other {i}""#), "t1");
+    // A step added inside a workflow that already closed.
+    let grown = accepted(&(program(base) + &SUB.replace("  ensure o.exists\n  return o", "  task extra -> e: Text { goal: \"g\" tools: [] ensure e.exists }\n  ensure o.exists\n  return o")));
+    assert!(aether::migrate::migrate(&grown, &j)
+        .unwrap_err()
+        .join(" ")
+        .contains("`sub` (1.3) was played"));
+
+    // Changing only what is still ahead is accepted; so is a comment in a played step.
+    let ahead = accepted(
+        &(program(&base.replace("later", "later, differently").replace(
+            r#"task t1 -> o: Text {"#,
+            "task t1 -> o: Text { // a note\n",
+        )) + SUB),
+    );
+    assert!(aether::migrate::migrate(&ahead, &j)
+        .unwrap()
+        .contains("already played"));
+    // Back to the first version, and forth again: each move is its own.
+    assert!(aether::migrate::migrate(&v1, &j)
+        .unwrap()
+        .contains("carried over"));
+    assert!(aether::migrate::migrate(&ahead, &j)
+        .unwrap()
+        .contains("carried over"));
+    assert!(aether::migrate::migrate(&ahead, &j)
+        .unwrap()
+        .contains("already on this version"));
+    aether::answer(&j, "1.4", "approve", None, "owner").unwrap();
+    assert!(matches!(run(&ahead, &j, "v").0, Outcome::Done(_)));
+}
+
+#[test]
+fn migrate_refuses_a_changed_type_of_a_played_output() {
+    let body = |ty: &str| {
+        r#"
+  task t -> d: Doc { goal: "g" tools: [] ensure d.exists }
+  ask owner -> ok: Approval { label: "ok ?" }
+  ensure d.exists
+  return "x""#
+            .to_string()
+            .replace("Doc", ty)
+    };
+    let v1 = accepted(&(program(&body("Doc")) + SUB));
+    let j = scratch("types.jsonl");
+    let mut host = Fixed(json!({"text": "t"}), 0);
+    Engine::new(&v1, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let v2 = accepted(
+        &(program(&body("Doc"))
+            + &SUB.replace(
+                "type Doc { text: Text }",
+                "type Doc { text: Int, source: Url }",
+            )),
+    );
+    assert!(aether::migrate::migrate(&v2, &j).unwrap_err()[0]
+        .contains("`t` (1.1) was played, and has been rewritten"));
+}
+
+/// Counts its tool calls and what its observers would see.
+struct Counting(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Host for Counting {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .unwrap()
+            .schema["required"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "s".into(),
+                name: "submit".into(),
+                args: json!({out: "v"}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(json!("page"))
+    }
+    fn judge(&mut self, _: &aether::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_check_that_passed_is_not_made_again_each_time_a_waiting_run_is_looked_at() {
+    let p = accepted(&program(
+        r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out.exists }
+  ensure check fetch(url: "u").contains("page")
+  ask owner -> ok: Approval { label: "ok ?" }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("looks.jsonl");
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for _ in 0..5 {
+        let r = Engine::new(&p, Counting(calls.clone()))
+            .journal(&j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::Waiting));
+    }
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "five looks, one call"
+    );
+    assert_eq!(aether::status(&j).unwrap()["cost"]["tool_calls"], 1);
+}
+
+#[test]
+fn side_by_side_spends_one_credit_once_and_shows_events_in_journal_order() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let one_credit = accepted(
+        &(HEAD.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  budget { credits: 1 }
+  on fail { retry 0 then notify owner "x" then abort }
+  xs = for i in [1, 2, 3, 4, 5, 6, 7, 8] parallel 8 {
+    task t -> out: Int { goal: "{i}" tools: [] ensure out == i * 10 }
+    yield out
+  }
+  ensure xs.len == 8
+  return "ok"
+}"#),
+    );
+    for _ in 0..40 {
+        let host = slow(true);
+        Engine::new(&one_credit, host.clone())
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert_eq!(
+            host.turns.load(SeqCst),
+            1,
+            "eight items, one credit, one turn"
+        );
+    }
+
+    let wide = accepted(&program(
+        r#"
+  xs = for i in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] parallel 6 {
+    task t -> out: Int { goal: "{i}" tools: [] ensure out == i * 10 }
+    yield out
+  }
+  ensure xs.len == 12
+  return "ok""#,
+    ));
+    let seen = std::sync::Mutex::new(Vec::<u64>::new());
+    let r = Engine::new(&wide, slow(true))
+        .on_event(|ev| seen.lock().unwrap().push(ev["seq"].as_u64().unwrap()))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)));
+    let seen = seen.into_inner().unwrap();
+    assert!(
+        seen.windows(2).all(|w| w[0] < w[1]),
+        "observers saw events out of order"
+    );
+}
+
+#[test]
+fn small_things_the_second_review_found() {
+    refused(
+        &program(
+            r#"
+  round = if n > 0 { yield "x" } else { yield "y" }
+  z = repeat up to 2 until round == "x" { task t -> o: Text { goal: "g" tools: [] ensure o.exists } yield o }
+  ensure z.exists
+  return z"#,
+        ),
+        "`round` is already a name here",
+    );
+
+    // A multi-line string keeps the spaces at the end of its lines, and its
+    // carriage returns; a file the formatter cannot improve is left alone.
+    for src in [
+        "workflow w() -> Text {\n   return \"two   \n  lines\"\n}\n",
+        "workflow w() -> Text {\r\n   return \"two\r\n  lines\"\r\n}\r\n",
+    ] {
+        let out = aether::format::format(src).unwrap();
+        assert!(out.contains("  return \"two"), "{out:?}");
+        assert_eq!(aether::format::format(&out).unwrap(), out);
+    }
+
+    let dir = project("envbad", &[("a.env", "=value\n"), ("b.env", "NAME=a\0b\n")]);
+    assert!(aether::load_env(&format!("{dir}/a.env"), true)
+        .unwrap_err()
+        .contains("not a variable name"));
+    assert!(aether::load_env(&format!("{dir}/b.env"), true)
+        .unwrap_err()
+        .contains("NUL"));
+}

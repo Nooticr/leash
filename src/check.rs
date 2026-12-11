@@ -838,6 +838,11 @@ impl<'a> Checker<'a> {
                     if r.max < 1 {
                         self.err(r.line, "`repeat up to` needs at least 1 round".into());
                     }
+                    // `round` is the loop's own counter: a value of that name
+                    // from outside would be hidden without a word.
+                    if scopes.iter().any(|sc| sc.contains("round")) {
+                        self.err(r.line, "`round` is already a name here: inside a `repeat` it is the round's number, so rename the other".into());
+                    }
                     scopes.push(HashSet::from(["round".to_string()]));
                     self.steps(&r.steps, scopes, inh, true);
                     // The condition is read at the end of a round, with what it produced.
@@ -877,7 +882,7 @@ impl<'a> Checker<'a> {
                         self.bind(scopes, b, f.line);
                     }
                 }
-                Step::Ensure(en, line) => {
+                Step::Ensure(en, line, _) => {
                     if matches!(en, Ensure::Judge(..)) {
                         self.err(*line, "`ensure judge` belongs inside a task: a workflow has no agent to judge with".into());
                     }

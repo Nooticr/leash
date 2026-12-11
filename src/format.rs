@@ -14,16 +14,20 @@ pub fn format(src: &str) -> Result<String, String> {
     let mut in_string = false;
     let mut blank = true; // swallows blank lines at the top
     let mut hanging = false; // the line above ended on `returns`
-    for raw in src.lines() {
+    let mut lines: Vec<&str> = src.split('\n').collect();
+    if lines.last() == Some(&"") {
+        lines.pop();
+    }
+    for raw in lines {
         if in_string {
-            // Inside a string that spans lines: every character is content.
+            // Inside a string that spans lines: every character is content,
+            // the spaces at the end and a carriage return included.
             out.push_str(raw);
             out.push('\n');
             in_string = scan(raw, &mut depth, true);
             continue;
         }
-        let line = raw.trim();
-        if line.is_empty() {
+        if raw.trim().is_empty() {
             if !blank {
                 out.push('\n');
             }
@@ -31,6 +35,15 @@ pub fn format(src: &str) -> Result<String, String> {
             continue;
         }
         blank = false;
+        // Only the start of the line is ours to move. Its end is too, unless
+        // a string is still open there: then the end belongs to the string.
+        let from_start = raw.trim_start();
+        let mut probe = depth;
+        let line = if scan(from_start, &mut probe, false) {
+            from_start
+        } else {
+            from_start.trim_end()
+        };
         let closers = line
             .chars()
             .take_while(|c| matches!(c, '}' | ']' | ')'))

@@ -10,6 +10,9 @@ pub struct Parser<'s> {
     pos: usize,
     /// Added to token lines when parsing an expression inside a string.
     line_off: usize,
+    /// Blocks (`for`, `if`, `repeat`, workflow-level `ensure`) seen so far in
+    /// the workflow being read.
+    blocks: usize,
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -25,6 +28,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         toks,
         pos: 0,
         line_off,
+        blocks: 0,
     };
     p.file()
 }
@@ -465,6 +469,7 @@ impl<'s> Parser<'s> {
 
     fn workflow(&mut self, top: bool) -> PResult<Workflow> {
         let line = self.line();
+        let start = self.pos;
         self.expect_kw("workflow")?;
         let name = self.ident()?;
         let mut params = vec![];
@@ -503,8 +508,12 @@ impl<'s> Parser<'s> {
             };
         let out_type = self.ty()?;
         self.expect_sym("{")?;
+        // Blocks are numbered within their own workflow.
+        let outer = std::mem::replace(&mut self.blocks, 0);
         let body = self.body()?;
+        self.blocks = outer;
         self.expect_sym("}")?;
+        let def = self.fingerprint(start);
         Ok(Workflow {
             name,
             params,
@@ -513,6 +522,7 @@ impl<'s> Parser<'s> {
             body,
             line,
             num: 0,
+            def,
         })
     }
 
@@ -765,7 +775,8 @@ impl<'s> Parser<'s> {
                 Ok(Step::Repeat(self.repeat(Some(bind), n)?))
             }
         } else if self.is_kw("ensure") {
-            Ok(Step::Ensure(self.ensure()?, line))
+            let seq = self.next_block();
+            Ok(Step::Ensure(self.ensure()?, line, seq))
         } else if self.eat_kw("return") {
             Ok(Step::Return(self.expr()?, line))
         } else if self.eat_kw("yield") {
@@ -777,12 +788,25 @@ impl<'s> Parser<'s> {
         }
     }
 
-    /// What was written from `start` to the token just read, with its
-    /// spacing flattened, as a number.
+    /// The words from token `start` to the one just read, as a number. Words,
+    /// not characters: a comment or a new layout changes nothing.
     fn fingerprint(&self, start: usize) -> u32 {
-        let end = self.toks[self.pos - 1].end;
-        let flat: Vec<&str> = self.src[start..end].split_whitespace().collect();
-        crate::journal::key_of(&[&flat.join(" ")])
+        let words: Vec<String> = self.toks[start..self.pos]
+            .iter()
+            .map(|t| match &t.tok {
+                Tok::Ident(s) | Tok::Dur(s) => s.clone(),
+                Tok::Str(s) => format!("{s:?}"),
+                Tok::Int(n) => n.to_string(),
+                Tok::Sym(s) => s.to_string(),
+                Tok::Eof => String::new(),
+            })
+            .collect();
+        crate::journal::key_of(&[&words.join(" ")])
+    }
+
+    fn next_block(&mut self) -> usize {
+        self.blocks += 1;
+        self.blocks
     }
 
     fn block(&mut self, n: &mut usize) -> PResult<Vec<Step>> {
@@ -797,8 +821,11 @@ impl<'s> Parser<'s> {
 
     fn if_step(&mut self, bind: Option<String>, n: &mut usize) -> PResult<IfStep> {
         let line = self.line();
+        let start = self.pos;
+        let seq = self.next_block();
         self.expect_kw("if")?;
         let (cond, src) = self.expr_src()?;
+        let def = self.fingerprint(start);
         let then = self.block(n)?;
         let els = if self.eat_kw("else") {
             self.block(n)?
@@ -812,17 +839,22 @@ impl<'s> Parser<'s> {
             then,
             els,
             line,
+            seq,
+            def,
         })
     }
 
     fn repeat(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Repeat> {
         let line = self.line();
+        let start = self.pos;
+        let seq = self.next_block();
         self.expect_kw("repeat")?;
         self.expect_kw("up")?;
         self.expect_kw("to")?;
         let max = self.int()?;
         self.expect_kw("until")?;
         let (until, src) = self.expr_src()?;
+        let def = self.fingerprint(start);
         let steps = self.block(n)?;
         Ok(Repeat {
             bind,
@@ -831,11 +863,15 @@ impl<'s> Parser<'s> {
             src,
             steps,
             line,
+            seq,
+            def,
         })
     }
 
     fn for_loop(&mut self, bind: Option<String>, n: &mut usize) -> PResult<For> {
         let line = self.line();
+        let start = self.pos;
+        let seq = self.next_block();
         self.expect_kw("for")?;
         let var = self.ident()?;
         self.expect_kw("in")?;
@@ -845,12 +881,8 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        self.expect_sym("{")?;
-        let mut steps = vec![];
-        while !self.is_sym("}") {
-            steps.push(self.step(n)?);
-        }
-        self.expect_sym("}")?;
+        let def = self.fingerprint(start);
+        let steps = self.block(n)?;
         Ok(For {
             bind,
             var,
@@ -858,12 +890,14 @@ impl<'s> Parser<'s> {
             parallel,
             steps,
             line,
+            seq,
+            def,
         })
     }
 
     fn task(&mut self) -> PResult<Task> {
         let line = self.line();
-        let start = self.toks[self.pos].start;
+        let start = self.pos;
         self.expect_kw("task")?;
         let name = self.ident()?;
         self.expect_sym("->")?;
@@ -920,7 +954,7 @@ impl<'s> Parser<'s> {
 
     fn ask_step(&mut self) -> PResult<AskStep> {
         let line = self.line();
-        let start = self.toks[self.pos].start;
+        let start = self.pos;
         self.expect_kw("ask")?;
         let role = self.ident()?;
         self.expect_sym("->")?;
@@ -1161,6 +1195,7 @@ impl<'s> Parser<'s> {
                 toks,
                 pos: 0,
                 line_off: line.saturating_sub(1),
+                blocks: 0,
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {
