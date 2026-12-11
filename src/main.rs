@@ -209,7 +209,10 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
         println!("no tools.lock: nothing is locked (`spina tools lock` writes it)");
         return Ok(1);
     }
-    let seen = spina::tools_lock::look(&program.file)?;
+    let seen = spina::tools_lock::look(
+        &program.file,
+        &mut spina::live::LiveHost::new(&program.file),
+    )?;
     let mut bad = 0;
     for s in &seen {
         let state = match (&s.problem, &s.locked) {
@@ -225,7 +228,10 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
                     spina::expr::short(&s.description.clone().into(), 200)
                 )
             }
-            (None, None) => "not locked".to_string(),
+            (None, None) => {
+                bad += 1;
+                "NOT LOCKED: let in after the lock was written".to_string()
+            }
         };
         println!("{:<28} {state}", s.full);
     }

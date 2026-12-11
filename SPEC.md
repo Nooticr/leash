@@ -154,7 +154,12 @@ JSON, and the model answers with one object per turn,
 the allowlist, the gates and every `ensure` apply as they do to any model.
 
 Whatever the model, a tool it invents is not a failed attempt: it is told the
-tool does not exist and which ones it has, and the attempt goes on. A result
+tool does not exist and which ones it has, and the attempt goes on. One case
+apart: in a task that has no tool, a call to a tool that exists nowhere,
+carrying exactly the result's argument, is the result handed in under the
+wrong name. It is read as the result and judged like any other. A task with
+no tool, in `tool_calls: json`, is asked for its result directly, with no
+call around it. A result
 handed in without its name around it is read as the result, then judged like
 any other.
 
@@ -236,7 +241,18 @@ is new to both.
 - **The answer is held to `output`.** An answer that is not of that type is
   not shown to the agent: it is told the tool answered something else, and
   the reason, which quotes the answer, goes on record for the people who
-  follow the run.
+  follow the run. Of a record, only the fields its type names are passed on.
+  What a failing tool says is withheld the same way. Told a call failed, an
+  agent that makes it again makes the same call, with the same key: the tool
+  may have done its work.
+- **The engine's own calls are held too**: a `call` step reads the type the
+  contract says the tool answers, and a `check` in an `ensure` gives it what
+  it takes.
+
+A contract narrows what a server can say to an agent to values of a type. It
+does not make a `Text` safe: a tool whose answer is text can answer any text,
+and that text is data for the agent to work on. Give a tool the narrowest
+`output` its use allows.
 
 ### The lock: the tool that was read is the tool that runs
 
@@ -254,8 +270,12 @@ the server disagree on the arguments (one the server does not take, or one it
 needs and the contract leaves out).
 
 A program with a lock asks each server again before a run begins or is picked
-up. If a locked tool is no longer what was locked, the run does not begin:
-no journal, no model called. A person reads what changed and locks again.
+up, and what an agent is then told of a tool is that very answer: the server
+is not asked a second time. If a tool is no longer what was locked, or was
+let in after the lock was written, nothing is played and no model is called.
+A new run is put on record as failed and its people are told, like for any
+failure; a run that was under way stays as it was, its people are told, and
+it is picked up once a person has read what changed and locked again.
 The lock is committed with the program. An `api` has no entry in it: its
 tools are the program's own words, and the plan's fingerprint covers them.
 
@@ -598,8 +618,10 @@ imported add their lines to it.
 - **`tools verified only`**: the compiler refuses the program while one of the
   tools it lets in is not verified, and names each with what it lacks. A tool
   is verified when it has a contract with a `describe` and an `output`, when
-  a test of the program calls it (`tool name returns …`, or a scripted
-  `calls name(…)`), and, on an MCP server, when it is in `tools.lock`. It
+  a test of the program calls it, and, on an MCP server, when it is in
+  `tools.lock`. A tool an agent is offered is called in a test by a scripted
+  `calls name(…)`; for a tool only the engine calls, `tool name returns …`
+  is enough. It
   says the tool is the one a person read and that its shape is held; it does
   not say the service behind it is honest. That is what `approve`, `limit`
   and each task's `ensure` are for.
@@ -976,9 +998,10 @@ come, in order of authority, from:
   that began it is not told.
 - **An open task** fails if one candidate cannot meet the task's checks: all N
   must get there for one to be picked.
-- **A tool's contract** holds the calls agents make and `call` steps; a
-  `check` in an `ensure` is not held to it. Types of the contract and of the
-  server's own schema are not compared, only the names of the arguments.
+- **A tool's contract**: its types and the server's own schema are not
+  compared when locking, only the names of the arguments. An `api` tool
+  written with no `input` takes nothing: an agent's call that gives it
+  something is not made.
 - **The lock** covers what a server says of a tool, not what the tool does;
   and a server that cannot be reached stops a locked program from running.
 - **`approve`** covers the calls agents make, not the `check`s the engine makes

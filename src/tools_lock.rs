@@ -34,7 +34,10 @@ pub fn read(root: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
     };
     let mut lock = BTreeMap::new();
     for (name, entry) in tools {
-        let Some(sha) = entry["sha256"].as_str() else {
+        let sha = entry["sha256"]
+            .as_str()
+            .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
+        let Some(sha) = sha else {
             return Err(format!(
                 "{}: `{name}` has no fingerprint: write it again with `spina tools lock`",
                 path.display()
@@ -84,7 +87,8 @@ pub fn fingerprint(tool: &Value) -> String {
 /// different languages, and the engine holds each call to the contract.
 fn disagreement(contract: &ApiTool, served: &Value) -> Option<String> {
     let props = served["inputSchema"]["properties"].as_object();
-    let has = |n: &str| props.is_some_and(|p| p.contains_key(n));
+    // A server that names no argument takes whatever it is given.
+    let has = |n: &str| props.is_none_or(|p| p.contains_key(n));
     if let Some((name, _)) = contract.inputs.iter().find(|(n, _)| !has(n)) {
         return Some(format!(
             "the program gives it `{name}`, which the server's tool does not take"
@@ -112,9 +116,10 @@ pub struct Seen {
     pub locked: Option<String>,
 }
 
-/// Every MCP tool the program lets in, asked of its server now.
-pub fn look(file: &File) -> Result<Vec<Seen>, String> {
-    let mut host = LiveHost::new(file);
+/// Every MCP tool the program lets in, asked of its server now. The host
+/// keeps each listing: what it goes on to tell an agent of a tool is what
+/// was looked at here.
+pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
     let mut seen = vec![];
     for e in file
         .tools
@@ -127,6 +132,7 @@ pub fn look(file: &File) -> Result<Vec<Seen>, String> {
         let listed = host
             .listed(&e.name)
             .map_err(|m| format!("tools `{}`: its server could not be asked: {m}", e.name))?;
+        host.keep(&e.name, &listed);
         for name in &e.names {
             let full = format!("{}.{name}", e.name);
             let locked = file.lock.as_ref().and_then(|l| l.get(&full).cloned());
@@ -157,7 +163,7 @@ pub fn look(file: &File) -> Result<Vec<Seen>, String> {
 /// Nothing is written if one of them is missing or disagrees with its
 /// contract.
 pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
-    let seen = look(&program.file)?;
+    let seen = look(&program.file, &mut LiveHost::new(&program.file))?;
     let wrong: Vec<String> = seen
         .iter()
         .filter_map(|s| s.problem.as_ref().map(|p| format!("`{}`: {p}", s.full)))
@@ -183,15 +189,21 @@ pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
     Ok(seen)
 }
 
-/// The locked tools that are no longer what was locked, each with why.
-pub fn drift(file: &File) -> Result<Vec<String>, String> {
-    let seen = look(file)?;
+/// The tools that are no longer what was locked, each with why. Once a
+/// program has a lock, a tool it lets in that the lock does not hold is one
+/// nobody read: it counts.
+pub fn drift(file: &File, host: &mut LiveHost) -> Result<Vec<String>, String> {
+    let seen = look(file, host)?;
     Ok(seen
         .iter()
         .filter_map(|s| match (&s.problem, &s.locked) {
             (Some(p), Some(_)) => Some(format!("`{}`: {p}", s.full)),
             (None, Some(l)) if l != &s.sha => Some(format!(
                 "`{}` is not the tool that was locked: its server now describes it differently",
+                s.full
+            )),
+            (_, None) => Some(format!(
+                "`{}` is not in tools.lock: it was let in after the lock was written",
                 s.full
             )),
             _ => None,

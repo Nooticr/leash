@@ -385,6 +385,19 @@ impl<'a> Checker<'a> {
     /// What the program says of its tools, and, under `tools verified only`,
     /// that it says it of every one of them.
     fn contracts(&mut self) {
+        // A handler is the application's code, called for a hook: it is not
+        // a tool, and a contract on it would hold nothing.
+        for h in &self.f.handler_sets {
+            if let Some(t) = h.contracts.first() {
+                self.err(
+                    t.line,
+                    format!(
+                        "`{}` is in `handlers {}`: a contract is for a tool of a `tools` or `api` block",
+                        t.name, h.name
+                    ),
+                );
+            }
+        }
         for e in &self.f.tools {
             let mut names = HashSet::new();
             for t in &e.contracts {
@@ -416,7 +429,14 @@ impl<'a> Checker<'a> {
                 }
             }
             for t in e.apis.iter().chain(&e.contracts) {
-                for (_, ty) in &t.inputs {
+                let mut given = HashSet::new();
+                for (name, ty) in &t.inputs {
+                    if !given.insert(name) {
+                        self.err(
+                            t.line,
+                            format!("tool `{}` has two inputs named `{name}`", t.name),
+                        );
+                    }
                     self.ty(ty, t.line);
                 }
                 if let Some(ty) = &t.output {
@@ -430,15 +450,27 @@ impl<'a> Checker<'a> {
         }) else {
             return;
         };
-        // A test calls a tool when it says what the tool answers, or scripts
-        // an agent calling it.
-        let tested: HashSet<&str> = self
-            .f
-            .tests
-            .iter()
-            .flat_map(|t| &t.steps)
+        // A test calls a tool when it scripts an agent calling it. A tool no
+        // agent is offered is only ever called by the engine (a `call`, a
+        // `check`): for that one, a test that says what it answers will do.
+        // Saying what a tool answers, and never having anyone call it, tests
+        // nothing.
+        fn offered<'x>(steps: &'x [Step], out: &mut HashSet<&'x str>) {
+            for s in steps {
+                match s {
+                    Step::Task(t) => out.extend(t.tools.iter().map(String::as_str)),
+                    Step::Workflow(w) => offered(&w.body.steps, out),
+                    other => other.blocks().into_iter().for_each(|b| offered(b, out)),
+                }
+            }
+        }
+        let mut agents_have = HashSet::new();
+        for w in &self.f.workflows {
+            offered(&w.body.steps, &mut agents_have);
+        }
+        let steps = || self.f.tests.iter().flat_map(|t| &t.steps);
+        let scripted: HashSet<&str> = steps()
             .flat_map(|s| match s {
-                TestStep::Tool(n, _) => vec![n.as_str()],
                 TestStep::Task(_, attempts) => attempts
                     .iter()
                     .flat_map(|a| a.calls.iter().map(|(n, _)| n.as_str()))
@@ -446,6 +478,15 @@ impl<'a> Checker<'a> {
                 _ => vec![],
             })
             .collect();
+        let answered: HashSet<&str> = steps()
+            .filter_map(|s| match s {
+                TestStep::Tool(n, _) => Some(n.as_str()),
+                _ => None,
+            })
+            .collect();
+        let tested = |name: &str| {
+            scripted.contains(name) || (answered.contains(name) && !agents_have.contains(name))
+        };
         let mut missing = vec![];
         for e in &self.f.tools {
             let api = !e.apis.is_empty();
@@ -473,10 +514,12 @@ impl<'a> Checker<'a> {
                 {
                     lacks.push("an entry in tools.lock (`spina tools lock`)".to_string());
                 }
-                if !tested.contains(name.as_str()) {
-                    lacks.push(format!(
-                        "a test that calls it (`tool {name} returns ...` in a test)"
-                    ));
+                if !tested(name) {
+                    lacks.push(if agents_have.contains(name.as_str()) {
+                        format!("a test in which an agent calls it (`task ... calls {name}(...)`)")
+                    } else {
+                        format!("a test that says what it answers (`tool {name} returns ...`)")
+                    });
                 }
                 if !lacks.is_empty() {
                     missing.push(format!("`{full}` lacks {}", lacks.join(", ")));
@@ -1859,6 +1902,27 @@ impl<'a> Checker<'a> {
                 }
                 if !self.tools.contains(tool.as_str()) {
                     self.err(line, format!("`check {tool}`: tool is not imported"));
+                }
+                // Held to the tool's contract, like a `call`.
+                if let Some(t) = self.f.contract(tool) {
+                    for (name, _) in &t.inputs {
+                        if !args.iter().any(|(n, _)| n == name) {
+                            self.err(line, format!("`check {tool}` needs `{name}`"));
+                        }
+                    }
+                    for (name, _) in args {
+                        if !t.inputs.iter().any(|(n, _)| n == name) {
+                            let known: Vec<&str> =
+                                t.inputs.iter().map(|(n, _)| n.as_str()).collect();
+                            self.err(
+                                line,
+                                format!(
+                                    "`check {tool}` takes no `{name}` (it takes: {})",
+                                    known.join(", ")
+                                ),
+                            );
+                        }
+                    }
                 }
                 args.iter()
                     .for_each(|(_, x)| self.names(x, scopes, locals, line));

@@ -546,9 +546,12 @@ impl LiveHost {
             let out = submit
                 .and_then(|t| t.schema["properties"].as_object())
                 .and_then(|p| p.keys().next().cloned());
-            let is_result = out
-                .as_deref()
-                .is_some_and(|k| o.get(k).is_some() && o.get("tool").is_none());
+            // A call names a tool and gives it arguments. An object that
+            // does not is the result itself, even when one of its fields is
+            // called `name`: a record of a company has one.
+            let a_call = o["tool"].is_string() || (name.is_some() && args.is_some());
+            let is_result =
+                !a_call && (alone.is_some() || out.as_deref().is_some_and(|k| o.get(k).is_some()));
             let id = format!("json_{}", req.turn);
             if is_result {
                 // The result itself, with no call around it: handed in as it
@@ -564,12 +567,6 @@ impl LiveHost {
                     id,
                     name: name.to_string(),
                     args: args.cloned().unwrap_or(json!({})),
-                });
-            } else if alone.is_some() {
-                turn.calls.push(ToolCall {
-                    id,
-                    name: "submit".into(),
-                    args: o.clone(),
                 });
             }
         }
@@ -628,8 +625,30 @@ impl LiveHost {
     /// restarted, or our greeting never reached it) is greeted again, once.
     /// The tools an MCP server lists, as it lists them.
     pub fn listed(&mut self, set: &str) -> Result<Vec<Value>, String> {
-        let list = self.rpc(set, "tools/list", json!({}))?;
-        Ok(list["tools"].as_array().cloned().unwrap_or_default())
+        // A server may list its tools a page at a time.
+        let mut all = vec![];
+        let mut cursor: Option<String> = None;
+        for _ in 0..50 {
+            let params = match &cursor {
+                Some(c) => json!({"cursor": c}),
+                None => json!({}),
+            };
+            let list = self.rpc(set, "tools/list", params)?;
+            all.extend(list["tools"].as_array().cloned().unwrap_or_default());
+            cursor = list["nextCursor"].as_str().map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    /// Keeps a listing as what this host knows of a set's tools: a run then
+    /// describes them from the very answer that was checked against the
+    /// lock, and does not ask the server a second time.
+    pub fn keep(&mut self, set: &str, listed: &[Value]) {
+        self.specs
+            .insert(set.to_string(), listed.iter().map(spec_of).collect());
     }
 
     fn rpc(&mut self, set: &str, method: &str, params: Value) -> Result<Value, String> {
@@ -712,10 +731,11 @@ impl Host for LiveHost {
     /// A program with a `tools.lock` does not run on tools that are no
     /// longer the ones that were locked.
     fn preflight(&mut self) -> Result<(), String> {
-        if self.file.lock.as_ref().is_none_or(|l| l.is_empty()) {
+        if self.file.lock.is_none() {
             return Ok(());
         }
-        let drift = crate::tools_lock::drift(&self.file)?;
+        let file = self.file.clone();
+        let drift = crate::tools_lock::drift(&file, self)?;
         if drift.is_empty() {
             return Ok(());
         }
@@ -738,22 +758,8 @@ impl Host for LiveHost {
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
         if !self.specs.contains_key(set) {
-            let list = self.rpc(set, "tools/list", json!({})).ok();
-            let specs = list
-                .and_then(|l| l["tools"].as_array().cloned())
-                .unwrap_or_default()
-                .iter()
-                .map(|t| ToolSpec {
-                    name: t["name"].as_str().unwrap_or("").to_string(),
-                    description: t["description"].as_str().unwrap_or("").to_string(),
-                    schema: if t["inputSchema"].is_object() {
-                        t["inputSchema"].clone()
-                    } else {
-                        json!({"type": "object"})
-                    },
-                })
-                .collect();
-            self.specs.insert(set.to_string(), specs);
+            let listed = self.listed(set).unwrap_or_default();
+            self.keep(set, &listed);
         }
         self.specs[set]
             .iter()
@@ -924,5 +930,17 @@ fn shape_of(schema: &Value) -> String {
             format!("{{{}}}", fields.join(", "))
         }
         _ => "<value>".into(),
+    }
+}
+
+fn spec_of(t: &Value) -> ToolSpec {
+    ToolSpec {
+        name: t["name"].as_str().unwrap_or("").to_string(),
+        description: t["description"].as_str().unwrap_or("").to_string(),
+        schema: if t["inputSchema"].is_object() {
+            t["inputSchema"].clone()
+        } else {
+            json!({"type": "object"})
+        },
     }
 }

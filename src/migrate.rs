@@ -73,7 +73,28 @@ fn declarations(file: &File) -> u32 {
                     + &if e.apis.is_empty() {
                         String::new()
                     } else {
-                        format!(" api {:?} {:?}", e.header, e.apis)
+                        // Spelled as it was before a tool could say what it
+                        // answers, so a run begun then is still carried over.
+                        let tools: Vec<String> = e
+                            .apis
+                            .iter()
+                            .map(|t| {
+                                format!(
+                                    "ApiTool {{ name: {:?}, method: {:?}, path: {:?}, describe: {:?}, inputs: {:?}, line: {:?} }}{}",
+                                    t.name,
+                                    t.method,
+                                    t.path,
+                                    t.describe,
+                                    t.inputs,
+                                    t.line,
+                                    t.output
+                                        .as_ref()
+                                        .map(|o| format!(" -> {}", spelled(o, file)))
+                                        .unwrap_or_default()
+                                )
+                            })
+                            .collect();
+                        format!(" api {:?} [{}]", e.header, tools.join(", "))
                     }
                     + &if e.contracts.is_empty() {
                         String::new()

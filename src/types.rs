@@ -263,9 +263,20 @@ impl Typer<'_> {
                     _ => None,
                 }
             }
-            Expr::Check(_, args) => {
-                for (_, a) in args {
-                    self.expr(a, scopes, locals, line);
+            Expr::Check(tool, args) => {
+                let declared = self.f.contract(tool);
+                for (name, a) in args {
+                    let got = self.expr(a, scopes, locals, line);
+                    if let Some((_, want)) =
+                        declared.and_then(|t| t.inputs.iter().find(|(n, _)| n == name))
+                    {
+                        self.fits(
+                            &got,
+                            want,
+                            line,
+                            &format!("`{name}`, given to `check {tool}`,"),
+                        );
+                    }
                 }
                 None
             }
@@ -837,6 +848,21 @@ impl Typer<'_> {
                     // An api's tool says what it takes: held to it here,
                     // not on the wire.
                     let declared = self.f.contract(&c.tool);
+                    // What the step says it gets is what the tool says it
+                    // answers: two words for it could not both be held.
+                    if let Some(out) = declared.and_then(|t| t.output.as_ref()) {
+                        if out != &c.out_type {
+                            self.err(
+                                c.line,
+                                format!(
+                                    "`call {}` is read as {}, but the tool's contract says it answers {}",
+                                    c.tool,
+                                    crate::expr::type_name(&c.out_type),
+                                    crate::expr::type_name(out)
+                                ),
+                            );
+                        }
+                    }
                     for (name, x) in &c.args {
                         let got = self.expr(x, scopes, &mut vec![], c.line);
                         if let Some((_, want)) =

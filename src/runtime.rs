@@ -276,6 +276,10 @@ pub struct Runtime<'a, 'h> {
     run_id: String,
     /// What began this run, when it was not a person: see `Spawn::origin`.
     pub origin: Value,
+    /// Why the host will not have this run played, when it will not.
+    pub refused: Option<String>,
+    /// Nothing of this run was on record when it was launched.
+    fresh: bool,
     /// Who started the run: a spawned run is started by the same role.
     role: String,
     spawner: Option<Spawner<'a>>,
@@ -336,6 +340,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: Default::default(),
             run_id: String::new(),
             origin: Value::Null,
+            refused: None,
+            fresh: false,
             role: String::new(),
             spawner: None,
             rounds: vec![],
@@ -465,6 +471,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: self.board_at_start.clone(),
             run_id: self.run_id.clone(),
             origin: self.origin.clone(),
+            refused: None,
+            fresh: false,
             role: self.role.clone(),
             spawner: self.spawner.clone(),
             rounds: self.rounds.clone(),
@@ -548,6 +556,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
             }
         }
+        self.fresh = self.journal.with(|j| j.events.is_empty());
         self.emit(
             "1",
             &wf.name,
@@ -595,6 +604,42 @@ impl<'a, 'h> Runtime<'a, 'h> {
             })
             .unwrap_or_default();
         self.scopes = vec![scope];
+        // The host found the outside world changed (a locked tool that is
+        // not what was locked). A run that has done nothing yet fails here,
+        // on record, and its people are told like for any failure. One that
+        // was under way is left as it stands, to be picked up once a person
+        // has looked: but they are told now, not when someone reads a log.
+        if let Some(why) = self.refused.clone() {
+            if self.fresh {
+                let roles = match heard_roles(wf) {
+                    r if r.is_empty() => vec![self.role.clone()],
+                    r => r,
+                };
+                for role in roles {
+                    self.note(
+                        "1",
+                        &wf.name,
+                        &role,
+                        &format!("`{}` did not begin: {why}", wf.name),
+                    );
+                }
+                self.emit("1", &wf.name, "run.failed", 0, json!({"reason": why}));
+                return Outcome::Failed(why);
+            }
+            let roles = match heard_roles(wf) {
+                r if r.is_empty() => vec![self.role.clone()],
+                r => r,
+            };
+            for role in roles {
+                self.note(
+                    "1",
+                    &wf.name,
+                    &role,
+                    &format!("`{}` was not picked up: {why}", wf.name),
+                );
+            }
+            return Outcome::Waiting;
+        }
         let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
             // "Done" is claimed only once the journal shows the whole plan played.
             let check = self
@@ -1180,20 +1225,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         result.map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
                     // A tool answers in text. Held to another type, the
                     // text is read as the value it spells.
-                    let value = match (&c.out_type, &answer) {
-                        (Type::Text | Type::Url, v) => Value::String(expr::text(v)),
-                        (_, Value::String(t)) => {
-                            serde_json::from_str(t).unwrap_or_else(|_| answer.clone())
-                        }
-                        _ => answer.clone(),
-                    };
-                    conform(&value, &c.out_type, self.file).map_err(|m| {
-                        Stop::Failed(format!(
-                            "`call {}`: what it answered is not a {}: {m}",
-                            c.tool,
-                            expr::type_name(&c.out_type)
-                        ))
-                    })?;
+                    let value =
+                        expr::conform_answer(&answer, &c.out_type, self.file).map_err(|m| {
+                            Stop::Failed(format!(
+                                "`call {}`: what it answered is not a {}: {m}",
+                                c.tool,
+                                expr::type_name(&c.out_type)
+                            ))
+                        })?;
                     self.emit(
                         &a,
                         &p,
@@ -2326,7 +2365,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // exactly the result's argument. No tool has that name, so it
                 // cannot be a call: it is the result, and it is judged like
                 // any other.
+                // Only where the task has no tool: with tools to choose from,
+                // an invented name is more likely a tool the agent wished it
+                // had, and its argument a guess, not an answer.
                 let misnamed = call.name != "submit"
+                    && t.tools.is_empty()
                     && self.file.full_tool(&call.name).is_none()
                     && call
                         .args
@@ -2506,7 +2549,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 let began = Instant::now();
                 let answered = self.host.tool_keyed(&full, &call.args, &key);
-                let called = answered.is_ok();
                 // An answer that is not what the contract says is not shown
                 // to the agent: it is the one thing here nobody wrote down.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
@@ -2529,11 +2571,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     },
                     (Ok(v), None) => (expr::text(&v), false),
-                    (Err(m), _) => (m, true),
+                    // What a failing tool says is the server's text too: for a
+                    // tool held to an answer, it goes on record and not to
+                    // the agent.
+                    (Err(m), Some(_)) => {
+                        unfit = Some(m);
+                        (
+                            format!(
+                                "`{}` failed. What it said is not shown; it is on record for the people who follow the run.",
+                                call.name
+                            ),
+                            true,
+                        )
+                    }
+                    (Err(m), None) => (m, true),
                 };
-                // The call was made, whatever is thought of its answer: asked
-                // again, it is another call.
-                if called {
+                // A call the agent was told had failed may have done its
+                // work, whether the tool said so or its answer did not fit:
+                // asked again, it is the same call, with the same key.
+                if !is_error {
                     *asked.entry(same).or_insert(0) += 1;
                 }
                 let ms = began.elapsed().as_millis() as i64;

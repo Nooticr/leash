@@ -260,8 +260,9 @@ the engine did badly for a model this size, each fixed with a test:
 - The result's schema was shown as a schema, and `{"type": "string"}` came
   back as the answer. It is now drawn as the value, with places to fill in.
 - The right total was handed in six turns running under `calculator`, `math`
-  and `None`. A call to a tool that exists nowhere, carrying exactly the
-  result's argument, is read as the result, and judged like any other.
+  and `None`. In a task with no tool, a call to a tool that exists nowhere,
+  carrying exactly the result's argument, is read as the result, and judged
+  like any other.
 
 The note an open task adds to its goal is now in brackets and addressed to
 the agent: as a plain sentence, the model gave it back as its answer.

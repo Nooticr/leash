@@ -296,7 +296,24 @@ pub fn eval(
                 obj.insert(name.clone(), eval(a, env, locals, host)?);
             }
             let full = env.file.full_tool(tool).unwrap_or_else(|| tool.clone());
-            host.tool(&full, &Value::Object(obj))?
+            let args = Value::Object(obj);
+            // The engine's own call is held to the tool's contract like an
+            // agent's: what it takes, and what it answers.
+            let contract = env.file.contract(&full);
+            if let Some(c) = contract {
+                conform_args(&args, c, env.file)
+                    .map_err(|why| format!("`check {tool}` was not made: {why}"))?;
+            }
+            let answer = host.tool(&full, &args)?;
+            match contract.and_then(|c| c.output.as_ref()) {
+                Some(ty) => conform_answer(&answer, ty, env.file).map_err(|why| {
+                    format!(
+                        "`check {tool}`: what it answered is not a {}: {why}",
+                        type_name(ty)
+                    )
+                })?,
+                None => answer,
+            }
         }
         Expr::Struct(name, items) => {
             let mut m = Map::new();
@@ -558,9 +575,12 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Text => v.is_string(),
         Type::Int => v.is_i64() || v.is_u64(),
         Type::Bool | Type::Approval => v.is_boolean(),
-        Type::Url => v
-            .as_str()
-            .is_some_and(|s| s.starts_with("http://") || s.starts_with("https://")),
+        // An address has no space and no line break in it: a "URL" followed
+        // by a paragraph is a paragraph.
+        Type::Url => v.as_str().is_some_and(|s| {
+            (s.starts_with("http://") || s.starts_with("https://"))
+                && !s.chars().any(|c| c.is_whitespace() || c.is_control())
+        }),
         Type::List(inner) => {
             let Value::Array(items) = v else {
                 return Err(format!("expected a list, got {}", short(v, 40)));
@@ -649,7 +669,34 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
         _ => answer.clone(),
     };
     conform(&value, ty, f)?;
-    Ok(value)
+    Ok(only_declared(value, ty, f))
+}
+
+/// A value of a declared type, with nothing on it the type does not name. A
+/// tool's answer may carry more than its contract says: what the contract
+/// does not name is not passed on.
+fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
+    match (ty, v) {
+        (Type::List(inner), Value::Array(items)) => Value::Array(
+            items
+                .into_iter()
+                .map(|x| only_declared(x, inner, f))
+                .collect(),
+        ),
+        (Type::Named(name), Value::Object(mut m)) => match f.type_decl(name) {
+            Some(decl) => Value::Object(
+                decl.fields
+                    .iter()
+                    .filter_map(|(field, t)| {
+                        m.remove(field)
+                            .map(|x| (field.clone(), only_declared(x, t, f)))
+                    })
+                    .collect(),
+            ),
+            None => Value::Object(m),
+        },
+        (_, v) => v,
+    }
 }
 
 /// The JSON Schema a model is given for an output of this type.

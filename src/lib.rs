@@ -377,7 +377,9 @@ impl<'a> Engine<'a> {
         role: &str,
     ) -> Result<Run, String> {
         let wf = self.program.workflow(workflow)?;
-        self.host.preflight()?;
+        // Asked before anything is played; told through the run's own record
+        // once there is one, so that a run nobody watches does not vanish.
+        let refused = self.host.preflight().err();
         let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();
@@ -438,7 +440,13 @@ impl<'a> Engine<'a> {
             rt.board(b);
         }
         rt.origin = self.origin;
+        rt.refused = refused.clone();
         let outcome = rt.launch(wf, inputs, context, role);
+        // A run that was under way is left as it stands; whoever asked for
+        // it to be picked up is told why it was not.
+        if let (Some(why), Outcome::Waiting) = (&refused, &outcome) {
+            return Err(why.clone());
+        }
         Ok(Run {
             outcome,
             pending: rt.journal.pending(),

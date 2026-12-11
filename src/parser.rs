@@ -586,11 +586,23 @@ impl<'s> Parser<'s> {
         };
         self.expect_sym("{")?;
         while !self.is_sym("}") {
+            let twice = |what: &str, name: &str, line: usize| {
+                format!("line {line}: tool `{name}` has two `{what}`: it says one thing of itself")
+            };
             if self.setting("describe")? {
+                if !t.describe.is_empty() {
+                    return Err(twice("describe", &t.name, self.line()));
+                }
                 t.describe = self.label()?;
             } else if self.setting("output")? {
+                if t.output.is_some() {
+                    return Err(twice("output", &t.name, self.line()));
+                }
                 t.output = Some(self.ty()?);
             } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
+                if t.has_input {
+                    return Err(twice("input", &t.name, self.line()));
+                }
                 self.bump();
                 self.bump();
                 t.has_input = true;
