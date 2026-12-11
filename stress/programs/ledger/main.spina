@@ -12,7 +12,18 @@ agent worker {
   __AGENT__
 }
 
-tools shop { url: "__TOOLS__" use: [list_orders, record_entry, has_entry, count_entries] }
+tools shop {
+  url: "__TOOLS__"
+  use: [list_orders, has_entry, count_entries]
+  // The one tool that writes. `once`: a model that asks for the same entry
+  // again in the same task is told it is written, and nothing is sent.
+  tool record_entry {
+    describe: "Write one order's total into a ledger book."
+    input { book: Text, order_id: Text, total_cents: Int }
+    output: Text
+    once
+  }
+}
 use roles { owner }
 
 type Order { id: Text, item: Text, quantity: Int, unit_cents: Int }

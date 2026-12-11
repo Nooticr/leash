@@ -2449,6 +2449,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         });
                         continue;
                     }
+                    // A tool that does a thing once: a model that loses its
+                    // place and asks for the same thing again is told it is
+                    // done. Nothing is sent, so nothing rests on the service
+                    // telling the two calls apart.
+                    let again = format!("{full} {}", canonical(&call.args));
+                    if c.once && asked.get(&again).is_some_and(|n| *n > 0) {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": full, "once": true}),
+                        );
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!(
+                                "`{}` was already called with these arguments in this task, and it worked: it is not called twice. If the task is done, hand in the result with `submit`.",
+                                call.name
+                            ),
+                            is_error: false,
+                        });
+                        continue;
+                    }
                 }
                 if let Some(src) = self.gate(&full) {
                     self.emit(

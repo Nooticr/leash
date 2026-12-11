@@ -80,7 +80,7 @@ fn declarations(file: &File) -> u32 {
                             .iter()
                             .map(|t| {
                                 format!(
-                                    "ApiTool {{ name: {:?}, method: {:?}, path: {:?}, describe: {:?}, inputs: {:?}, line: {:?} }}{}",
+                                    "ApiTool {{ name: {:?}, method: {:?}, path: {:?}, describe: {:?}, inputs: {:?}, line: {:?} }}{}{}",
                                     t.name,
                                     t.method,
                                     t.path,
@@ -90,7 +90,8 @@ fn declarations(file: &File) -> u32 {
                                     t.output
                                         .as_ref()
                                         .map(|o| format!(" -> {}", spelled(o, file)))
-                                        .unwrap_or_default()
+                                        .unwrap_or_default(),
+                                    if t.once { " once" } else { "" }
                                 )
                             })
                             .collect();

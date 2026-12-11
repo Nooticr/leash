@@ -599,6 +599,9 @@ impl<'s> Parser<'s> {
                     return Err(twice("output", &t.name, self.line()));
                 }
                 t.output = Some(self.ty()?);
+            } else if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                self.bump();
+                t.once = true;
             } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 if t.has_input {
                     return Err(twice("input", &t.name, self.line()));
@@ -621,12 +624,12 @@ impl<'s> Parser<'s> {
                 t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
             } else if api {
                 return Err(format!(
-                    "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}` and `output: Type`",
+                    "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}`, `output: Type` and `once`",
                     self.line()
                 ));
             } else {
                 return Err(format!(
-                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}` and `output: Type`; its request is the server's",
+                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type` and `once`; its request is the server's",
                     self.line()
                 ));
             }

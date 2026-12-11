@@ -224,6 +224,12 @@ tools web {
     input  { url: Text }
     output: Text
   }
+  tool record_entry {
+    describe: "Write one order's total into a ledger book."
+    input  { book: Text, order_id: Text, total_cents: Int }
+    output: Text
+    once                             // the same call is not made twice in a task
+  }
 }
 ```
 
@@ -245,6 +251,13 @@ is new to both.
   What a failing tool says is withheld the same way. Told a call failed, an
   agent that makes it again makes the same call, with the same key: the tool
   may have done its work.
+- **`once`** is for a tool that does a thing: in one attempt of a task, a
+  call the tool already answered is not made again with the same arguments.
+  The agent is told it is done, and nothing is sent. Without it, the same
+  call asked twice in an attempt is two calls, each with a key of its own,
+  which is right for reading a page twice and wrong for writing an entry
+  twice. Across attempts and after a crash, the call's key is what keeps a
+  write single, as for any tool.
 - **The engine's own calls are held too**: a `call` step reads the type the
   contract says the tool answers, and a `check` in an `ensure` gives it what
   it takes.

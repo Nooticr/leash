@@ -7322,3 +7322,78 @@ workflow main() -> Text {{
     };
     assert!(errs.join("\n").contains("has no fingerprint"), "{errs:?}");
 }
+
+/// Qwen2.5 1.5B wrote the same ledger entry three times in one task: it
+/// called the tool, lost its place, and called it again. Each was a call of
+/// its own, as the rule for repeated calls says, and the ledger had three.
+#[test]
+fn a_tool_that_does_a_thing_once_is_not_called_twice_in_a_task() {
+    let p = accepted(
+        r#"
+agent a { provider: http url: "http://agent.invalid" }
+tools web { tool fetch { describe: "Write." input { url: Text } output: Text once } }
+use roles { owner }
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out == "good" }
+  ensure out.exists
+  return out
+}"#,
+    );
+    let u = json!({"url": "u"});
+    let mut host = script(
+        vec![
+            ("fetch", u.clone()),
+            ("fetch", u.clone()),
+            ("fetch", json!({"url": "other"})),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Ok(json!("written"))],
+    );
+    let j = scratch("once.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    // Twice with the same arguments: made once. Other arguments: another call.
+    assert_eq!(host.keys.len(), 2);
+    assert!(host.told[1].contains("not called twice"), "{:?}", host.told);
+    let k = kinds(&j);
+    assert_eq!(k.iter().filter(|x| *x == "tool.called").count(), 2);
+    assert_eq!(k.iter().filter(|x| *x == "task.attempt_failed").count(), 0);
+}
+
+#[test]
+fn json_mode_reads_a_tool_written_as_the_key_of_its_arguments() {
+    let (mcp, _) = mcp_listing("Fetch a page.");
+    let (url, _) = model_server(vec![
+        said(r#"{"fetch_page": {"url": "https://a.example"}}"#),
+        said(r#"{"submit": {"note": "a note"}}"#),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 2 }}
+tools web {{ url: "{mcp}" use: [fetch_page] }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> note: Text {{ goal: "g" tools: [fetch_page] ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let j = scratch("json-keyed.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(kinds(&j).iter().filter(|x| *x == "tool.called").count(), 1);
+}

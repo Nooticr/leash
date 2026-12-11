@@ -602,6 +602,9 @@ pub struct ApiTool {
     pub has_input: bool,
     /// `output: Type`: what the tool's answer is held to.
     pub output: Option<Type>,
+    /// `once`: in one attempt of a task, the same call is made one time.
+    /// Asked again, the agent is told it was done; the tool is not called.
+    pub once: bool,
     pub line: usize,
 }
 

@@ -543,6 +543,25 @@ impl LiveHost {
             let args = [&o["args"], &o["arguments"], &o["parameters"]]
                 .into_iter()
                 .find(|x| !x.is_null());
+            // `{"record_entry": {...}}`: the tool as the key, its arguments
+            // under it. Another way small models spell a call.
+            let keyed = o.as_object().filter(|m| m.len() == 1).and_then(|m| {
+                let (k, v) = m.iter().next()?;
+                (v.is_object() && req.tools.iter().any(|t| &t.name == k)).then_some((k, v))
+            });
+            if let Some((tool, given)) = keyed {
+                // Unless that one key is the result's own name: then it is
+                // the result, as asked for.
+                let is_out = alone.as_ref().is_some_and(|(n, _)| n == tool);
+                if !is_out {
+                    turn.calls.push(ToolCall {
+                        id: format!("json_{}", req.turn),
+                        name: tool.clone(),
+                        args: given.clone(),
+                    });
+                    return Ok(turn);
+                }
+            }
             let out = submit
                 .and_then(|t| t.schema["properties"].as_object())
                 .and_then(|p| p.keys().next().cloned());
