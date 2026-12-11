@@ -4185,6 +4185,19 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
 
     // The same moment is the same run, so a server started again begins it once.
     assert_eq!(run_id("main", 0, next), "sched-main-0-20261214T0800");
+    // The server must be able to show the runs it begins itself, whatever
+    // the workflow is called.
+    assert!(spina::serve::safe_id(&run_id("main", 0, next)));
+    assert!(spina::serve::safe_id(&run_id("résumé_du_jour", 1, next)));
+    assert!(
+        spina::serve::safe_id("1a26670e73e-15ca-0-1_6"),
+        "a spawned run's id"
+    );
+    assert!(
+        !spina::serve::safe_id("../secrets")
+            && !spina::serve::safe_id("a/b")
+            && !spina::serve::safe_id("")
+    );
 
     for (line, why) in [
         (r#"schedule cron "0 9 * *" as owner"#, "five fields"),
@@ -4314,6 +4327,11 @@ test "a rule refuses, then lets through" {
     ] {
         refused(&with_rules(&body.replace(from, to)), why);
     }
+    // A rule may be about a type of the program (found on the first real program).
+    accepted(&format!(
+        "rule scored(x: Note) = x.score > 0 && brief(x.body, 9)\n{}",
+        with_rules(body)
+    ));
     // A rule is a plain condition on what it is given.
     for (rule, why) in [
         ("rule odd(t: Text) = t.words", "the rule `odd`"),
@@ -4458,7 +4476,9 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
         a.problems
     );
 
-    // A no is told to the agent and nothing goes out; the task can still end.
+    // A no ends the task there and then: nothing goes out, no model is called
+    // to hear it, and nothing is tried again. Found with a real model, which
+    // spent four attempts and two dozen turns explaining that it could not.
     let j = scratch("policy-reject.jsonl");
     let mut host = mailer(&["ana@example.org"]);
     assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
@@ -4467,14 +4487,43 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
         .unwrap()
         .to_string();
     spina::answer(&j, &id, "reject", None, "owner").unwrap();
-    let done = play(&p, &j, &mut host);
-    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
-    assert_eq!(host.sent, 0);
-    assert!(host
-        .told
-        .last()
-        .unwrap()
-        .contains("A person refused these calls. Do not make them again:"));
+    let turns = host.turns;
+    let end = play(&p, &j, &mut host);
+    assert!(
+        matches!(end, Outcome::Failed(ref m) if m.contains("a person refused its call to mail.send")),
+        "{end:?}"
+    );
+    assert_eq!((host.sent, host.turns), (0, turns));
+    let k = kinds(&j);
+    assert_eq!(k.iter().filter(|x| *x == "task.attempt_failed").count(), 1);
+    assert!(k.contains(&"notify.sent".to_string()));
+}
+
+#[test]
+fn the_turn_limit_is_exact_when_tasks_run_side_by_side() {
+    use std::sync::atomic::Ordering::SeqCst;
+    // Found with a real model: two tasks looked at the count at the same
+    // moment, and a run allowed three turns took four.
+    let body = r#"
+  parallel {
+    task one -> a: Int { goal: "{n}" tools: [] ensure a >= 0 }
+    task two -> b: Int { goal: "{n}" tools: [] ensure b >= 0 }
+    task three -> c: Int { goal: "{n}" tools: [] ensure c >= 0 }
+  }
+  ensure a >= 0
+  return "ok""#;
+    let p = accepted(&format!("policy {{ limit turns 2 }}\n{}", program(body)));
+    let host = slow(true);
+    let r = Engine::new(&p, host.clone())
+        .journal(&scratch("policy-exact.jsonl"))
+        .run(None, &json!({"n": 0}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("the policy allows 2 model turn(s) per run")),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(host.turns.load(SeqCst), 2);
 }
 
 #[test]

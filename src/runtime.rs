@@ -9,7 +9,7 @@ use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -263,6 +263,9 @@ pub struct Runtime<'a, 'h> {
     /// (limit, spent) for every enclosing workflow that set a budget.
     budgets: Vec<Arc<Mutex<Spend>>>,
     till: Arc<Mutex<()>>,
+    /// Model turns begun and not yet on record, across everything running
+    /// side by side: with them the policy's count of turns is exact.
+    flying: Arc<AtomicI64>,
     /// What names this run in the keys of its tool calls.
     run_id: String,
     /// Who started the run: a spawned run is started by the same role.
@@ -318,6 +321,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_reads: vec![],
             judge_turns: vec![],
             till: Arc::new(Mutex::new(())),
+            flying: Arc::new(AtomicI64::new(0)),
             run_id: String::new(),
             role: String::new(),
             spawner: None,
@@ -356,6 +360,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             decide: self.decide.clone(),
             budgets: self.budgets.clone(),
             till: self.till.clone(),
+            flying: self.flying.clone(),
             run_id: self.run_id.clone(),
             role: self.role.clone(),
             spawner: self.spawner.clone(),
@@ -1475,6 +1480,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Err(Stop::Failed(m));
             }
             let failed = self.journal.failed(&a);
+            // A person said no to a call of this task: trying again would
+            // only ask the model to get round them. Found with a real model,
+            // which spent four attempts explaining that it could not.
+            let refused: Vec<String> = self
+                .journal
+                .approvals(&a)
+                .into_iter()
+                .filter(|(_, _, answer)| answer.as_deref() == Some("reject"))
+                .map(|(tool, _, _)| tool)
+                .collect();
+            let retries = if refused.is_empty() { retries } else { 0 };
+            // The answer came while the run waited: the task fails on it
+            // without a model being called to hear the same no.
+            if !refused.is_empty() && failed == 0 && granted == 0 {
+                self.emit(
+                    &a,
+                    &p,
+                    "task.attempt_failed",
+                    self.journal.interrupted(&a) + 1,
+                    json!({"attempt": self.journal.interrupted(&a) + 1,
+                        "reason": format!("a person refused its call to {}", refused[0]), "cost": 0}),
+                );
+                continue;
+            }
             if failed > retries + granted {
                 // Out of attempts: from here a human hears about it.
                 if !notified {
@@ -1556,13 +1585,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                     return self.task_failed(&a, &p, &why);
                 }
-                Err(Fault::Attempt(m, turns)) => self.emit(
-                    &a,
-                    &p,
-                    "task.attempt_failed",
-                    attempt,
-                    json!({"attempt": attempt, "reason": m, "cost": turns}),
-                ),
+                Err(Fault::Attempt(m, turns)) => {
+                    let m = match refused.first() {
+                        Some(tool) if !m.contains("a person refused") => {
+                            format!("{m} (a person refused its call to {tool})")
+                        }
+                        _ => m,
+                    };
+                    self.emit(
+                        &a,
+                        &p,
+                        "task.attempt_failed",
+                        attempt,
+                        json!({"attempt": attempt, "reason": m, "cost": turns}),
+                    )
+                }
             }
         }
     }
@@ -1716,10 +1753,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
         for turn in 0..max_turns {
             // A turn is paid for before it is taken: a spent budget calls no model.
-            if let Some(why) = self.over_limit() {
-                return Err(Fault::Policy(why));
+            {
+                // Looking and taking are one gesture: two tasks side by side
+                // cannot both take the last turn the policy allows.
+                let _till = self.till.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(why) = self.over_limit() {
+                    return Err(Fault::Policy(why));
+                }
+                self.flying.fetch_add(1, Ordering::SeqCst);
             }
             if let Err(why) = self.reserve() {
+                self.flying.fetch_sub(1, Ordering::SeqCst);
                 return Err(Fault::Budget(why));
             }
             let began = Instant::now();
@@ -1737,7 +1781,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     inputs: &inputs,
                     scope: &scope,
                 })
-                .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns))?;
+                .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns));
+            let reply = match reply {
+                Ok(r) => r,
+                Err(fault) => {
+                    self.flying.fetch_sub(1, Ordering::SeqCst);
+                    return Err(fault);
+                }
+            };
             turns += 1;
             let ms = began.elapsed().as_millis() as i64;
             self.charge(0, ms);
@@ -1751,6 +1802,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
                     "money": money(agent, reply.input_tokens, reply.output_tokens)}),
             );
+            self.flying.fetch_sub(1, Ordering::SeqCst);
             messages.push(Msg::Assistant {
                 raw: reply.raw.clone(),
                 text: reply.text.clone(),
@@ -1864,7 +1916,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
                 if let Some(role) = approver {
                     let id = format!("{a}!{}", &key[..8]);
-                    let message = format!("Allow this call to {full}?");
+                    // The person sees what they are saying yes to.
+                    let message = format!(
+                        "Allow this call to {full}? {}",
+                        expr::short(&call.args, 300)
+                    );
                     let context = json!({"tool": full, "args": call.args, "task": t.name});
                     match self.ask(
                         &id,
@@ -1877,14 +1933,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         context,
                     ) {
                         Ok(ans) if ans["answer"] == "approve" => {}
+                        // A no ends the attempt: the model is not left to
+                        // argue with it, turn after turn.
                         Ok(_) => {
-                            results.push(ToolResult {
-                                id: call.id.clone(),
-                                name: call.name.clone(),
-                                content: "A person refused this call. Do not make it again; finish without it or say that you cannot.".into(),
-                                is_error: true,
-                            });
-                            continue;
+                            return Err(Fault::Attempt(
+                                format!("a person refused its call to {full}"),
+                                turns,
+                            ))
                         }
                         Err(_) => return Err(Fault::Waiting),
                     }
@@ -1939,7 +1994,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn over_limit(&self) -> Option<String> {
         for rule in &self.file.policy {
             match rule {
-                Policy::LimitTurns(most, _) if self.journal.spent("").0 >= *most => {
+                Policy::LimitTurns(most, _)
+                    if self.journal.spent("").0 + self.flying.load(Ordering::SeqCst) >= *most =>
+                {
                     return Some(format!("the policy allows {most} model turn(s) per run"));
                 }
                 Policy::LimitMoney(most, currency, text, _)

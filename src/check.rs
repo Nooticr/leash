@@ -124,7 +124,6 @@ pub fn check(f: &File) -> Vec<String> {
     c.agents();
     c.tests();
     c.schedules();
-    c.rules();
     c.program_policy();
     for t in &f.types {
         if !c.types.insert(&t.name) {
@@ -147,6 +146,8 @@ pub fn check(f: &File) -> Vec<String> {
         }
     }
     c.recursive_types();
+    // After the types: a rule may be about one of them.
+    c.rules();
     let mut seen = HashSet::new();
     for w in &f.workflows {
         if !seen.insert(&w.name) {

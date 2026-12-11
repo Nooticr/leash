@@ -325,8 +325,18 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     }
 }
 
+/// Whether a run id can name a file of the runs directory and nothing else.
+/// The ids the server makes for scheduled and spawned runs hold `-` and `_`:
+/// found on a real run, which the server had begun and then could not show.
+pub fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 fn journal_path(server: &Server, id: &str) -> Option<String> {
-    let safe = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric());
+    let safe = safe_id(id);
     let path = format!("{}/{id}.jsonl", server.runs);
     (safe && std::path::Path::new(&path).exists()).then_some(path)
 }

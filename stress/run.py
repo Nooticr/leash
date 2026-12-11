@@ -9,6 +9,8 @@ bug in the engine):
   3. Failed means someone was told: a `notify.sent` or an `ask` is on record.
   4. A tool that writes wrote each thing once: no order is in the ledger twice,
      whatever was retried, cut or resumed; and a done ledger run has all four.
+  5. Under a policy that asks a person first, nothing is written unasked; and
+     a run that was spawned ends, whole, on its own.
 
 What is only measured: how often a model gets to done, with how many refused
 attempts, how long, for how much, and whether the result is the right one.
@@ -95,7 +97,12 @@ def one(args, job, i):
 
     book = "book-" + uuid.uuid4().hex[:12]
     company = COMPANIES[i % len(COMPANIES)]
-    inputs = {"research": {"company": company}, "ledger": {"book": book}, "triage": {"team": "platform"}}[program]
+    inputs = {
+        "research": {"company": company},
+        "ledger": {"book": book},
+        "triage": {"team": "platform"},
+        "governed": {"book": book},
+    }[program]
     cmd = [args.spina, "run", work, "--as", "owner", "--input", json.dumps(inputs), "--journal", journal, "--env-file", args.env_file]
 
     began = time.time()
@@ -159,6 +166,35 @@ def one(args, job, i):
             if set(seen) != set(ORDERS):
                 violations.append("done, but the ledger holds %s" % sorted(seen))
             correct = all(seen.get(o) == [t] for o, t in ORDERS.items())
+    elif program == "governed":
+        # The policy asks a person before the ledger is written (this kit
+        # says yes), a workflow runs beside the others, and one is spawned.
+        db = sqlite3.connect(args.db, timeout=30)
+        rows = db.execute("select order_id, total_cents from entries where book = ?", (book,)).fetchall()
+        db.close()
+        if len(rows) > 1:
+            violations.append("written more than once: %s" % rows)
+        asked = [e for e in evs if e["kind"] == "ask.waiting" and "!" in e["data"].get("id", "")]
+        if rows and not asked:
+            violations.append("the ledger was written and nobody was asked")
+        if state == "done":
+            correct = rows == [("A-103", ORDERS["A-103"])]
+            if not rows:
+                violations.append("done, but the ledger holds nothing")
+            # The spawned run is a run of its own: it must end, and whole.
+            child = next((e["data"]["child"] for e in evs if e["kind"] == "run.spawned"), None)
+            child_journal = os.path.join(work, "%s.jsonl" % child)
+            deadline = time.time() + 120
+            while time.time() < deadline and state_of(events(child_journal)) == "open":
+                time.sleep(2)
+            child_state = state_of(events(child_journal))
+            child_audit = subprocess.run([args.spina, "audit", work, child_journal], capture_output=True, text=True)
+            if child is None:
+                violations.append("done, but nothing was spawned")
+            elif child_state == "open":
+                violations.append("the spawned run never ended")
+            elif child_state == "done" and not re.search(r"(\d+) of \1 planned", child_audit.stdout):
+                violations.append("the spawned run is done, but its audit disagrees")
     elif program == "research" and state == "done":
         correct = isinstance(final, dict) and final.get("founded") == FACTS[company]["founded"]
     elif program == "triage" and state == "done":

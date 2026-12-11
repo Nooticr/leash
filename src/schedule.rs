@@ -217,5 +217,10 @@ pub fn run_id(workflow: &str, index: usize, at: i64) -> String {
         .single()
         .map(|t| t.format("%Y%m%dT%H%M").to_string())
         .unwrap_or_default();
-    format!("sched-{workflow}-{index}-{stamp}")
+    // A workflow may be named in any alphabet; an id is plain.
+    let name: String = workflow
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    format!("sched-{name}-{index}-{stamp}")
 }

@@ -427,14 +427,19 @@ imported add their lines to it.
 - **`approve`**: no such call goes out before a person of that role has said
   yes to that very call, tool and arguments. The run waits, and while it waits
   no model is called. On a yes the agent is told which call was let through
-  and makes it; on a no it is told so, and nothing is sent. Asked again with
-  other arguments, it is another call and another question.
+  and makes it. On a no the task fails there and then: nothing is sent, no
+  model is called to hear it, nothing is tried again, and the failure policy
+  tells who it must. Asked again with other arguments, it is another call and
+  another question.
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and nothing else.
 - **`limit tool_call`**: the call one too many is refused to the agent, as a
   gate would.
 - **`limit turns`** and **`limit money`** are looked at before each model
   turn, a judge's included: a turn begun is not cut, the next is not taken.
+  The count of turns is exact, even with tasks side by side. Money is only
+  known once a turn is over, so a run can go past its limit by the turns
+  then under way.
   The run fails, says why, and tells those who decide. Money can only be
   limited if it is counted: every agent needs a `price` in that currency.
 

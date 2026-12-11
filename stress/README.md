@@ -11,6 +11,8 @@ checks four things that must hold whatever happened:
 3. `failed` means someone was told.
 4. A tool that writes wrote each thing once. No order is in the ledger twice,
    whatever was retried, cut or resumed; a `done` ledger run has all four.
+5. Under a policy that asks a person first, nothing is written unasked; and a
+   run that was spawned ends, whole, on its own.
 
 A breach of one of these is a **violation**: a bug in the engine. A run that
 ends `failed` is not one. A model may fall short; the language promises that
@@ -23,6 +25,7 @@ it never does so silently, and never passes a result its checks refuse.
 | `programs/research` | a tool, an exact quote, two tasks side by side, a loop, a `repeat`, a branch |
 | `programs/ledger` | a tool that writes, a sub-workflow per order, two at a time |
 | `programs/triage` | structured results, a `judge`, and a person asked in the middle |
+| `programs/governed` | a `policy` (a person's yes before the ledger is written, limits), `rule`s, `start`/`await`, `spawn`, a `schedule` |
 | `server.py` | a real MCP server (official Python SDK, streamable HTTP): reads files, writes a SQLite ledger, honours `_meta.idempotencyKey` |
 | `chaos.py` | a proxy that refuses, drops, slows, or passes a request on and then loses the answer |
 | `run.py` | runs a plan, kills the engine at random when asked to, answers the questions, checks the four rules |
@@ -103,3 +106,40 @@ What this does not show: one day, one provider, one tool server, three
 programs. Models older than Haiku 4.5 were not offered to the key and were not
 run. The fixes made after the campaign were tested by the unit tests, not by a
 second campaign.
+
+## The features of 11 December, on a real model
+
+`policy`, `rule`, `start`/`await`, `spawn`, `schedule` and `--background`
+were written and unit-tested with scripted agents first. They were then run
+with Claude Haiku 5.5 on the real tool server, through `programs/governed`.
+
+By hand, each once or a few times:
+
+| What was tried | What happened |
+|---|---|
+| A run up to the ledger write | it waited for the owner; the ledger held nothing |
+| The owner says yes | the agent made that very call; one row; the spawned run ended on its own; both audits whole |
+| The owner says no | the task failed at once, no model called, nothing written, the owner told |
+| `limit money "0.0002" USD` | the run stopped, 0.000273 USD spent: one turn past, as documented |
+| `limit turns 3`, three times | exactly 3 turns each time |
+| `spina serve` with `schedule every 1m` | the run began at its minute, was approved over HTTP, ended; its spawned run ended on the same server |
+| `--background yes` | the command returned at once; the run went on and waited for its yes |
+
+Then through the kit: 50 runs (20 clean, 10 with the engine killed, 10 with
+the tool server broken, 10 with the model API broken), 50 done, every result
+right, no rule broken, 0.07 USD.
+
+What these runs found, each now fixed and under a test:
+
+- a rule could not be about a type of the program (the compiler looked at
+  rules before it knew the types);
+- after a person's no, the task was tried four more times and the model spent
+  two dozen turns saying it could not go on: a no now ends the task at once;
+- `limit turns 3` let a fourth turn through when two tasks ran side by side;
+- the server could not show the runs it had begun itself from a schedule or a
+  `spawn`, because their ids hold `-` and `_`.
+
+What this does not show: one small model, one day, one program. `overlap
+allow`, `schedule cron` and `schedule at` were fired by no server (their dates
+are unit-tested); `limit tool_call` and the policy's `gate` ran only with a
+scripted agent.

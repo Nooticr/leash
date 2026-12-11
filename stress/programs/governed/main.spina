@@ -1,0 +1,92 @@
+// Everything that frames a run at once: a policy (a person's yes before the
+// ledger is written, limits on calls, turns and money), named rules, a
+// workflow started beside the others and awaited, one spawned on its own, and
+// a schedule.
+
+agent worker {
+  provider:   anthropic
+  model:      "__MODEL__"
+  key:        ANT_API_KEY
+  max_turns:  6
+  max_tokens: 4000
+  system:     "You do exactly the task you are given, then hand in the result with the submit tool."
+  __AGENT__
+}
+
+tools shop { url: "__TOOLS__" use: [list_orders, record_entry, has_entry, fetch_page] }
+use roles { owner }
+
+type Order { id: Text, item: Text, quantity: Int, unit_cents: Int }
+
+rule fair(total: Int, o: Order) = total == o.quantity * o.unit_cents
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+
+policy {
+  approve tool_call shop.record_entry by owner
+  limit tool_call shop.record_entry to 3
+  limit turns 40
+  limit money "0.50" USD
+}
+
+workflow summary(company: Text) -> Text {
+  agent: worker
+  on fail { retry 2 then notify owner "The summary did not get there" then abort }
+  task read -> fact: Text {
+    goal:  "Read https://{company}.example/about with fetch_page and give one sentence about the company"
+    tools: [fetch_page]
+    ensure brief(fact, 25)
+  }
+  ensure fact.exists
+  return fact
+}
+
+workflow archive(note: Text) -> Text {
+  agent: worker
+  on fail { retry 2 then notify owner "The archive did not get there" then abort }
+  task tag -> label: Text {
+    goal:  "One word that sums up this sentence: {note}"
+    tools: []
+    ensure brief(label, 1)
+  }
+  ensure label.exists
+  return label
+}
+
+workflow main(book: Text = "nightly") -> Text {
+  agent: worker
+  schedule every 1m as owner
+  budget { credits: 60, time: 8m }
+  on fail { retry 2 then notify owner "The booking did not get there" then abort }
+
+  task load -> orders: List<Order> {
+    goal:  "List the orders waiting to be booked with list_orders, and hand them in as they are"
+    tools: [list_orders]
+    ensure orders.len == 4
+  }
+
+  start summary("ateliernord") -> job
+
+  task pick -> order: Order {
+    goal:  "Hand in, as it is, the order whose id is A-103"
+    reads: [orders]
+    tools: []
+    ensure order.id == "A-103"
+  }
+  task compute -> total: Int {
+    goal:  "The total in cents of this order: its quantity times its unit price"
+    reads: [order]
+    tools: []
+    ensure fair(total, order)
+  }
+  task record -> receipt: Text {
+    goal:  "Write order {order.id} into the ledger book {book} with record_entry, for {total} cents, then hand in the word recorded"
+    tools: [record_entry]
+    ensure check has_entry(book: book, order_id: order.id).contains("yes total={total};")
+  }
+
+  await job -> fact
+  spawn archive(fact) -> child
+
+  ensure fact.exists && receipt.exists
+  return "{receipt} | {fact} | {child}"
+}
