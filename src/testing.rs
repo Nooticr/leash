@@ -147,6 +147,23 @@ impl Host for TestHost<'_> {
     }
 }
 
+/// What an expectation can read: the run's result and the team's figures.
+fn scope_after(file: &File, result: &Value, board: &dyn crate::board::Board) -> Value {
+    let mut scope = Map::new();
+    scope.insert("result".into(), result.clone());
+    let posted = board.read().unwrap_or_default();
+    for m in file.team.iter().flat_map(|t| &t.metrics) {
+        scope.insert(
+            m.name.clone(),
+            posted
+                .get(&m.name)
+                .cloned()
+                .unwrap_or_else(|| m.start.clone()),
+        );
+    }
+    Value::Object(scope)
+}
+
 /// `prospection/prepare/one_contact[3]/write` -> `write`
 fn step_name(path: &str) -> &str {
     let last = path.rsplit('/').next().unwrap_or(path);
@@ -174,16 +191,26 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         }
     }
     let mut context = Map::new();
+    // The team's board for this test: its own, begun from what the test gives.
+    let board = Arc::new(crate::board::MemoryBoard::default());
     for s in &test.steps {
         if let TestStep::Given(name, e) = s {
-            match eval_in(file, e, &Value::Null) {
-                Ok(v) => {
+            match (eval_in(file, e, &Value::Null), file.metric(name)) {
+                (Ok(v), Some(metric)) => {
+                    use crate::board::Board;
+                    if let Err(m) = crate::expr::conform(&v, &metric.ty, file) {
+                        fail(&mut report, format!("given `{name}`: {m}"));
+                    }
+                    let _ = board.post(&format!("given:{name}"), name, false, &v, &metric.start);
+                }
+                (Ok(v), None) => {
                     context.insert(name.clone(), v);
                 }
-                Err(m) => fail(&mut report, format!("given `{name}`: {m}")),
+                (Err(m), _) => fail(&mut report, format!("given `{name}`: {m}")),
             }
         }
     }
+    let begun: Arc<Mutex<Vec<String>>> = Arc::default();
     if !report.failures.is_empty() {
         return report;
     }
@@ -209,7 +236,12 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         // In a test a spawned run is put on record and not played: it is a
         // run of its own, with tests of its own.
-        rt.spawner(Arc::new(|_| Ok(())));
+        let seen = begun.clone();
+        rt.spawner(Arc::new(move |req| {
+            seen.lock().unwrap().push(req.workflow.clone());
+            Ok(())
+        }));
+        rt.board(board.clone());
         rt.skew_ms = skew;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
         journal = rt.into_journal();
@@ -316,11 +348,18 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 }
                 Some(m)
             }
-            Expectation::Expr(x, src) => match eval_in(file, x, &json!({"result": result})) {
-                Ok(Value::Bool(true)) => None,
-                Ok(v) => Some(format!("expected {src}, it is {v}")),
-                Err(m) => Some(format!("expected {src}: {m}")),
-            },
+            Expectation::Begun(w) if begun.lock().unwrap().contains(w) => None,
+            Expectation::Begun(w) => Some(format!(
+                "`{w}` was never begun (begun: {})",
+                begun.lock().unwrap().join(", ")
+            )),
+            Expectation::Expr(x, src) => {
+                match eval_in(file, x, &scope_after(file, &result, &*board)) {
+                    Ok(Value::Bool(true)) => None,
+                    Ok(v) => Some(format!("expected {src}, it is {v}")),
+                    Err(m) => Some(format!("expected {src}: {m}")),
+                }
+            }
             Expectation::Called(h) if called.contains(h) => None,
             Expectation::Called(h) => Some(format!("handler `{h}` was never called")),
             Expectation::Event(kind, step) => {

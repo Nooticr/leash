@@ -648,6 +648,9 @@ impl<'s> Parser<'s> {
                     Expectation::Outcome(self.ident()?)
                 } else if self.eat_kw("called") {
                     Expectation::Called(self.ident()?)
+                } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    Expectation::Begun(self.ident()?)
                 } else if self.eat_kw("event") {
                     let kind = self.dotted()?;
                     let step = if self.eat_kw("in") {

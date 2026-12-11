@@ -5362,3 +5362,48 @@ fn a_days_spending_is_limited_for_every_run_together() {
     );
     accepted(&governed("  limit money \"1.00\" USD per run"));
 }
+
+#[test]
+fn a_team_can_be_tested_inside_the_language() {
+    plays(
+        &(TEAM.to_string()
+            + r#"
+test "a spike begins the campaign, from where the team stands" {
+  run watch() as owner
+  given signups = 250
+  task measure returns Stats { day: "Tuesday", signups: 180, errors: 0 }
+  expect done
+  expect begun celebrate
+  expect signups == 430
+  expect incidents == 0
+}
+"#),
+    );
+    for (line, why) in [
+        (
+            "expect begun report",
+            "`report` was never begun (begun: celebrate)",
+        ),
+        (
+            "expect signups == 180",
+            "expected signups == 180, it is false",
+        ),
+    ] {
+        test_fails(
+            &(TEAM.to_string()
+                + &format!(
+                    "\ntest \"t\" {{\n  run watch() as owner\n  given signups = 250\n  task measure returns Stats {{ day: \"d\", signups: 180, errors: 0 }}\n  {line}\n}}\n"
+                )),
+            why,
+        );
+    }
+    refused(
+        &(TEAM.to_string()
+            + "\ntest \"t\" {\n  run watch() as owner\n  given visitors = 3\n  expect done\n}\n"),
+        "neither in `use context` nor one of the team's metrics",
+    );
+    refused(
+        &(TEAM.to_string() + "\ntest \"t\" {\n  run watch() as owner\n  expect begun nobody\n}\n"),
+        "no such workflow",
+    );
+}

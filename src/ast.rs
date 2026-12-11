@@ -549,6 +549,8 @@ pub enum Expectation {
     Called(String),
     /// An event of this kind, optionally `in` a step of this name.
     Event(String, Option<String>),
+    /// A workflow begun by a `spawn` or by a signal.
+    Begun(String),
 }
 
 #[derive(Debug, Clone)]

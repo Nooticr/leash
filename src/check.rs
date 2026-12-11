@@ -823,10 +823,17 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
-                    TestStep::Given(n, _) if !self.f.context.contains(n) => self.err(
-                        t.line,
-                        format!("test \"{}\": `{n}` is not in `use context`", t.name),
-                    ),
+                    TestStep::Given(n, _)
+                        if !self.f.context.contains(n) && self.f.metric(n).is_none() =>
+                    {
+                        self.err(
+                            t.line,
+                            format!(
+                                "test \"{}\": `{n}` is neither in `use context` nor one of the team's metrics",
+                                t.name
+                            ),
+                        )
+                    }
                     TestStep::Answer(n, _, _)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
@@ -838,6 +845,10 @@ impl<'a> Checker<'a> {
                     TestStep::Expect(e, line) => {
                         expects += 1;
                         match e {
+                            Expectation::Begun(w) if self.f.workflow(w).is_none() => {
+                                self.err(*line, format!("test \"{}\": `expect begun {w}`: no such workflow", t.name));
+                            }
+                            Expectation::Begun(_) => {}
                             Expectation::Called(h) if !self.f.handlers.contains(h) => {
                                 self.err(*line, format!("`expect called {h}`: no such handler"))
                             }
@@ -858,7 +869,11 @@ impl<'a> Checker<'a> {
                                 }
                             }
                             Expectation::Expr(x, _) => {
-                                let scopes = vec![HashSet::from(["result".to_string()])];
+                                // The run's result, and the team's figures
+                                // as the run left them.
+                                let mut known = HashSet::from(["result".to_string()]);
+                                known.extend(self.f.team.iter().flat_map(|t| t.metrics.iter().map(|m| m.name.clone())));
+                                let scopes = vec![known];
                                 self.names(x, &scopes, &mut vec![], *line);
                             }
                             Expectation::Outcome(_) | Expectation::Called(_) => {}

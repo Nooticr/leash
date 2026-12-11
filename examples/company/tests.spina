@@ -6,7 +6,8 @@ test "a quiet hour moves the figure and tells nobody" {
   task measure calls read_stats() returns Stats { day: "Monday", signups: 12, errors: 0 }
   expect done
   expect result == "healthy, quiet"
-  expect event metric.posted
+  expect signups_this_week == 12
+  expect open_incidents == 0
 }
 
 test "a spike is said out loud, for whoever listens" {
@@ -15,7 +16,8 @@ test "a spike is said out loud, for whoever listens" {
   task measure calls read_stats() returns Stats { day: "Tuesday", signups: 180, errors: 3 }
   expect done
   expect result == "healthy, spike"
-  expect event signal.emitted
+  expect begun celebrate
+  expect signups_this_week == 180
 }
 
 test "an incident opens one, and is said too" {
@@ -24,6 +26,8 @@ test "an incident opens one, and is said too" {
   task measure calls read_stats() returns Stats { day: "Wednesday", signups: 40, errors: 55 }
   expect done
   expect result == "incident, quiet"
+  expect begun report_incident
+  expect open_incidents == 1
 }
 
 test "the post goes out only with marketing's yes" {
@@ -35,6 +39,7 @@ test "the post goes out only with marketing's yes" {
   expect done
   expect result == "https://social.example/p/1"
   expect event tool.called in publish
+  expect posts_published == 1
 }
 
 test "without the yes, it waits and nothing is published" {
@@ -60,4 +65,20 @@ test "an incident is summed up for the owner" {
   run report_incident(what: Incident { day: "Wednesday", errors: 55 }) as owner
   task explain returns "On Wednesday the platform had 55 errors in an hour. Public posts are on hold until it is fixed."
   expect done
+}
+
+test "no campaign while an incident is open" {
+  run celebrate(spike: Spike { day: "Tuesday", signups: 180 }) as marketing
+  given open_incidents = 1
+  expect failed
+  expect posts_published == 0
+}
+
+test "the figures add up from where the team stands" {
+  run watch() as owner
+  given signups_this_week = 400
+  tool read_stats returns "day=Thursday signups=120 errors=0"
+  task measure calls read_stats() returns Stats { day: "Thursday", signups: 120, errors: 0 }
+  expect done
+  expect signups_this_week == 520
 }
