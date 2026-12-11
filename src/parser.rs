@@ -1109,6 +1109,27 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 background,
             }))
+        } else if self.is_kw("call")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym("("))
+        {
+            let start = self.pos;
+            self.bump();
+            let tool = self.ident()?;
+            let args = self.named_args()?;
+            self.expect_sym("->")?;
+            let out_name = self.ident()?;
+            self.expect_sym(":")?;
+            let out_type = self.ty()?;
+            Ok(Step::Call(CallStep {
+                tool,
+                args,
+                out_name,
+                out_type,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
         } else if self.is_kw("let")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("="))
@@ -1359,7 +1380,22 @@ impl<'s> Parser<'s> {
         let then = self.block(n)?;
         let else_at = self.pos;
         let els = if self.eat_kw("else") {
-            self.block(n)?
+            if self.is_kw("if") {
+                // `else if`: another choice, made only when this one said no.
+                // With a name on the left, what it hands out is handed on.
+                match &bind {
+                    Some(name) => {
+                        let inner = format!("{name}\u{b7}else");
+                        let l = self.line();
+                        let mut nested = self.if_step(None, n)?;
+                        nested.bind = Some(inner.clone());
+                        vec![Step::If(nested), Step::Yield(Expr::Var(inner), l)]
+                    }
+                    None => vec![Step::If(self.if_step(None, n)?)],
+                }
+            } else {
+                self.block(n)?
+            }
         } else {
             vec![]
         };

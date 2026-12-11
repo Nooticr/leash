@@ -68,6 +68,8 @@ pub fn check(f: &File) -> Vec<String> {
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
         globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
+        globals.insert("today".into(), Some(Type::Text));
+        globals.insert("started".into(), Some(Type::Text));
         globals.extend(f.team.iter().flat_map(|t| {
             t.metrics
                 .iter()
@@ -193,6 +195,9 @@ impl Typer<'_> {
             ("len", Type::List(_) | Type::Text | Type::Url) => Some(Type::Int),
             ("words", Type::Text | Type::Url) => Some(Type::Int),
             ("lower" | "upper" | "trim", Type::Text | Type::Url) => Some(Type::Text),
+            ("lines", Type::Text | Type::Url) => Some(Type::List(Box::new(Type::Text))),
+            ("int", Type::Text | Type::Int) => Some(Type::Int),
+            ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
             ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
             ("sum", Type::List(inner)) if **inner == Type::Int => Some(Type::Int),
             ("host", Type::Url | Type::Text) => Some(Type::Text),
@@ -263,6 +268,22 @@ impl Typer<'_> {
                     self.expr(a, scopes, locals, line);
                 }
                 None
+            }
+            Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
+                for a in args {
+                    let got = self.expr(a, scopes, locals, line);
+                    self.fits(
+                        &got,
+                        &Type::Int,
+                        line,
+                        &format!("a number given to `{name}`"),
+                    );
+                }
+                if name == "range" {
+                    Some(Type::List(Box::new(Type::Int)))
+                } else {
+                    Some(Type::Int)
+                }
             }
             Expr::Rule(name, args) => {
                 let rule = self.f.rule(name);
@@ -389,6 +410,7 @@ impl Typer<'_> {
                     }
                     "+" => match (&a, &b) {
                         (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
+                        (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => a.clone(),
                         (Some(Type::Text | Type::Url), _) | (_, Some(Type::Text | Type::Url)) => {
                             Some(Type::Text)
                         }
@@ -473,6 +495,77 @@ impl Typer<'_> {
                             self.boolean(&made, line, "the condition of `.filter`");
                             item.map(|t| Type::List(Box::new(t)))
                         };
+                    }
+                    ("count", [Arg::Lambda(p, body)]) => {
+                        let item = match &of {
+                            Some(Type::List(inner)) => Some((**inner).clone()),
+                            _ => None,
+                        };
+                        locals.push((p.clone(), item));
+                        let cond = self.expr(body, scopes, locals, line);
+                        locals.pop();
+                        self.boolean(&cond, line, "the condition of `.count`");
+                        return Some(Type::Int);
+                    }
+                    ("or", [Arg::Expr(x)]) => {
+                        let other = self.expr(x, scopes, locals, line);
+                        if let Some(t) = &of {
+                            self.fits(&other, t, line, "what `.or` gives instead");
+                        }
+                        return of.or(other);
+                    }
+                    ("split", [Arg::Expr(x)]) => {
+                        let sep = self.expr(x, scopes, locals, line);
+                        self.fits(&sep, &Type::Text, line, "what `.split` cuts at");
+                        if let Some(other) =
+                            of.as_ref().filter(|t| !matches!(t, Type::Text | Type::Url))
+                        {
+                            self.err(
+                                line,
+                                format!("`.split` cuts a text, and this is {}", article(other)),
+                            );
+                        }
+                        return Some(Type::List(Box::new(Type::Text)));
+                    }
+                    ("replace", [Arg::Expr(x), Arg::Expr(y)]) => {
+                        for (e, what) in [
+                            (x, "what `.replace` looks for"),
+                            (y, "what `.replace` puts"),
+                        ] {
+                            let got = self.expr(e, scopes, locals, line);
+                            self.fits(&got, &Type::Text, line, what);
+                        }
+                        if let Some(other) =
+                            of.as_ref().filter(|t| !matches!(t, Type::Text | Type::Url))
+                        {
+                            self.err(
+                                line,
+                                format!(
+                                    "`.replace` works on a text, and this is {}",
+                                    article(other)
+                                ),
+                            );
+                        }
+                        return Some(Type::Text);
+                    }
+                    ("take" | "skip", [Arg::Expr(x)]) => {
+                        let n = self.expr(x, scopes, locals, line);
+                        self.fits(
+                            &n,
+                            &Type::Int,
+                            line,
+                            &format!("the number given to `.{method}`"),
+                        );
+                        if let Some(other) = of.as_ref().filter(|t| !matches!(t, Type::List(_))) {
+                            self.err(
+                                line,
+                                format!(
+                                    "`.{method}` works on a list, and this is {}",
+                                    article(other)
+                                ),
+                            );
+                        }
+                        return of;
                     }
                     ("join", [Arg::Expr(x)]) => {
                         let sep = self.expr(x, scopes, locals, line);
@@ -730,6 +823,15 @@ impl Typer<'_> {
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
                 Step::Wait(_) => {}
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
+                Step::Call(c) => {
+                    for (_, x) in &c.args {
+                        self.expr(x, scopes, &mut vec![], c.line);
+                    }
+                    scopes
+                        .last_mut()
+                        .unwrap()
+                        .insert(c.out_name.clone(), Some(c.out_type.clone()));
+                }
                 Step::Emit(e) => {
                     let got = self.expr(&e.value, scopes, &mut vec![], e.line);
                     if let Some(sig) = self.f.signal(&e.signal) {

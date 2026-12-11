@@ -206,6 +206,19 @@ pub struct Metric {
     pub line: usize,
 }
 
+/// A tool called by the engine, with no model in between: what it is given
+/// is written in the program, and what it answers is held to a type.
+#[derive(Debug, Clone)]
+pub struct CallStep {
+    pub tool: String,
+    pub args: Vec<(String, Expr)>,
+    pub out_name: String,
+    pub out_type: Type,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Say {
     pub text: Vec<Part>,
@@ -463,6 +476,8 @@ pub enum Step {
     Ensure(Ensure, usize, usize, u32),
     Return(Expr, usize),
     Yield(Expr, usize),
+    /// `call tool(name: value) -> out: Type`: the engine calls a tool itself.
+    Call(CallStep),
     /// `let name = value`: a name for a value, worked out without an agent.
     Let(String, Expr, usize),
     /// `say "..."`: a line for whoever follows the run.

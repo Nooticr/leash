@@ -56,12 +56,13 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 39] = [
+pub const EVENT_KINDS: [&str; 40] = [
     "run.migrated",
     "run.spawned",
     "said",
     "wait.started",
     "wait.done",
+    "call.done",
     "signal.emitted",
     "metric.posted",
     "branch.taken",
@@ -103,7 +104,7 @@ pub const EVENT_KINDS: [&str; 39] = [
 /// one to be told: there is nothing whose "done" could be in doubt.
 fn works(steps: &[Step]) -> bool {
     steps.iter().any(|s| match s {
-        Step::Task(_) | Step::Ask(_) | Step::Run(_) | Step::Emit(_) => true,
+        Step::Task(_) | Step::Ask(_) | Step::Run(_) | Step::Emit(_) | Step::Call(_) => true,
         Step::Workflow(w) => works(&w.body.steps),
         _ => s.blocks().iter().any(|b| works(b)),
     })
@@ -183,6 +184,8 @@ pub fn check(f: &File) -> Vec<String> {
                     .iter()
                     .flat_map(|t| t.metrics.iter().map(|m| m.name.clone())),
             )
+            // The day and the moment the run began, the same however often it is played.
+            .chain(["today".to_string(), "started".to_string()])
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
         let mut params = HashSet::new();
@@ -316,6 +319,15 @@ impl<'a> Checker<'a> {
         for r in &self.f.rules {
             if !seen.insert(&r.name) {
                 self.err(r.line, format!("rule `{}` is declared twice", r.name));
+            }
+            if crate::expr::BUILT_IN.contains(&r.name.as_str()) {
+                self.err(
+                    r.line,
+                    format!(
+                        "`{}` is a function of the language: choose another name",
+                        r.name
+                    ),
+                );
             }
             for p in &r.params {
                 self.ty(&p.ty, r.line);
@@ -786,6 +798,10 @@ impl<'a> Checker<'a> {
                     }
                     Step::Ask(a) => {
                         asks.insert(&a.out_name);
+                    }
+                    // A call the policy guards asks a person too.
+                    Step::Call(c) => {
+                        asks.insert(&c.out_name);
                     }
                     Step::Workflow(w) => names(&w.body.steps, tasks, asks),
                     Step::For(_)
@@ -1261,6 +1277,20 @@ impl<'a> Checker<'a> {
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
                 Step::Wait(_) => {}
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
+                Step::Call(c) => {
+                    if !self.tools.contains(c.tool.as_str()) {
+                        let hint = near(&c.tool, self.tools.iter().copied());
+                        self.err(
+                            c.line,
+                            format!("`call {}`: tool is not imported{hint}", c.tool),
+                        );
+                    }
+                    for (_, x) in &c.args {
+                        self.names(x, scopes, &mut vec![], c.line);
+                    }
+                    self.ty(&c.out_type, c.line);
+                    self.bind(scopes, &c.out_name, c.line);
+                }
                 Step::Emit(e) => {
                     if self.f.signal(&e.signal).is_none() {
                         let hint = near(&e.signal, self.f.signals.iter().map(|s| s.name.as_str()));
@@ -1567,6 +1597,16 @@ impl<'a> Checker<'a> {
             Expr::List(items) => items
                 .iter()
                 .for_each(|x| self.names(x, scopes, locals, line)),
+            Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
+                if args.len() != 2 {
+                    self.err(
+                        line,
+                        format!("`{name}` takes two numbers, got {}", args.len()),
+                    );
+                }
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+            }
             Expr::Rule(name, args) => {
                 match self.f.rule(name) {
                     None => {
@@ -1618,6 +1658,12 @@ impl<'a> Checker<'a> {
                     "all" | "any" | "filter" | "map" if lambda => {}
                     "all" | "any" | "filter" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
                     "map" => self.err(line, "`.map` takes what each item becomes: `.map(x => ...)`".into()),
+                    "count" if lambda => {}
+                    "count" => self.err(line, "`.count` takes a condition: `.count(x => ...)`".into()),
+                    "or" | "split" | "take" | "skip" if value => {}
+                    "or" | "split" | "take" | "skip" => self.err(line, format!("`.{method}` takes one value")),
+                    "replace" if matches!(args.as_slice(), [Arg::Expr(_), Arg::Expr(_)]) => {}
+                    "replace" => self.err(line, "`.replace` takes what to find and what to put: `.replace(\"a\", \"b\")`".into()),
                     "join" if value => {}
                     "join" => self.err(line, "`.join` takes what goes between the items: `.join(\", \")`".into()),
                     "contains" | "starts_with" | "ends_with" | "at" if value => {}
@@ -1627,7 +1673,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, starts_with, ends_with, filter, map, join"),
+                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take"),
                     ),
                 }
                 self.names(o, scopes, locals, line);

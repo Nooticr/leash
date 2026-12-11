@@ -159,6 +159,14 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 "wait    ",
                 &w.time,
             ),
+            Step::Call(c) => line(
+                out,
+                &format!("{addr}.{}{idx}", c.num),
+                depth,
+                &c.out_name,
+                "call    ",
+                &format!("{}, by the engine itself", c.tool),
+            ),
             Step::Emit(e) => {
                 let who: Vec<&str> = f
                     .listeners(&e.signal)

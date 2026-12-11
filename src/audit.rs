@@ -170,6 +170,12 @@ impl Walker<'_> {
                         after = pos;
                     }
                 }
+                Step::Call(c) => {
+                    let a = format!("{addr}.{}{idx}", c.num);
+                    if let Some(pos) = self.step(&a, &c.tool, "call.done", after) {
+                        after = pos;
+                    }
+                }
                 Step::Emit(e) => {
                     let a = format!("{addr}.{}{idx}", e.num);
                     if let Some(pos) = self.step(&a, &e.signal, "signal.emitted", after) {

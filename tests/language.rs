@@ -5866,3 +5866,195 @@ fn the_command_line_runs_a_program_as_any_language_would() {
     // It does not write over a program that is there.
     assert_eq!(out(&["new", "cli-new"], parent).0, 1);
 }
+
+// ------------------------------------------------- more primitives
+
+#[test]
+fn the_engine_can_call_a_tool_itself() {
+    let body = r#"
+  call fetch(url: "https://site.example/{n}") -> page: Text
+  let words = page.split(" ")
+  kind = if words.len > 5 { yield "long" } else if words.len > 2 { yield "medium" } else { yield "short" }
+  ensure page.exists
+  return "{kind}: {words.first}"#;
+    let body = format!("{body}\"");
+    plays(
+        &(program(&body)
+            + r#"
+test "no model is asked: the tool answers, the program goes on" {
+  run main(n: 4) as owner
+  tool fetch returns "one two three four"
+  expect done
+  expect result == "medium: one"
+  expect event tool.called
+  expect event call.done
+}
+test "the first branch that says yes is the one taken" {
+  run main() as owner
+  tool fetch returns "a b c d e f g"
+  expect done
+  expect result == "long: a"
+}
+test "and the last when none does" {
+  run main() as owner
+  tool fetch returns "alone"
+  expect done
+  expect result == "short: alone"
+}
+"#),
+    );
+    // For real: the tool is called once, with a key, and never again when
+    // the run is played from its journal.
+    let p = accepted(&program(&body));
+    let j = scratch("call-step.jsonl");
+    let mut host = Keyed(vec![], 0);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "short: page"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(
+        (host.0.len(), host.1),
+        (1, 0),
+        "one tool call, no model turn"
+    );
+    Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert_eq!(host.0.len(), 1);
+    let a = p.audit(&j).unwrap();
+    assert!(
+        a.problems.is_empty() && a.remaining.is_empty(),
+        "{:?} {:?}",
+        a.problems,
+        a.remaining
+    );
+
+    // What a tool answers is held to the type the program gives it.
+    let typed = "type Stats { day: Text, signups: Int }\n".to_string()
+        + &program("  call fetch(url: \"u\") -> stats: Stats\n  ensure stats.signups >= 0\n  return stats.day");
+    plays(
+        &(typed.clone()
+            + r#"
+test "text that spells a value is read as that value" {
+  run main() as owner
+  tool fetch returns "\{\"day\": \"Monday\", \"signups\": 12\}"
+  expect done
+  expect result == "Monday"
+}
+test "and refused when it spells something else" {
+  run main() as owner
+  tool fetch returns "nothing useful"
+  expect failed
+}
+"#),
+    );
+
+    // The policy speaks of tools, whoever calls them.
+    let guarded = governed("  approve tool_call mail.* by owner").replace(
+        "task t -> out: Text { goal: \"g\" tools: [send] ensure out.exists }",
+        "call send(to: \"ana@example.org\") -> out: Text",
+    );
+    plays(
+        &(guarded
+            + r#"
+test "a call the policy guards waits for its yes" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  expect waiting
+}
+test "and goes out once it has it" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  answer out with approve
+  expect done
+  expect result == "sent"
+}
+test "a no stops the run, and nothing is sent" {
+  run main() as owner
+  given quota = 1
+  tool send returns "sent"
+  answer out with reject
+  expect failed
+}
+"#),
+    );
+    refused(
+        &program(&body.replace("call fetch(", "call fetsh(")),
+        "tool is not imported",
+    );
+    refused(
+        &program(&body.replace("-> page: Text", "-> page: Nope")),
+        "Nope",
+    );
+}
+
+#[test]
+fn text_lists_and_numbers_have_the_usual_operations() {
+    plays(
+        r#"
+workflow main(csv: Text = "pear, apple ,pear,fig") -> Text {
+  let fruit = csv.split(",").map(f => f.trim)
+  let kinds = fruit.unique.sort
+  let shown = kinds.join("/")
+  let squares = range(1, 5).map(i => i * i)
+  let big = squares.filter(s => s > 5)
+  let both = kinds + ["kiwi"]
+  let lines = "a\nb\nc".lines
+  let n = "42".int + min(3, 9) + max(3, 9)
+  let nothing = "".or("none")
+  let p = "a-b-c".replace("-", "+")
+  say "{shown} | {squares.sum} | {big.take(2).first} {big.skip(1).len} | {both.len} {both.last}"
+  say "{lines.len} {lines.reverse.first} | {n} | {nothing} | {p} | {fruit.count(f => f == p)}"
+  return "{shown} {squares.sum} {big.take(2).first} {big.skip(1).len} {both.len} {both.last} {lines.reverse.first} {n} {nothing} {p}"
+}
+test "each does what its name says" {
+  run main()
+  expect done
+  expect result == "apple/fig/pear 55 9 2 4 kiwi c 54 none a+b+c"
+}
+"#,
+    );
+    plays(
+        r#"
+workflow main() -> Text {
+  let stamp = "{today} {started}"
+  return stamp
+}
+test "today is the day the run began" {
+  run main()
+  expect done
+  expect result.len == 31
+  expect result.ends_with("Z")
+}
+"#,
+    );
+    for (expr, why) in [
+        ("range(1)", "takes two numbers"),
+        ("range(\"a\", 3)", "a number given to `range`"),
+        ("[1, 2] + [\"x\"]", "cannot add"),
+        ("\"abc\".split(3)", "what `.split` cuts at"),
+        ("3.lower", "has no `.lower`"),
+        ("[1, 2].take(\"x\")", "the number given to `.take`"),
+        (
+            "\"x\".replace(\"a\")",
+            "`.replace` takes what to find and what to put",
+        ),
+    ] {
+        refused(
+            &format!("workflow main() -> Text {{\n  let x = {expr}\n  return \"ok\"\n}}\n"),
+            why,
+        );
+    }
+    refused(
+        "rule range(a: Int, b: Int) = a < b\nworkflow main() -> Text {\n  return \"ok\"\n}\n",
+        "is a function of the language",
+    );
+}

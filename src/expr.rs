@@ -49,6 +49,36 @@ fn field(v: &Value, name: &str) -> Value {
         ("lower", Value::String(s)) => Value::String(s.to_lowercase()),
         ("upper", Value::String(s)) => Value::String(s.to_uppercase()),
         ("trim", Value::String(s)) => Value::String(s.trim().to_string()),
+        ("lines", Value::String(s)) => {
+            Value::Array(s.lines().map(|l| Value::String(l.to_string())).collect())
+        }
+        // The number a text spells, or no value if it spells none.
+        ("int", Value::String(s)) => s
+            .trim()
+            .parse::<i64>()
+            .map(Value::from)
+            .unwrap_or(Value::Null),
+        ("int", Value::Number(n)) => n.as_i64().map(Value::from).unwrap_or(Value::Null),
+        ("reverse", Value::Array(a)) => Value::Array(a.iter().rev().cloned().collect()),
+        ("unique", Value::Array(a)) => {
+            let mut out: Vec<Value> = vec![];
+            for x in a {
+                if !out.contains(x) {
+                    out.push(x.clone());
+                }
+            }
+            Value::Array(out)
+        }
+        // Numbers by size, texts by the alphabet; anything else stays as it is.
+        ("sort", Value::Array(a)) => {
+            let mut out = a.clone();
+            if out.iter().all(|x| x.is_i64()) {
+                out.sort_by_key(|x| x.as_i64().unwrap_or(0));
+            } else if out.iter().all(|x| x.is_string()) {
+                out.sort_by(|x, y| x.as_str().cmp(&y.as_str()));
+            }
+            Value::Array(out)
+        }
         // Of an empty list there is no first and no last: no value, which
         // `.exists` and any comparison will say.
         ("first", Value::Array(a)) => a.first().cloned().unwrap_or(Value::Null),
@@ -215,6 +245,31 @@ pub fn eval(
             }
             Value::Array(out)
         }
+        // What the language itself answers: a run of numbers, the smaller
+        // and the larger of two.
+        Expr::Rule(name, args) if BUILT_IN.contains(&name.as_str()) => {
+            let mut given = vec![];
+            for a in args {
+                given.push(eval(a, env, locals, host)?);
+            }
+            let (Some(a), Some(b)) = (
+                given.first().and_then(|v| v.as_i64()),
+                given.get(1).and_then(|v| v.as_i64()),
+            ) else {
+                return Err(format!("`{name}` takes two whole numbers"));
+            };
+            match name.as_str() {
+                "min" => Value::from(a.min(b)),
+                "max" => Value::from(a.max(b)),
+                _ => {
+                    // A plan stays finite, and readable.
+                    if b.saturating_sub(a) >= 10_000 {
+                        return Err(format!("`range({a}, {b})` is more than 10000 numbers"));
+                    }
+                    Value::Array((a..=b).map(Value::from).collect())
+                }
+            }
+        }
         Expr::Rule(name, args) => {
             let rule = env
                 .file
@@ -292,6 +347,12 @@ pub fn eval(
                 }
                 "==" => Value::Bool(a == b),
                 "!=" => Value::Bool(a != b),
+                // Two lists put end to end.
+                "+" if a.is_array() && b.is_array() => {
+                    let mut all = a.as_array().cloned().unwrap_or_default();
+                    all.extend(b.as_array().cloned().unwrap_or_default());
+                    Value::Array(all)
+                }
                 "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
                 // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
                 "/" | "%" => {
@@ -391,6 +452,73 @@ pub fn eval(
                         }
                     }
                     Value::Array(out)
+                }
+                ("count", [Arg::Lambda(p, body)]) => {
+                    let Value::Array(items) = recv else {
+                        return Err("`.count` needs a list".into());
+                    };
+                    let mut n = 0i64;
+                    for it in items {
+                        locals.push((p.clone(), it));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        if boolean(r?, "the condition")? {
+                            n += 1;
+                        }
+                    }
+                    Value::from(n)
+                }
+                // The value, or this one when there is none.
+                ("or", [Arg::Expr(x)]) => {
+                    let missing = match &recv {
+                        Value::Null => true,
+                        Value::String(s) => s.is_empty(),
+                        _ => false,
+                    };
+                    if missing {
+                        eval(x, env, locals, host)?
+                    } else {
+                        recv
+                    }
+                }
+                ("split", [Arg::Expr(x)]) => {
+                    let sep = text(&eval(x, env, locals, host)?);
+                    match &recv {
+                        Value::String(s) if sep.is_empty() => {
+                            Value::Array(s.chars().map(|c| Value::String(c.to_string())).collect())
+                        }
+                        Value::String(s) => Value::Array(
+                            s.split(sep.as_str())
+                                .map(|p| Value::String(p.to_string()))
+                                .collect(),
+                        ),
+                        _ => return Err("`.split` needs a text".into()),
+                    }
+                }
+                ("replace", [Arg::Expr(x), Arg::Expr(y)]) => {
+                    let (from, to) = (
+                        text(&eval(x, env, locals, host)?),
+                        text(&eval(y, env, locals, host)?),
+                    );
+                    match &recv {
+                        Value::String(s) if !from.is_empty() => {
+                            Value::String(s.replace(&from, &to))
+                        }
+                        Value::String(s) => Value::String(s.clone()),
+                        _ => return Err("`.replace` needs a text".into()),
+                    }
+                }
+                ("take" | "skip", [Arg::Expr(x)]) => {
+                    let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0).max(0) as usize;
+                    match &recv {
+                        Value::Array(items) if method == "take" => {
+                            Value::Array(items.iter().take(n).cloned().collect())
+                        }
+                        Value::Array(items) => {
+                            Value::Array(items.iter().skip(n).cloned().collect())
+                        }
+                        _ => return Err(format!("`.{method}` needs a list")),
+                    }
                 }
                 ("join", [Arg::Expr(x)]) => {
                     let sep = text(&eval(x, env, locals, host)?);
@@ -566,6 +694,10 @@ pub fn matches_text(e: &Expr) -> bool {
         _ => false,
     }
 }
+
+/// The functions the language has of its own: `range(1, 5)`, `min(a, b)`,
+/// `max(a, b)`. A `rule` cannot take one of these names.
+pub const BUILT_IN: [&str; 3] = ["range", "min", "max"];
 
 /// The rules a condition asks, through its `&&`, `||` and `!`: what must be
 /// spelled out to whoever is held to it, a name alone saying nothing.

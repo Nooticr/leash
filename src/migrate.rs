@@ -195,6 +195,15 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     (format!("post {}", po.metric), po.def),
                 );
             }
+            Step::Call(c) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", c.num),
+                    (
+                        format!("call {}", c.tool),
+                        key_of(&[&c.def.to_string(), &spelled(&c.out_type, file)]),
+                    ),
+                );
+            }
             Step::Say(say) => {
                 out.insert(
                     format!("{addr}.{}{idx}", say.num),

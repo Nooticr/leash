@@ -416,6 +416,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Some(note)
     }
 
+    /// A question of the policy left unanswered past its `timeout` is a no:
+    /// a run does not wait on a person for ever.
+    fn expire_approvals(&mut self, a: &str) {
+        for ap in self.journal.approvals(a) {
+            // The same rule that named who is asked: the first that speaks
+            // of this tool, with a time limit or without one.
+            let limit = self
+                .file
+                .policy
+                .iter()
+                .find_map(|rule| match rule {
+                    Policy::Approve(pattern, _, d, _) if tool_matches(pattern, &ap.tool) => {
+                        Some(d.as_deref().and_then(expr::duration_ms))
+                    }
+                    _ => None,
+                })
+                .flatten();
+            let waited = (now_ms() + self.skew_ms).saturating_sub(ap.at);
+            if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
+                self.journal.time_out(&ap.id);
+            }
+        }
+    }
+
     /// How this run begins the runs its `spawn` steps ask for.
     pub fn spawner(&mut self, s: Spawner<'a>) {
         self.spawner = Some(s);
@@ -540,6 +564,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.board_at_start = kept;
         }
         self.globals.extend(self.board_at_start.clone());
+        // The day and the moment the run began, read from its first line:
+        // the same in whichever process, on whichever day, it is played on.
+        if let Some(ts) = self
+            .journal
+            .with(|j| j.events.first().and_then(|e| e["ts"].as_i64()))
+        {
+            use chrono::TimeZone;
+            if let Some(t) = chrono::Utc.timestamp_millis_opt(ts).single() {
+                self.globals
+                    .insert("today".into(), json!(t.format("%Y-%m-%d").to_string()));
+                self.globals.insert(
+                    "started".into(),
+                    json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+                );
+            }
+        }
         self.refresh_figures();
         // The id the run was given when it began, in whichever process. A
         // run recorded before runs had ids is named by its first line: when
@@ -1026,6 +1066,134 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Let(name, e, _) => {
                     let v = self.ev(e)?;
                     self.bind(name, v);
+                }
+                Step::Call(c) => {
+                    let a = format!("{addr}.{}{idx}", c.num);
+                    let p = format!("{path}/{}{idx}", c.out_name);
+                    // Called once: a run played again reads the answer back.
+                    if let Some(ev) = self.journal.recorded(&a, "call.done", 0) {
+                        self.bind(&c.out_name, ev["data"]["output"].clone());
+                        continue;
+                    }
+                    let full = self
+                        .file
+                        .full_tool(&c.tool)
+                        .unwrap_or_else(|| c.tool.clone());
+                    let mut args = serde_json::Map::new();
+                    for (name, x) in &c.args {
+                        args.insert(name.clone(), self.ev(x)?);
+                    }
+                    let args = Value::Object(args);
+                    // Under the same gates, limits and approvals as a call
+                    // an agent makes: the policy speaks of tools, not of
+                    // who calls them.
+                    if let Some(src) = self.gate(&full) {
+                        self.emit(
+                            &a,
+                            &p,
+                            "gate.blocked",
+                            0,
+                            json!({"tool": full, "require": src}),
+                        );
+                        return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
+                    }
+                    let key = call_key(&self.run_id, &a, &full, &args, 0);
+                    if let Some(why) = self.over_calls(&full, &key) {
+                        self.emit(
+                            &a,
+                            &p,
+                            "gate.blocked",
+                            0,
+                            json!({"tool": full, "require": why}),
+                        );
+                        return Err(Stop::Failed(format!("`{full}` blocked: {why}")));
+                    }
+                    let approver = self.file.policy.iter().find_map(|rule| match rule {
+                        Policy::Approve(pattern, role, _, _) if tool_matches(pattern, &full) => {
+                            Some(role.clone())
+                        }
+                        _ => None,
+                    });
+                    if let Some(role) = approver {
+                        self.expire_approvals(&a);
+                        let id = format!("{a}!{}", &key[..8]);
+                        let message =
+                            format!("Allow this call to {full}? {}", expr::short(&args, 300));
+                        let context = json!({"tool": full, "args": args, "step": c.out_name});
+                        let ans = self.ask(
+                            &id,
+                            &a,
+                            &p,
+                            0,
+                            &[role],
+                            &message,
+                            &["approve", "reject"],
+                            context,
+                        )?;
+                        if ans["answer"] != "approve" {
+                            // Whoever said no knows; a time limit told nobody.
+                            if ans["by"] != "timeout" {
+                                self.heard();
+                            }
+                            return Err(Stop::Failed(format!(
+                                "`call {}`: {}",
+                                c.tool,
+                                if ans["by"] == "timeout" {
+                                    "nobody answered in time"
+                                } else {
+                                    "a person refused it"
+                                }
+                            )));
+                        }
+                    }
+                    self.emit(
+                        &a,
+                        &p,
+                        "tool.called",
+                        0,
+                        json!({"tool": full, "args": args, "key": key}),
+                    );
+                    let began = Instant::now();
+                    let result = self.host.tool_keyed(&full, &args, &key);
+                    let ms = began.elapsed().as_millis() as i64;
+                    self.charge(0, ms);
+                    let (ok, shown) = match &result {
+                        Ok(v) => (true, expr::short(v, 400)),
+                        Err(m) => (false, m.clone()),
+                    };
+                    self.emit(
+                        &a,
+                        &p,
+                        "tool.returned",
+                        0,
+                        json!({"tool": full, "ok": ok, "result": shown, "ms": ms}),
+                    );
+                    let answer =
+                        result.map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
+                    // A tool answers in text. Held to another type, the
+                    // text is read as the value it spells.
+                    let value = match (&c.out_type, &answer) {
+                        (Type::Text | Type::Url, v) => Value::String(expr::text(v)),
+                        (_, Value::String(t)) => {
+                            serde_json::from_str(t).unwrap_or_else(|_| answer.clone())
+                        }
+                        _ => answer.clone(),
+                    };
+                    conform(&value, &c.out_type, self.file).map_err(|m| {
+                        Stop::Failed(format!(
+                            "`call {}`: what it answered is not a {}: {m}",
+                            c.tool,
+                            expr::type_name(&c.out_type)
+                        ))
+                    })?;
+                    self.emit(
+                        &a,
+                        &p,
+                        "call.done",
+                        0,
+                        json!({"output": value, "def": c.def}),
+                    );
+                    self.bind(&c.out_name, value);
                 }
                 Step::Fail(text, _) => {
                     let why = self.render(text);
@@ -1762,27 +1930,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A person said no to a call of this task: trying again would
             // only ask the model to get round them. Found with a real model,
             // which spent four attempts explaining that it could not.
-            // A question of the policy left unanswered past its `timeout` is
-            // a no: a run does not wait on a person for ever.
-            for ap in self.journal.approvals(&a) {
-                // The same rule that named who is asked: the first that
-                // speaks of this tool, with a time limit or without one.
-                let limit = self
-                    .file
-                    .policy
-                    .iter()
-                    .find_map(|rule| match rule {
-                        Policy::Approve(pattern, _, d, _) if tool_matches(pattern, &ap.tool) => {
-                            Some(d.as_deref().and_then(expr::duration_ms))
-                        }
-                        _ => None,
-                    })
-                    .flatten();
-                let waited = (now_ms() + self.skew_ms).saturating_sub(ap.at);
-                if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
-                    self.journal.time_out(&ap.id);
-                }
-            }
+            self.expire_approvals(&a);
             let calls = self.journal.approvals(&a);
             let refused: Vec<String> = calls
                 .iter()
