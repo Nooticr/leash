@@ -44,6 +44,7 @@ workflow book_one(order: Order, book: Text) -> Entry {
   task record -> entry: Entry {
     goal:  "Write order {order.id} into the ledger book {book} with record_entry, for {total} cents, then hand in what you wrote"
     tools: [record_entry]
+    requires: [record_entry]
     ensure entry.order == order.id
     ensure entry.total_cents == total
     ensure check has_entry(book: book, order_id: order.id).contains("yes total={total};")

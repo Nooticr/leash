@@ -392,11 +392,19 @@ pub struct Task {
     pub tools: Vec<String>,
     /// Values the agent is given besides those its text mentions.
     pub reads: Vec<String>,
+    /// `requires: [add_note]`: tools the agent must have called, and been
+    /// answered by, before it may hand in. Until then there is no `submit`
+    /// to call.
+    pub requires: Vec<String>,
     pub autonomy: Option<Autonomy>,
     /// `fix: line.first_words(5)`: what the engine does to the result before
     /// it is checked, each in turn. For what a program does exactly and an
     /// agent does not: trimming, cutting to a length, lower case.
     pub fixes: Vec<(Expr, String)>,
+    /// `example: "Tools that last!"`: one result of the right form, shown
+    /// to the agent. A small model follows one example better than a
+    /// paragraph of rules.
+    pub example: Option<(Expr, String)>,
     /// `empty: ok`: a text with nothing in it is a result this task may
     /// hand in. Without it, it is not.
     pub allow_empty: bool,

@@ -1871,8 +1871,10 @@ impl<'s> Parser<'s> {
             goal,
             tools: vec![],
             reads: vec![list.clone()],
+            requires: vec![],
             autonomy: t.autonomy,
             fixes: vec![],
+            example: None,
             allow_empty: false,
             ensures: vec![Ensure::Expr(
                 within,
@@ -1941,8 +1943,10 @@ impl<'s> Parser<'s> {
             system: None,
             tools: vec![],
             reads: vec![],
+            requires: vec![],
             autonomy: None,
             fixes: vec![],
+            example: None,
             allow_empty: false,
             ensures: vec![],
             on_fail: None,
@@ -1956,6 +1960,11 @@ impl<'s> Parser<'s> {
                 t.label = Some(self.label()?);
             } else if self.setting("fix")? {
                 t.fixes.push(self.expr_src()?);
+            } else if self.setting("example")? {
+                if t.example.is_some() {
+                    return self.err("a task shows one `example`");
+                }
+                t.example = Some(self.expr_src()?);
             } else if self.setting("empty")? {
                 if self.ident()? != "ok" {
                     return self.err("`empty: ok` is the one thing to say of an empty result");
@@ -1972,6 +1981,8 @@ impl<'s> Parser<'s> {
                 t.tools = self.ident_list()?;
             } else if self.setting("reads")? {
                 t.reads = self.ident_list()?;
+            } else if self.setting("requires")? {
+                t.requires = self.ident_list()?;
             } else if self.setting("explore")? {
                 self.explore.0 = Some(self.int()?);
             } else if self.setting("pick")? {
@@ -1985,7 +1996,7 @@ impl<'s> Parser<'s> {
                 t.on_fail = Some(self.actions_block()?);
             } else {
                 return self.err(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `reads`, `autonomy`, `fix`, `empty: ok`, `ensure` and `on fail`",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `autonomy`, `fix`, `example`, `empty: ok`, `ensure` and `on fail`",
                 );
             }
         }

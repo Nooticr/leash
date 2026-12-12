@@ -327,6 +327,10 @@ fn calc(src: &str) -> Result<String, String> {
                         .and_then(|(n, d)| num(n, d))
                         .ok_or_else(|| TOO_LARGE.to_string())
                 }
+                // A name where a number goes: the commonest slip of a model.
+                Some(c) if c.is_alphabetic() => Err(format!(
+                    "`{c}` is not part of a sum: write the numbers themselves, like 12 * 899, not their names"
+                )),
                 Some(c) => Err(format!(
                     "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
                 )),

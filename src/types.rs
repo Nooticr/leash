@@ -901,6 +901,10 @@ impl Typer<'_> {
                     if let Some(acts) = &t.on_fail {
                         self.actions(acts, scopes, t.line);
                     }
+                    if let Some((example, src)) = &t.example {
+                        let got = self.expr(example, scopes, &mut vec![], t.line);
+                        self.fits(&got, &t.out_type, t.line, &format!("`example: {src}`"));
+                    }
                     scopes.push(HashMap::from([(
                         t.out_name.clone(),
                         Some(t.out_type.clone()),

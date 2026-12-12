@@ -1891,6 +1891,26 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        for name in &t.requires {
+            if !t.tools.contains(name) {
+                self.err(
+                    t.line,
+                    format!(
+                        "task `{}` requires `{name}`, which is not one of its `tools`",
+                        t.name
+                    ),
+                );
+            }
+        }
+        if let Some((example, src)) = &t.example {
+            if crate::expr::has_check(example) {
+                self.err(
+                    t.line,
+                    format!("`example: {src}` calls a tool: an example is written out"),
+                );
+            }
+            self.names(example, scopes, &mut vec![], t.line);
+        }
         scopes.push(HashSet::from([t.out_name.clone()]));
         for (fix, src) in &t.fixes {
             // The engine's own gesture on the result: it reaches no tool.

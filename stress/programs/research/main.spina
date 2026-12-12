@@ -67,6 +67,7 @@ workflow main(company: Text) -> Card {
     task shorten -> draft: Text {
       goal:  "Rewrite this slogan: {line}"
       tools: []
+      fix:   draft.first_words(4)
       ensure draft.exists
     }
     yield draft

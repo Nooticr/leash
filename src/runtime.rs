@@ -2278,10 +2278,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ),
             schema: json!({
                 "type": "object",
-                "properties": {t.out_name.clone(): expr::schema(&t.out_type, self.file)},
+                "properties": {t.out_name.clone(): self.result_schema(t)},
                 "required": [t.out_name],
             }),
         });
+        // One result of the right form, worked out now from what the task
+        // can read. Shown as form, not as the answer.
+        let example = t.example.as_ref().and_then(|(e, _)| self.eval(e).ok());
 
         let mut prompt = format!(
             "{goal}\n\nWhat you can read:\n{}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
@@ -2295,6 +2298,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The contract is no secret: found with real models, every one of
         // which, the strongest included, failed a task whose rules it had to
         // discover one refusal at a time.
+        if !t.requires.is_empty() {
+            let all: Vec<String> = t.requires.iter().map(|r| format!("`{r}`")).collect();
+            prompt.push_str(&format!(
+                "\n\nThis task is done with {}: call it first. You can hand in only after it has answered.",
+                all.join(" and ")
+            ));
+        }
+        if let Some(v) = &example {
+            prompt.push_str(&format!(
+                "\n\nAn example of the form `{}` takes (the form, not the answer to copy):\n{}",
+                t.out_name,
+                json!({t.out_name.clone(): v})
+            ));
+        }
         if !t.ensures.is_empty() {
             prompt.push_str(&format!(
                 "\n\n`{}` is accepted only if every one of these holds:",
@@ -2374,6 +2391,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // is told it failed, so it asks again. It is not sent again: one
         // yes from a person is one call, and so is one of a limit's.
         let mut unfit_calls: HashMap<String, String> = HashMap::new();
+        // The tools this attempt has called and been answered by: what the
+        // task `requires` is held against it.
+        let mut answered_by: Vec<String> = vec![];
         let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
         let mut turns = 0i64;
 
@@ -2392,6 +2412,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.flying.fetch_sub(1, Ordering::SeqCst);
                 return Err(Fault::Budget(why));
             }
+            // What the agent may do on this turn. While a tool the task
+            // requires has not answered, handing in is not among it: a model
+            // held to the shape of its reply cannot skip the work. And a
+            // required tool that does its thing once and has done it is no
+            // longer offered: what is left is to hand in.
+            let owed: Vec<&String> = t
+                .requires
+                .iter()
+                .filter(|r| !answered_by.contains(r))
+                .collect();
+            let offered: Vec<ToolSpec> = tools
+                .iter()
+                .filter(|spec| {
+                    if spec.name == "submit" {
+                        return owed.is_empty();
+                    }
+                    let done_once = t.requires.contains(&spec.name)
+                        && answered_by.contains(&spec.name)
+                        && self.file.contract(&spec.name).is_some_and(|c| c.once);
+                    !done_once
+                })
+                .cloned()
+                .collect();
+            let owed: Vec<String> = owed.into_iter().cloned().collect();
             let began = Instant::now();
             let reply = self
                 .host
@@ -2403,7 +2447,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     turn,
                     system: &system,
                     messages: &messages,
-                    tools: &tools,
+                    tools: &offered,
                     inputs: &inputs,
                     scope: &scope,
                 })
@@ -2467,6 +2511,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .args
                         .as_object()
                         .is_some_and(|o| o.len() == 1 && o.contains_key(&t.out_name));
+                // Handing in before the work the task requires: not yet.
+                if (call.name == "submit" || misnamed) && !owed.is_empty() {
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "Not yet: this task is done by calling {} first. Call it, then hand in the result.",
+                            owed.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(" and ")
+                        ),
+                        is_error: true,
+                    });
+                    continue;
+                }
                 if call.name == "submit" || misnamed {
                     // Small models often hand the result in bare, without the
                     // name around it. It is still judged by its type and by
@@ -2715,6 +2772,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // What a failing tool says is the server's text too: for a
                     // tool held to an answer, it goes on record and not to
                     // the agent.
+                    // The engine's own tools speak the engine's words: what
+                    // they say went wrong is what the agent needs to hear.
+                    (Err(m), Some(_)) if full.starts_with("spina.") => (
+                        format!("`{}` could not do that: {m}. Change the call; the same one would fail the same way.", call.name),
+                        true,
+                    ),
                     (Err(m), Some(_)) => {
                         unfit = Some(m);
                         (
@@ -2731,6 +2794,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // work, whether the tool said so or its answer did not fit:
                 // asked again, it is the same call, with the same key.
                 if !is_error {
+                    if !answered_by.contains(&call.name) {
+                        answered_by.push(call.name.clone());
+                    }
                     *asked.entry(same.clone()).or_insert(0) += 1;
                     last.insert(full.clone(), (same, content.clone()));
                 } else if answered_unfit {
@@ -2879,6 +2945,100 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         None
+    }
+
+    /// The shape of a task's result, with what its checks say of it that a
+    /// shape can say: a text that may not be empty, a length it may not
+    /// pass, the bounds of a number. A server that writes under this shape
+    /// cannot hand in what these checks would refuse; the checks are made
+    /// all the same.
+    fn result_schema(&self, t: &Task) -> Value {
+        let mut schema = expr::schema(&t.out_type, self.file);
+        let is_text = matches!(t.out_type, Type::Text);
+        if is_text && !t.allow_empty {
+            schema["minLength"] = json!(1);
+        }
+        fn bounds(e: &Expr, out: &str, text: bool, int: bool, schema: &mut Value) {
+            let Expr::Binary(l, op, r) = e else { return };
+            if *op == "&&" {
+                bounds(l, out, text, int, schema);
+                bounds(r, out, text, int, schema);
+                return;
+            }
+            let Expr::Lit(Value::Number(n)) = &**r else {
+                return;
+            };
+            let Some(n) = n.as_i64() else { return };
+            let is_out = |x: &Expr| matches!(x, Expr::Var(v) if v == out);
+            let narrow = |schema: &mut Value, key: &str, v: i64, keep_low: bool| {
+                let now = schema[key].as_i64();
+                let better = match now {
+                    Some(old) if keep_low => v.min(old),
+                    Some(old) => v.max(old),
+                    None => v,
+                };
+                schema[key] = json!(better);
+            };
+            match (&**l, *op) {
+                // `out.len <= 300`
+                (Expr::Field(o, f), "<=") if text && f == "len" && is_out(o) => {
+                    narrow(schema, "maxLength", n.max(0), true)
+                }
+                (Expr::Field(o, f), "<") if text && f == "len" && is_out(o) => {
+                    narrow(schema, "maxLength", (n - 1).max(0), true)
+                }
+                // `out >= 1`, `out < 2026`
+                (x, ">=") if int && is_out(x) => narrow(schema, "minimum", n, false),
+                (x, ">") if int && is_out(x) => narrow(schema, "minimum", n + 1, false),
+                (x, "<=") if int && is_out(x) => narrow(schema, "maximum", n, true),
+                (x, "<") if int && is_out(x) => narrow(schema, "maximum", n - 1, true),
+                _ => {}
+            }
+        }
+        // `tags.len == 3`: a list of exactly, at least or at most so many.
+        if matches!(t.out_type, Type::List(_)) {
+            for en in &t.ensures {
+                let Ensure::Expr(e, _, _) = en else { continue };
+                let mut parts = vec![e];
+                while let Some(x) = parts.pop() {
+                    let Expr::Binary(l, op, r) = x else { continue };
+                    if *op == "&&" {
+                        parts.push(l);
+                        parts.push(r);
+                        continue;
+                    }
+                    let (Expr::Field(o, f), Expr::Lit(Value::Number(n))) = (&**l, &**r) else {
+                        continue;
+                    };
+                    let (true, Some(n)) = (
+                        f == "len" && matches!(&**o, Expr::Var(v) if v == &t.out_name),
+                        n.as_i64().filter(|n| *n >= 0),
+                    ) else {
+                        continue;
+                    };
+                    match *op {
+                        "==" => {
+                            schema["minItems"] = json!(n);
+                            schema["maxItems"] = json!(n);
+                        }
+                        "<=" => schema["maxItems"] = json!(n),
+                        "<" => schema["maxItems"] = json!((n - 1).max(0)),
+                        ">=" => schema["minItems"] = json!(n),
+                        ">" => schema["minItems"] = json!(n + 1),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let is_int = matches!(t.out_type, Type::Int);
+        if is_text || is_int {
+            for en in &t.ensures {
+                if let Ensure::Expr(e, _, _) = en {
+                    bounds(e, &t.out_name, is_text, is_int, &mut schema);
+                }
+            }
+        }
+        schema
     }
 
     /// The task's `fix` lines, applied to a result of the right type before

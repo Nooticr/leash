@@ -8452,3 +8452,202 @@ fn a_failure_policy_is_written_in_the_order_it_is_played() {
         "out of place",
     );
 }
+
+// ------------------------------------------- for the smallest models
+
+/// Hands in at once on its first turn, then does as it is told: calls the
+/// tool, then hands in. Keeps which tools it was offered each turn.
+struct Hasty {
+    offered: Vec<Vec<String>>,
+    told: Vec<String>,
+    prompt: String,
+    shapes: Vec<Value>,
+}
+
+impl Host for &mut Hasty {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if let Some(spina::host::Msg::User(p)) = req.messages.first() {
+            self.prompt = p.clone();
+        }
+        if let Some(spina::host::Msg::ToolResults(rs)) = req.messages.last() {
+            self.told.extend(rs.iter().map(|r| r.content.clone()));
+        }
+        self.offered
+            .push(req.tools.iter().map(|t| t.name.clone()).collect());
+        if let Some(s) = req.tools.iter().find(|t| t.name == "submit") {
+            self.shapes.push(s.schema.clone());
+        }
+        let call = |name: &str, args: Value| Turn {
+            calls: vec![ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                args,
+            }],
+            ..Default::default()
+        };
+        Ok(match req.turn {
+            0 => call("submit", json!({"out": "saved"})),
+            1 => call("fetch", json!({"url": "u"})),
+            _ => call("submit", json!({"out": "saved"})),
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!("written"))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_task_can_require_a_tool_before_anything_is_handed_in() {
+    let src = r#"
+agent a { provider: http url: "http://agent.invalid" }
+tools web { tool fetch(url: Text) -> Text once "Write it." }
+use roles { owner }
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  out: Text = task t {
+    goal: "Write it, then say so"
+    tools: [fetch]
+    requires: [fetch]
+    example: "saved"
+    ensure out.len <= 20
+  }
+  ensure out.exists
+  return out
+}"#;
+    let p = accepted(src);
+    let mut host = Hasty {
+        offered: vec![],
+        told: vec![],
+        prompt: String::new(),
+        shapes: vec![],
+    };
+    let j = scratch("requires.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    // Until the tool has answered there is nothing to hand in with; once it
+    // has, being a tool that does its thing once, it is no longer offered.
+    assert_eq!(host.offered[0], ["fetch"]);
+    assert_eq!(host.offered[1], ["fetch"]);
+    assert_eq!(host.offered[2], ["submit"]);
+    // A model that hands in all the same is told what comes first, and the
+    // attempt goes on.
+    assert!(
+        host.told[0].contains("calling `fetch` first"),
+        "{:?}",
+        host.told
+    );
+    assert_eq!(
+        kinds(&j)
+            .iter()
+            .filter(|x| *x == "task.attempt_failed")
+            .count(),
+        0
+    );
+    // The agent is shown the example as form, and told what the task is done with.
+    assert!(
+        host.prompt.contains(r#"{"out":"saved"}"#),
+        "{}",
+        host.prompt
+    );
+    assert!(host.prompt.contains("call it first"), "{}", host.prompt);
+    // What a check says of the result that a shape can say is in the shape.
+    let out = &host.shapes[0]["properties"]["out"];
+    assert_eq!(out["minLength"], 1);
+    assert_eq!(out["maxLength"], 20);
+
+    refused(
+        &src.replace("requires: [fetch]", "requires: [other]"),
+        "not one of its `tools`",
+    );
+    refused(
+        &src.replace(r#"example: "saved""#, "example: 3"),
+        "`example: 3`",
+    );
+    refused(
+        &src.replace(r#"example: "saved""#, "example: \"a\"\n    example: \"b\""),
+        "one `example`",
+    );
+}
+
+#[test]
+fn the_bounds_of_a_number_and_the_size_of_a_list_are_part_of_the_shape() {
+    let p = accepted(&program(
+        r#"  task year -> y: Int { goal: "g" ensure y > 1900 && y < 2026 }
+  task tags -> ts: List<Text> { goal: "g" ensure ts.len == 3 ensure ts.all(t => t.words == 1) }
+  task free -> note: Text { goal: "g" empty: ok ensure note.len < 10 }
+  ensure note.len >= 0
+  return "{y}""#,
+    ));
+    struct Shapes(Vec<Value>);
+    impl Host for &mut Shapes {
+        fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+            let s = req.tools.iter().find(|t| t.name == "submit").unwrap();
+            self.0.push(s.schema.clone());
+            let args = match req.task {
+                "year" => json!({"y": 1987}),
+                "tags" => json!({"ts": ["a", "b", "c"]}),
+                _ => json!({"note": ""}),
+            };
+            Ok(Turn {
+                calls: vec![ToolCall {
+                    id: "c".into(),
+                    name: "submit".into(),
+                    args,
+                }],
+                ..Default::default()
+            })
+        }
+        fn tool_spec(&mut self, full: &str) -> ToolSpec {
+            open_spec(full)
+        }
+        fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            Ok(json!(1))
+        }
+        fn judge(
+            &mut self,
+            _: &spina::ast::AgentDecl,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> Option<bool> {
+            Some(true)
+        }
+        fn handler(&mut self, _: &Call) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let mut host = Shapes(vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let (y, ts, note) = (
+        &host.0[0]["properties"]["y"],
+        &host.0[1]["properties"]["ts"],
+        &host.0[2]["properties"]["note"],
+    );
+    assert_eq!(
+        (y["minimum"].as_i64(), y["maximum"].as_i64()),
+        (Some(1901), Some(2025))
+    );
+    assert_eq!(
+        (ts["minItems"].as_i64(), ts["maxItems"].as_i64()),
+        (Some(3), Some(3))
+    );
+    // A text that may be empty is not told it may not be.
+    assert!(note["minLength"].is_null());
+    assert_eq!(note["maxLength"], 9);
+}

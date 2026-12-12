@@ -22,11 +22,7 @@ api crm {
     describe: "Find a contact by its email address"
     input { email: Text }
   }
-  tool add_note {
-    post "/contacts/{id}/notes"
-    describe: "Add a note to a contact"
-    input { id: Int, body: Text }
-  }
+  tool add_note(id: Int, body: Text) -> Text once   post "/contacts/{id}/notes"   "Add a note to a contact"
   tool list_notes {
     get "/contacts/{id}/notes"
     describe: "The notes of a contact"
@@ -69,6 +65,8 @@ workflow main(email: Text) -> Text {
   task save -> receipt: Text {
     goal:  "Save this line, exactly as it is, as a note on contact number {who.id} with add_note, then hand in the word saved. The line: {line}"
     tools: [add_note]
+    requires: [add_note]
+    example: "saved"
     ensure check list_notes(id: who.id).contains(line)
   }
 
