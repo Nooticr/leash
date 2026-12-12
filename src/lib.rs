@@ -13,6 +13,7 @@ pub mod check;
 pub mod container;
 pub mod expr;
 pub mod files;
+pub mod flow;
 pub mod format;
 pub mod host;
 pub mod hub;
@@ -76,6 +77,26 @@ fn locate(err: &str, files: &[String]) -> String {
     }
 }
 
+/// Everything the compiler refuses a whole program for, each pass on a
+/// program the one before found nothing to say about.
+pub fn verify(file: &mut ast::File) -> Vec<String> {
+    // What a value is given to is settled before anything is checked.
+    let mut errs = link::link(file);
+    if errs.is_empty() {
+        errs = check::check(file);
+    }
+    // Types are worked out on a program whose names all resolve.
+    if errs.is_empty() {
+        errs = types::check(file);
+    }
+    // Where its agents go is followed in a program whose values all have
+    // their types.
+    if errs.is_empty() {
+        errs = flow::analyze(file).errs;
+    }
+    errs
+}
+
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
@@ -86,15 +107,7 @@ impl Program {
                 i.line
             )]);
         }
-        let mut errs = link::link(&mut file);
-        // What a value is given to is settled before anything is checked.
-        if errs.is_empty() {
-            errs = check::check(&file);
-        }
-        // Types are worked out on a program whose names all resolve.
-        if errs.is_empty() {
-            errs = types::check(&file);
-        }
+        let errs = verify(&mut file);
         if !errs.is_empty() {
             return Err(errs);
         }
@@ -456,14 +469,7 @@ impl Program {
         merged.public.sort();
         merged.root = Some(root.clone());
         merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
-        let mut errs = link::link(&mut merged);
-        if errs.is_empty() {
-            errs = check::check(&merged);
-        }
-        // Types are worked out on a program whose names all resolve.
-        if errs.is_empty() {
-            errs = types::check(&merged);
-        }
+        let errs = verify(&mut merged);
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
         }

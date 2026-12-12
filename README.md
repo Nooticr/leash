@@ -249,7 +249,7 @@ workflow main(message: Text, company: Text, tone: Text = "warm",
   run review(text: reply, checker: checker) -> verdict
 
   // Written inside another, a workflow says what it is given where it stands.
-  workflow second_look(text: Text = reply, readers: List<Agent> = [checker, billing_desk()])
+  workflow second_look(text: Text = reply, readers: List<Agent> = [checker, billing_desk])
       -> notes: List<Text> {
     notes = for reader in readers {
       note: Text = task read { by: reader  goal: "One remark on this reply: {text}"  … }

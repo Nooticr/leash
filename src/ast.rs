@@ -214,7 +214,163 @@ impl std::fmt::Debug for AgentRef {
     }
 }
 
+/// The expressions of a text with values written into it.
+pub fn parts_mut<'a>(parts: &'a mut [Part], out: &mut Vec<&'a mut Expr>) {
+    for p in parts {
+        if let Part::Expr(e) = p {
+            out.push(e);
+        }
+    }
+}
+
+/// The expressions of a hook's actions: what they tell people, and what
+/// they give whoever a task is handed up to.
+pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
+    for a in acts {
+        match a {
+            Action::Notify(_, msg) | Action::Ask(_, msg, _) => parts_mut(msg, out),
+            Action::Escalate(r) => out.extend(r.args.iter_mut()),
+            _ => {}
+        }
+    }
+}
+
+impl Ensure {
+    pub fn exprs_mut<'a>(&'a mut self, out: &mut Vec<&'a mut Expr>) {
+        match self {
+            Ensure::Expr(e, _, words) => {
+                out.push(e);
+                if let Some(w) = words {
+                    parts_mut(w, out);
+                }
+            }
+            Ensure::Judge(parts, _) => parts_mut(parts, out),
+        }
+    }
+}
+
+impl Body {
+    /// Every expression written in the body itself, its steps aside.
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out = vec![];
+        for r in &mut self.agents {
+            out.extend(r.args.iter_mut());
+        }
+        if let Some(parts) = &mut self.system {
+            parts_mut(parts, &mut out);
+        }
+        for h in &mut self.hooks {
+            match h {
+                Hook::Before(_, acts)
+                | Hook::After(_, acts)
+                | Hook::OnFail(acts, _)
+                | Hook::OnEvent(_, acts)
+                | Hook::OnError(acts)
+                | Hook::OnFinalize(acts) => actions_mut(acts, &mut out),
+                Hook::Gate(_, e, _) => out.push(e),
+            }
+        }
+        out
+    }
+}
+
+impl Step {
+    /// Every expression written in the step itself: not those of the steps
+    /// it holds, nor of a workflow nested in it.
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out = vec![];
+        match self {
+            Step::Task(t) => {
+                if let Some(by) = &mut t.by {
+                    out.extend(by.args.iter_mut());
+                }
+                if let Some(parts) = &mut t.system {
+                    parts_mut(parts, &mut out);
+                }
+                parts_mut(&mut t.goal, &mut out);
+                out.extend(t.fixes.iter_mut().map(|(e, _)| e));
+                out.extend(t.example.iter_mut().map(|(e, _)| e));
+                for e in &mut t.ensures {
+                    e.exprs_mut(&mut out);
+                }
+                if let Some(acts) = &mut t.on_fail {
+                    actions_mut(acts, &mut out);
+                }
+            }
+            Step::Workflow(w) => out.extend(w.params.iter_mut().filter_map(|p| p.default.as_mut())),
+            Step::Run(r) => out.extend(r.args.iter_mut()),
+            Step::Ask(a) => {
+                out.extend(a.show.iter_mut());
+                if let Some((_, acts)) = &mut a.timeout {
+                    actions_mut(acts, &mut out);
+                }
+            }
+            Step::For(f) => out.push(&mut f.iter),
+            Step::If(i) => out.push(&mut i.cond),
+            Step::Repeat(r) => out.push(&mut r.until),
+            Step::Ensure(e, ..) => e.exprs_mut(&mut out),
+            Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
+            Step::Call(c) => out.extend(c.args.iter_mut().map(|(_, e)| e)),
+            Step::Say(s) => parts_mut(&mut s.text, &mut out),
+            Step::Fail(parts, _) => parts_mut(parts, &mut out),
+            Step::Emit(e) => out.push(&mut e.value),
+            Step::Post(p) => out.push(&mut p.value),
+            Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
+        }
+        out
+    }
+
+    /// The lists of steps this step holds in its own workflow.
+    pub fn blocks_mut(&mut self) -> Vec<&mut Vec<Step>> {
+        match self {
+            Step::For(f) => vec![&mut f.steps],
+            Step::If(i) => vec![&mut i.then, &mut i.els],
+            Step::Repeat(r) => vec![&mut r.steps],
+            Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            _ => vec![],
+        }
+    }
+}
+
 impl Expr {
+    /// The expressions written directly inside this one. A lambda's body
+    /// comes with the name it gives each item.
+    pub fn inner_mut(&mut self) -> Vec<(&mut Expr, Option<&str>)> {
+        match self {
+            Expr::Lit(_) | Expr::Var(_) => vec![],
+            Expr::Str(parts) => parts
+                .iter_mut()
+                .filter_map(|p| match p {
+                    Part::Expr(e) => Some((e, None)),
+                    Part::Lit(_) => None,
+                })
+                .collect(),
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => vec![(o.as_mut(), None)],
+            Expr::Call(o, _, args) => {
+                let mut out = vec![(o.as_mut(), None)];
+                for a in args {
+                    match a {
+                        Arg::Expr(e) => out.push((e, None)),
+                        Arg::Lambda(name, e) => out.push((e, Some(name.as_str()))),
+                    }
+                }
+                out
+            }
+            Expr::Binary(l, _, r) => vec![(l.as_mut(), None), (r.as_mut(), None)],
+            Expr::Struct(_, items) => items
+                .iter_mut()
+                .map(|it| match it {
+                    StructItem::Spread(e) | StructItem::Field(_, e) => (e, None),
+                })
+                .collect(),
+            Expr::List(items) | Expr::Rule(_, items) => {
+                items.iter_mut().map(|e| (e, None)).collect()
+            }
+            Expr::Check(_, args) => args.iter_mut().map(|(_, e)| (e, None)).collect(),
+            Expr::Agent(r) => r.args.iter_mut().map(|e| (e, None)).collect(),
+        }
+    }
+
     /// The agent an expression names, where one is wanted: `senior`, or
     /// `senior(company, "high")`.
     pub fn as_agent(&self, line: usize) -> Option<AgentRef> {
@@ -471,11 +627,15 @@ pub struct Workflow {
     /// For such a task: the agent it names with `by:` has an `on fail` of
     /// its own. Set once the whole program is read.
     pub by_has_policy: bool,
-    /// Its inputs that are agents whose own `on fail` some task here rests
-    /// on: a task they perform says nothing of failures, and neither does
-    /// any workflow around it. Whoever hands such an agent over hands one
-    /// that has an `on fail`. Set once the whole program is read.
+    /// Its inputs that hold agents whose own `on fail` some task rests on,
+    /// here or in a workflow the value goes on to: a task they perform says
+    /// nothing of failures, and neither does any workflow around it. An
+    /// agent that comes in from outside under one of these names has an
+    /// `on fail`. Set once the whole program is read.
     pub leans: Vec<String>,
+    /// The names of this workflow, inputs or not, whose agent some task of
+    /// it rests on in that way.
+    pub rests: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

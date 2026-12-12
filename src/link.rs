@@ -201,133 +201,81 @@ impl Linker {
     }
 }
 
-/// What is said when an agent with no `on fail` is handed to a workflow
-/// that rests on it.
-pub fn unheard(workflow: &str, input: &str, agent: &str) -> String {
-    format!(
-        "`{workflow}` leaves what happens on a failure to the agent it is handed as `{input}`, and agent `{agent}` has no `on fail`: give `{agent}` one, or `{workflow}`"
-    )
-}
-
-/// Finds the inputs a workflow leans on: agents handed to it whose own
-/// `on fail` is all a task has. `direct` are those a task of the workflow
-/// itself rests on; `passes` those it hands on to another workflow.
-struct Lean<'f> {
-    file: &'f File,
-    direct: HashSet<(String, String)>,
-    passes: Vec<((String, String), (String, String))>,
-}
-
-impl<'f> Lean<'f> {
-    fn is_input<'r>(r: Option<&'r AgentRef>, inputs: &HashSet<&str>) -> Option<&'r str> {
-        r.filter(|r| r.handed && r.path.is_empty() && inputs.contains(r.name.as_str()))
-            .map(|r| r.name.as_str())
-    }
-
-    fn body(
-        &mut self,
-        top: &str,
-        b: &'f Body,
-        inputs: &HashSet<&str>,
-        has_fail: bool,
-        first: Option<&'f AgentRef>,
-    ) {
-        let has_fail = has_fail || b.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)));
-        let first = b.agents.first().or(first);
-        self.steps(top, &b.steps, inputs, has_fail, first);
-    }
-
-    fn steps(
-        &mut self,
-        top: &str,
-        steps: &'f [Step],
-        inputs: &HashSet<&str>,
-        has_fail: bool,
-        first: Option<&'f AgentRef>,
-    ) {
-        for s in steps {
-            match s {
-                Step::Task(t) => {
-                    if t.on_fail.is_none() && !has_fail {
-                        if let Some(p) = Self::is_input(t.by.as_ref().or(first), inputs) {
-                            self.direct.insert((top.to_string(), p.to_string()));
-                        }
-                    }
-                }
-                // What a nested workflow is given under a name is its own:
-                // the name no longer says the input.
-                Step::Workflow(w) => {
-                    let mut inner = inputs.clone();
-                    for p in &w.params {
-                        inner.remove(p.name.as_str());
-                    }
-                    self.body(top, &w.body, &inner, has_fail, first);
-                }
-                Step::Run(r) => {
-                    let Some(target) = self.file.workflow(&r.target) else {
-                        continue;
-                    };
-                    // A task of its own works under the policy of whoever
-                    // runs it, when there is one.
-                    let covered = target.from_task && has_fail;
-                    if let (true, false, Some(Step::Task(t))) =
-                        (target.from_task, has_fail, target.body.steps.first())
-                    {
-                        if t.on_fail.is_none() && t.by.is_none() {
-                            if let Some(p) = Self::is_input(first, inputs) {
-                                self.direct.insert((top.to_string(), p.to_string()));
-                            }
-                        }
-                    }
-                    for (param, value) in target.params.iter().zip(&r.args) {
-                        if let (Type::Agent, Expr::Var(n), false) = (&param.ty, value, covered) {
-                            if inputs.contains(n.as_str()) {
-                                self.passes.push((
-                                    (top.to_string(), n.clone()),
-                                    (target.name.clone(), param.name.clone()),
-                                ));
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    for b in s.blocks() {
-                        self.steps(top, b, inputs, has_fail, first);
-                    }
-                }
+/// Every name the steps of a workflow give a value to, however deep.
+pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
+    for s in steps {
+        match s {
+            Step::Task(t) => {
+                out.insert(t.out_name.clone());
             }
+            Step::Workflow(w) => {
+                out.extend(w.out_name.clone());
+                out.extend(w.params.iter().map(|p| p.name.clone()));
+                bound_names(&w.body.steps, out);
+            }
+            Step::Run(r) => {
+                out.insert(r.out_name.clone());
+            }
+            Step::Ask(a) => {
+                out.insert(a.out_name.clone());
+            }
+            Step::Call(c) => {
+                out.insert(c.out_name.clone());
+            }
+            Step::Let(name, ..) => {
+                out.insert(name.clone());
+            }
+            Step::For(f) => {
+                out.insert(f.var.clone());
+                out.extend(f.bind.clone());
+            }
+            Step::If(i) => out.extend(i.bind.clone()),
+            Step::Repeat(r) => out.extend(r.bind.clone()),
+            _ => {}
+        }
+        for b in s.blocks() {
+            bound_names(b, out);
         }
     }
 }
 
-fn leans(file: &File) -> HashSet<(String, String)> {
-    let mut l = Lean {
-        file,
-        direct: HashSet::new(),
-        passes: vec![],
-    };
-    for w in &file.workflows {
-        let inputs: HashSet<&str> = w
-            .params
-            .iter()
-            .filter(|p| p.ty == Type::Agent)
-            .map(|p| p.name.as_str())
-            .collect();
-        if !inputs.is_empty() {
-            l.body(&w.name, &w.body, &inputs, false, None);
+/// `senior`, where nothing of that name holds a value, is the agent.
+fn bare(e: &mut Expr, agents: &HashSet<String>, bound: &HashSet<String>, locals: &mut Vec<String>) {
+    if let Expr::Var(n) = e {
+        if agents.contains(n) && !bound.contains(n) && !locals.contains(n) {
+            *e = Expr::Rule(n.clone(), vec![]);
+        }
+        return;
+    }
+    for (inner, local) in e.inner_mut() {
+        match local {
+            Some(name) => {
+                locals.push(name.to_string());
+                bare(inner, agents, bound, locals);
+                locals.pop();
+            }
+            None => bare(inner, agents, bound, locals),
         }
     }
-    // Handing an agent on to a workflow that leans on it is leaning on it.
-    let mut found = l.direct;
-    loop {
-        let before = found.len();
-        for (from, to) in &l.passes {
-            if found.contains(to) {
-                found.insert(from.clone());
-            }
+}
+
+fn bare_body(b: &mut Body, agents: &HashSet<String>, bound: &HashSet<String>) {
+    for e in b.exprs_mut() {
+        bare(e, agents, bound, &mut vec![]);
+    }
+    bare_steps(&mut b.steps, agents, bound);
+}
+
+fn bare_steps(steps: &mut [Step], agents: &HashSet<String>, bound: &HashSet<String>) {
+    for s in steps {
+        for e in s.exprs_mut() {
+            bare(e, agents, bound, &mut vec![]);
         }
-        if found.len() == before {
-            return found;
+        if let Step::Workflow(w) = s {
+            bare_body(&mut w.body, agents, bound);
+        }
+        for b in s.blocks_mut() {
+            bare_steps(b, agents, bound);
         }
     }
 }
@@ -354,44 +302,47 @@ pub fn link(file: &mut File) -> Vec<String> {
             .collect(),
         errs: vec![],
     };
-    // Where an `Agent` is wanted outright (the default of an input, what a
-    // schedule or a test gives one), an agent's bare name is that agent.
-    let bare = |e: &mut Expr, agents: &HashMap<String, Vec<Param>>| {
-        if let Expr::Var(n) = e {
-            if agents.contains_key(n) {
-                *e = Expr::Rule(n.clone(), vec![]);
-            }
-        }
-    };
+    // An agent's bare name is that agent, wherever no value bears the name:
+    // `let who = senior`, `[checker, senior]`, `who == senior`.
+    let agents: HashSet<String> = file.agents.iter().map(|a| a.name.clone()).collect();
+    let nothing = HashSet::new();
     for t in &mut file.tests {
-        let Some(params) = l.workflows.get(&t.workflow) else {
-            continue;
-        };
-        for (name, value) in &mut t.args {
-            if params
-                .iter()
-                .any(|p| &p.name == name && p.ty == Type::Agent)
-            {
-                bare(value, &l.agents);
+        for (_, value) in &mut t.args {
+            bare(value, &agents, &nothing, &mut vec![]);
+        }
+    }
+    for a in &mut file.agents {
+        let own: HashSet<String> = a.params.iter().map(|p| p.name.clone()).collect();
+        for d in a.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            bare(d, &agents, &nothing, &mut vec![]);
+        }
+        if let Some((acts, _)) = &mut a.on_fail {
+            let mut all = vec![];
+            actions_mut(acts, &mut all);
+            for e in all {
+                bare(e, &agents, &own, &mut vec![]);
             }
         }
     }
+    for r in &mut file.rules {
+        let own: HashSet<String> = r.params.iter().map(|p| p.name.clone()).collect();
+        bare(&mut r.body, &agents, &own, &mut vec![]);
+    }
     for w in &mut file.workflows {
-        for p in w.params.iter_mut().filter(|p| p.ty == Type::Agent) {
-            if let Some(d) = &mut p.default {
-                bare(d, &l.agents);
-            }
+        for d in w.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            bare(d, &agents, &nothing, &mut vec![]);
         }
         for s in &mut w.body.schedules {
-            for (name, value) in &mut s.inputs {
-                if w.params
-                    .iter()
-                    .any(|p| &p.name == name && p.ty == Type::Agent)
-                {
-                    bare(value, &l.agents);
-                }
+            for (_, value) in &mut s.inputs {
+                bare(value, &agents, &nothing, &mut vec![]);
             }
         }
+        // Every name the workflow gives a value to, however deep: a name
+        // that is a value somewhere in it is never read as the agent.
+        let mut names: HashSet<String> = w.params.iter().map(|p| p.name.clone()).collect();
+        names.extend(w.out_name.clone());
+        bound_names(&w.body.steps, &mut names);
+        bare_body(&mut w.body, &agents, &names);
         l.body(&mut w.body);
         if w.from_task {
             if let Some(Step::Task(t)) = w.body.steps.first() {
@@ -406,14 +357,12 @@ pub fn link(file: &mut File) -> Vec<String> {
             l.actions(acts);
         }
     }
-    let found = leans(file);
+    // Where the agents go, once every name is settled: which inputs a
+    // workflow rests on, and which of its names.
+    let flow = crate::flow::analyze(file);
     for w in &mut file.workflows {
-        w.leans = w
-            .params
-            .iter()
-            .filter(|p| found.contains(&(w.name.clone(), p.name.clone())))
-            .map(|p| p.name.clone())
-            .collect();
+        w.leans = flow.leans.get(&w.name).cloned().unwrap_or_default();
+        w.rests = flow.rests.get(&w.name).cloned().unwrap_or_default();
     }
     l.errs
 }

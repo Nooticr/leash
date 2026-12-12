@@ -38,7 +38,6 @@ struct Checker<'a> {
     /// The inputs of the workflow being read that are agents, and those
     /// among them whose own `on fail` its tasks rest on.
     handed: HashSet<String>,
-    leaned: HashSet<String>,
 }
 
 type Scopes = Vec<HashSet<String>>;
@@ -138,7 +137,6 @@ pub fn check(f: &File) -> Vec<String> {
         types: HashSet::new(),
         around: (vec![], false),
         handed: HashSet::new(),
-        leaned: HashSet::new(),
     };
     for e in &f.tools {
         for n in &e.names {
@@ -263,9 +261,6 @@ pub fn check(f: &File) -> Vec<String> {
             // A default is a plain value: it cannot read what does not exist yet.
             if let Some(d) = &p.default {
                 c.names(d, &vec![], &mut vec![], w.line);
-                if w.leans.contains(&p.name) {
-                    c.handed_policy(d, w.line, &w.name, &p.name);
-                }
             }
         }
         c.handed = w
@@ -274,13 +269,13 @@ pub fn check(f: &File) -> Vec<String> {
             .filter(|p| p.ty == Type::Agent)
             .map(|p| p.name.clone())
             .collect();
-        c.leaned = w.leans.iter().cloned().collect();
         let hears = w.body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)))
             || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty())
             // An agent's own `on fail` says who hears of what it could not do.
             || w.body.agents.iter().any(|r| f.agent_policy(&r.name).is_some())
-            // So does the `on fail` of an agent it is handed and rests on.
-            || w.body.agents.iter().any(|r| r.handed && r.path.is_empty() && w.leans.contains(&r.name));
+            // So does the `on fail` of an agent it holds and rests on: every
+            // agent that may be has one, or the program is refused for it.
+            || w.body.agents.iter().any(|r| r.handed && w.rests.contains(&r.name));
         // A workflow that hands nothing to an agent and asks nobody is plain
         // computing: whoever started it sees it end, as with any program.
         if !hears && works(&w.body.steps) && !w.from_task {
@@ -413,7 +408,6 @@ impl<'a> Checker<'a> {
             }
             for p in &r.params {
                 self.ty(&p.ty, r.line);
-                self.no_agent(&p.ty, r.line, &format!("the rule `{}`", r.name));
             }
             let scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
             self.names(&r.body, &scopes, &mut vec![], r.line);
@@ -535,11 +529,9 @@ impl<'a> Checker<'a> {
                         );
                     }
                     self.ty(ty, t.line);
-                    self.no_agent(ty, t.line, &format!("tool `{}`", t.name));
                 }
                 if let Some(ty) = &t.output {
                     self.ty(ty, t.line);
-                    self.no_agent(ty, t.line, &format!("tool `{}`", t.name));
                 }
             }
         }
@@ -689,7 +681,6 @@ impl<'a> Checker<'a> {
                         );
                     }
                     self.ty(ty, t.line);
-                    self.no_agent(ty, t.line, &format!("tool `{}`", t.name));
                 }
                 // What the path leaves open must be something the tool is given.
                 let mut rest = t.path.as_str();
@@ -727,7 +718,6 @@ impl<'a> Checker<'a> {
                 self.err(s.line, format!("signal `{}` is declared twice", s.name));
             }
             self.ty(&s.ty, s.line);
-            self.no_agent(&s.ty, s.line, &format!("signal `{}`", s.name));
         }
         if let Some(team) = &self.f.team {
             let mut names = HashSet::new();
@@ -922,9 +912,6 @@ impl<'a> Checker<'a> {
                                 s.line,
                                 &format!("schedule: `{name}`"),
                             );
-                            if w.leans.contains(name) {
-                                self.handed_policy(value, s.line, &w.name, name);
-                            }
                         }
                         Some(_) => {
                             let before = self.errs.len();
@@ -979,32 +966,6 @@ impl<'a> Checker<'a> {
                 self.err(line, format!("type `{n}` is not declared{hint}"))
             }
             _ => {}
-        }
-    }
-
-    /// Whether a value of this type holds an agent somewhere.
-    fn holds_agent(&self, t: &Type, seen: &mut Vec<String>) -> bool {
-        match t {
-            Type::Agent => true,
-            Type::List(inner) => self.holds_agent(inner, seen),
-            Type::Named(n) if !seen.contains(n) => {
-                seen.push(n.clone());
-                self.f
-                    .type_decl(n)
-                    .is_some_and(|d| d.fields.iter().any(|(_, ty)| self.holds_agent(ty, seen)))
-            }
-            _ => false,
-        }
-    }
-
-    /// An agent is a value of the program's workflows: it does not leave
-    /// them for a tool, a signal or a figure, and no agent is given one.
-    fn no_agent(&mut self, t: &Type, line: usize, what: &str) {
-        if self.holds_agent(t, &mut vec![]) {
-            self.err(
-                line,
-                format!("{what} cannot hold an agent: an `Agent` is a value of workflows, their tasks and their records, and goes no further"),
-            );
         }
     }
 
@@ -1153,27 +1114,6 @@ impl<'a> Checker<'a> {
                     r.name
                 ),
             );
-        }
-    }
-
-    /// A workflow that leaves failures to the agent it is handed is handed
-    /// one that says what happens then: an agent named outright, which the
-    /// compiler can read.
-    fn handed_policy(&mut self, e: &Expr, line: usize, workflow: &str, input: &str) {
-        match e
-            .as_agent(line)
-            .filter(|r| self.f.agent(&r.name).is_some())
-        {
-            Some(r) if self.f.agent_policy(&r.name).is_none() => {
-                self.err(line, crate::link::unheard(workflow, input, &r.name))
-            }
-            Some(_) => {}
-            None => self.err(
-                line,
-                format!(
-                    "`{workflow}` leaves what happens on a failure to the agent it is handed as `{input}`: hand it an agent named here (`senior(...)`) or one this workflow was itself handed, which the compiler can read, or give `{workflow}` an `on fail`"
-                ),
-            ),
         }
     }
 
@@ -1402,7 +1342,6 @@ impl<'a> Checker<'a> {
             let mut inputs = HashSet::new();
             for p in &a.params {
                 self.ty(&p.ty, a.line);
-                self.no_agent(&p.ty, a.line, &format!("an input of agent `{}`", a.name));
                 self.not_a_global(&p.name, a.line);
                 if !inputs.insert(&p.name) {
                     self.err(
@@ -1665,9 +1604,6 @@ impl<'a> Checker<'a> {
                                     t.line,
                                     &format!("test \"{}\": `{arg}`", t.name),
                                 );
-                                if w.leans.contains(arg) {
-                                    self.handed_policy(value, t.line, &w.name, arg);
-                                }
                             }
                             Some(_) => {}
                         }
@@ -2208,11 +2144,12 @@ impl<'a> Checker<'a> {
                                         ),
                                     );
                                 }
-                                // The agent it is handed, when it rests on it:
-                                // looked at below, with what is handed.
+                                // An agent it holds as a value: every agent
+                                // that may be is looked at once the whole
+                                // program is read.
                                 let leaned = match &t.by {
-                                    Some(b) => b.handed && target.leans.contains(&b.name),
-                                    None => inh.agent.is_some_and(|n| self.leaned.contains(n)),
+                                    Some(b) => b.handed,
+                                    None => inh.agent.is_some_and(|n| self.f.agent(n).is_none()),
                                 };
                                 if t.on_fail.is_none()
                                     && theirs.is_none()
@@ -2270,23 +2207,6 @@ impl<'a> Checker<'a> {
                         match r.agents.get(i).and_then(|x| x.as_ref()) {
                             Some(agent) => self.agent_use(agent, scopes, inh),
                             None => self.names(a, scopes, &mut vec![], r.line),
-                        }
-                        // Handed to a workflow that rests on its `on fail`,
-                        // it has one: an agent named here, or one this
-                        // workflow was handed under the same promise.
-                        let Some(target) = self.f.workflow(&r.target) else {
-                            continue;
-                        };
-                        let Some(p) = target.params.get(i) else {
-                            continue;
-                        };
-                        let covered = target.from_task && inh.has_fail;
-                        if !target.leans.contains(&p.name) || covered {
-                            continue;
-                        }
-                        let passed_on = matches!(a, Expr::Var(n) if self.handed.contains(n));
-                        if !passed_on {
-                            self.handed_policy(a, r.line, &target.name, &p.name);
                         }
                     }
                     self.bind(scopes, &r.out_name, r.line);
@@ -2372,7 +2292,6 @@ impl<'a> Checker<'a> {
                         }
                     }
                     self.ty(&c.out_type, c.line);
-                    self.no_agent(&c.out_type, c.line, &format!("what `{}` answers", c.tool));
                     self.bind(scopes, &c.out_name, c.line);
                 }
                 Step::Emit(e) => {
@@ -2596,30 +2515,21 @@ impl<'a> Checker<'a> {
                 );
             }
             (None, Some(acts)) => self.escalations(acts, inh, t.line),
-            // An agent this workflow is handed: whoever hands it over
-            // hands one with an `on fail`, which is looked at there.
+            // An agent held as a value: every agent it may be has an
+            // `on fail`, which is looked at once the whole program is read.
             (None, None)
                 if !inh.has_fail
                     && match &t.by {
-                        Some(b) => b.handed && b.path.is_empty() && self.leaned.contains(&b.name),
-                        None => inh.agent.is_some_and(|n| self.leaned.contains(n)),
+                        Some(b) => b.handed,
+                        None => inh.agent.is_some_and(|n| self.f.agent(n).is_none()),
                     } => {}
-            (None, None) if !inh.has_fail => {
-                let held = t.by.as_ref().is_some_and(|b| b.handed)
-                    || (t.by.is_none() && inh.agent.is_some_and(|n| self.f.agent(n).is_none()));
-                let why = if held {
-                    ": what the agent it is given says of failures cannot be read here"
-                } else {
-                    ""
-                };
-                self.err(
-                    t.line,
-                    format!(
-                        "task `{}` has no `on fail`, on it, on its agent or above: a failure would go unheard{why}",
-                        t.name
-                    ),
-                )
-            }
+            (None, None) if !inh.has_fail => self.err(
+                t.line,
+                format!(
+                    "task `{}` has no `on fail`, on it, on its agent or above: a failure would go unheard",
+                    t.name
+                ),
+            ),
             (None, None) => {}
         }
         if let Some(a) = t.autonomy {

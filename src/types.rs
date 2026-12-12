@@ -761,12 +761,9 @@ impl Typer<'_> {
                                 );
                             }
                         }
-                        if a == Some(Type::Agent) || b == Some(Type::Agent) {
-                            self.err(
-                                line,
-                                format!("`{op}` compares an agent: compare its name, as in `\"{{checker}}\" {op} \"senior\"`"),
-                            );
-                        } else if let (Some(x), Some(y)) = (&a, &b) {
+                        // Two agents are the same when they are the same
+                        // agent, given the same things.
+                        if let (Some(x), Some(y)) = (&a, &b) {
                             if !compatible(x, y) {
                                 self.err(
                                     line,

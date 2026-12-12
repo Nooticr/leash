@@ -219,17 +219,17 @@ pub fn preflight(
             None if p.default.is_none() => return Err(format!("input `{}` is missing", p.name)),
             None => {}
         }
-        // A workflow that leaves failures to the agent it is handed is
-        // handed one that says what happens then.
+        // A workflow that leaves failures to the agent it is handed is handed
+        // one that says what happens then, wherever it is in the value.
         if let (true, Some(v)) = (wf.leans.contains(&p.name), inputs.get(&p.name)) {
-            if let Ok((agent, _)) = expr::agent_given(v, file) {
-                if agent.on_fail.is_none() {
-                    return Err(format!(
-                        "input `{}`: {}",
-                        p.name,
-                        crate::link::unheard(&wf.name, &p.name, &agent.name)
-                    ));
-                }
+            let mut named = vec![];
+            expr::agents_in(v, &p.ty, file, &mut named);
+            if let Some(agent) = named.iter().find(|a| file.agent_policy(a).is_none()) {
+                return Err(format!(
+                    "input `{}`: {}",
+                    p.name,
+                    crate::flow::unheard(&wf.name, &p.name, agent)
+                ));
             }
         }
     }
@@ -2432,7 +2432,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .map(|(_, agent)| agent.clone());
                 let next = match (held, &owner) {
                     (Some(agent), _) => Ok(agent),
-                    (None, Some(o)) if !r.args.is_empty() => {
+                    // An agent's own `on fail` reads what that agent was
+                    // given: values for whoever takes over, or the agent
+                    // itself when it was given one.
+                    (None, Some(o)) if !r.args.is_empty() || r.handed => {
                         let around = std::mem::replace(&mut self.scopes, vec![o.values.clone()]);
                         let made = self.bind_agent(r);
                         self.scopes = around;

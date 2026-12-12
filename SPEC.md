@@ -353,26 +353,27 @@ workflow main(company: Text, checker: Agent = senior("Atelier Nord")) -> Text {
 
 **Resting on its `on fail`.** `review` above says nothing of failures, on
 its task or on itself: it leaves them to the agent it is handed, as a
-workflow may leave them to an agent it names. The compiler then holds
-every place that hands `review` an agent to it: the agent handed has an
-`on fail`.
+workflow may leave them to an agent it names. The compiler then follows
+that agent back through the whole program, to every place it may have been
+named, and each agent found there has an `on fail`.
 
-- `run review(reply, senior(...))`: `senior` has one, or the line is
-  refused, with the two ways out (give `senior` one, or `review`).
-- `run review(reply, checker)`, where `checker` is an input of the workflow
-  that runs it: that workflow now rests on `checker` too, and the same is
-  asked of whoever hands *it* an agent, and so on up.
-- A default, what a schedule gives and what a test gives are looked at the
-  same way. An agent that comes from outside is looked at before the run
-  begins, with its type.
+- `run review(reply, senior(...))`: `senior` has one, or the program is
+  refused at the line that names it, with the ways out (give `senior` one,
+  or the task, or `review`).
+- An agent is followed wherever a value goes: a `let`, a list or a record
+  and what is read out of it, the variable of a loop, what a block yields,
+  what a workflow returns, what a `run` or a nested workflow is given, a
+  default, what a schedule or a test gives, what a signal carries to the
+  workflows it begins. The answer is every agent the value *may* be: a list
+  of two agents, one of which says nothing of failures, is refused wherever
+  one of its items performs a task that rests on it.
+- An agent a task, a person or a tool chooses may be any agent of the
+  program: a task that rests on it asks every agent for an `on fail`. Give
+  the task one, or its workflow, to let anyone be chosen.
+- An agent that comes from outside is looked at before the run begins,
+  with its type, wherever it is in the value it comes in.
 - A workflow with an `on fail` of its own, or whose tasks have one, rests
   on nothing: it takes any agent.
-
-Only an agent the compiler can read is followed this way: one named where
-it is handed over, or an input handed on under its own name. An agent
-worked out during the run (see below) is not: a task it performs has an
-`on fail` on it or on a workflow around, and it is not handed to a workflow
-that rests on what it is handed.
 
 ### An agent is a value
 
@@ -396,8 +397,8 @@ workflow panel(text: Text, judges: List<Agent>) -> List<Text> {
 workflow main(company: Text) -> Text {
   agents: [junior(company), senior(company, "high")]
   …
-  let desk = Desk { topic: "billing", worker: senior() }
-  run panel(draft, [junior(), senior(company), billing_desk()]) -> verdicts
+  let desk = Desk { topic: "billing", worker: senior }
+  run panel(draft, [junior, senior(company), billing_desk]) -> verdicts
   task open -> first: Text { by: desk.worker  … }
 
   who: Agent = task route { goal: "Who should take this? {message}"  ensure who.exists }
@@ -406,27 +407,36 @@ workflow main(company: Text) -> Text {
 }
 ```
 
-- **Written as a value**, an agent has its brackets: `senior(company)`,
-  `senior(company, effort: "high")`. `senior()` is the agent as a workflow
-  around gave it its inputs, or else with its defaults. A bare name is
-  enough where an `Agent` is wanted outright: where an agent works, what a
-  `run` gives an `Agent` input, a default, what a schedule or a test gives.
+- **Written as a value**, an agent is its name and what it is given:
+  `senior(company)`, `senior(company, effort: "high")`. Its name alone,
+  `senior` or `senior()`, is the agent as a workflow around gave it its
+  inputs, or else with its defaults: `let who = senior`,
+  `[junior, senior]`. A name that some value of the workflow bears is that
+  value, never the agent.
 - **Named where an agent works** (`agent:`, `agents:`, `by:`,
   `escalate to`), a value is named alone, by its name or its path
   (`desk.worker`, `judges.first`): it comes with what it was given where
   it was made. A value that holds an agent is not named like an agent of
   the program.
-- **Read as text**, it is its name: `"{judge}"`. Two agents are told apart
-  that way (`"{who}" == "senior"`); `==` on the agents themselves is
-  refused.
-- **Chosen by a task**, it is one of the program's agents: the model is
-  shown the names of those that need nothing more than their defaults, and
-  what it hands in is held to that. A name that is no agent, or an agent
-  that takes what nobody gave it, is a result of the wrong type. An `ask`
-  lets a person choose the same way.
-- An agent stays among workflows, their tasks and their records. A tool
-  neither takes nor answers one, a signal carries none, a rule is not
-  about one, and an agent is not given another.
+- **Read as text**, it is its name: `"{judge}"`.
+- **Compared**, two agents are the same when they are the same agent given
+  the same things, however each was written: `who == senior(company)`,
+  `judges.contains(junior)`. A default left out and a default spelt out are
+  the same thing given.
+- **Chosen by a task**, it is one of the program's agents, with what it
+  takes: the model is shown the names of those that need nothing more than
+  their defaults, and, for each agent that takes inputs, the agent and its
+  inputs (`{"agent": "senior", "given": {"company": "Sud"}}`). What it
+  hands in is held to that: a name that is no agent, an input the agent
+  does not have, a value of the wrong type or an agent left without what
+  it needs is a result of the wrong type. An `ask` lets a person choose
+  the same way.
+- **It goes wherever a value goes.** A rule is asked about one
+  (`rule ours(a: Agent) = a == senior`), a signal carries one, a tool held
+  to a contract takes or answers one (as the JSON above), and an agent is
+  given another: `agent lead(helper: Agent = senior) { … on fail {
+  escalate to helper … } }` hands what it could not do to whichever agent
+  it was given.
 
 ### An address the machine holds
 
@@ -1512,14 +1522,12 @@ test "a spike begins the campaign, from where the team stands" {
 - a value given by a name the workflow or the agent does not have, given
   twice, or in order after one given by name; an input with no default
   passed over;
-- an `Agent` in what a tool takes or answers, in a signal, in a rule or in
-  what an agent is given; a value that holds an agent and is then given
-  values, or is named like an agent of the program; an agent's bare name
-  read as a value; `==` between agents; anything but an agent where one
-  works;
-- an agent with no `on fail` handed to a workflow that rests on the
-  `on fail` of the agent it is handed, or an agent the compiler cannot read
-  handed to one;
+- a value that holds an agent and is then given values, or is named like
+  an agent of the program; anything but an agent where one works;
+- a task that rests on the `on fail` of its agent, when that agent is a
+  value that may be an agent with none: one named anywhere the value comes
+  from, or, when a task, a person or a tool chooses it, any agent of the
+  program;
 - an input of a nested workflow that does not say its value;
 - a `notify` or an `ask` whose message reads a name nothing bears where it
   is played;
@@ -1793,13 +1801,10 @@ What the files rest on:
   in an `ensure`.
 - **In a test**, a workflow begun by a `spawn` or a signal is put on record and
   not played.
-- **An agent worked out during the run** (out of a list or a record,
-  chosen by a task or a person, returned by a workflow) is not followed by
-  the compiler: what it says of failures is not known where it works, so a
-  task it performs has an `on fail` on it or above, and it is not handed to
-  a workflow that rests on the agent it is handed.
-- **An agent chosen by a task or a person** is one that needs nothing more
-  than its defaults: a name is chosen, not what the agent is given.
+- **Where an agent goes** is followed by name, not by position: of a list
+  of agents, any item may be any of them, and of a record, any field. A
+  task that rests on `desk.worker` asks an `on fail` of every agent `desk`
+  holds.
 - **A hook's message** is checked for names that exist nowhere in its
   workflow, not for whether each is there yet when the hook is played: a
   name produced further down shows as `{?}` until then.

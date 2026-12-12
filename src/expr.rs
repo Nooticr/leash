@@ -464,8 +464,8 @@ pub fn eval(
                             .into(),
                     )
                 }
-                "==" => Value::Bool(a == b),
-                "!=" => Value::Bool(a != b),
+                "==" => Value::Bool(same(&a, &b, env.file)),
+                "!=" => Value::Bool(!same(&a, &b, env.file)),
                 // Two lists put end to end.
                 "+" if a.is_array() && b.is_array() => {
                     let mut all = a.as_array().cloned().unwrap_or_default();
@@ -546,7 +546,9 @@ pub fn eval(
                 ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
                     let needle = eval(x, env, locals, host)?;
                     Value::Bool(match (&recv, method.as_str()) {
-                        (Value::Array(a), "contains") => a.contains(&needle),
+                        (Value::Array(a), "contains") => {
+                            a.iter().any(|x| same(x, &needle, env.file))
+                        }
                         (Value::String(s), "contains") => s.contains(&text(&needle)),
                         (Value::String(s), "starts_with") => s.starts_with(&text(&needle)),
                         (Value::String(s), "ends_with") => s.ends_with(&text(&needle)),
@@ -890,6 +892,160 @@ pub fn agent_given<'f>(
     Ok((decl, given))
 }
 
+/// Whether a value of this type holds an agent somewhere.
+pub fn holds_agent(t: &Type, f: &File) -> bool {
+    fn go(t: &Type, f: &File, seen: &mut Vec<String>) -> bool {
+        match t {
+            Type::Agent => true,
+            Type::List(inner) => go(inner, f, seen),
+            Type::Named(n) if !seen.contains(n) => {
+                seen.push(n.clone());
+                f.type_decl(n)
+                    .is_some_and(|d| d.fields.iter().any(|(_, ty)| go(ty, f, seen)))
+            }
+            _ => false,
+        }
+    }
+    go(t, f, &mut vec![])
+}
+
+/// The agents a value of this type holds, by name, wherever they are in it.
+pub fn agents_in(v: &Value, t: &Type, f: &File, out: &mut Vec<String>) {
+    match (t, v) {
+        (Type::Agent, _) => {
+            if let Ok((decl, given)) = agent_given(v, f) {
+                out.push(decl.name.clone());
+                // An agent may itself be given one.
+                for p in &decl.params {
+                    if let Some(x) = given.get(&p.name) {
+                        agents_in(x, &p.ty, f, out);
+                    }
+                }
+            }
+        }
+        (Type::List(inner), Value::Array(items)) => {
+            items.iter().for_each(|x| agents_in(x, inner, f, out))
+        }
+        (Type::Named(n), Value::Object(m)) => {
+            for (field, ty) in f.type_decl(n).map(|d| d.fields.as_slice()).unwrap_or(&[]) {
+                if let Some(x) = m.get(field) {
+                    agents_in(x, ty, f, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An agent written out in full: every input it takes, in the order it
+/// declares them, each with the value it was given or its default. Two
+/// agents are the same when this is.
+fn agent_whole(v: &Value, f: &File) -> Option<Value> {
+    let looks = match v {
+        Value::String(name) => f.agent(name).is_some(),
+        Value::Object(m) => m.get("agent").is_some_and(Value::is_string),
+        _ => false,
+    };
+    if !looks {
+        return None;
+    }
+    let (decl, given) = agent_given(v, f).ok()?;
+    let globals = HashMap::new();
+    let plain = Env {
+        file: f,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    let mut whole = Map::new();
+    for p in &decl.params {
+        let value = match (given.get(&p.name), &p.default) {
+            (Some(x), _) => x.clone(),
+            (None, Some(d)) => eval(d, &plain, &mut vec![], &mut crate::host::NoHost).ok()?,
+            (None, None) => return None,
+        };
+        // What an agent is given may be an agent too.
+        let value = match p.ty {
+            Type::Agent => agent_whole(&value, f).unwrap_or(value),
+            _ => value,
+        };
+        whole.insert(p.name.clone(), value);
+    }
+    Some(serde_json::json!({"agent": decl.name, "given": whole}))
+}
+
+/// Whether two values are the same. An agent is the same as another when
+/// it is the same agent given the same things, however each was written:
+/// by its name alone, with its defaults spelt out, or in another order.
+pub fn same(a: &Value, b: &Value, f: &File) -> bool {
+    let agent = |v: &Value| matches!(v, Value::Object(m) if m.contains_key("agent") && m.keys().all(|k| k == "agent" || k == "given"));
+    match (a, b) {
+        _ if agent(a) || agent(b) => match (agent_whole(a, f), agent_whole(b, f)) {
+            (Some(x), Some(y)) => x == y,
+            _ => a == b,
+        },
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q, f))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, p)| y.get(k).is_some_and(|q| same(p, q, f)))
+        }
+        _ => a == b,
+    }
+}
+
+/// What a model, a person or a tool writes to choose an agent: the name of
+/// one that needs nothing more than its defaults, or an agent and what it
+/// is given. `full` is false inside what an agent is itself given, where an
+/// agent is chosen by name: the description stays finite.
+fn agent_schema(f: &File, full: bool) -> Value {
+    use serde_json::json;
+    let ready: Vec<&str> = f
+        .agents
+        .iter()
+        .filter(|a| a.required() == 0)
+        .map(|a| a.name.as_str())
+        .collect();
+    let by_name = if ready.is_empty() {
+        json!({"type": "string", "description": "The name of an agent of the program"})
+    } else {
+        json!({"type": "string", "enum": ready, "description": "The name of one of these agents"})
+    };
+    let with_inputs: Vec<&AgentDecl> = f.agents.iter().filter(|a| !a.params.is_empty()).collect();
+    if !full || with_inputs.is_empty() {
+        return by_name;
+    }
+    let mut ways = vec![];
+    if !ready.is_empty() {
+        ways.push(by_name);
+    }
+    for a in with_inputs {
+        let props: Map<String, Value> = a
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), schema_with(&p.ty, f, false)))
+            .collect();
+        let required: Vec<&String> = a
+            .params
+            .iter()
+            .filter(|p| p.default.is_none())
+            .map(|p| &p.name)
+            .collect();
+        ways.push(json!({
+            "type": "object",
+            "description": format!("The agent `{}`, and what it is given", a.name),
+            "properties": {
+                "agent": {"type": "string", "enum": [a.name]},
+                "given": {"type": "object", "properties": props, "required": required},
+            },
+            "required": ["agent", "given"],
+        }));
+    }
+    json!({"anyOf": ways})
+}
+
 /// `"bug", "question"`: the texts a type may be, as a person reads them.
 pub fn one_of(choices: &[String]) -> String {
     let all: Vec<String> = choices.iter().map(|c| format!("{c:?}")).collect();
@@ -898,28 +1054,18 @@ pub fn one_of(choices: &[String]) -> String {
 
 /// The JSON Schema a model is given for an output of this type.
 pub fn schema(t: &Type, f: &File) -> Value {
+    schema_with(t, f, true)
+}
+
+fn schema_with(t: &Type, f: &File, full: bool) -> Value {
     use serde_json::json;
     match t {
         Type::Text => json!({"type": "string"}),
         Type::Int => json!({"type": "integer"}),
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
-        // An agent is chosen by its name, among those that need nothing
-        // more than what they already have.
-        Type::Agent => {
-            let ready: Vec<&str> = f
-                .agents
-                .iter()
-                .filter(|a| a.required() == 0)
-                .map(|a| a.name.as_str())
-                .collect();
-            if ready.is_empty() {
-                json!({"type": "string", "description": "The name of an agent of the program"})
-            } else {
-                json!({"type": "string", "enum": ready, "description": "The name of one of these agents"})
-            }
-        }
+        Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
-        Type::List(inner) => json!({"type": "array", "items": schema(inner, f)}),
+        Type::List(inner) => json!({"type": "array", "items": schema_with(inner, f, full)}),
         Type::Named(name) => match f.type_decl(name) {
             Some(decl) if !decl.choices.is_empty() => {
                 json!({"type": "string", "enum": decl.choices})
@@ -928,7 +1074,7 @@ pub fn schema(t: &Type, f: &File) -> Value {
                 let props: Map<String, Value> = decl
                     .fields
                     .iter()
-                    .map(|(n, ty)| (n.clone(), schema(ty, f)))
+                    .map(|(n, ty)| (n.clone(), schema_with(ty, f, full)))
                     .collect();
                 let required: Vec<&String> = decl.fields.iter().map(|(n, _)| n).collect();
                 json!({"type": "object", "properties": props, "required": required})

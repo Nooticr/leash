@@ -118,11 +118,11 @@ workflow main(
   run review(text: reply, checker: checker) -> verdict
 
   // A workflow written inside another is given what it works on where it
-  // stands. Agents go in a list like any value: `billing_desk()` is that
+  // stands. Agents go in a list like any value: `billing_desk` is that
   // agent as a value, `checker` the one this workflow was handed.
   workflow second_look(
     text:    Text        = reply,
-    readers: List<Agent> = [checker, billing_desk()]
+    readers: List<Agent> = [checker, billing_desk]
   ) -> notes: List<Text> {
     on fail { retry 1  notify owner "A reader gave no note on the reply"  abort }
     notes = for reader in readers {

@@ -1687,6 +1687,7 @@ impl<'s> Parser<'s> {
             from_task: false,
             by_has_policy: false,
             leans: vec![],
+            rests: vec![],
         })
     }
 
@@ -1836,6 +1837,7 @@ impl<'s> Parser<'s> {
             from_task: true,
             by_has_policy: false,
             leans: vec![],
+            rests: vec![],
         })
     }
 
