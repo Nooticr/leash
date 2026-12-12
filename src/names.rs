@@ -13,6 +13,7 @@ use crate::ast::{Step, Type};
 use crate::expr::type_name;
 use crate::lexer::Tok;
 use crate::parser::{Seen, Stretch};
+use crate::types::Told;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -86,10 +87,16 @@ enum Symbol {
     },
     /// A part of a shape of an enum (`Sent(to: Text)`), given by name.
     Given { of: String, name: String },
-    /// A method, for every type that has one of that name.
-    Method(String),
+    /// A method, with whose it is: `trait Summary` (the trait's, and each
+    /// type's that answers to it) or `type Lead`.
+    Method(String, String),
     /// A field of a declared type.
     Field(String, String),
+    /// A step of a workflow, by the name a test and the journal say it by
+    /// (`task draft`, a workflow inside a workflow).
+    Step(String, Option<(usize, usize)>),
+    /// A figure of the team (`metric open_incidents: Int = 0`).
+    Metric(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -420,6 +427,13 @@ struct Names {
     /// the workflow of the task being scripted, or the one that is run.
     /// `None` when a test's token has no such item that can be told.
     played: HashMap<(usize, usize), Option<Item>>,
+    /// Whose each method of the program is, by its name: `trait Summary`,
+    /// `type Lead`.
+    families: HashMap<String, Vec<String>>,
+    /// The figures the team keeps.
+    metrics: HashSet<String>,
+    /// The type of each name a workflow binds: by file, item and name.
+    local_types: HashMap<(usize, usize, String), Vec<Type>>,
 }
 
 impl Names {
@@ -430,7 +444,14 @@ impl Names {
         let mut declared = HashSet::new();
         let mut shapes = HashSet::new();
         let mut methods = HashSet::new();
+        let mut families: HashMap<String, Vec<String>> = HashMap::new();
+        let mut metrics = HashSet::new();
         if let Some(f) = &report.file {
+            metrics.extend(
+                f.team
+                    .iter()
+                    .flat_map(|t| t.metrics.iter().map(|m| m.name.clone())),
+            );
             declared = crate::parser::declared_names(f);
             for t in &f.types {
                 shapes.extend(t.variants.iter().map(|v| v.name.clone()));
@@ -439,7 +460,30 @@ impl Names {
             for d in f.fns.iter().chain(said) {
                 if let Some(m) = &d.method {
                     methods.insert(m.name.clone());
+                    let whose = match &m.by_trait {
+                        Some(t) => format!("trait {t}"),
+                        None => format!("type {}", m.of),
+                    };
+                    families.entry(m.name.clone()).or_default().push(whose);
                 }
+            }
+            for t in &f.traits {
+                for d in &t.methods {
+                    let name = d
+                        .method
+                        .as_ref()
+                        .map_or(short(&d.name), |m| m.name.as_str());
+                    let name = name.rsplit('.').next().unwrap_or(name).to_string();
+                    methods.insert(name.clone());
+                    families
+                        .entry(name)
+                        .or_default()
+                        .push(format!("trait {}", t.name));
+                }
+            }
+            for all in families.values_mut() {
+                all.sort();
+                all.dedup();
             }
         }
         let at = traces
@@ -457,7 +501,29 @@ impl Names {
             reads,
             loose: HashMap::new(),
             played: HashMap::new(),
+            families,
+            metrics,
+            local_types: HashMap::new(),
         };
+        for r in &names.reads {
+            let (Told::Name, Some(ty)) = (r.what, &r.ty) else {
+                continue;
+            };
+            let (file, line) = (r.line / crate::FILE_SPAN, r.line % crate::FILE_SPAN);
+            let item = names
+                .traces
+                .get(file)
+                .and_then(|t| t.first())
+                .and_then(|s| s.toks.iter().find(|t| t.declares && t.tok.line == line))
+                .map(|t| t.block);
+            if let Some(block) = item {
+                names
+                    .local_types
+                    .entry((file, block, r.name.clone()))
+                    .or_default()
+                    .push(ty.clone());
+            }
+        }
         names.loose = names.loose_keys();
         names.played = names.played_in();
         names
@@ -632,6 +698,42 @@ impl Names {
         if s.full.as_deref().is_some_and(|f| short(f) == "main") {
             return Err("`main` is where the program starts: it keeps its name".into());
         }
+        if self.metric_at(file, k, i, &w) {
+            return Ok((Symbol::Metric(w), a, b));
+        }
+        if k == 0 && self.names_step(file, i) && !before(toks, i, "->") {
+            // Two steps of one name that no test says are two steps:
+            // this one is renamed alone.
+            let said = self.traces.iter().enumerate().any(|(f, t)| {
+                t.first().is_some_and(|s| {
+                    (0..s.toks.len())
+                        .any(|j| word(&s.toks, j) == Some(w.as_str()) && self.says_step(f, j))
+                })
+            });
+            let alone = (self.steps_named(&w) > 1 && !said).then_some((file, a));
+            return Ok((Symbol::Step(w, alone), a, b));
+        }
+        if k == 0 && self.says_step(file, i) {
+            // What an `ask` gives is its name and the step's at once.
+            let asked: Vec<Item> = self.asks(&w);
+            return match asked.as_slice() {
+                [] => Ok((Symbol::Step(w, None), a, b)),
+                [(f, scope)] => Ok((
+                    Symbol::Local {
+                        file: *f,
+                        stretch: 0,
+                        scope: *scope,
+                        name: w,
+                        of: None,
+                    },
+                    a,
+                    b,
+                )),
+                _ => Err(format!(
+                    "more than one step is named `{w}`: a test says a step by its name alone, and the server cannot tell which"
+                )),
+            };
+        }
         if s.full.is_some() {
             let named = self.named(file, s);
             return match named.iter().find(|(_, a, b)| *a <= off && off <= *b) {
@@ -645,7 +747,8 @@ impl Names {
         if after_dot(toks, i) {
             if is(toks, i + 1, "(") {
                 return if self.methods.contains(&w) {
-                    Ok((Symbol::Method(w), a, b))
+                    self.call_at(file, k, i)
+                        .map(|whose| (Symbol::Method(whose, w), a, b))
                 } else {
                     Err(format!(
                         "`.{w}(...)` is the language's own: it has one name"
@@ -658,7 +761,10 @@ impl Names {
             };
         }
         if k == 0 && i > 0 && word(toks, i - 1) == Some("fn") && !s.declares {
-            return Ok((Symbol::Method(w), a, b));
+            let whose = self
+                .said_in(file, i)
+                .ok_or("this method is of a type the program does not declare")?;
+            return Ok((Symbol::Method(whose, w), a, b));
         }
         if is(toks, i + 1, ":") {
             if k == 0 && self.key_binds(file, i) {
@@ -788,6 +894,17 @@ impl Names {
         }
         if TAKEN.contains(&w.as_str()) {
             return Err(format!("`{w}` is a word of the language"));
+        }
+        let served = self.report.file.as_ref().and_then(|f| {
+            f.tools
+                .iter()
+                .find(|e| !e.builtin && e.apis.is_empty() && e.names.contains(&w))
+        });
+        if let Some(set) = served {
+            return Err(format!(
+                "`{w}` is the name `{}` has for the tool where it is served: it is not the program's to change",
+                set.name
+            ));
         }
         Err(format!(
             "`{w}` is not a name the program declares or binds: there is nothing to rename"
@@ -1083,13 +1200,14 @@ impl Names {
         let step = self
             .reads
             .iter()
+            .filter(|r| r.what == Told::Field)
             .map(|r| r.line)
             .filter(|l| *l <= line && l / crate::FILE_SPAN == file)
             .max();
         let mut of: Vec<Option<String>> = self
             .reads
             .iter()
-            .filter(|r| Some(r.line) == step && r.name == w)
+            .filter(|r| r.what == Told::Field && Some(r.line) == step && r.name == w)
             .map(|r| r.of.as_deref().and_then(|t| self.field_home(t, w)))
             .collect();
         of.sort();
@@ -1102,9 +1220,21 @@ impl Names {
         } else {
             self.traces[file][k].within
         };
-        if matches!(of.as_slice(), [] | [None])
-            && j.is_some_and(|j| self.played.contains_key(&(file, j)))
-        {
+        let test = j.is_some_and(|j| self.played.contains_key(&(file, j)));
+        if !matches!(of.as_slice(), [Some(_)]) && (test || of.len() > 1) {
+            // The value is a name of the run, or of the item: its type is
+            // the one the workflow that holds it gave it.
+            if let Some(t) = self.run_value(file, k, i) {
+                let t = match t {
+                    Type::Optional(inner) => *inner,
+                    other => other,
+                };
+                return self.field_home(&type_name(&t), w).ok_or_else(|| {
+                    format!("`.{w}` is not read here of a type the program declares")
+                });
+            }
+        }
+        if matches!(of.as_slice(), [] | [None]) && test {
             let mut homes: Vec<String> = self
                 .report
                 .file
@@ -1131,6 +1261,272 @@ impl Names {
             _ => Err(format!(
                 "this step reads `.{w}` of more than one type: name one of the values with `let` first, so each is told apart"
             )),
+        }
+    }
+
+    /// Where a step is given the name a test says it by: after `task` or
+    /// `workflow` inside a workflow, or what an `ask` gives (`ask owner ->
+    /// ok: Approval`).
+    fn names_step(&self, file: usize, i: usize) -> bool {
+        let toks = &self.traces[file][0].toks;
+        let t = &toks[i];
+        if t.full.is_some() || self.played.contains_key(&(file, i)) || after_dot(toks, i) {
+            return false;
+        }
+        if i > 0 && matches!(word(toks, i - 1), Some("task" | "workflow")) {
+            return word(toks, i).is_some();
+        }
+        before(toks, i, "->")
+            && (0..i)
+                .rev()
+                .take_while(|j| toks[*j].tok.line == t.tok.line)
+                .any(|j| word(toks, j) == Some("ask") && !after_dot(toks, j))
+    }
+
+    /// Where a test says a step by its name.
+    fn says_step(&self, file: usize, i: usize) -> bool {
+        let toks = &self.traces[file][0].toks;
+        self.played.contains_key(&(file, i))
+            && toks[i].full.is_none()
+            && !after_dot(toks, i)
+            && i > 0
+            && matches!(word(toks, i - 1), Some("task" | "judge" | "answer" | "in"))
+            // `task answer returns ...`: there `answer` is the step, not
+            // the word that says one.
+            && !self.says_step(file, i - 1)
+    }
+
+    /// The items whose `ask` gives a name.
+    fn asks(&self, name: &str) -> Vec<Item> {
+        let mut out = vec![];
+        for (file, trace) in self.traces.iter().enumerate() {
+            let Some(first) = trace.first() else { continue };
+            for i in 0..first.toks.len() {
+                if word(&first.toks, i) == Some(name)
+                    && before(&first.toks, i, "->")
+                    && self.names_step(file, i)
+                {
+                    out.push((file, self.at[file][i].scope));
+                }
+            }
+        }
+        out
+    }
+
+    /// How many steps of the program are given a name.
+    fn steps_named(&self, name: &str) -> usize {
+        self.traces
+            .iter()
+            .enumerate()
+            .filter_map(|(file, t)| Some((file, t.first()?)))
+            .map(|(file, s)| {
+                (0..s.toks.len())
+                    .filter(|i| word(&s.toks, *i) == Some(name) && self.names_step(file, *i))
+                    .count()
+            })
+            .sum()
+    }
+
+    /// Whether an item binds a name itself.
+    fn binds_name(&self, file: usize, scope: (usize, usize), name: &str) -> bool {
+        let toks = &self.traces[file][0].toks;
+        (0..toks.len()).any(|j| {
+            self.at[file][j].scope == scope
+                && word(toks, j) == Some(name)
+                && (toks[j].binds || self.key_binds(file, j))
+                && !(j > 0 && word(toks, j - 1) == Some("metric"))
+        })
+    }
+
+    /// Whether a token is a figure of the team: where it is declared, or
+    /// where it is read and nothing nearer has its name.
+    fn metric_at(&self, file: usize, k: usize, i: usize, name: &str) -> bool {
+        let s = &self.traces[file][k];
+        let toks = &s.toks;
+        if !self.metrics.contains(name)
+            || word(toks, i) != Some(name)
+            || toks[i].full.is_some()
+            || after_dot(toks, i)
+        {
+            return false;
+        }
+        if k == 0 && i > 0 && word(toks, i - 1) == Some("metric") {
+            return true;
+        }
+        if is(toks, i + 1, ":") || toks[i].binds || (k > 0 && toks[i].local && !toks[i].outer) {
+            return false;
+        }
+        let at = if k == 0 { Some(i) } else { s.within };
+        !at.is_some_and(|j| self.binds_name(file, self.at[file][j].scope, name))
+    }
+
+    /// In a test, the type of the value a `.field` is read of, when that
+    /// value is a name of the run (`lead.company`, `lead.fact.source`).
+    fn run_value(&self, file: usize, k: usize, i: usize) -> Option<Type> {
+        let f = self.report.file.as_ref()?;
+        let s = &self.traces[file][k];
+        let toks = &s.toks;
+        let mut chain = vec![];
+        let mut j = i;
+        while j >= 2 && after_dot(toks, j) {
+            word(toks, j - 2)?;
+            chain.push(j - 2);
+            j -= 2;
+        }
+        let base = *chain.last()?;
+        if after_dot(toks, base) || toks[base].full.is_some() {
+            return None;
+        }
+        let at = if k == 0 { base } else { s.within? };
+        let (home, scope) = match self.played.get(&(file, at)) {
+            // In a test: a name of the run, read where the test is played.
+            Some(run) => (*run)?,
+            // In the program: a name its own item binds, and binds once
+            // (a second `let`, or the `x` of `x => ...`, could be another).
+            None => {
+                let own = if k == 0 {
+                    toks[base].local
+                } else {
+                    toks[base].local && toks[base].outer
+                };
+                let scope = self.at[file][at].scope;
+                let name = word(toks, base)?;
+                let first = &self.traces[file][0].toks;
+                let bound = (0..first.len())
+                    .filter(|j| {
+                        self.at[file][*j].scope.0 == scope.0
+                            && word(first, *j) == Some(name)
+                            && (first[*j].binds || self.key_binds(file, *j))
+                    })
+                    .count();
+                if !own || bound != 1 {
+                    return None;
+                }
+                (file, scope)
+            }
+        };
+        let known = self
+            .local_types
+            .get(&(home, scope.0, word(toks, base)?.to_string()))?;
+        let mut t = known.first()?.clone();
+        if !known.iter().all(|o| type_name(o) == type_name(&t)) {
+            return None;
+        }
+        for idx in chain.iter().rev().skip(1) {
+            let inner = match &t {
+                Type::Optional(inner) => (**inner).clone(),
+                other => other.clone(),
+            };
+            let d = f.type_decl(&type_name(&inner))?;
+            t = d
+                .fields
+                .iter()
+                .find(|(n, _)| Some(n.as_str()) == word(toks, *idx))?
+                .1
+                .clone();
+        }
+        Some(t)
+    }
+
+    /// Whose the method said at a token is: the trait's or the type's its
+    /// `fn` is written in.
+    fn said_in(&self, file: usize, i: usize) -> Option<String> {
+        let toks = &self.traces[file][0].toks;
+        let b = toks[i].block;
+        let mut k = toks.iter().position(|t| t.block == b)?;
+        while matches!(word(toks, k), Some("public" | "private")) {
+            k += 1;
+        }
+        let head = word(toks, k)?;
+        let (mut first, mut second, mut by) = (None, None, false);
+        let mut j = k + 1;
+        while j < toks.len() && !is(toks, j, "{") {
+            if word(toks, j) == Some("for") {
+                by = true;
+            } else if toks[j].full.is_some() {
+                let slot = if by { &mut second } else { &mut first };
+                if slot.is_none() {
+                    *slot = self.decl(file, &toks[j]);
+                }
+            }
+            j += 1;
+        }
+        match (head, by) {
+            ("trait", _) | ("impl", true) => first.map(|t| format!("trait {t}")),
+            ("impl", false) => first.map(|t| format!("type {t}")),
+            _ => None,
+        }
+    }
+
+    /// Whose the method called at a token is, when the compiler knows one
+    /// for every call of that name in its step.
+    fn call_at(&self, file: usize, k: usize, i: usize) -> Result<String, String> {
+        let toks = &self.traces[file][k].toks;
+        let w = word(toks, i).unwrap_or("");
+        let line = toks[i].tok.line + file * crate::FILE_SPAN;
+        let step = self
+            .reads
+            .iter()
+            .filter(|r| r.what == Told::Method)
+            .map(|r| r.line)
+            .filter(|l| *l <= line && l / crate::FILE_SPAN == file)
+            .max();
+        let mut of: Vec<&str> = self
+            .reads
+            .iter()
+            .filter(|r| r.what == Told::Method && Some(r.line) == step && r.name == w)
+            .filter_map(|r| r.of.as_deref())
+            .collect();
+        of.sort();
+        of.dedup();
+        if of.len() != 1 {
+            // The value is a name its item binds: the method is its type's.
+            let whose = self.run_value(file, k, i).and_then(|t| {
+                let name = type_name(&t);
+                let base = name.split('<').next()?.trim_end_matches('?').to_string();
+                let f = self.report.file.as_ref()?;
+                let m = f
+                    .fns
+                    .iter()
+                    .filter_map(|d| d.method.as_ref())
+                    .find(|m| m.of == base && m.name == w)?;
+                Some(match &m.by_trait {
+                    Some(t) => format!("trait {t}"),
+                    None => format!("type {}", m.of),
+                })
+            });
+            if let Some(whose) = whose {
+                return Ok(whose);
+            }
+        }
+        match (of.as_slice(), self.families.get(w).map(Vec::as_slice)) {
+            ([one], _) => Ok(one.to_string()),
+            ([], Some([one])) => Ok(one.clone()),
+            ([], _) => Err(format!(
+                "`.{w}(...)` is called here of a value whose type the compiler does not say, and more than one type has a method `{w}`: the server cannot tell which"
+            )),
+            _ => Err(format!(
+                "this step calls `.{w}(...)` of more than one type: name one of the values with `let` first, so each is told apart"
+            )),
+        }
+    }
+
+    /// The types a method is one of: the type itself, or every type that
+    /// answers to the trait.
+    fn owners(&self, whose: &str) -> Vec<String> {
+        let Some(f) = &self.report.file else {
+            return vec![];
+        };
+        match whose.split_once(' ') {
+            Some(("trait", t)) => f
+                .fns
+                .iter()
+                .filter_map(|d| d.method.as_ref())
+                .filter(|m| m.by_trait.as_deref() == Some(t))
+                .map(|m| m.of.clone())
+                .collect(),
+            Some((_, x)) => vec![x.to_string()],
+            None => vec![],
         }
     }
 
@@ -1190,7 +1586,40 @@ impl Names {
                             continue;
                         }
                     }
+                    if let Symbol::Local {
+                        file: f,
+                        stretch: 0,
+                        scope,
+                        name,
+                        ..
+                    } = sym
+                    {
+                        // What an `ask` gives, said by a test as a step.
+                        if k == 0
+                            && w == name
+                            && self.says_step(file, i)
+                            && self.asks(name).contains(&(*f, *scope))
+                        {
+                            out.push(place(file, a, b, false));
+                            continue;
+                        }
+                    }
                     match sym {
+                        Symbol::Step(name, alone) => {
+                            if k == 0 && w == name && alone.is_none_or(|at| at == (file, a)) {
+                                let names = self.names_step(file, i) && !before(toks, i, "->");
+                                if names || self.says_step(file, i) {
+                                    out.push(place(file, a, b, names));
+                                }
+                            }
+                        }
+                        Symbol::Metric(name) => {
+                            if self.metric_at(file, k, i, name) {
+                                let declares =
+                                    k == 0 && i > 0 && word(toks, i - 1) == Some("metric");
+                                out.push(place(file, a, b, declares));
+                            }
+                        }
                         Symbol::Decl(name) => {
                             for (n, a, b) in self.named(file, t) {
                                 if &n == name {
@@ -1200,13 +1629,20 @@ impl Names {
                                 }
                             }
                         }
-                        Symbol::Method(name) => {
+                        Symbol::Method(whose, name) => {
                             if w != name || t.full.is_some() {
                                 continue;
                             }
                             let said =
                                 k == 0 && i > 0 && word(toks, i - 1) == Some("fn") && !t.declares;
-                            if said || (after_dot(toks, i) && is(toks, i + 1, "(")) {
+                            let mine = if said {
+                                self.said_in(file, i).as_ref() == Some(whose)
+                            } else {
+                                after_dot(toks, i)
+                                    && is(toks, i + 1, "(")
+                                    && self.call_at(file, k, i).as_ref() == Ok(whose)
+                            };
+                            if mine {
                                 out.push(place(file, a, b, said));
                             }
                         }
@@ -1328,6 +1764,28 @@ impl Names {
     /// What stands in the way of a rename that only the run could tell:
     /// a place where the old name may be meant, and nothing says so.
     fn unplaced(&self, sym: &Symbol) -> Option<String> {
+        let step = match sym {
+            Symbol::Step(name, None) => Some(name),
+            Symbol::Local {
+                name, stretch: 0, ..
+            } if !self.asks(name).is_empty() => Some(name),
+            _ => None,
+        };
+        if let Some(name) = step {
+            if self.steps_named(name) > 1 {
+                for (file, trace) in self.traces.iter().enumerate() {
+                    let Some(first) = trace.first() else { continue };
+                    for (i, t) in first.toks.iter().enumerate() {
+                        if word(&first.toks, i) == Some(name.as_str()) && self.says_step(file, i) {
+                            return Some(format!(
+                                "{}:{}: a test says the step `{name}` by its name alone, and more than one step has that name: the server cannot tell which is meant",
+                                self.report.files[file], t.tok.line
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         for (file, trace) in self.traces.iter().enumerate() {
             for (k, s) in trace.iter().enumerate() {
                 for (i, t) in s.toks.iter().enumerate() {
@@ -1386,7 +1844,9 @@ impl Names {
             Symbol::Decl(n) => short(n),
             Symbol::Local { name, .. }
             | Symbol::Given { name, .. }
-            | Symbol::Method(name)
+            | Symbol::Method(_, name)
+            | Symbol::Step(name, _)
+            | Symbol::Metric(name)
             | Symbol::Field(_, name) => name,
         };
         let mut chars = new.chars();
@@ -1457,6 +1917,21 @@ impl Names {
                     ));
                 }
             }
+            Symbol::Step(..) => {
+                if self.steps_named(new) > 0 {
+                    return Some(format!("a step is already named `{new}`"));
+                }
+            }
+            Symbol::Metric(_) => {
+                if self.metrics.contains(new) {
+                    return Some(format!("the team already keeps a `{new}`"));
+                }
+                if places.iter().any(clash) {
+                    return Some(format!(
+                        "`{new}` is already a name where `{old}` is read: one would be taken for the other"
+                    ));
+                }
+            }
             Symbol::Given { of, .. } => {
                 let taken = self.places(&Symbol::Given {
                     of: of.clone(),
@@ -1466,12 +1941,26 @@ impl Names {
                     return Some(format!("`{}` already has a `{new}`", short(of)));
                 }
             }
-            Symbol::Method(_) => {
+            Symbol::Method(whose, _) => {
                 if OWN_METHODS.contains(&new) {
                     return Some(format!("`.{new}(...)` is the language's own"));
                 }
-                if self.methods.contains(new) {
-                    return Some(format!("the program already has a method `{new}`"));
+                // A type has one method of a name: its own, or one a trait
+                // it answers to says.
+                let owners = self.owners(whose);
+                let theirs = self.report.file.iter().flat_map(|f| f.fns.iter());
+                let taken = theirs
+                    .filter_map(|d| d.method.as_ref())
+                    .find(|m| m.name == new && owners.contains(&m.of));
+                if let Some(m) = taken {
+                    return Some(format!("{} already has a method `{new}`", short(&m.of)));
+                }
+                let said = self
+                    .families
+                    .get(new)
+                    .is_some_and(|all| all.contains(whose));
+                if said {
+                    return Some(format!("`{}` already has a method `{new}`", short(whose)));
                 }
             }
             Symbol::Field(of, _) => {
@@ -1576,7 +2065,9 @@ pub fn rename(file: &Path, line: usize, character: usize, new: &str) -> Result<V
         Symbol::Decl(n) => short(n).to_string(),
         Symbol::Local { name, .. }
         | Symbol::Given { name, .. }
-        | Symbol::Method(name)
+        | Symbol::Method(_, name)
+        | Symbol::Step(name, _)
+        | Symbol::Metric(name)
         | Symbol::Field(_, name) => name.clone(),
     };
     if old == new {
@@ -1607,6 +2098,30 @@ pub fn rename(file: &Path, line: usize, character: usize, new: &str) -> Result<V
                                 names.report.files[f], t.tok.line
                             ));
                         }
+                    }
+                }
+            }
+        }
+    }
+    if let Symbol::Method(whose, name) = &sym {
+        // A call the compiler could not say the type of: it may be this
+        // method, and would be left behind.
+        for (f, trace) in names.traces.iter().enumerate() {
+            for (k, s) in trace.iter().enumerate() {
+                for (i, t) in s.toks.iter().enumerate() {
+                    let called = word(&s.toks, i) == Some(name.as_str())
+                        && after_dot(&s.toks, i)
+                        && is(&s.toks, i + 1, "(");
+                    if !called {
+                        continue;
+                    }
+                    if let Err(why) = names.call_at(f, k, i) {
+                        return Err(format!(
+                            "{}:{}: {why} ({} is one of them)",
+                            names.report.files[f],
+                            t.tok.line,
+                            short(whose)
+                        ));
                     }
                 }
             }
@@ -1643,16 +2158,63 @@ pub fn rename(file: &Path, line: usize, character: usize, new: &str) -> Result<V
             },
         })
         .collect();
+    let mut edits = edits;
+    // A set of tools is named in the lock too, before each tool it holds
+    // (`"web.fetch_page"`): the lock follows, or the tools would no
+    // longer be the ones a person looked at.
+    let mut lock: Option<(String, String)> = None;
+    let is_set = |name: &str| {
+        let f = names.report.file.as_ref();
+        f.is_some_and(|f| {
+            f.tools
+                .iter()
+                .any(|e| e.name == name && !e.builtin && !e.hub)
+        })
+    };
+    if let Symbol::Decl(name) = sym.clone() {
+        let root = Path::new(&names.program);
+        let root = if root.is_dir() {
+            root.to_path_buf()
+        } else {
+            root.parent().unwrap_or(Path::new(".")).to_path_buf()
+        };
+        let path = root.join(crate::tools_lock::FILE);
+        if let (true, Ok(text)) = (is_set(&name), crate::read_source(&path)) {
+            let file = path.to_string_lossy().to_string();
+            let key = format!("\"{name}.");
+            let from = name.len() - short(&name).len();
+            for (at, _) in text.match_indices(&key) {
+                let start = at + 1 + from;
+                let end = at + 1 + name.len();
+                let begin = text[..start].rfind('\n').map_or(0, |n| n + 1);
+                let units = |to: usize| text[begin..to].chars().map(char::len_utf16).sum();
+                edits.push(Edit {
+                    at: Spot {
+                        file: file.clone(),
+                        line: text[..start].matches('\n').count(),
+                        from: units(start),
+                        to: units(end),
+                        start,
+                        end,
+                        declares: false,
+                    },
+                    text: new.to_string(),
+                });
+            }
+            lock = Some((file, text));
+        }
+    }
     // Tried before it is given.
     let mut changed: Vec<(PathBuf, String)> = vec![];
-    for (f, name) in names.report.files.iter().enumerate() {
-        let mut text = names.src(f).to_string();
-        let mut any = false;
-        for e in edits.iter().rev().filter(|e| &e.at.file == name) {
+    let texts = names.report.files.iter().enumerate();
+    let texts = texts.map(|(f, name)| (name.clone(), names.src(f).to_string()));
+    for (name, mut text) in texts.chain(lock) {
+        let mut mine: Vec<&Edit> = edits.iter().filter(|e| e.at.file == name).collect();
+        mine.sort_by_key(|e| std::cmp::Reverse(e.at.start));
+        for e in &mine {
             text.replace_range(e.at.start..e.at.end, &e.text);
-            any = true;
         }
-        if any {
+        if !mine.is_empty() {
             changed.push((PathBuf::from(name), text));
         }
     }

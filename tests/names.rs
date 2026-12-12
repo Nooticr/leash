@@ -910,10 +910,10 @@ fn every_name(example: &str) -> usize {
 #[test]
 fn every_name_of_the_examples_can_be_given_another() {
     let mut renamed = 0;
-    for example in ["outline", "triage", "hello"] {
+    for example in ["outline", "triage", "hello", "company", "verified"] {
         renamed += every_name(example);
     }
-    assert!(renamed > 80, "only {renamed} names were renamed");
+    assert!(renamed > 120, "only {renamed} names were renamed");
 }
 
 const DESK: &str = r##"use roles { owner }
@@ -1107,4 +1107,275 @@ test "names" {
     renamed(&dir, "m/a.spina", "shown(company", 0, 6, "firm_name");
     assert!(read(&dir, "m/a.spina").contains("{ \"at {firm_name}\" } else { firm_name }"));
     assert!(read(&dir, "m/a.spina").contains("public type Lead { name: Text, company: Text? }"));
+}
+
+const TWO: &str = r##"use roles { owner }
+
+type Lead { name: Text, company: Text }
+type Firm { name: Text }
+
+impl Lead {
+  fn label(self) -> Text = "L:{self.name}"
+}
+
+impl Firm {
+  fn label(self) -> Text = "F:{self.name}"
+}
+
+agent desk {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  key: ANTHROPIC_API_KEY
+  on fail {
+    retry 2
+    notify owner "Nobody was greeted"
+    abort
+  }
+}
+
+workflow main(lead: Lead) -> Text {
+  agent: desk
+  access { run: [owner]  decide: [owner] }
+
+  let firm = Firm { name: lead.company }
+  task greet -> said: Text {
+    goal: "Greet {lead.name} of {firm.name}"
+    ensure said.exists
+  }
+  let both = "{lead.label()} {firm.label()}"
+  ensure both.exists
+  return "{both} {said}"
+}
+
+test "both are greeted" {
+  run main(lead: { name: "Ana", company: "Nord" }) as owner
+  task greet returns "hi {lead.name} at {firm.name}"
+  expect done
+  expect result == "L:Ana F:Nord hi Ana at Nord"
+}
+"##;
+
+/// Two types with a field and a method of one name each: each is renamed
+/// for its own type, where one step reads both, and where a test reads
+/// them of the run's values.
+#[test]
+fn a_name_two_types_share_is_renamed_for_one_of_them() {
+    let dir = desk("two", TWO);
+    let main = || read(&dir, "main.spina");
+    // The method of one type: said once, called once.
+    assert_eq!(renamed(&dir, "main.spina", "lead.label()", 0, 5, "tag"), 2);
+    assert!(main().contains("impl Lead {\n  fn tag(self) -> Text"));
+    assert!(main().contains("impl Firm {\n  fn label(self) -> Text"));
+    assert!(main().contains("\"{lead.tag()} {firm.label()}\""));
+    // The field of one type: in its type, where a value is built, in the
+    // goal that reads both, and in the test that reads the run's `firm`.
+    assert_eq!(
+        renamed(&dir, "main.spina", "type Firm { name", 0, 12, "title"),
+        5
+    );
+    assert!(main().contains("type Lead { name: Text, company: Text }"));
+    assert!(main().contains("let firm = Firm { title: lead.company }"));
+    assert!(main().contains("goal: \"Greet {lead.name} of {firm.title}\""));
+    assert!(main().contains("returns \"hi {lead.name} at {firm.title}\""));
+    assert!(main().contains("fn label(self) -> Text = \"F:{self.title}\""));
+    // And the other's, from where the test reads it.
+    assert_eq!(
+        renamed(&dir, "main.spina", "hi {lead.name}", 0, 9, "first_name"),
+        5
+    );
+    assert!(main().contains("run main(lead: { first_name: \"Ana\", company: \"Nord\" })"));
+    assert!(main().contains("fn tag(self) -> Text = \"L:{self.first_name}\""));
+}
+
+const LETTERS: &str = r##"use roles { owner }
+
+agent desk {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  key: ANTHROPIC_API_KEY
+  on fail {
+    retry 1
+    notify owner "The letter did not get there"
+    abort
+  }
+}
+
+team {
+  goal: "Letters that go out"
+  metric letters_sent: Int = 0
+  target letters_sent >= 1
+}
+
+workflow main(topics: List<Text>) -> List<Text> {
+  agent: desk
+  access { run: [owner]  decide: [owner] }
+
+  task plan -> order: Text {
+    goal: "Say in which order to write about {topics.len} topics"
+    ensure order.exists
+  }
+  let letters = for topic in topics {
+    workflow one -> letter: Text {
+      task draft -> text: Text {
+        goal: "Write a letter about {topic}"
+        ensure text.exists
+      }
+      ensure text.exists
+      return text
+    }
+    yield letter
+  }
+  ask owner -> ok: Approval {
+    label: "Send the letters?"
+    show:  letters
+  }
+  post letters_sent += letters.len
+  let sent = letters_sent
+  ensure sent >= 1
+  return letters
+}
+
+test "two letters" {
+  run main(topics: ["spring", "summer"]) as owner
+  task plan returns "As given"
+  task draft returns "Dear all, {topic}"
+  answer ok with approve
+  expect done
+  expect event task.done in plan
+  expect event task.done in draft
+  expect letters_sent == 2
+  expect result == ["Dear all, spring", "Dear all, summer"]
+}
+"##;
+
+/// A step is said by its name alone in a test (`task plan returns`,
+/// `answer ok with approve`, `expect event ... in draft`): the compiler
+/// checks none of it, and all of it follows.
+#[test]
+fn a_step_is_renamed_where_a_test_says_it() {
+    let dir = desk("letters", LETTERS);
+    let main = || read(&dir, "main.spina");
+    // A task, from where it is written.
+    assert_eq!(renamed(&dir, "main.spina", "task plan", 0, 5, "outline"), 3);
+    assert!(main().contains("  task outline -> order: Text {"));
+    assert!(main().contains("  task outline returns \"As given\""));
+    assert!(main().contains("  expect event task.done in outline"));
+    // A task of a workflow inside a workflow, from where a test says it.
+    assert_eq!(
+        renamed(&dir, "main.spina", "task draft returns", 0, 5, "write"),
+        3
+    );
+    assert!(main().contains("      task write -> text: Text {"));
+    assert!(main().contains("  expect event task.done in write"));
+    // What an `ask` gives is a name of the workflow and the step's at once.
+    assert_eq!(renamed(&dir, "main.spina", "answer ok", 0, 7, "yes"), 2);
+    assert!(main().contains("  ask owner -> yes: Approval {"));
+    assert!(main().contains("  answer yes with approve"));
+    // The workflow inside the workflow is a step too.
+    assert_eq!(renamed(&dir, "main.spina", "workflow one", 0, 9, "each"), 1);
+    // A test says a step by its name alone: two steps cannot share one.
+    refused(
+        &dir,
+        "main.spina",
+        "task write ->",
+        0,
+        5,
+        "outline",
+        "a step is already named `outline`",
+    );
+    // What a task gives is not the task: each has its own name.
+    assert_eq!(renamed(&dir, "main.spina", "-> order", 0, 3, "sequence"), 2);
+    assert!(main().contains("  task outline -> sequence: Text {"));
+}
+
+/// Two steps of one name: a test that says the name says both, and the
+/// server will not choose. Where no test says it, each is its own.
+#[test]
+fn two_steps_of_one_name_are_told_apart_or_left() {
+    let again = "\nworkflow again(topic: Text) -> Text {\n  agent: desk\n  access { run: [owner] }\n  task draft -> text: Text {\n    goal: \"Write once more about {topic}\"\n    ensure text.exists\n  }\n  ensure text.exists\n  return text\n}\n";
+    let dir = desk("letters-twice", &format!("{LETTERS}{again}"));
+    refused(
+        &dir,
+        "main.spina",
+        "task draft ->",
+        1,
+        5,
+        "write",
+        "more than one step has that name",
+    );
+    let both = "\nworkflow first(topic: Text) -> Text {\n  agent: desk\n  access { run: [owner] }\n  task look -> text: Text {\n    goal: \"Look into {topic}\"\n    ensure text.exists\n  }\n  ensure text.exists\n  return text\n}\n\nworkflow second(topic: Text) -> Text {\n  agent: desk\n  access { run: [owner] }\n  task look -> text: Text {\n    goal: \"Look again into {topic}\"\n    ensure text.exists\n  }\n  ensure text.exists\n  return text\n}\n";
+    let dir = desk("letters-apart", &format!("{LETTERS}{both}"));
+    assert_eq!(renamed(&dir, "main.spina", "task look", 1, 5, "search"), 1);
+    let main = read(&dir, "main.spina");
+    assert!(main.contains("  task look -> text: Text {\n    goal: \"Look into {topic}\""));
+    assert!(main.contains("  task search -> text: Text {\n    goal: \"Look again into {topic}\""));
+}
+
+/// A figure of the team is declared once and read by its bare name in
+/// any workflow, in a policy and in a test.
+#[test]
+fn a_figure_of_the_team_is_renamed_where_it_is_kept_and_read() {
+    let dir = desk("letters-figure", LETTERS);
+    let main = || read(&dir, "main.spina");
+    assert_eq!(
+        renamed(&dir, "main.spina", "post letters_sent", 0, 5, "sent_out"),
+        5
+    );
+    assert!(main().contains("  metric sent_out: Int = 0"));
+    assert!(main().contains("  target sent_out >= 1"));
+    assert!(main().contains("  post sent_out += letters.len"));
+    assert!(main().contains("  let sent = sent_out"));
+    assert!(main().contains("  expect sent_out == 2"));
+    // A name of the workflow would hide it.
+    refused(
+        &dir,
+        "main.spina",
+        "metric sent_out",
+        0,
+        7,
+        "sent",
+        "one would be taken for the other",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "let sent",
+        0,
+        4,
+        "sent_out",
+        "is one of the team's metrics",
+    );
+}
+
+/// A set of tools served elsewhere is named in `tools.lock`, before each
+/// of its tools: the lock follows, and the tools stay the ones looked at.
+#[test]
+fn a_set_of_tools_is_renamed_in_the_lock_too() {
+    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = dir.join("locked");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/verified"),
+        &dir,
+    );
+    plays(&dir);
+    assert_eq!(renamed(&dir, "main.spina", "tools web", 0, 6, "site"), 2);
+    assert!(read(&dir, "main.spina").contains("tools site {"));
+    let lock = read(&dir, "tools.lock");
+    assert!(lock.contains("\"site.fetch_page\": {"));
+    assert!(!lock.contains("web.fetch_page"));
+    // The tool's own name is its server's.
+    refused(
+        &dir,
+        "main.spina",
+        "tool fetch_page",
+        0,
+        5,
+        "read_page",
+        "it is not the program's to change",
+    );
+    // Without the lock's entry the program would be refused: the rename
+    // was tried with it.
+    std::fs::write(dir.join("tools.lock"), lock.replace("site.", "web.")).unwrap();
+    assert!(Program::load(&dir.to_string_lossy()).is_err());
 }

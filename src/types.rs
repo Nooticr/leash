@@ -106,6 +106,20 @@ pub struct Read {
     pub line: usize,
     pub name: String,
     pub of: Option<String>,
+    pub what: Told,
+    /// The type of a name, as the compiler holds it.
+    pub ty: Option<Type>,
+}
+
+/// What a `Read` tells of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Told {
+    /// A field read: `of` is the type it is read of.
+    Field,
+    /// A method called: `of` is whose it is, `trait Summary` or `type Lead`.
+    Method,
+    /// A name a workflow binds: `line` is the workflow's, `of` its type.
+    Name,
 }
 
 thread_local! {
@@ -138,9 +152,31 @@ fn note_read(of: &Ty, name: &str, line: usize) {
                     Some(Type::Named(n)) if !n.is_empty() => Some(n.clone()),
                     _ => None,
                 },
+                what: Told::Field,
+                ty: None,
             });
         }
     });
+}
+
+/// A method called on a line: whose it is.
+fn note_call(name: &str, whose: String, line: usize) {
+    READS.with(|r| {
+        if let Some(kept) = r.borrow_mut().as_mut() {
+            kept.push(Read {
+                line,
+                name: name.to_string(),
+                of: Some(whose),
+                what: Told::Method,
+                ty: None,
+            });
+        }
+    });
+}
+
+thread_local! {
+    /// The workflow being read, by its line: whose names `bind` gives.
+    static ITEM: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 thread_local! {
@@ -363,6 +399,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
     }
     for w in &f.workflows {
+        ITEM.with(|i| i.set(if recording() { w.line } else { 0 }));
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
         globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
@@ -400,6 +437,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
         t.workflow(w, &mut scopes);
     }
+    ITEM.with(|i| i.set(0));
     // A test's values are read where a method is called in them, to say
     // which `fn` it is a call of. What they name (`result`, a step) is the
     // run's, known when it is played.
@@ -747,6 +785,13 @@ impl<'a> Typer<'a> {
                 rest(self, locals);
                 return None;
             };
+            if let Some(b) = can.iter().find(|b| {
+                self.f
+                    .trait_decl(b)
+                    .is_some_and(|t| t.methods.iter().any(|x| x.name == m))
+            }) {
+                note_call(m, format!("trait {b}"), line);
+            }
             let me = [("Self".to_string(), t.clone())];
             let params: Vec<Param> = said
                 .params
@@ -780,6 +825,13 @@ impl<'a> Typer<'a> {
             rest(self, locals);
             return None;
         };
+        if let Some(method) = &d.method {
+            let whose = match &method.by_trait {
+                Some(t) => format!("trait {t}"),
+                None => format!("type {}", method.of),
+            };
+            note_call(m, whose, line);
+        }
         let open: Vec<String> = d.generics.iter().map(|g| g.name.clone()).collect();
         self.counted(&what, &d.params, args, line);
         let (gives, found) = self.given(
@@ -3578,6 +3630,20 @@ fn as_text(t: &Type) -> Option<Type> {
 /// choice, kept beside it (under a key no program can spell) so the refusal
 /// that comes later can still name the two kinds.
 fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
+    let item = ITEM.with(|i| i.get());
+    if item > 0 {
+        READS.with(|r| {
+            if let Some(kept) = r.borrow_mut().as_mut() {
+                kept.push(Read {
+                    line: item,
+                    name: name.to_string(),
+                    of: ty.as_ref().filter(|t| !t.is_hole()).map(type_name),
+                    what: Told::Name,
+                    ty: ty.clone().filter(|t| !t.is_hole()),
+                });
+            }
+        });
+    }
     let scope = scopes.last_mut().unwrap();
     scope.insert(name.to_string(), ty);
     if let Some(why) = mixed {
