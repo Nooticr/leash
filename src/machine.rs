@@ -266,6 +266,17 @@ pub fn run(
 
 /// Whether a program can be found on this machine.
 pub fn found(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
+    // On Windows a program is a file with an ending the system runs.
+    let names: Vec<String> = if cfg!(windows) && std::path::Path::new(program).extension().is_none()
+    {
+        ["exe", "cmd", "bat"]
+            .iter()
+            .map(|e| format!("{program}.{e}"))
+            .collect()
+    } else {
+        vec![program.to_string()]
+    };
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| names.iter().any(|n| d.join(n).is_file()))
+    })
 }

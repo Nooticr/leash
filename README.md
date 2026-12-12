@@ -105,9 +105,11 @@ spina run  examples/start       # first time: builds the server (a few minutes),
 spina prepare examples/start    # or do the waiting ahead of the first run
 ```
 
-The build needs git, CMake and a C++ compiler; where one is missing, the
-engine says which and how to install it. A `llama-server` already on the
-machine is used as it is.
+A `llama-server` already on the machine is used as it is. A machine with no
+CMake or no C++ compiler is not asked to install one: the engine fetches
+its own, checked against the checksums it knows, and keeps them with what
+it builds. Where the machine can build for its graphics card (Metal, CUDA,
+Vulkan), the server is built for it, and for the processor otherwise.
 
 A workflow that asks nothing of an agent needs no agent, no key and no
 network. [`examples/hello`](examples/hello/main.spina) computes and prints with
@@ -607,6 +609,7 @@ missing.
 | `spina lsp` | the same, as a language server for an editor |
 | `spina doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
 | `spina models` | the models a program can name: `hub::text::qwen_0_5b`, … |
+| `spina prepare <program>` | builds the servers of its models and fetches the models, ahead of the first run |
 | `spina tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
 | `spina tools check <program>` | whether a locked tool has changed on its server |
 | `spina docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
@@ -836,7 +839,7 @@ SPEC §14 has the full list.
 | `src/plan.rs`, `src/runtime.rs`, `src/journal.rs`, `src/audit.rs` | the plan, the engine, the journal, the proof |
 | `src/live.rs` | real models, MCP servers, HTTP APIs |
 | `src/catalogue.rs`, `src/hub.rs`, `src/serve_local.rs` | the models a program can name, fetching one, serving it on this machine |
-| `src/server_build.rs` | building a model's server the machine does not have, once |
+| `src/server_build.rs`, `src/tools.rs` | building a model's server the machine does not have, once; the build tools the engine fetches for itself |
 | `src/media.rs` | models that hear, speak and draw: the three requests, and the files they make |
 | `Dockerfile`, `src/container.rs` | the engine's image, and what `spina docker` writes for a program |
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |

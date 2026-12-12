@@ -206,10 +206,45 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
         .create_new(true)
         .open(&part)
         .map_err(|e| format!("{}: {e}", part.display()))?;
-    let got = std::io::copy(&mut reader, &mut out).map_err(|e| {
+    // A model is hundreds of megabytes: said when it begins, and now and
+    // then how far it is, so that nobody wonders what is going on.
+    let size = match expected {
+        Some(n) => format!(" ({} MB)", n / 1_000_000),
+        None => String::new(),
+    };
+    eprintln!("spina: fetching the model {repo}/{file}{size}, once");
+    let began = std::time::Instant::now();
+    let copied = (|| -> std::io::Result<u64> {
+        use std::io::Read;
+        let mut buf = vec![0u8; 1 << 16];
+        let (mut got, mut told) = (0u64, std::time::Instant::now());
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                return Ok(got);
+            }
+            out.write_all(&buf[..n])?;
+            got += n as u64;
+            if told.elapsed() >= Duration::from_secs(15) {
+                told = std::time::Instant::now();
+                match expected {
+                    Some(all) if all > 0 => eprintln!(
+                        "spina: fetching the model: {} of {} MB",
+                        got / 1_000_000,
+                        all / 1_000_000
+                    ),
+                    _ => eprintln!("spina: fetching the model: {} MB", got / 1_000_000),
+                }
+            }
+        }
+    })();
+    let got = copied.map_err(|e| {
         let _ = std::fs::remove_file(&part);
         format!("downloading `{file}`: {e}")
     })?;
+    if began.elapsed() >= Duration::from_secs(15) {
+        eprintln!("spina: the model is fetched");
+    }
     out.flush().map_err(|e| e.to_string())?;
     // Without a size announced, a download cut short could not be told
     // from a whole one: it is not kept.

@@ -354,8 +354,11 @@ pub fn draw(
         body["size"] = json!(s);
     }
     let body = body.to_string();
+    // A picture of twenty steps takes minutes on a processor, and many on
+    // a busy one: the request waits an hour before it gives up.
     let r = sent(&url, || {
         keyed(http.post(&url), key)
+            .timeout(std::time::Duration::from_secs(3600))
             .set("content-type", "application/json")
             .send_string(&body)
             .map_err(Box::new)

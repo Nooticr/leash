@@ -4,14 +4,28 @@
 //!
 //! A program names a model and is run; nobody is asked to install
 //! anything first. Where the server of the model's kind is not on the
-//! machine's path, its sources are fetched from its project, built once
-//! with CMake, and the program kept under `~/.cache/spina/servers` (or
-//! `SPINA_SERVERS`): the next run finds it there. A server the machine
-//! already has is used as it is, and `SPINA_BUILD=off` says never to build.
+//! machine's path, its sources are fetched from its project at the version
+//! written here, built once with CMake, and the program kept under
+//! `~/.cache/spina/servers` (or `SPINA_SERVERS`): the next run finds it
+//! there. What the build itself needs and the machine lacks (CMake, a
+//! compiler) the engine fetches too (`tools.rs`). A graphics card the
+//! machine can build for is built for, and the processor is the fallback.
+//! A server the machine already has is used as it is, and `SPINA_BUILD=off`
+//! says never to build.
 
+use crate::tools;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// A repository a server's sources hold inside their own.
+pub struct Nested {
+    /// Where it sits in the sources.
+    pub path: &'static str,
+    pub repo: &'static str,
+    /// The commit the server's version takes it at.
+    pub commit: &'static str,
+}
 
 /// How one server is built.
 pub struct Recipe {
@@ -21,10 +35,16 @@ pub struct Recipe {
     pub project: &'static str,
     /// Its repository: `owner/name` on GitHub.
     pub repo: &'static str,
+    /// The version built: the commit this engine was run with.
+    pub commit: &'static str,
     /// What CMake is told beside the usual.
     pub flags: &'static [&'static str],
-    /// Whether its sources hold other repositories that are fetched too.
-    pub nested: bool,
+    /// The repositories inside its own that the build needs.
+    pub nested: &'static [Nested],
+    /// What CMake is told to build for a graphics card, by kind.
+    pub cuda: &'static [&'static str],
+    pub vulkan: &'static [&'static str],
+    pub metal: &'static [&'static str],
 }
 
 pub const RECIPES: [Recipe; 3] = [
@@ -32,23 +52,53 @@ pub const RECIPES: [Recipe; 3] = [
         program: "llama-server",
         project: "llama.cpp",
         repo: "ggml-org/llama.cpp",
-        // Models are fetched by the engine, not by the server.
-        flags: &["-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF"],
-        nested: false,
+        commit: "a96a04da020c5ca9bc881d9752d67d409436295a",
+        // A server for the engine alone, on this machine: no page to chat
+        // on (the build would fetch one), no TLS, nothing but the server.
+        flags: &[
+            "-DLLAMA_BUILD_TESTS=OFF",
+            "-DLLAMA_BUILD_EXAMPLES=OFF",
+            "-DLLAMA_USE_PREBUILT_UI=OFF",
+            "-DLLAMA_OPENSSL=OFF",
+        ],
+        nested: &[],
+        cuda: &["-DGGML_CUDA=ON"],
+        vulkan: &["-DGGML_VULKAN=ON"],
+        // On by default where there is Metal.
+        metal: &[],
     },
     Recipe {
         program: "whisper-server",
         project: "whisper.cpp",
         repo: "ggml-org/whisper.cpp",
+        commit: "c331e9ca30b539cb5104150cabd654b6d6cd011c",
         flags: &["-DWHISPER_BUILD_TESTS=OFF"],
-        nested: false,
+        nested: &[],
+        cuda: &["-DGGML_CUDA=ON"],
+        vulkan: &["-DGGML_VULKAN=ON"],
+        metal: &[],
     },
     Recipe {
         program: "sd-server",
         project: "stable-diffusion.cpp",
         repo: "leejet/stable-diffusion.cpp",
-        flags: &[],
-        nested: true,
+        commit: "da52b0f2ccd6310d0466acc3add1402bdde4d3ed",
+        // No page to draw on, no WebP or WebM beside PNG, no TLS: of the
+        // repositories inside its own, only the one it computes with.
+        flags: &[
+            "-DSD_SERVER_BUILD_FRONTEND=OFF",
+            "-DSD_WEBP=OFF",
+            "-DSD_WEBM=OFF",
+            "-DSD_OPENSSL=OFF",
+        ],
+        nested: &[Nested {
+            path: "ggml",
+            repo: "leejet/ggml",
+            commit: "5db9ef67837ac4595b7d1470ef8070bf6c69b0f3",
+        }],
+        cuda: &["-DSD_CUDA=ON"],
+        vulkan: &["-DSD_VULKAN=ON"],
+        metal: &["-DSD_METAL=ON"],
     },
 ];
 
@@ -63,6 +113,7 @@ pub fn dir() -> PathBuf {
         return PathBuf::from(d);
     }
     let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
         .unwrap_or_else(|| std::env::temp_dir().join("spina"));
@@ -77,14 +128,23 @@ fn sources() -> String {
         .to_string()
 }
 
+fn setting(name: &str) -> String {
+    std::env::var(name)
+        .map(|v| v.trim().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
 /// Whether the engine may build what the machine lacks.
 pub fn allowed() -> bool {
-    !std::env::var("SPINA_BUILD").is_ok_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "off" | "no" | "0" | "false"
-        )
-    })
+    !matches!(
+        setting("SPINA_BUILD").as_str(),
+        "off" | "no" | "0" | "false"
+    )
+}
+
+/// Whether the sources of the day are built, not the version written here.
+fn latest() -> bool {
+    setting("SPINA_BUILD") == "latest"
 }
 
 fn file_name(program: &str) -> String {
@@ -95,23 +155,108 @@ fn file_name(program: &str) -> String {
     }
 }
 
+fn found(names: &[&str]) -> bool {
+    names.iter().any(|n| crate::machine::found(&file_name(n)))
+}
+
 /// The server as the engine built it earlier, if it did.
 pub fn built(program: &str) -> Option<PathBuf> {
     let p = dir().join("bin").join(file_name(program));
     p.is_file().then_some(p)
 }
 
-/// What the build needs and the machine lacks.
-pub fn missing_tools() -> Vec<&'static str> {
-    let found = |names: &[&str]| names.iter().any(|n| crate::machine::found(&file_name(n)));
-    let mut missing = vec![];
-    if !found(&["git"]) {
-        missing.push("git");
+/// What a build is made for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gpu {
+    /// The processor alone.
+    None,
+    Cuda,
+    Vulkan,
+    Metal,
+}
+
+impl Gpu {
+    pub fn word(self) -> &'static str {
+        match self {
+            Gpu::None => "the processor",
+            Gpu::Cuda => "cuda",
+            Gpu::Vulkan => "vulkan",
+            Gpu::Metal => "metal",
+        }
     }
+}
+
+/// The graphics card a build can be made for on this machine: the one
+/// `SPINA_GPU` names (`off` for none), else the one whose own build tools
+/// are here. A card without its tools is not built for: the build would
+/// fail, and the processor is what it falls back to anyway.
+pub fn gpu() -> Gpu {
+    match setting("SPINA_GPU").as_str() {
+        "off" | "no" | "0" | "false" | "cpu" | "none" => return Gpu::None,
+        "cuda" => return Gpu::Cuda,
+        "vulkan" => return Gpu::Vulkan,
+        "metal" => return Gpu::Metal,
+        _ => {}
+    }
+    if cfg!(target_os = "macos") {
+        // Metal comes with the system on Apple's own processors.
+        return if cfg!(target_arch = "aarch64") {
+            Gpu::Metal
+        } else {
+            Gpu::None
+        };
+    }
+    // An NVIDIA card with its toolkit.
+    if found(&["nvidia-smi"]) && found(&["nvcc"]) {
+        return Gpu::Cuda;
+    }
+    // Any card with a Vulkan driver, and the kit that compiles its shaders.
+    if found(&["glslc"]) && (std::env::var_os("VULKAN_SDK").is_some() || found(&["vulkaninfo"])) {
+        return Gpu::Vulkan;
+    }
+    Gpu::None
+}
+
+/// Whether the machine has a C++ compiler and something to drive it.
+fn compiler_here() -> bool {
+    if cfg!(target_os = "macos") {
+        // `c++` is always there on a Mac, and only asks for the tools to
+        // be installed when they are not: ask where they are instead.
+        return Command::new("xcode-select")
+            .arg("-p")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+    }
+    if cfg!(windows) {
+        // Visual Studio is found by CMake wherever it is; anything else
+        // must be on the path with Ninja.
+        let vs = std::env::var_os("ProgramFiles(x86)").is_some_and(|p| {
+            Path::new(&p)
+                .join("Microsoft Visual Studio/Installer/vswhere.exe")
+                .is_file()
+        });
+        return vs || (found(&["g++", "clang++"]) && found(&["ninja"]));
+    }
+    found(&["c++", "g++", "clang++"]) && found(&["make", "ninja"])
+}
+
+/// Which tools a build uses: `SPINA_TOOLS=machine` for the machine's own
+/// and nothing else, `own` for the engine's whatever the machine has.
+fn tools_wanted() -> String {
+    setting("SPINA_TOOLS")
+}
+
+/// What the build would have to fetch first, by name: empty when the
+/// machine has all it needs.
+pub fn missing_tools() -> Vec<&'static str> {
+    let mut missing = vec![];
+    let own = tools_wanted() == "own";
     if !found(&["cmake"]) {
         missing.push("cmake");
     }
-    if !found(&["c++", "g++", "clang++", "cl"]) {
+    if own || !compiler_here() {
         missing.push("a C++ compiler");
     }
     missing
@@ -147,35 +292,59 @@ pub fn server(program: &str) -> Result<PathBuf, String> {
     if let Some(p) = built(program) {
         return Ok(p);
     }
+    make(r)
+}
+
+/// A server built again, from the version this engine names (or the
+/// sources of the day under `SPINA_BUILD=latest`), in place of the one
+/// built earlier. The old one serves until the new one is whole.
+pub fn rebuild(program: &str) -> Result<PathBuf, String> {
+    let r = recipe(program).ok_or(format!(
+        "`{program}` is not a server the engine builds: it builds {}",
+        RECIPES.map(|r| r.program).join(", ")
+    ))?;
+    make(r)
+}
+
+/// Builds a recipe, whatever was built earlier: one build at a time
+/// across runs, a failure remembered by this engine.
+pub fn make(r: &Recipe) -> Result<PathBuf, String> {
+    let program = r.program;
     if !allowed() {
         return Err(not_there(r, "`SPINA_BUILD` says not to build it"));
     }
-    let missing = missing_tools();
-    if !missing.is_empty() {
-        return Err(not_there(
-            r,
-            &format!(
-                "the engine cannot build it here without {}: {}",
-                missing.join(", "),
-                install_hint()
-            ),
-        ));
+    if tools_wanted() == "machine" {
+        let missing = missing_tools();
+        if !missing.is_empty() {
+            return Err(not_there(
+                r,
+                &format!(
+                    "`SPINA_TOOLS` says to build with the machine's own tools, which lack {}: {}",
+                    missing.join(", "),
+                    install_hint()
+                ),
+            ));
+        }
     }
     let home = dir();
     // A build that failed is not tried again by the same engine: a task's
     // next attempt would wait the same minutes for the same answer.
-    let asked = format!("{}\n{}\n{program}", home.display(), sources());
+    let asked = format!("{}\n{}\n{program}\n{}", home.display(), sources(), r.commit);
     if let Some(why) = FAILED.lock().unwrap().get(&asked) {
         return Err(why.clone());
     }
     std::fs::create_dir_all(home.join("bin")).map_err(|e| format!("{}: {e}", home.display()))?;
     // One build at a time, whoever asks: a second run waits for the first.
     let lock = home.join(format!("{program}.lock"));
+    let before = stamp(&home, program);
     let waited = Instant::now();
     let mut said = false;
     loop {
-        if let Some(p) = built(program) {
-            return Ok(p);
+        // Built by the run this one waited for.
+        if said && stamp(&home, program) != before {
+            if let Some(p) = built(program) {
+                return Ok(p);
+            }
         }
         match std::fs::OpenOptions::new()
             .write(true)
@@ -218,6 +387,16 @@ pub fn server(program: &str) -> Result<PathBuf, String> {
     made
 }
 
+/// When the built program was last put in place, to tell a new one.
+fn stamp(home: &Path, program: &str) -> Option<std::time::SystemTime> {
+    home.join("bin")
+        .join(file_name(program))
+        .metadata()
+        .ok()?
+        .modified()
+        .ok()
+}
+
 /// The builds that failed since this engine began, by where and what.
 static FAILED: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -229,6 +408,17 @@ fn tail(log: &Path) -> String {
         .unwrap_or_default();
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     lines[lines.len().saturating_sub(15)..].join("\n  ")
+}
+
+fn note(log: &Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut out) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+    {
+        let _ = writeln!(out, "{line}");
+    }
 }
 
 /// One step of a build, its words written to the log. A line now and then
@@ -253,7 +443,7 @@ fn step(
         .stdout(out)
         .stderr(err)
         .spawn()
-        .map_err(|e| format!("{what}: {e}"))?;
+        .map_err(|e| format!("`{}` could not be built: {what}: {e}", r.program))?;
     let mut told = Instant::now();
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
@@ -302,6 +492,258 @@ fn find(build: &Path, name: &str) -> Option<PathBuf> {
     None
 }
 
+fn git(dir: &Path) -> Command {
+    let mut c = Command::new("git");
+    // Run from a folder of the engine's own: git reads an address as a
+    // path first, and nothing there is named like one. Large files kept
+    // beside the sources (recordings, sample models) are not the build's.
+    c.current_dir(dir)
+        .env("GIT_LFS_SKIP_SMUDGE", "1")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    c
+}
+
+/// Whether sources are fetched with git: where the machine has it, unless
+/// `SPINA_GIT=off` says to take archives (a network that lets only those
+/// through).
+fn git_here() -> bool {
+    found(&["git"]) && !matches!(setting("SPINA_GIT").as_str(), "off" | "no" | "0" | "false")
+}
+
+/// One repository at one commit, without its history, by git.
+fn checkout(
+    r: &Recipe,
+    url: &str,
+    commit: Option<&str>,
+    into: &Path,
+    log: &Path,
+    began: Instant,
+) -> Result<(), String> {
+    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
+    let what = "fetching its sources";
+    match commit {
+        None => {
+            let _ = std::fs::remove_dir(into);
+            let parent = into.parent().unwrap();
+            let mut clone = git(parent);
+            clone.args(["clone", "--depth", "1"]).arg(url).arg(into);
+            step(r, what, &mut clone, log, began)
+        }
+        Some(commit) => {
+            step(r, what, git(into).args(["init", "-q"]), log, began)?;
+            step(
+                r,
+                what,
+                git(into).args(["fetch", "-q", "--depth", "1", url, commit]),
+                log,
+                began,
+            )?;
+            step(
+                r,
+                what,
+                git(into).args([
+                    "-c",
+                    "advice.detachedHead=false",
+                    "checkout",
+                    "-q",
+                    "FETCH_HEAD",
+                ]),
+                log,
+                began,
+            )
+        }
+    }
+}
+
+/// One repository at one commit, as the archive its host makes of it: for
+/// a machine without git.
+fn archive(url: &str, commit: &str, into: &Path, log: &Path) -> Result<(), String> {
+    let from = format!("{url}/archive/{commit}.tar.gz");
+    note(log, &format!("\n$ fetch {from}"));
+    let file = into.with_extension("tar.gz");
+    let fetched = tools::download(&from, &file, "its sources");
+    let laid = fetched.and_then(|_| {
+        let part = into.with_extension("part");
+        let _ = std::fs::remove_dir_all(&part);
+        let open = std::fs::File::open(&file).map_err(|e| e.to_string())?;
+        tar::Archive::new(flate2::read::GzDecoder::new(open))
+            .unpack(&part)
+            .map_err(|e| format!("{from}: {e}"))?;
+        // An archive holds one folder, named after the repository.
+        let top: Vec<PathBuf> = std::fs::read_dir(&part)
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        let [top] = top.as_slice() else {
+            return Err(format!("{from}: not the archive of one repository"));
+        };
+        let _ = std::fs::remove_dir_all(into);
+        std::fs::rename(top, into).map_err(|e| format!("{}: {e}", into.display()))?;
+        let _ = std::fs::remove_dir_all(&part);
+        Ok(())
+    });
+    let _ = std::fs::remove_file(&file);
+    laid.inspect_err(|why| note(log, why))
+}
+
+/// The sources of a recipe laid out under `src`: the version written here,
+/// or the day's. Answers the commit they are at.
+fn fetch_sources(r: &Recipe, src: &Path, log: &Path, began: Instant) -> Result<String, String> {
+    let url = format!("{}/{}", sources(), r.repo);
+    let failed = |why: String| {
+        if why.contains("could not be built") {
+            why
+        } else {
+            format!(
+                "`{}` could not be built: fetching its sources failed: {why}",
+                r.program
+            )
+        }
+    };
+    if !git_here() {
+        if latest() {
+            return Err(failed(
+                "the sources of the day (`SPINA_BUILD=latest`) are fetched with git, which this machine lacks".into(),
+            ));
+        }
+        archive(&url, r.commit, src, log).map_err(failed)?;
+        for n in r.nested {
+            let at = src.join(n.path);
+            archive(&format!("{}/{}", sources(), n.repo), n.commit, &at, log).map_err(failed)?;
+        }
+        return Ok(r.commit.to_string());
+    }
+    let pinned = (!latest()).then_some(r.commit);
+    checkout(r, &url, pinned, src, log, began)?;
+    let rev = |what: &str| -> Option<String> {
+        let o = git(src)
+            .args(["rev-parse", "-q", "--verify", what])
+            .output()
+            .ok()?;
+        let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        (o.status.success() && !s.is_empty()).then_some(s)
+    };
+    let commit = rev("HEAD").unwrap_or_default();
+    for n in r.nested {
+        // The commit the sources themselves name for it, when they do.
+        let named = rev(&format!("HEAD:{}", n.path)).filter(|c| c.len() >= 40);
+        let at = named.or(pinned.map(|_| n.commit.to_string()));
+        let into = src.join(n.path);
+        let _ = std::fs::remove_dir_all(&into);
+        checkout(
+            r,
+            &format!("{}/{}", sources(), n.repo),
+            at.as_deref(),
+            &into,
+            log,
+            began,
+        )?;
+    }
+    Ok(commit)
+}
+
+/// The tools of one build: CMake, and what it is told about the compiler.
+struct Chain {
+    cmake: PathBuf,
+    args: Vec<String>,
+    /// Whether the compiler is the engine's own, not the machine's.
+    own: bool,
+}
+
+/// The machine's tools where it has them, the engine's own where it does
+/// not: fetched once, and kept beside the servers.
+fn chain(home: &Path) -> Result<Chain, String> {
+    let wanted = tools_wanted();
+    let own = wanted == "own" || (wanted != "machine" && !compiler_here());
+    let cmake = if found(&["cmake"]) && wanted != "own" {
+        PathBuf::from("cmake")
+    } else {
+        tools::CMAKE.get(home)?
+    };
+    if !own {
+        return Ok(Chain {
+            cmake,
+            args: vec![],
+            own,
+        });
+    }
+    let ninja = tools::NINJA.get(home)?;
+    let zig = tools::ZIG.get(home)?;
+    let zig = zig.to_string_lossy().replace('\\', "/");
+    let mut args = vec![
+        "-G".to_string(),
+        "Ninja".to_string(),
+        format!(
+            "-DCMAKE_MAKE_PROGRAM={}",
+            ninja.to_string_lossy().replace('\\', "/")
+        ),
+        // One program is the C compiler, the C++ compiler and the
+        // archiver, by its first word.
+        format!("-DCMAKE_C_COMPILER={zig}"),
+        "-DCMAKE_C_COMPILER_ARG1=cc".to_string(),
+        format!("-DCMAKE_CXX_COMPILER={zig}"),
+        "-DCMAKE_CXX_COMPILER_ARG1=c++".to_string(),
+        format!("-DCMAKE_AR={zig}"),
+        format!("-DCMAKE_RANLIB={zig}"),
+    ];
+    for lang in ["C", "CXX"] {
+        args.push(format!(
+            "-DCMAKE_{lang}_ARCHIVE_CREATE=<CMAKE_AR> ar qc <TARGET> <LINK_FLAGS> <OBJECTS>"
+        ));
+        args.push(format!(
+            "-DCMAKE_{lang}_ARCHIVE_APPEND=<CMAKE_AR> ar q <TARGET> <LINK_FLAGS> <OBJECTS>"
+        ));
+        args.push(format!(
+            "-DCMAKE_{lang}_ARCHIVE_FINISH=<CMAKE_AR> ranlib <TARGET>"
+        ));
+    }
+    if cfg!(target_os = "macos") {
+        // Without Apple's own tools there are none of its libraries.
+        args.push("-DGGML_METAL=OFF".to_string());
+        args.push("-DGGML_ACCELERATE=OFF".to_string());
+    }
+    Ok(Chain { cmake, args, own })
+}
+
+/// Configures and compiles the sources for one kind of machine.
+fn compile(
+    r: &Recipe,
+    tools: &Chain,
+    gpu: Gpu,
+    src: &Path,
+    out: &Path,
+    log: &Path,
+    began: Instant,
+) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(out);
+    // One program that needs nothing beside it: its libraries are in it.
+    let mut configure = Command::new(&tools.cmake);
+    configure
+        .arg("-S")
+        .arg(src)
+        .arg("-B")
+        .arg(out)
+        .args(["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF"])
+        .args(&tools.args)
+        .args(r.flags)
+        .args(match gpu {
+            Gpu::None => &[][..],
+            Gpu::Cuda => r.cuda,
+            Gpu::Vulkan => r.vulkan,
+            Gpu::Metal => r.metal,
+        });
+    step(r, "preparing the build", &mut configure, log, began)?;
+    let jobs = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let mut make = Command::new(&tools.cmake);
+    make.arg("--build")
+        .arg(out)
+        .args(["--config", "Release", "--target", r.program, "-j"])
+        .arg(jobs.to_string());
+    step(r, "compiling", &mut make, log, began)
+}
+
 fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     let began = Instant::now();
     let url = format!("{}/{}", sources(), r.repo);
@@ -313,50 +755,35 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
         r.project,
         log.display()
     );
+    let tools = chain(home).map_err(|why| {
+        not_there(
+            r,
+            &format!("the engine could not get what it needs to build it: {why}"),
+        )
+    })?;
     let src = home.join("src").join(r.program);
     let _ = std::fs::remove_dir_all(&src);
     std::fs::create_dir_all(src.parent().unwrap()).map_err(|e| e.to_string())?;
-    // The sources as they are today, without their history. Run from a
-    // folder of the engine's own: git reads an address as a path first, and
-    // nothing there is named like one. Large files kept beside the sources
-    // (test recordings, sample models) are not part of the build.
-    let mut clone = Command::new("git");
-    clone
-        .current_dir(src.parent().unwrap())
-        .env("GIT_LFS_SKIP_SMUDGE", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["clone", "--depth", "1"]);
-    if r.nested {
-        clone.args(["--recurse-submodules", "--shallow-submodules"]);
-    }
-    clone.arg(&url).arg(&src);
-    step(r, "fetching its sources", &mut clone, &log, began)?;
-    let commit = Command::new("git")
-        .arg("-C")
-        .arg(&src)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
+    let commit = fetch_sources(r, &src, &log, began)?;
     let out = src.join("build");
-    // One program that needs nothing beside it: its libraries are in it.
-    let mut configure = Command::new("cmake");
-    configure
-        .arg("-S")
-        .arg(&src)
-        .arg("-B")
-        .arg(&out)
-        .args(["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF"])
-        .args(r.flags);
-    step(r, "preparing the build", &mut configure, &log, began)?;
-    let jobs = std::thread::available_parallelism().map_or(2, |n| n.get());
-    let mut make = Command::new("cmake");
-    make.arg("--build")
-        .arg(&out)
-        .args(["--config", "Release", "--target", r.program, "-j"])
-        .arg(jobs.to_string());
-    step(r, "compiling", &mut make, &log, began)?;
+    // For the graphics card when the machine can build for one, and the
+    // engine's own compiler cannot: it knows none of their libraries.
+    let mut gpu = if tools.own { Gpu::None } else { gpu() };
+    if gpu != Gpu::None {
+        eprintln!("spina: building `{}` for {}", r.program, gpu.word());
+        if let Err(why) = compile(r, &tools, gpu, &src, &out, &log, began) {
+            eprintln!(
+                "spina: `{}` could not be built for {}: building it for the processor instead (the log says why)",
+                r.program,
+                gpu.word()
+            );
+            note(&log, &format!("\n{why}\n\nfor the processor instead:"));
+            gpu = Gpu::None;
+            compile(r, &tools, gpu, &src, &out, &log, began)?;
+        }
+    } else {
+        compile(r, &tools, gpu, &src, &out, &log, began)?;
+    }
     let name = file_name(r.program);
     let Some(made) = find(&out, &name) else {
         return Err(format!(
@@ -372,10 +799,18 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
         .join(format!("{name}.part-{}", std::process::id()));
     std::fs::copy(&made, &part).map_err(|e| format!("{}: {e}", part.display()))?;
     std::fs::rename(&part, &place).map_err(|e| format!("{}: {e}", place.display()))?;
-    // What it was built from, for whoever asks later.
+    // What it was built from and for, for whoever asks later.
     let _ = std::fs::write(
         home.join("bin").join(format!("{}.txt", r.program)),
-        format!("{url}\n{commit}\n"),
+        format!(
+            "{url}\n{commit}\n{}\n{}\n",
+            if gpu == Gpu::None { "cpu" } else { gpu.word() },
+            if tools.own {
+                "own tools"
+            } else {
+                "machine's tools"
+            }
+        ),
     );
     let _ = std::fs::remove_dir_all(&src);
     let took = began.elapsed().as_secs();
@@ -399,6 +834,12 @@ pub fn origin(program: &str) -> Option<(String, String)> {
     ))
 }
 
+/// What a built server was built for: `cpu`, `cuda`, `vulkan`, `metal`.
+pub fn built_for(program: &str) -> Option<String> {
+    let text = std::fs::read_to_string(dir().join("bin").join(format!("{program}.txt"))).ok()?;
+    text.lines().nth(2).map(String::from)
+}
+
 /// The program a `serve` command begins with, as it is found here: on the
 /// machine's path, at the path the command gives, or built by the engine.
 /// `Ok(None)` when the command's own word is the one to run.
@@ -415,7 +856,23 @@ pub fn state(program: &str) -> String {
         return "on this machine".into();
     }
     if let Some(p) = built(program) {
-        return format!("built by the engine ({})", p.display());
+        let mut said = format!("built by the engine ({}", p.display());
+        if let Some((_, commit)) = origin(program) {
+            let short = &commit[..commit.len().min(7)];
+            let for_ = match built_for(program).as_deref() {
+                None | Some("cpu") => "the processor".to_string(),
+                Some(card) => card.to_string(),
+            };
+            said.push_str(&format!("; version {short}, for {for_}"));
+            if let Some(r) = recipe(program).filter(|r| r.commit != commit) {
+                said.push_str(&format!(
+                    "; this engine builds {}: `spina prepare <program> --rebuild yes` for that one",
+                    &r.commit[..7]
+                ));
+            }
+        }
+        said.push(')');
+        return said;
     }
     if recipe(program).is_none() {
         return "NOT on this machine".into();
@@ -423,12 +880,19 @@ pub fn state(program: &str) -> String {
     if !allowed() {
         return "NOT on this machine, and `SPINA_BUILD` says not to build it".into();
     }
-    match missing_tools().as_slice() {
-        [] => "not on this machine: the engine builds it at the first run (minutes, once)".into(),
-        missing => format!(
-            "NOT on this machine, and the engine cannot build it without {}: {}",
+    let missing = missing_tools();
+    if missing.is_empty() {
+        return "not on this machine: the engine builds it at the first run (minutes, once)".into();
+    }
+    if tools_wanted() == "machine" {
+        return format!(
+            "NOT on this machine, and `SPINA_TOOLS` says to build with the machine's own tools, which lack {}: {}",
             missing.join(", "),
             install_hint()
-        ),
+        );
     }
+    format!(
+        "not on this machine: the engine fetches {} and builds it at the first run (minutes, once)",
+        missing.join(" and ")
+    )
 }

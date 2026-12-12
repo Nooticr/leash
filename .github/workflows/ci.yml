@@ -1,0 +1,66 @@
+# The engine on the three systems it says it runs on.
+#
+# `test` plays the whole suite: no model, no key, no network beyond crates.
+# `servers` is the real thing, and slow: the engine builds the three model
+# servers from their projects, fetches four small models, and plays two
+# examples on them. It runs when asked: from the Actions page, or by a
+# commit whose message holds `[servers]`.
+name: ci
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # The stand-in servers of the tests are a few lines of Python.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo test --no-fail-fast
+
+  servers:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[servers]')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release
+      - name: What this machine has
+        shell: bash
+        run: ./target/release/spina doctor examples/studio
+      - name: Build the servers, fetch the models
+        shell: bash
+        run: ./target/release/spina prepare examples/studio
+      - name: A text model answers
+        shell: bash
+        run: ./target/release/spina run examples/start
+      - name: A memo is heard, answered, read aloud and drawn
+        shell: bash
+        run: ./target/release/spina run examples/studio
+      - name: The build logs
+        if: always()
+        shell: bash
+        run: |
+          for f in ~/.cache/spina/servers/*.log ~/.cache/spina/servers/bin/*.txt; do
+            [ -f "$f" ] && { echo "==== $f"; tail -n 60 "$f"; }
+          done
+          true

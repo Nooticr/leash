@@ -39,6 +39,7 @@ pub mod serve;
 pub mod serve_local;
 pub mod server_build;
 pub mod testing;
+pub mod tools;
 pub mod tools_lock;
 pub mod types;
 

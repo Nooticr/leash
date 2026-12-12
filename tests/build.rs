@@ -75,22 +75,102 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// A repository that builds into `program`, where a mirror would keep it.
+/// A repository that builds into `program`, where a mirror would keep it:
+/// a library and a program, and the options a real server's build has for
+/// graphics cards (none of which this machine can build for, but one).
 fn stand_in(sources: &Path, repo: &str, program: &str) -> String {
     let dir = sources.join(repo);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("CMakeLists.txt"),
         format!(
-            "cmake_minimum_required(VERSION 3.10)\nproject(stand_in CXX)\nadd_executable({program} main.cpp)\nset_target_properties({program} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${{CMAKE_BINARY_DIR}}/bin)\n"
+            r#"cmake_minimum_required(VERSION 3.10)
+project(stand_in CXX)
+option(GGML_CUDA "" OFF)
+option(GGML_VULKAN "" OFF)
+if(GGML_CUDA)
+  message(FATAL_ERROR "no toolkit for that card here")
+endif()
+add_library(part STATIC part.cpp)
+add_executable({program} main.cpp)
+target_link_libraries({program} PRIVATE part)
+set_target_properties({program} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${{CMAKE_BINARY_DIR}}/bin)
+if(EXISTS ${{CMAKE_SOURCE_DIR}}/inner/inner.txt)
+  file(WRITE ${{CMAKE_BINARY_DIR}}/bin/inner.txt "with what is inside")
+endif()
+"#
         ),
     )
     .unwrap();
+    std::fs::write(dir.join("part.cpp"), "int part() { return 0; }\n").unwrap();
     std::fs::write(dir.join("main.cpp"), MAIN).unwrap();
     git(&dir, &["init", "-q"]);
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-q", "-m", "a stand-in"]);
     git(&dir, &["rev-parse", "HEAD"])
+}
+
+/// A recipe for a stand-in, as the engine holds one for each real server.
+fn recipe(
+    program: &'static str,
+    repo: &'static str,
+    commit: &str,
+    nested: &'static [spina::server_build::Nested],
+) -> spina::server_build::Recipe {
+    spina::server_build::Recipe {
+        program,
+        project: "a stand-in",
+        repo,
+        commit: Box::leak(commit.to_string().into_boxed_str()),
+        flags: &[],
+        nested,
+        cuda: &["-DGGML_CUDA=ON"],
+        vulkan: &["-DGGML_VULKAN=ON"],
+        metal: &[],
+    }
+}
+
+/// A folder served over http on this machine, until the test is over.
+struct Served(std::process::Child, u16);
+impl Drop for Served {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+fn serve(dir: &Path) -> Served {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let child = Command::new("python3")
+        .args(["-m", "http.server", "--bind", "127.0.0.1"])
+        .arg(port.to_string())
+        .current_dir(dir)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Served(child, port)
+}
+
+fn sha256(path: &Path) -> String {
+    let out = Command::new("python3")
+        .args([
+            "-c",
+            "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
 const DESK: &str = r#"
@@ -119,9 +199,8 @@ fn run(dir: &Path, journal: &str) -> (Outcome, String) {
 
 #[test]
 fn a_server_the_machine_lacks_is_built_once_and_found_again() {
-    let missing = spina::server_build::missing_tools();
-    if !missing.is_empty() {
-        eprintln!("not played: this machine has no {}", missing.join(", "));
+    if !spina::server_build::missing_tools().is_empty() {
+        eprintln!("not played: this machine has no build tools of its own");
         return;
     }
     let root: PathBuf = std::env::temp_dir().join(format!("spina-build-{}", std::process::id()));
@@ -137,8 +216,17 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     std::fs::write(root.join("serve.py"), SERVER).unwrap();
     let commit = stand_in(&sources, "ggml-org/llama.cpp", "llama-server");
     stand_in(&sources, "leejet/stable-diffusion.cpp", "sd-server");
+    // What the image server's sources hold inside their own.
+    let inner = sources.join("leejet/ggml");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("inner.txt"), "inside").unwrap();
+    git(&inner, &["init", "-q"]);
+    git(&inner, &["add", "."]);
+    git(&inner, &["commit", "-q", "-m", "inside"]);
+    let inner_commit = git(&inner, &["rev-parse", "HEAD"]);
 
-    // A machine with none of these servers, whatever this one has.
+    // A machine with none of these servers, whatever this one has, and no
+    // graphics card it could build for.
     let path: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .filter(|d| {
             !["llama-server", "sd-server", "whisper-server"]
@@ -150,7 +238,12 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     std::env::set_var("SPINA_TEST_SERVER", root.join("serve.py"));
     std::env::set_var("SPINA_SERVERS", &servers);
     std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
-    std::env::remove_var("SPINA_BUILD");
+    std::env::set_var("SPINA_GPU", "off");
+    std::env::remove_var("SPINA_TOOLS");
+    std::env::remove_var("SPINA_GIT");
+    // The stand-ins are not at the commits the engine names for the real
+    // servers: the sources of the day, here.
+    std::env::set_var("SPINA_BUILD", "latest");
 
     // Nothing is there yet, and doctor says what will happen.
     assert!(spina::server_build::built("llama-server").is_none());
@@ -169,13 +262,25 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         spina::server_build::built("llama-server"),
         Some(built.clone())
     );
-    // What it was built from is kept beside it; its sources are not.
+    // What it was built from and for is kept beside it; its sources are not.
     let (from, at) = spina::server_build::origin("llama-server").unwrap();
     assert!(from.ends_with("/ggml-org/llama.cpp"), "{from}");
     assert_eq!(at, commit);
+    assert_eq!(
+        spina::server_build::built_for("llama-server").as_deref(),
+        Some("cpu")
+    );
     assert!(!servers.join("src/llama-server").exists());
     assert!(!servers.join("llama-server.lock").exists());
-    assert!(spina::server_build::state("llama-server").starts_with("built by the engine"));
+    // It is not the version this engine names, and doctor says so.
+    let state = spina::server_build::state("llama-server");
+    assert!(state.starts_with("built by the engine"), "{state}");
+    assert!(
+        state.contains(&format!("version {}", &commit[..7])),
+        "{state}"
+    );
+    assert!(state.contains("for the processor"), "{state}");
+    assert!(state.contains("--rebuild yes"), "{state}");
     // The build is not a turn: the task took one.
     assert_eq!(told.matches("\"task.attempt_failed\"").count(), 0, "{told}");
 
@@ -190,10 +295,180 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}\n{told}");
     assert_eq!(built.metadata().unwrap().modified().unwrap(), was);
 
-    // A server whose sources hold other repositories is fetched with them.
+    // A server whose sources hold another repository is fetched with it.
     std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
     let sd = spina::server_build::server("sd-server").unwrap();
     assert_eq!(sd, servers.join("bin/sd-server"));
+    assert!(std::fs::read_to_string(servers.join("sd-server.log"))
+        .unwrap()
+        .contains("/leejet/ggml"));
+
+    // Asked for, it is built again, and the old one serves until then.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(spina::server_build::rebuild("llama-server").unwrap(), built);
+    assert!(built.metadata().unwrap().modified().unwrap() > was);
+    assert!(spina::server_build::rebuild("my-own-server")
+        .unwrap_err()
+        .contains("not a server the engine builds"));
+
+    // A version written down is the one fetched, whatever came after it.
+    std::env::remove_var("SPINA_BUILD");
+    let llama = sources.join("ggml-org/llama.cpp");
+    std::fs::write(llama.join("later.txt"), "a later day").unwrap();
+    git(&llama, &["add", "."]);
+    git(&llama, &["commit", "-q", "-m", "later"]);
+    let later = git(&llama, &["rev-parse", "HEAD"]);
+    assert_ne!(later, commit);
+    git(&llama, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
+    assert_eq!(
+        spina::server_build::origin("llama-server").unwrap().1,
+        commit
+    );
+    // The engine's version and the built one agree: doctor asks nothing.
+    // (The real recipe names another commit, so this one still says so.)
+    assert!(spina::server_build::state("llama-server").contains(&commit[..7]));
+
+    // A graphics card the machine cannot be built for after all: the
+    // processor, and the log says why.
+    std::env::set_var("SPINA_GPU", "cuda");
+    spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
+    assert_eq!(
+        spina::server_build::built_for("llama-server").as_deref(),
+        Some("cpu")
+    );
+    let log = std::fs::read_to_string(servers.join("llama-server.log")).unwrap();
+    assert!(log.contains("-DGGML_CUDA=ON"), "{log}");
+    assert!(log.contains("no toolkit for that card here"), "{log}");
+    assert!(log.contains("for the processor instead"), "{log}");
+    // One it can be built for.
+    std::env::set_var("SPINA_GPU", "vulkan");
+    spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
+    assert_eq!(
+        spina::server_build::built_for("llama-server").as_deref(),
+        Some("vulkan")
+    );
+    assert!(spina::server_build::state("llama-server").contains("for vulkan"));
+    std::env::set_var("SPINA_GPU", "off");
+
+    // Without git, the same version comes as the archive its host makes of
+    // it, and what its sources hold inside comes at the commit written down.
+    let archives = root.join("archives");
+    for (repo, at) in [
+        ("ggml-org/llama.cpp", &commit),
+        ("leejet/ggml", &inner_commit),
+    ] {
+        let to = archives.join(repo).join("archive");
+        std::fs::create_dir_all(&to).unwrap();
+        git(
+            &sources.join(repo),
+            &[
+                "archive",
+                "--format=tar.gz",
+                &format!("--prefix=name-{at}/"),
+                "-o",
+                to.join(format!("{at}.tar.gz")).to_str().unwrap(),
+                at,
+            ],
+        );
+    }
+    let served = serve(&archives);
+    std::env::set_var(
+        "SPINA_SOURCES_URL",
+        format!("http://127.0.0.1:{}", served.1),
+    );
+    std::env::set_var("SPINA_GIT", "off");
+    let nested: &'static [spina::server_build::Nested] =
+        Box::leak(Box::new([spina::server_build::Nested {
+            path: "inner",
+            repo: "leejet/ggml",
+            commit: Box::leak(inner_commit.clone().into_boxed_str()),
+        }]));
+    let before = built.metadata().unwrap().modified().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    spina::server_build::make(&recipe(
+        "llama-server",
+        "ggml-org/llama.cpp",
+        &commit,
+        nested,
+    ))
+    .unwrap();
+    assert!(built.metadata().unwrap().modified().unwrap() > before);
+    let log = std::fs::read_to_string(servers.join("llama-server.log")).unwrap();
+    assert!(
+        log.contains(&format!("/ggml-org/llama.cpp/archive/{commit}.tar.gz")),
+        "{log}"
+    );
+    assert!(
+        log.contains(&format!("/leejet/ggml/archive/{inner_commit}.tar.gz")),
+        "{log}"
+    );
+    assert!(!log.contains("git"), "{log}");
+    // The sources of the day have no archive to name.
+    std::env::set_var("SPINA_BUILD", "latest");
+    assert!(spina::server_build::make(&recipe(
+        "sd-server",
+        "leejet/stable-diffusion.cpp",
+        &commit,
+        &[]
+    ))
+    .unwrap_err()
+    .contains("are fetched with git"));
+    std::env::remove_var("SPINA_GIT");
+
+    // A tool the engine fetches for itself is the file it names, or
+    // nothing: laid out whole, its program still a program.
+    let wheel = archives.join("tool-1.0-any.whl");
+    let made = Command::new("python3")
+        .args(["-c", r##"
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED)
+i = zipfile.ZipInfo("tool/bin/tool"); i.external_attr = 0o755 << 16; i.compress_type = zipfile.ZIP_DEFLATED
+z.writestr(i, "#!/bin/sh\necho a tool the engine fetched\n")
+z.writestr("tool/share/notes.txt", "notes")
+z.close()
+"##])
+        .arg(&wheel)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let url: &'static str =
+        Box::leak(format!("http://127.0.0.1:{}/tool-1.0-any.whl", served.1).into_boxed_str());
+    let (os, arch, _) = spina::tools::platform();
+    let package = |sha256: &str| -> &'static [spina::tools::Package] {
+        Box::leak(Box::new([spina::tools::Package {
+            os,
+            arch,
+            libc: "",
+            file: "tool-1.0-any.whl",
+            url,
+            sha256: Box::leak(sha256.to_string().into_boxed_str()),
+        }]))
+    };
+    let tool = |sha256: &str| spina::tools::Tool {
+        name: "tool",
+        version: "1.0",
+        program: "tool/bin/tool",
+        packages: package(sha256),
+    };
+    // Not the file that was named: nothing of it is kept.
+    let wrong = tool(&"0".repeat(64));
+    let why = wrong.get(&servers).unwrap_err();
+    assert!(why.contains("is not the file the engine knows"), "{why}");
+    assert!(wrong.fetched(&servers).is_none());
+    assert!(!servers.join("tools/tool-1.0").exists());
+    // The file that was named.
+    let right = tool(&sha256(&wheel));
+    let program = right.get(&servers).unwrap();
+    assert_eq!(program, servers.join("tools/tool-1.0/tool/bin/tool"));
+    let said = Command::new(&program).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout).trim(),
+        "a tool the engine fetched"
+    );
+    // Found again without the network.
+    drop(served);
+    assert_eq!(right.get(&servers).unwrap(), program);
 
     // A build that fails says where, with the end of its log, and leaves
     // nothing that would pass for a server.
@@ -220,9 +495,10 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         .contains("fetching its sources failed"));
     assert!(!log.exists());
 
+    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
+
     // Told not to build, the engine says what to install and builds nothing.
     std::env::set_var("SPINA_BUILD", "off");
-    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
     let (outcome, told) = run(&dir, "fourth.jsonl");
     assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
     assert!(
@@ -243,5 +519,48 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         .unwrap_err()
         .contains("install it"));
     assert!(spina::server_build::state("my-own-server").starts_with("NOT on this machine"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The engine's own tools, fetched for real (some 250 MB, once) and used
+/// to build a stand-in: what a machine with no compiler goes through.
+///
+///   cargo test --test build -- --ignored --nocapture
+#[test]
+#[ignore = "fetches CMake, Ninja and a compiler from the network"]
+fn a_machine_without_tools_builds_with_the_engine_s_own() {
+    let root: PathBuf = std::env::temp_dir().join(format!("spina-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let sources = root.join("sources");
+    let commit = stand_in(&sources, "ggml-org/llama.cpp", "llama-server");
+    // The tools are kept where the test is told, to be fetched once.
+    let servers = std::env::var_os("SPINA_OWN_TOOLS_AT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("servers"));
+    std::env::set_var("SPINA_SERVERS", &servers);
+    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
+    std::env::set_var("SPINA_TOOLS", "own");
+    std::env::set_var("SPINA_GPU", "cuda");
+    assert!(spina::server_build::state("llama-server").contains("the engine fetches"));
+    let built =
+        spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[]))
+            .unwrap();
+    assert!(built.is_file());
+    let text = std::fs::read_to_string(servers.join("bin/llama-server.txt")).unwrap();
+    // Its own compiler builds for the processor, whatever card is asked.
+    assert!(text.contains("\ncpu\nown tools\n"), "{text}");
+    let log = std::fs::read_to_string(servers.join("llama-server.log")).unwrap();
+    assert!(log.contains("-DCMAKE_CXX_COMPILER_ARG1=c++"), "{log}");
+    assert!(!log.contains("-DGGML_CUDA=ON"), "{log}");
+    for tool in [
+        &spina::tools::CMAKE,
+        &spina::tools::NINJA,
+        &spina::tools::ZIG,
+    ] {
+        assert!(tool.fetched(&servers).is_some(), "{}", tool.name);
+    }
+    // What it built runs.
+    let ran = Command::new(&built).status().unwrap();
+    assert_eq!(ran.code(), Some(2));
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -2,7 +2,8 @@
 // from Hugging Face, each run on this machine by the engine.
 //
 //   spina test examples/studio                   # the whole loop, with no model and no network
-//   spina run  examples/studio memo=memo.wav     # nothing to install: the engine builds the servers it lacks
+//   spina run  examples/studio                   # nothing to install: the engine builds the servers it lacks
+//   spina run  examples/studio memo=mine.wav     # with a recording of your own
 //   spina prepare examples/studio                # builds them and fetches the models ahead of the first run
 //   spina doctor examples/studio                 # says where each of them stands on this machine
 //
@@ -19,10 +20,11 @@ agent ear {
   on fail { retry 1 then notify owner "The memo could not be written down" then abort }
 }
 
-// Writes: llama.cpp's `llama-server`. 491 MB.
+// Writes: llama.cpp's `llama-server`. 1.1 GB: the smallest of the
+// catalogue answers a memo by saying it again more often than not.
 agent writer {
   provider: local
-  model:    hub::text::qwen_0_5b
+  model:    hub::text::qwen_1_5b
   system:   "You answer voice memos: short, warm, and never more than asked."
   on fail { retry 2 then notify owner "The memo was not answered" then abort }
 }
@@ -49,7 +51,9 @@ type Card {
   cover:  Image
 }
 
-main(memo: Audio) -> Card {
+// `memo.wav` beside this file is a ten-word question, read aloud by the
+// voice model below: the example runs as it is, and with any recording.
+main(memo: Audio = "memo.wav") -> Card {
   agent: writer
 
   // A model that hears is given one recording, and hands in what it says.
@@ -59,10 +63,13 @@ main(memo: Audio) -> Card {
     ensure said.words >= 2          else "the memo says something"
   }
 
+  // A small model is tempted to say the memo again: asked for an answer
+  // and held to it, it gives one.
   task answer -> reply: Text {
-    goal: "Answer this voice memo in one friendly sentence: {said}"
-    ensure reply.words <= 30        else "at most thirty words"
-    ensure reply.lines.len == 1     else "one line"
+    goal: "Someone left you this voice memo: \"{said}\" Write the one friendly sentence you answer them with."
+    ensure reply.words <= 30         else "at most thirty words"
+    ensure reply.lines.len == 1      else "one line"
+    ensure reply.lower != said.lower else "an answer to the memo, not the memo again"
   }
 
   // A model that speaks reads its task's goal aloud, and hands in a
@@ -105,4 +112,17 @@ test "an answer that runs on is asked for again" {
   task draw   returns "out/card.png"
   expect done
   expect event ensure.failed in answer
+}
+
+test "the memo said again is not an answer" {
+  run main(memo: "memo.wav") as owner
+  task hear   returns "Can we move the meeting to Friday?"
+  task answer
+    returns "Can we move the meeting to Friday?"
+    then returns "Friday works for me!"
+  task say    returns "out/say.wav"
+  task draw   returns "out/card.png"
+  expect done
+  expect event ensure.failed in answer
+  expect result.reply == "Friday works for me!"
 }

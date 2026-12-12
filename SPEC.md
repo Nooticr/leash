@@ -838,27 +838,50 @@ carries no model runtime of its own.
 One it lacks is built by the engine, the first time a model of its kind is
 run: the sources of `llama-server` (llama.cpp), `whisper-server`
 (whisper.cpp) or `sd-server` (stable-diffusion.cpp) are fetched from their
-project with git, built with CMake, and the program is kept under
+project, built with CMake, and the program is kept under
 `~/.cache/spina/servers`, where every later run finds it. The engine says
 so as it begins, every minute while it goes, and when it is done; the build
 is not a turn of the task that waited for it, and two runs that need the
 same server build it once. It is paid once per machine: on four
 processors, a minute for `whisper-server`, four for `llama-server`, a
-quarter of an hour for `sd-server`.
+quarter of an hour for `sd-server`. A model being fetched says so too,
+and how far it is.
+
+- **The version built is written in the engine**: the commit of each
+  project that this engine was run with, so that two machines build the
+  same server. `SPINA_BUILD=latest` builds the sources of the day instead,
+  and `spina prepare <program> --rebuild yes` builds a server again (after
+  the engine itself moved on, or to change what it is built for); the one
+  built earlier serves until the new one is whole. What a server was built
+  from and for is kept beside it (`bin/<server>.txt`), and `spina doctor`
+  says it.
+- **What the build needs, the engine fetches too.** A machine with CMake
+  and a C++ compiler builds with them. One without is given the engine's
+  own: CMake, Ninja and a compiler (Zig's, which is clang with all it
+  needs beside it), each fetched once from the archive the Python world
+  installs them from, at a version and a checksum written in the engine;
+  an archive that is not the one named is not unpacked. They are kept
+  under `~/.cache/spina/servers/tools` (some 500 MB). Sources come with
+  git where the machine has it, as an archive where it does not.
+- **A graphics card is built for when the machine can build for it**:
+  Metal on Apple's processors, CUDA where `nvidia-smi` and the toolkit's
+  `nvcc` are, Vulkan where a driver and its kit (`glslc`) are. A build for
+  a card that fails is done again for the processor, and the log says
+  why. The engine's own compiler builds for the processor only.
 
 | | |
 |---|---|
-| `spina prepare <program>` | builds the servers and fetches the models now, so that the first run does not wait (and so that a machine can go offline after) |
-| `spina doctor <program>` | says for each model whether its server is on the machine, built by the engine, or yet to be built |
-| `SPINA_SERVERS` | where built servers are kept, instead of `~/.cache/spina/servers` |
-| `SPINA_SOURCES_URL` | a mirror of the projects' repositories, instead of `https://github.com` |
-| `SPINA_BUILD=off` | never build: a missing server is an error that says what to install |
+| `spina prepare <program>` | builds the servers and fetches the models now, so that the first run does not wait (and so that a machine can go offline after); `--rebuild yes` builds the servers again |
+| `spina doctor <program>` | says for each model whether its server is on the machine, built by the engine (which version, for what), or yet to be built |
+| `SPINA_SERVERS` | where built servers and the engine's tools are kept, instead of `~/.cache/spina/servers` |
+| `SPINA_BUILD` | `off`: never build, a missing server is an error that says what to install; `latest`: the sources of the day, not the version the engine names |
+| `SPINA_GPU` | `off` for the processor whatever the machine has; `cuda`, `vulkan` or `metal` to ask for one |
+| `SPINA_TOOLS` | `machine`: build with the machine's own tools or not at all; `own`: with the engine's, whatever the machine has |
+| `SPINA_GIT=off` | sources as archives, on a network that lets no git through |
+| `SPINA_SOURCES_URL`, `SPINA_TOOLS_URL` | mirrors: of the projects' repositories instead of `https://github.com`, of the tools' archives (by file name) instead of PyPI |
 
-The build needs git, CMake and a C++ compiler; where one is missing the
-engine says which and how it is installed on that system, before anything
-is fetched. A server of your own choosing, or one built for a graphics
-card, is one you put on the machine's path or name in `serve`: the engine
-builds only what is missing, for the processor.
+A server of your own choosing is one you put on the machine's path or
+name in `serve`: the engine builds only what is missing.
 
 ```
 agent here {
@@ -2558,8 +2581,8 @@ that holds the certificate.
 | `spina lsp` | the analyzer as a language server, for an editor |
 | `spina test` | plays the program's tests |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
-| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine, or built at the first run |
-| `spina prepare` | builds the servers of the program's models and fetches the models, ahead of the first run |
+| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
+| `spina prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `spina models` | the catalogue: the models a program can name, by what they do |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |

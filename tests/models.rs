@@ -916,7 +916,7 @@ fn refused_at_run(dir: &std::path::Path, src: &str, why: &str) {
 fn the_example_plays_and_names_its_four_models() {
     let p = Program::load("examples/studio").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = p.test();
-    assert_eq!(reports.len(), 2);
+    assert_eq!(reports.len(), 3);
     for r in reports {
         assert!(r.failures.is_empty(), "{}", r.failures.join("\n"));
     }
