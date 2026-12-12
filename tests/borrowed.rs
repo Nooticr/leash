@@ -53,6 +53,47 @@ fn plays(src: &str) {
 
 // ---------------------------------------------------------------- compiler
 
+/// What main holds of a written choice and of two kinds of choice is held
+/// the same through an `if` or a `match` that gives a value, and through a
+/// type that may be none.
+#[test]
+fn a_choice_is_held_through_a_value_and_through_what_may_be_none() {
+    let tone = "type Tone = \"warm\" | \"cold\"\nfn tone(n: Int) -> Tone { \"warm\" }";
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            tone,
+            "  let x = if n > 0 { kind } else { tone(n) }\n  let y: Kind = x",
+            "the two branches of the `if` give a Kind and a Tone: two kinds of choice are never a Kind",
+        ),
+        (
+            tone,
+            "  let x = match n { 0 => kind, _ => tone(n) }\n  let y: Kind = x",
+            "the arms of the `match` give a Kind and a Tone: two kinds of choice are never a Kind",
+        ),
+        (
+            tone,
+            "  let x = if n > 0 { let l = [kind, tone(n)]\n l } else { [kind] }\n  let y: List<Kind> = x",
+            "the list holds a Kind and a Tone",
+        ),
+        ("", r#"  let k: Kind? = "zzz""#, r#""zzz" is not a Kind"#),
+        ("", r#"  let k: List<Kind?> = ["zzz"]"#, r#""zzz" is not a Kind"#),
+        ("", r#"  let k: List<Kind?> = ["zzz", none]"#, r#""zzz" is not a Kind"#),
+        (
+            "type Card { kind: Kind?, tags: List<Kind?> }",
+            r#"  let c = Card { kind: "bug", tags: ["zzz", none] }"#,
+            r#""zzz" is not a Kind"#,
+        ),
+    ];
+    for (decls, body, why) in cases {
+        refused(&program(decls, body), why);
+    }
+    // Two kinds of choice are a text, and fine where a text is wanted.
+    accepted(&program(
+        tone,
+        "  let x = if n > 0 { kind } else { tone(n) }\n  let y: Text = x\n  let k: List<Kind?> = [\"bug\", none] + [kind]\n  let j: Kind? = \"bug\"",
+    ));
+}
+
 #[test]
 fn a_match_takes_every_value_once() {
     let cases: &[(&str, &str)] = &[

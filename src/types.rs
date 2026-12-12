@@ -29,6 +29,9 @@ struct Typer<'a> {
     /// bound to one is marked in its own scope (`mixed_key`), so that it
     /// goes with the name: shadowed, rebound or out of scope, it is gone.
     mixed: HashMap<usize, String>,
+    /// What `one_type` just saw of two kinds of choice, for the `if` or the
+    /// `match` it was asked by.
+    one_mix: Option<String>,
 }
 
 /// The key, beside a name in its scope, that says the name holds two kinds
@@ -103,6 +106,7 @@ pub fn check(f: &File) -> Vec<String> {
         yield_mix: vec![],
         lit: None,
         mixed: HashMap::new(),
+        one_mix: None,
     };
     for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
         if let Hook::Gate(_, cond, src) = h {
@@ -340,9 +344,19 @@ impl Typer<'_> {
             // Where one of a few texts is wanted (or a list of them), only
             // that very type fits, or a text written out that is one of its
             // choices. Any other text could be anything.
+            // Through what may be none too: a `List<Kind?>`.
             let (mut inner_g, mut inner_w) = (g, want);
-            while let (Type::List(a), Type::List(b)) = (inner_g, inner_w) {
-                (inner_g, inner_w) = (a, b);
+            loop {
+                match (inner_g, inner_w) {
+                    (Type::List(a), Type::List(b)) => (inner_g, inner_w) = (a, b),
+                    (_, Type::Optional(b)) if !inner_g.is_nothing() => {
+                        inner_w = b;
+                        if let Type::Optional(a) = inner_g {
+                            inner_g = a;
+                        }
+                    }
+                    _ => break,
+                }
             }
             if let Some(choices) = choices_of(inner_w) {
                 if inner_g == inner_w {
@@ -408,8 +422,15 @@ impl Typer<'_> {
             return Some(why.clone());
         }
         match e {
-            // A lambda's own parameter hides any name of the scopes.
-            Expr::Var(n) if locals.iter().any(|(l, _)| l == n) => None,
+            // A lambda's own parameter, or a name of a block, hides any
+            // name of the scopes: a block's name carries its own mark.
+            Expr::Var(n) if locals.iter().any(|(l, _)| l == n) => {
+                let at = locals.iter().rposition(|(l, _)| l == n)?;
+                match locals.get(at + 1) {
+                    Some((k, Some(Type::Named(why)))) if *k == mixed_key(n) => Some(why.clone()),
+                    _ => None,
+                }
+            }
             Expr::Var(n) => {
                 // The scope that binds the name says whether it is mixed.
                 let scope = scopes.iter().rev().find(|s| s.contains_key(n))?;
@@ -423,6 +444,12 @@ impl Typer<'_> {
                 .mixed_in(l, scopes, locals)
                 .or_else(|| self.mixed_in(r, scopes, locals)),
             Expr::List(items) => items.iter().find_map(|i| self.mixed_in(i, scopes, locals)),
+            Expr::If(_, a, b) => self
+                .mixed_in(&a.value, scopes, locals)
+                .or_else(|| self.mixed_in(&b.value, scopes, locals)),
+            Expr::Match(_, arms, _) => arms
+                .iter()
+                .find_map(|arm| self.mixed_in(&arm.body.value, scopes, locals)),
             _ => None,
         }
     }
@@ -438,9 +465,11 @@ impl Typer<'_> {
         locals: &[(String, Ty)],
         line: usize,
     ) {
+        // `List<Kind?>`, `Kind?`: what may be none is held like what is not.
+        let want = want.solid();
         let mut base = want;
         while let Type::List(i) = base {
-            base = i;
+            base = i.solid();
         }
         if choices_of(base).is_none() {
             return;
@@ -487,6 +516,7 @@ impl Typer<'_> {
         let (Some(s), Some(t)) = (&written, want) else {
             return;
         };
+        let t = t.solid();
         if let Some(choices) = choices_of(t) {
             if !choices.contains(s) {
                 self.err(
@@ -759,9 +789,15 @@ impl Typer<'_> {
                 locals.extend(there);
                 let b = self.block(els, scopes, locals, line);
                 locals.truncate(before);
-                self.one_type(vec![a, b], line, "the two branches of the `if`")
+                let t = self.one_type(vec![a, b], line, "the two branches of the `if`");
+                self.mark_mixed(e);
+                t
             }
-            Expr::Match(of, arms, ruled) => self.matched(of, arms, *ruled, scopes, locals, line),
+            Expr::Match(of, arms, ruled) => {
+                let t = self.matched(of, arms, *ruled, scopes, locals, line);
+                self.mark_mixed(e);
+                t
+            }
             Expr::Agent(AgentRef {
                 name, args, names, ..
             }) if self.f.func(name).is_some() || self.f.variant(name).is_some() => {
@@ -950,6 +986,13 @@ impl Typer<'_> {
                                 match d.fields.iter().find(|(f, _)| f == fname) {
                                     Some((_, want)) => {
                                         self.member(x, &Some(want.clone()), line);
+                                        // A list no one type was found for
+                                        // (`["zzz", none]`): what is written
+                                        // out in it is held all the same.
+                                        if got.is_none() {
+                                            let own: Vec<(String, Ty)> = locals.clone();
+                                            self.written_in(x, want, scopes, &own, line);
+                                        }
                                         self.fits(&got, want, line, &format!("`{fname}` of {name}"))
                                     }
                                     None => {
@@ -1445,11 +1488,27 @@ impl Typer<'_> {
         let before = locals.len();
         for (name, e) in &b.lets {
             let t = self.expr(e, scopes, locals, line);
+            let two = self.mixed_in(e, scopes, locals);
             locals.push((name.clone(), t));
+            if let Some(why) = two {
+                locals.push((mixed_key(name), Some(Type::Named(why))));
+            }
         }
         let t = self.expr(&b.value, scopes, locals, line);
+        // What the block gives is what its last value is: its mark too.
+        if let Some(why) = self.mixed_in(&b.value, scopes, locals) {
+            self.mixed.insert(&b.value as *const Expr as usize, why);
+        }
         locals.truncate(before);
         t
+    }
+
+    /// An `if` or a `match` whose ways give two kinds of choice keeps the
+    /// mark of it, as a list does.
+    fn mark_mixed(&mut self, e: &Expr) {
+        if let Some(why) = self.one_mix.take() {
+            self.mixed.insert(e as *const Expr as usize, why);
+        }
     }
 
     /// The one type several values have, when one or the other is given:
@@ -1479,6 +1538,11 @@ impl Typer<'_> {
             );
             return None;
         }
+        // A Kind one way and a Tone the other: a text, and never either.
+        self.one_mix = solid
+            .iter()
+            .find(|t| two_kinds_deep(t, &first))
+            .map(|other| format!("{what} give {} and {}", article(&first), article(other)));
         let same = solid.iter().all(|t| *t == first);
         let one = if same { first } else { plain(&first).clone() };
         Some(if maybe {
@@ -2176,9 +2240,19 @@ impl Typer<'_> {
                         Some(t) => {
                             if let Some(g) = &got {
                                 // Through lists: `List<Kind>` from a list.
+                                // And through what may be none: `Kind?`.
                                 let (mut ig, mut it) = (g, t);
-                                while let (Type::List(x), Type::List(y)) = (ig, it) {
-                                    (ig, it) = (x, y);
+                                loop {
+                                    match (ig, it) {
+                                        (Type::List(x), Type::List(y)) => (ig, it) = (x, y),
+                                        (_, Type::Optional(y)) if !ig.is_nothing() => {
+                                            it = y;
+                                            if let Type::Optional(x) = ig {
+                                                ig = x;
+                                            }
+                                        }
+                                        _ => break,
+                                    }
                                 }
                                 let to_few = choices_of(it).is_some();
                                 // Written out, or one of a few already: held
