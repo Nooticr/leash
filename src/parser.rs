@@ -27,16 +27,30 @@ pub struct Parser<'s> {
     chained: Option<String>,
     /// The full name of each name, in a module (`workflows::email`).
     resolve: Option<&'s Resolve<'s>>,
+    /// What the code in each string's braces may not resolve.
+    str_locals: StrLocals,
+    /// Those of the string read last.
+    last_str: Option<std::rc::Rc<std::collections::HashSet<String>>>,
 }
 
 /// What a name in a module stands for: its full path, when it has one.
 pub type Resolve<'r> = dyn Fn(&str, usize) -> Option<String> + 'r;
 
 /// Paths joined into names, and each name given its full path.
-fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
+/// What a string's `{...}` may not resolve: the names its item binds itself,
+/// by the index of the string's token.
+type StrLocals = std::collections::HashMap<usize, std::rc::Rc<std::collections::HashSet<String>>>;
+
+/// `hidden`: names bound by the item around the code being read (the code
+/// inside a string's braces), which stay its own.
+fn named(
+    toks: Vec<Token>,
+    resolve: Option<&Resolve<'_>>,
+    hidden: &std::collections::HashSet<String>,
+) -> (Vec<Token>, StrLocals) {
     let mut toks = crate::lexer::join_paths(toks);
     let Some(resolve) = resolve else {
-        return toks;
+        return (toks, Default::default());
     };
     let ident = |t: Option<&Token>| match t.map(|t| &t.tok) {
         Some(Tok::Ident(n)) => Some(n.clone()),
@@ -186,6 +200,9 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
         let Tok::Ident(name) = &toks[i].tok else {
             continue;
         };
+        if hidden.contains(name) && !wants_call(&toks, i) {
+            continue;
+        }
         // A field, a method, or the key of a setting or an argument is not
         // a name of the program.
         let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("."));
@@ -205,7 +222,8 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
         let wants_declaration = matches!(
             before.as_deref(),
             Some("run" | "spawn" | "start" | "emit" | "to")
-        ) || matches!(setting.as_deref(), Some("by" | "agent" | "model"));
+        ) || matches!(setting.as_deref(), Some("by" | "agent" | "model"))
+            || wants_call(&toks, i);
         if !declares[i] && !wants_declaration && locals.contains(&(block[i], name.clone())) {
             continue;
         }
@@ -213,7 +231,38 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
             toks[i].tok = Tok::Ident(full);
         }
     }
-    toks
+    // A string's code is read later, on its own: it is given what its item
+    // binds, so `"got {u}"` reads the input `u`, not a rule `u` of the module.
+    let mut by_block: std::collections::HashMap<usize, std::collections::HashSet<String>> =
+        Default::default();
+    for (b, n) in &locals {
+        by_block.entry(*b).or_default().insert(n.clone());
+    }
+    let by_block: std::collections::HashMap<_, _> = by_block
+        .into_iter()
+        .map(|(b, mut set)| {
+            set.extend(hidden.iter().cloned());
+            (b, std::rc::Rc::new(set))
+        })
+        .collect();
+    let mut strs = StrLocals::new();
+    for (i, t) in toks.iter().enumerate() {
+        if matches!(t.tok, Tok::Str(_)) {
+            if let Some(set) = by_block.get(&block[i]) {
+                strs.insert(i, set.clone());
+            } else if !hidden.is_empty() {
+                strs.insert(i, std::rc::Rc::new(hidden.clone()));
+            }
+        }
+    }
+    (toks, strs)
+}
+
+/// `lim(v)`: a name called is a rule (or a function), never a value a block
+/// binds, so a local `lim` hides nothing there.
+fn wants_call(toks: &[Token], i: usize) -> bool {
+    matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym("(")))
+        && !(i > 0 && matches!(toks[i - 1].tok, Tok::Sym(".")))
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -234,7 +283,11 @@ pub fn parse_module<'a>(
     line_off: usize,
     resolve: Option<&'a Resolve<'a>>,
 ) -> PResult<File> {
-    let toks = named(lex(src).map_err(|e| shift(&e, line_off))?, resolve);
+    let (toks, str_locals) = named(
+        lex(src).map_err(|e| shift(&e, line_off))?,
+        resolve,
+        &Default::default(),
+    );
     let mut p = Parser {
         src,
         toks,
@@ -247,6 +300,8 @@ pub fn parse_module<'a>(
         uses_hub: false,
         chained: None,
         resolve,
+        str_locals,
+        last_str: None,
     };
     p.file()
 }
@@ -317,6 +372,9 @@ impl<'s> Parser<'s> {
     }
     fn bump(&mut self) -> Tok {
         let t = self.toks[self.pos].tok.clone();
+        if matches!(t, Tok::Str(_)) {
+            self.last_str = self.str_locals.get(&self.pos).cloned();
+        }
         if self.pos < self.toks.len() - 1 {
             self.pos += 1;
         }
@@ -2844,9 +2902,11 @@ impl<'s> Parser<'s> {
                 return Err(format!("line {line}: unclosed `{{` in string"));
             };
             let inner = &rest[i + 1..i + j];
-            let toks = named(
+            let hidden = self.last_str.clone().unwrap_or_default();
+            let (toks, _) = named(
                 lex(inner).map_err(|e| format!("line {line}: in string: {e}"))?,
                 self.resolve,
+                &hidden,
             );
             let mut p = Parser {
                 src: inner,
@@ -2860,6 +2920,8 @@ impl<'s> Parser<'s> {
                 uses_hub: false,
                 chained: None,
                 resolve: self.resolve,
+                str_locals: Default::default(),
+                last_str: None,
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {

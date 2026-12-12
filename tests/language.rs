@@ -10975,6 +10975,69 @@ main {
         false,
     );
     assert!(text.contains("private to `secret::t`"), "{text}");
+    play(
+        "a_string_reads_its_own_input",
+        &[
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Text {
+  on fail { notify owner "x"  abort }
+  run m::x::go("arg") -> out
+  ensure out.exists
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == "got arg"
+}
+"#,
+            ),
+            (
+                "m/x.spina",
+                r#"rule u(v: Int) = v > 10
+public workflow go(u: Text) -> Text {
+  on fail { notify owner "x"  abort }
+  return "got {u}"
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "a_local_does_not_hide_a_rule_call",
+        &[
+            (
+                "main.spina",
+                r#"rule lim(v: Int) = v > 1000
+use roles { owner }
+main() -> Int {
+  on fail { notify owner "x"  abort }
+  run m::x::go(500) -> out
+  ensure out > 0
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == 500
+}
+"#,
+            ),
+            (
+                "m/x.spina",
+                r#"rule lim(v: Int) = v > 10
+public workflow go(v: Int) -> Int {
+  on fail { notify owner "x"  abort }
+  let lim = 3
+  ensure lim(v) && lim > 0
+  return v
+}
+"#,
+            ),
+        ],
+        true,
+    );
 }
 
 // `answer: [calc]`: a small model works the sum out with the tool and then
