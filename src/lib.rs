@@ -391,6 +391,10 @@ impl Program {
             return Err(unknown);
         }
         merged.locking = locking;
+        // From here on `public` is the program's: every name opened to it,
+        // by its full path.
+        merged.public = public.into_iter().collect();
+        merged.public.sort();
         merged.root = Some(root.clone());
         merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
         let mut errs = check::check(&merged);
@@ -440,6 +444,24 @@ impl Program {
                 .or(self.file.workflows.first())
                 .ok_or_else(|| "this program has no workflow".to_string()),
         }
+    }
+
+    /// The workflow someone outside the program asks to start: the command
+    /// line or the server. A module's workflow is started from outside only
+    /// if it is `public`: what is private to a module is reached through it.
+    /// Runs the program starts itself (a schedule, `spawn`, a signal) are not
+    /// asked here.
+    pub fn startable(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
+        let wf = self.workflow(name)?;
+        if let Some((home, _)) = wf.name.rsplit_once("::") {
+            if !self.file.public.contains(&wf.name) {
+                return Err(format!(
+                    "`{}` is private to `{home}`: write `public` before it to start it from outside the program, or start a workflow that runs it",
+                    wf.name
+                ));
+            }
+        }
+        Ok(wf)
     }
 
     /// Every step with the address it keeps for the whole run.

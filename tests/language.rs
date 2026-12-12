@@ -9599,13 +9599,41 @@ workflow main(word: Text = "hello; ls /") -> Text {
     assert!(run("cat", json!(["lnk/hostname"]))
         .unwrap_err()
         .contains("link"));
-    // A program that leaves its group still holding the output (the
-    // `sleep 1` gives it the time to leave): the call ends at its time anyway.
+    // A program that leaves its group (the `sleep 1` gives it the time to
+    // leave) still carries the call's mark: on Linux it is stopped with the
+    // call, and nothing of it is left running.
+    let alive = |what: &str| {
+        std::process::Command::new("pgrep")
+            .args(["-f", what])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
     let began = std::time::Instant::now();
-    assert!(run("sh", json!(["-c", "setsid sleep 30 & sleep 1"]))
-        .unwrap_err()
-        .contains("outside its group"));
+    let left = run("sh", json!(["-c", "setsid sleep 31.25 & sleep 1"]));
     assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    #[cfg(target_os = "linux")]
+    {
+        assert!(left.is_ok(), "{left:?}");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(
+            !alive("sleep 31.25"),
+            "the detached program outlived its call"
+        );
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = left;
+    // One that also clears its environment on purpose cannot be found: the
+    // call still ends at its time, and says so.
+    let began = std::time::Instant::now();
+    assert!(
+        run("sh", json!(["-c", "env -i setsid sleep 32.25 & sleep 1"]))
+            .unwrap_err()
+            .contains("outside its group")
+    );
+    assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    let _ = std::process::Command::new("pkill")
+        .args(["-f", "sleep 32.25"])
+        .status();
     // A set's folder through a link leads nowhere.
     let original = std::fs::read_to_string(root.join("main.spina")).unwrap();
     let src = original.replace("root: \".\"", "root: \"lnk\"");
@@ -10262,4 +10290,39 @@ main {
     ))
     .unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(p.file.workflow("m::x::main").is_some());
+}
+
+// A module's private workflow is started from outside only through one that
+// runs it; a `main` that returns nothing simply ends.
+#[test]
+fn from_outside_only_what_is_public_starts() {
+    let dir = scratch("outside-start");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(format!("{dir}/jobs")).unwrap();
+    std::fs::write(format!("{dir}/main.spina"), "main { say \"root\" }\n").unwrap();
+    std::fs::write(
+        format!("{dir}/jobs/clean.spina"),
+        "workflow hidden -> Text { return \"h\" }\npublic workflow shown -> Text { return \"s\" }\n",
+    )
+    .unwrap();
+    let start = |w: Option<&str>| {
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_spina"));
+        c.current_dir(&dir).args(["run", "main.spina"]);
+        if let Some(w) = w {
+            c.args(["--workflow", w]);
+        }
+        let j = format!("{dir}/{}.jsonl", w.unwrap_or("main").replace("::", "_"));
+        let _ = std::fs::remove_file(&j);
+        let o = c.args(["--journal", &j]).output().unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr),
+        )
+    };
+    let (ok, out) = start(None);
+    assert!(ok, "{out}");
+    let (ok, out) = start(Some("jobs::clean::shown"));
+    assert!(ok, "{out}");
+    let (ok, out) = start(Some("jobs::clean::hidden"));
+    assert!(!ok && out.contains("private to `jobs::clean`"), "{out}");
 }

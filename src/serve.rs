@@ -493,7 +493,7 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
             &json!({"error": "the body must be a JSON object: {workflow, inputs, context, as}"}),
         );
     }
-    let wf = match server.program.workflow(b["workflow"].as_str()) {
+    let wf = match server.program.startable(b["workflow"].as_str()) {
         Ok(w) => w,
         Err(m) => return respond(stream, 400, &json!({"error": m})),
     };

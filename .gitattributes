@@ -1,0 +1,5 @@
+# GitHub does not know Spina yet (Linguist adds a language once many public
+# repositories use it). Until then, .spina files are shown with Rust's
+# colours: comments, strings, numbers and braces read the same; Spina's own
+# keywords stay plain. The real grammar is editors/vscode/syntaxes/.
+*.spina linguist-language=Rust linguist-detectable=false

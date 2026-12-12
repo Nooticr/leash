@@ -1372,6 +1372,44 @@ impl<'s> Parser<'s> {
             };
             self.toks.insert(i, arrow);
             self.toks.insert(i + 1, word("Text"));
+            // `main { say "hi" }` says what it has to say and is done: with
+            // no result written and no `return` of its own, it returns "".
+            let open = i + 2;
+            if matches!(self.toks.get(open).map(|t| &t.tok), Some(Tok::Sym("{"))) {
+                let (mut depth, mut j, mut returns) = (0, open, false);
+                loop {
+                    match self.toks.get(j).map(|t| &t.tok) {
+                        Some(Tok::Sym("{")) => depth += 1,
+                        Some(Tok::Sym("}")) => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        Some(Tok::Ident(w)) if depth == 1 && w == "return" => returns = true,
+                        None | Some(Tok::Eof) => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
+                if !returns && j < self.toks.len() && matches!(self.toks[j].tok, Tok::Sym("}")) {
+                    let at = self.toks[j].clone();
+                    self.toks.insert(
+                        j,
+                        Token {
+                            tok: Tok::Str(String::new()),
+                            ..at.clone()
+                        },
+                    );
+                    self.toks.insert(
+                        j,
+                        Token {
+                            tok: Tok::Ident("return".into()),
+                            ..at
+                        },
+                    );
+                }
+            }
         }
         self.workflow(true)
     }

@@ -619,7 +619,13 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     if let (None, Some(d)) = (&named, &begun) {
         named = d["workflow"].as_str().map(String::from);
     }
-    let wf = program.workflow(named.as_deref())?;
+    // A new run is started from outside the program; a run already begun
+    // goes on with what it began as.
+    let wf = if begun.is_none() {
+        program.startable(named.as_deref())?
+    } else {
+        program.workflow(named.as_deref())?
+    };
     // Each input is read as what the workflow says it is: `name=42` is the
     // text "42" where a Text is expected, and the number where an Int is.
     for (k, v) in given {

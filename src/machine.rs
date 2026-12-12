@@ -94,6 +94,50 @@ fn capped(mut from: impl Read) -> (Vec<u8>, bool) {
     (kept, more)
 }
 
+/// Every process that still carries this call's mark, stopped. A program
+/// that leaves its group (`setsid`, a daemon) keeps the environment it was
+/// started with, and the mark in it: on Linux the engine finds it by that
+/// and stops it with the call. Only a program that clears its own
+/// environment on purpose escapes this.
+fn stop_marked(mark: &str) {
+    #[cfg(target_os = "linux")]
+    {
+        let wanted = format!("SPINA_CALL={mark}");
+        let me = std::process::id();
+        // A process can start another while the first is being stopped:
+        // look again until none is left, a few times at most.
+        for _ in 0..5 {
+            let mut found = 0;
+            let Ok(entries) = std::fs::read_dir("/proc") else {
+                return;
+            };
+            for e in entries.flatten() {
+                let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                    continue;
+                };
+                if pid == me {
+                    continue;
+                }
+                let Ok(env) = std::fs::read(e.path().join("environ")) else {
+                    continue;
+                };
+                if env.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) {
+                    found += 1;
+                    unsafe {
+                        libc::kill(pid as i32, libc::SIGKILL);
+                    }
+                }
+            }
+            if found == 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = mark;
+}
+
 /// Everything the program started, stopped: it and whatever it left behind.
 fn stop_group(child: &mut std::process::Child) {
     #[cfg(unix)]
@@ -137,6 +181,14 @@ pub fn run(
         }
     }
     cmd.env("SPINA_CALL_KEY", key);
+    // This call's own mark, unique to it, which whatever it starts inherits.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mark = format!(
+        "{}-{}",
+        std::process::id(),
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    cmd.env("SPINA_CALL", &mark);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("`{program}` could not be started: {e}"))?;
@@ -155,6 +207,7 @@ pub fn run(
         }
         if began.elapsed() > limit {
             stop_group(&mut child);
+            stop_marked(&mark);
             return Err(format!(
                 "`{program}` did not finish within {}s and was stopped, with all it had started",
                 limit.as_secs()
@@ -163,8 +216,10 @@ pub fn run(
         std::thread::sleep(Duration::from_millis(20));
     };
     // What it left running in the background is part of the call: it goes
-    // with it, and the output pipes close.
+    // with it, and the output pipes close, a program that left the group
+    // included.
     stop_group(&mut child);
+    stop_marked(&mark);
     let text = |(b, more): (Vec<u8>, bool)| {
         let t = String::from_utf8_lossy(&b).to_string();
         if more || t.chars().count() > MOST {
@@ -175,8 +230,8 @@ pub fn run(
         }
     };
     // The pipes close once the group is gone; one that stays open was
-    // handed to a program that left the group (`setsid`, a daemon), which
-    // the engine cannot stop: the call ends at its time all the same.
+    // handed to a program that left the group and cleared its environment,
+    // which the engine cannot find: the call ends at its time all the same.
     let wait = limit
         .saturating_sub(began.elapsed())
         .max(Duration::from_secs(1));

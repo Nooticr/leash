@@ -126,7 +126,7 @@ pub fn check(f: &File) -> Vec<String> {
             }
             if !c.tools.insert(n) {
                 c.errs
-                    .push(format!("line {}: tool `{n}` is declared twice", e.line));
+                    .push(format!("line {}: tool `{n}` is declared twice: a tool's name is the whole program's, whichever file or set holds it, so give one of them another name", e.line));
             }
         }
     }
