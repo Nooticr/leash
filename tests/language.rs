@@ -8812,3 +8812,210 @@ workflow main() -> Text {
     );
     assert_eq!(host.0, [0, 0, 1, 2]);
 }
+
+// -------------------------------------- what the tenth review found
+
+const NOTE: &str = r#"
+agent a { provider: http url: "http://agent.invalid" }
+tools web { tool fetch(url: Text) -> Text once "Write a note." }
+use roles { owner }
+workflow main(free: Text = "bug") -> Text {
+  agent: a
+  on fail { retry 2 then notify owner "x" then abort }
+  out: Text = task t {
+    goal: "Write it, then say so"
+    tools: [fetch]
+    requires: [fetch]
+    ensure out == "good"   else "the word is {free}"
+  }
+  ensure out.exists
+  return out
+}"#;
+
+#[test]
+fn a_required_tool_that_does_its_thing_once_does_it_once_for_the_task() {
+    // Called, then a wrong hand-in: the next attempt does not owe the call
+    // and may not make it again, whatever arguments it thinks of.
+    let p = accepted(NOTE);
+    let mut host = script(
+        vec![
+            ("fetch", json!({"url": "note v1"})),
+            ("submit", json!({"out": "bad"})),
+            ("fetch", json!({"url": "note v2"})),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Ok(json!("written"))],
+    );
+    let j = scratch("once-required.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.keys.len(), 1, "one write");
+    assert!(
+        host.told.iter().any(|t| t.contains("has done its work")),
+        "{:?}",
+        host.told
+    );
+    // The words of a check are said with the values they speak of.
+    let record = std::fs::read_to_string(&j).unwrap();
+    assert!(record.contains("the word is bug"), "{record}");
+
+    // An open task would do it once a candidate: refused.
+    refused(
+        &NOTE.replace(
+            "requires: [fetch]",
+            "requires: [fetch]\n    explore: 3\n    pick: \"best\"",
+        ),
+        "each candidate would call it",
+    );
+    // A task that never calls what it requires says so when it gives up.
+    let mut host = script(
+        vec![("submit", json!({"out": "good"}))],
+        vec![Ok(json!("w"))],
+    );
+    let r = Engine::new(&accepted(&NOTE.replace("retry 2", "retry 0")), &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("calling `fetch` first") || m.contains("`fetch` was never called")),
+        "{:?}",
+        r.outcome
+    );
+}
+
+#[test]
+fn a_text_becomes_one_of_a_few_through_a_let_that_says_so() {
+    let src = |body: &str| {
+        format!(
+            r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+use roles {{ owner }}
+type Kind = "billing" | "bug"
+type Sev = "low" | "bug"
+tools web {{ tool route(kind: Kind, all: List<Kind>) -> Text "Route." }}
+workflow main(free: Text = "bug") -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+{body}
+  task t -> out: Text {{ goal: "g" ensure out.exists }}
+  ensure out.exists
+  return out
+}}"#
+        )
+    };
+    let good = "  let k: Kind = free\n  let again = k.or(\"billing\")\n  call route(kind: again, all: [k, \"billing\"]) -> r: Text";
+    let p = accepted(&src(good));
+    let run = |free: &str| {
+        let mut host = script(vec![("submit", json!({"out": "x"}))], vec![Ok(json!("ok"))]);
+        Engine::new(&p, &mut host)
+            .run(None, &json!({"free": free}), &json!({}), "owner")
+            .unwrap()
+            .outcome
+    };
+    assert!(matches!(run("bug"), Outcome::Done(_)));
+    assert!(matches!(run("refund"), Outcome::Failed(ref m) if m.contains("`k` is not Kind")));
+    refused(&src("  let k: Kind = \"zzz\""), r#""zzz" is not a Kind"#);
+    refused(&src("  let k: Kind = 3"), "is said to be a Kind");
+    refused(
+        &src("  let k: Kind = free\n  let s: Sev = free\n  ensure [k] == [s]"),
+        "two different types",
+    );
+    refused(
+        &src("  let k: Kind = free\n  call route(kind: k, all: [k] + [free]) -> r: Text"),
+        "is a text, where a Kind is expected",
+    );
+}
+
+#[test]
+fn the_shape_says_nothing_of_a_result_a_fix_will_change() {
+    let p = accepted(&program(
+        r#"  task big -> y: Int { goal: "g" fix: y * 100 ensure y >= 100 && y <= 1000 }
+  task far -> z: Int { goal: "g" ensure z < 9223372036854775807 ensure z > 9223372036854775806 || z > 0 }
+  task rec -> o: Pair { goal: "g" ensure o.n >= 1 && o.n < 10 ensure o.label.exists }
+  ensure o.n > 0
+  return "{y}""#,
+    )
+    .replace("workflow main", "type Pair { n: Int, label: Text }\nworkflow main"));
+    struct Shapes(Vec<Value>);
+    impl Host for &mut Shapes {
+        fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+            let s = req.tools.iter().find(|t| t.name == "submit").unwrap();
+            self.0.push(s.schema.clone());
+            let args = match req.task {
+                "big" => json!({"y": 5}),
+                "far" => json!({"z": 7}),
+                _ => json!({"o": {"n": 3, "label": "x"}}),
+            };
+            Ok(Turn {
+                calls: vec![ToolCall {
+                    id: "c".into(),
+                    name: "submit".into(),
+                    args,
+                }],
+                ..Default::default()
+            })
+        }
+        fn tool_spec(&mut self, full: &str) -> ToolSpec {
+            open_spec(full)
+        }
+        fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            Ok(json!(1))
+        }
+        fn judge(
+            &mut self,
+            _: &spina::ast::AgentDecl,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> Option<bool> {
+            Some(true)
+        }
+        fn handler(&mut self, _: &Call) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let mut host = Shapes(vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "500"),
+        "{:?}",
+        r.outcome
+    );
+    // 5 is what must be written for 500 to be checked: no bound on it.
+    assert!(host.0[0]["properties"]["y"]["minimum"].is_null());
+    // The largest number there is, and no overflow working out the one above.
+    assert_eq!(
+        host.0[1]["properties"]["z"]["maximum"],
+        9223372036854775806i64
+    );
+    // A record's whole numbers have their bounds in the shape too.
+    let n = &host.0[2]["properties"]["o"]["properties"]["n"];
+    assert_eq!(
+        (n["minimum"].as_i64(), n["maximum"].as_i64()),
+        (Some(1), Some(9))
+    );
+}
+
+#[test]
+fn the_name_of_a_result_is_part_of_what_a_task_is_in_either_spelling() {
+    let def = |src: &str| match &accepted(&program(src)).file.workflows[0].body.steps[0] {
+        spina::ast::Step::Task(t) => t.def,
+        _ => panic!("not a task"),
+    };
+    let tail = "\n  ensure 1 == 1\n  return \"x\"";
+    let a = def(&format!(
+        "  out: Text = task t {{ goal: \"g\" ensure out.exists }}{tail}"
+    ));
+    let b = def(&format!(
+        "  res: Text = task t {{ goal: \"g\" ensure res.exists }}{tail}"
+    ));
+    let c = def(&format!(
+        "  out: Text = task t {{ goal: \"g\"   ensure out.exists }}{tail}"
+    ));
+    assert_ne!(a, b, "another name is another task");
+    assert_eq!(a, c, "layout is not");
+}

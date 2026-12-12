@@ -640,7 +640,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let at = self.journal.with(|j| {
                 j.events
                     .iter()
-                    .filter(|e| e["kind"] != "notify.sent" && e["kind"] != "run.held")
+                    .filter(|e| {
+                        // Its own notices and holds do not count as the run
+                        // having moved; a release does.
+                        (e["kind"] != "notify.sent" && e["kind"] != "run.held")
+                            || e["data"]["released"] == true
+                    })
                     .count()
             });
             let was = self.trigger;
@@ -655,8 +660,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             // On record too: whoever looks at the run sees that it is held
             // and why, not a run that seems to be going on.
-            let held = self.trigger ^ key_of(&[&why]);
-            self.emit("1", &wf.name, "run.held", held, json!({"reason": why}));
+            self.emit(
+                "1",
+                &wf.name,
+                "run.held",
+                self.trigger,
+                json!({"reason": why}),
+            );
             self.trigger = was;
             return Outcome::Waiting;
         }
@@ -1156,8 +1166,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.refresh_figures();
                 }
-                Step::Let(name, e, _) => {
+                Step::Let(name, e, _, ty) => {
                     let v = self.ev(e)?;
+                    // Said to be of a type: held to it here.
+                    if let Some(t) = ty {
+                        conform(&v, t, self.file).map_err(|m| {
+                            Stop::Failed(format!("`{name}` is not {}: {m}", expr::type_name(t)))
+                        })?;
+                    }
                     self.bind(name, v);
                 }
                 Step::Call(c) => {
@@ -1819,7 +1835,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"ensure": en.src(), "why": why, "seq": seq, "def": def, "credits": paid}),
                     );
                     if !ok {
-                        let m = format!("ensure failed: {}{}", en.src(), en.says());
+                        let m = format!("ensure failed: {}{}", en.src(), self.said(en));
                         self.note_deciders(&a, path, &m);
                         return Err(Stop::Failed(m));
                     }
@@ -2329,7 +2345,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for en in &t.ensures {
                 // In the program's own words where it gave some: a small
                 // model reads "at most five words" better than a condition.
-                prompt.push_str(&format!("\n- {}{}", en.src(), en.says()));
+                prompt.push_str(&format!("\n- {}{}", en.src(), self.said(en)));
                 if let Ensure::Expr(e, _, _) = en {
                     expr::rules_asked(e, &mut asked);
                     // The values written into a text are known now: say them,
@@ -2394,6 +2410,47 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The tools this attempt has called and been answered by: what the
         // task `requires` is held against it.
         let mut answered_by: Vec<String> = vec![];
+        // A required tool that does its thing once, and did it in an
+        // earlier attempt of this task (refused afterwards, or cut by a dead
+        // process): the thing is done. This attempt does not owe the call
+        // and may not make it again; it is told what was sent and answered.
+        for short in &t.requires {
+            let Some(full) = self.file.full_tool(short) else {
+                continue;
+            };
+            if !self.file.contract(&full).is_some_and(|c| c.once) {
+                continue;
+            }
+            let before = self.journal.with(|j| {
+                let mine: Vec<&Value> = j
+                    .events
+                    .iter()
+                    .filter(|e| e["addr"] == a && e["data"]["tool"] == full.as_str())
+                    .filter(|e| e["data"]["by"].is_null())
+                    .collect();
+                let answer = mine
+                    .iter()
+                    .rev()
+                    .find(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == true)?;
+                let sent = mine.iter().rev().find(|e| e["kind"] == "tool.called");
+                Some((
+                    sent.map(|e| e["data"]["args"].clone())
+                        .unwrap_or(Value::Null),
+                    answer["data"]["result"].clone(),
+                ))
+            });
+            if let Some((sent, answer)) = before {
+                answered_by.push(short.clone());
+                let note = format!(
+                    "\n\n`{short}` was already called for this task, with {}, and answered: {}. It does its work once and is not called again: go on from there and hand in the result.",
+                    expr::short(&sent, 300),
+                    expr::short(&answer, 300)
+                );
+                if let Some(Msg::User(first)) = messages.first_mut() {
+                    first.push_str(&note);
+                }
+            }
+        }
         // The call that failed last, and how many times running it has been
         // made again as it was.
         let mut failed_last: Option<String> = None;
@@ -2503,9 +2560,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 calls: reply.calls.clone(),
             });
             if reply.calls.is_empty() {
-                messages.push(Msg::User(
-                    "Call `submit` with the result, or a tool you need first.".into(),
-                ));
+                messages.push(Msg::User(if owed.is_empty() {
+                    "Call `submit` with the result, or a tool you need first.".into()
+                } else {
+                    format!("Call `{}` now: this task is done with it.", owed[0])
+                }));
                 continue;
             }
             let mut results = vec![];
@@ -2527,6 +2586,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .as_object()
                         .is_some_and(|o| o.len() == 1 && o.contains_key(&t.out_name));
                 // Handing in before the work the task requires: not yet.
+                // (Asked as things stand now: a tool called earlier in this
+                // same reply has answered.)
+                let owed: Vec<&String> = t
+                    .requires
+                    .iter()
+                    .filter(|r| !answered_by.contains(r))
+                    .collect();
                 if (call.name == "submit" || misnamed) && !owed.is_empty() {
                     results.push(ToolResult {
                         id: call.id.clone(),
@@ -2554,7 +2620,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // does have, and the attempt goes on.
                 if self.file.full_tool(&call.name).is_none() {
                     let mut have: Vec<&str> = t.tools.iter().map(String::as_str).collect();
-                    have.push("submit");
+                    if owed.is_empty() {
+                        have.push("submit");
+                    }
                     self.emit(
                         a,
                         p,
@@ -2618,6 +2686,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // done. Nothing is sent, so nothing rests on the service
                     // telling the two calls apart.
                     let again = format!("{full} {}", canonical(&call.args));
+                    // Required, done once, and done: whatever the
+                    // arguments, it is not done a second time.
+                    if c.once && t.requires.contains(&call.name) && answered_by.contains(&call.name)
+                    {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": full, "once": true}),
+                        );
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!(
+                                "`{}` has done its work for this task and is not called again. Hand in the result with `submit`.",
+                                call.name
+                            ),
+                            is_error: false,
+                        });
+                        continue;
+                    }
                     if let Some(told) = unfit_calls.get(&again) {
                         self.emit(
                             a,
@@ -2886,8 +2976,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             messages.push(Msg::ToolResults(results));
         }
+        let never: Vec<String> = t
+            .requires
+            .iter()
+            .filter(|r| !answered_by.contains(r))
+            .map(|r| format!("`{r}`"))
+            .collect();
         Err(Fault::Attempt(
-            format!("no result after {max_turns} turns"),
+            if never.is_empty() {
+                format!("no result after {max_turns} turns")
+            } else {
+                format!(
+                    "no result after {max_turns} turns: {} was never called, and the task requires it",
+                    never.join(" and ")
+                )
+            },
             turns,
         ))
     }
@@ -2993,6 +3096,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         None
     }
 
+    /// `: at most five words`: what a check means in the program's own
+    /// words, with the values it speaks of written in.
+    fn said(&mut self, en: &Ensure) -> String {
+        match en.words() {
+            Some(parts) => format!(": {}", self.render(parts)),
+            None => String::new(),
+        }
+    }
+
     /// The shape of a task's result, with what its checks say of it that a
     /// shape can say: a text that may not be empty, a length it may not
     /// pass, the bounds of a number. A server that writes under this shape
@@ -3000,6 +3112,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// all the same.
     fn result_schema(&self, t: &Task) -> Value {
         let mut schema = expr::schema(&t.out_type, self.file);
+        // A fix stands between what is written and what is checked: what the
+        // checks say then is about the fixed result, not about the reply.
+        if !t.fixes.is_empty() {
+            return schema;
+        }
         let is_text = matches!(t.out_type, Type::Text);
         if is_text && !t.allow_empty {
             schema["minLength"] = json!(1);
@@ -3035,10 +3152,65 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 // `out >= 1`, `out < 2026`
                 (x, ">=") if int && is_out(x) => narrow(schema, "minimum", n, false),
-                (x, ">") if int && is_out(x) => narrow(schema, "minimum", n + 1, false),
+                (x, ">") if int && is_out(x) => {
+                    narrow(schema, "minimum", n.saturating_add(1), false)
+                }
                 (x, "<=") if int && is_out(x) => narrow(schema, "maximum", n, true),
-                (x, "<") if int && is_out(x) => narrow(schema, "maximum", n - 1, true),
+                (x, "<") if int && is_out(x) => {
+                    narrow(schema, "maximum", n.saturating_sub(1), true)
+                }
                 _ => {}
+            }
+        }
+        // `order.quantity >= 1`: the bounds of a record's whole numbers.
+        if let Type::Named(name) = &t.out_type {
+            let whole: Vec<String> = self
+                .file
+                .type_decl(name)
+                .map(|d| {
+                    d.fields
+                        .iter()
+                        .filter(|(_, ty)| *ty == Type::Int)
+                        .map(|(f, _)| f.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for en in &t.ensures {
+                let Ensure::Expr(e, _, _) = en else { continue };
+                let mut parts = vec![e];
+                while let Some(x) = parts.pop() {
+                    let Expr::Binary(l, op, r) = x else { continue };
+                    if *op == "&&" {
+                        parts.push(l);
+                        parts.push(r);
+                        continue;
+                    }
+                    let (Expr::Field(o, f), Expr::Lit(Value::Number(n))) = (&**l, &**r) else {
+                        continue;
+                    };
+                    let (true, Some(n)) = (
+                        whole.contains(f) && matches!(&**o, Expr::Var(v) if v == &t.out_name),
+                        n.as_i64(),
+                    ) else {
+                        continue;
+                    };
+                    let field = &mut schema["properties"][f.as_str()];
+                    let keep = |field: &mut Value, key: &str, v: i64, low: bool| {
+                        let v = match field[key].as_i64() {
+                            Some(old) if low => v.min(old),
+                            Some(old) => v.max(old),
+                            None => v,
+                        };
+                        field[key] = json!(v);
+                    };
+                    match *op {
+                        ">=" => keep(field, "minimum", n, false),
+                        ">" => keep(field, "minimum", n.saturating_add(1), false),
+                        "<=" => keep(field, "maximum", n, true),
+                        "<" => keep(field, "maximum", n.saturating_sub(1), true),
+                        _ => {}
+                    }
+                }
             }
         }
         // `tags.len == 3`: a list of exactly, at least or at most so many.
@@ -3198,7 +3370,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     },
                     _ => String::new(),
                 };
-                failed.push(format!("ensure failed: {}{was}{}", en.src(), en.says()));
+                let words = self.said(en);
+                failed.push(format!("ensure failed: {}{was}{words}", en.src()));
             }
         }
         self.scopes.pop();

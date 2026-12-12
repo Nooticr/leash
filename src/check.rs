@@ -1579,7 +1579,10 @@ impl<'a> Checker<'a> {
                     self.bind(scopes, &a.out_name, a.line);
                 }
                 Step::Seq(list) => self.steps(list, scopes, inh, true),
-                Step::Let(name, e, line) => {
+                Step::Let(name, e, line, ty) => {
+                    if let Some(t) = ty {
+                        self.ty(t, *line);
+                    }
                     self.names(e, scopes, &mut vec![], *line);
                     self.bind(scopes, name, *line);
                 }
@@ -1780,10 +1783,13 @@ impl<'a> Checker<'a> {
 
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
-            Ensure::Expr(e, _, _) => {
+            Ensure::Expr(e, _, words) => {
                 self.in_ensure = true;
                 self.names(e, scopes, &mut vec![], line);
                 self.in_ensure = false;
+                if let Some(parts) = words {
+                    self.parts(parts, scopes, line);
+                }
             }
             Ensure::Judge(parts, _) => self.parts(parts, scopes, line),
         }

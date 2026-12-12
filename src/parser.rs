@@ -18,6 +18,8 @@ pub struct Parser<'s> {
     /// `note: Text = task draft { ... }`: what the task about to be read
     /// hands in, said before it.
     named: Option<(String, Type)>,
+    /// Where that began: the name of the result is part of what the task is.
+    named_at: Option<usize>,
     /// The hidden name of the `else if` about to be read, when the chain it
     /// belongs to has a name on its left.
     chained: Option<String>,
@@ -39,6 +41,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         blocks: 0,
         explore: (None, None),
         named: None,
+        named_at: None,
         chained: None,
     };
     p.file()
@@ -1384,6 +1387,7 @@ impl<'s> Parser<'s> {
             if matches!(self.peek_n(k), Tok::Sym("="))
                 && matches!(self.peek_n(k + 1), Tok::Ident(w) if w == "task")
             {
+                self.named_at = Some(self.pos);
                 let name = self.ident()?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
@@ -1397,6 +1401,12 @@ impl<'s> Parser<'s> {
             t.num = next_num(n);
             match std::mem::take(&mut self.explore) {
                 (None, None) => Ok(Step::Task(t)),
+                // Each candidate would have to call the tool: a tool that
+                // writes would write once a candidate.
+                (Some(_), Some(_)) if !t.requires.is_empty() => Err(format!(
+                    "line {line}: task `{}` is open (`explore`) and `requires` a tool: each candidate would call it. Do the tool's work in a task of its own",
+                    t.name
+                )),
                 (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
                     Ok(self.explored(t, count, criterion, n))
                 }
@@ -1458,17 +1468,24 @@ impl<'s> Parser<'s> {
             }))
         } else if self.is_kw("let")
             && matches!(self.peek_n(1), Tok::Ident(_))
-            && matches!(self.peek_n(2), Tok::Sym("="))
+            && matches!(self.peek_n(2), Tok::Sym("=") | Tok::Sym(":"))
         {
             self.bump();
             // `let x = if …`, `let xs = for …`, `let x = repeat …`: the same
             // as without `let`, which is how anyone would first write it.
-            if matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat") {
+            if matches!(self.peek_n(1), Tok::Sym("="))
+                && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat")
+            {
                 return self.step(n);
             }
             let name = self.ident()?;
+            let ty = if self.eat_sym(":") {
+                Some(self.ty()?)
+            } else {
+                None
+            };
             self.expect_sym("=")?;
-            Ok(Step::Let(name, self.expr()?, line))
+            Ok(Step::Let(name, self.expr()?, line, ty))
         } else if self.is_kw("say")
             && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
         {
@@ -1913,7 +1930,7 @@ impl<'s> Parser<'s> {
 
     fn task(&mut self) -> PResult<Task> {
         let line = self.line();
-        let start = self.pos;
+        let start = self.named_at.take().unwrap_or(self.pos);
         self.expect_kw("task")?;
         let name = self.ident()?;
         let (out_name, out_type) = match self.named.take() {
@@ -2059,7 +2076,8 @@ impl<'s> Parser<'s> {
         // who reads why it failed.
         let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
             self.bump();
-            Some(self.string()?)
+            let raw = self.raw_string()?;
+            Some(self.parts(&raw, line)?)
         } else {
             None
         };
@@ -2282,6 +2300,7 @@ impl<'s> Parser<'s> {
                 blocks: 0,
                 explore: (None, None),
                 named: None,
+                named_at: None,
                 chained: None,
             };
             let e = p.expr()?;

@@ -407,6 +407,15 @@ with the choices. It is a text wherever a text goes (`kind.upper`,
 `Ticket { kind: "other" }`, is refused before anything runs. An agent is
 shown the choices as the shape of what it hands in.
 
+Only the type itself, or one of its choices written out, stands where it is
+wanted: any other text could be anything. A text becomes one of the few
+through a task, an `ask`, a tool's contract, an input, or a `let` that says
+so, which holds it to the type when the run gets there:
+
+```
+let kind: Kind = row.category      // fails the run there if it is not one
+```
+
 **The result first.** A task can say what it makes before its name, as any
 value is named, and lists tools only when it has some:
 
@@ -417,7 +426,10 @@ note: Text = task draft {
 }
 ```
 
-`task draft -> note: Text { … }` is the same task. `else "…"` after an
+`task draft -> note: Text { … }` is the same task. (The same to read and to
+run: a step's fingerprint is taken from how it is written, so re-spelling a
+step that a waiting run has already played is, for `migrate`, a change to
+it.) `else "…"` after an
 `ensure` is what the check means in plain words: the agent is told it with
 the check, and it is in the reason when the check fails.
 
@@ -462,7 +474,13 @@ Until `add_note` has answered there is no `submit` among what the agent is
 offered, so a model held to the shape of its reply cannot hand in first; one
 that does so all the same is told what comes first, and the attempt goes on.
 A required tool marked `once` is no longer offered once it has answered:
-what is left is to hand in.
+what is left is to hand in. And it has then done its work for the task, not
+for the attempt: a later attempt (after a refused hand-in, or a process that
+died) does not owe the call, may not make it again, and is told what was
+sent and what was answered. An open task (`explore`) cannot require a tool:
+each candidate would call it. Where the agent calls tools natively the list
+it is offered stays the same from turn to turn, and the rule is held by the
+engine alone.
 
 **`example`.** One result of the right form, shown to the agent as form and
 not as the answer: `example: "Tools that last!"`, or a record. It is a value
@@ -476,6 +494,8 @@ empty, `out.len <= N`, the bounds of a number (`y > 1900 && y < 2026`), the
 size of a list (`tags.len == 3`), a type's choices. A model server that
 writes under the shape cannot then hand in what these would refuse. The
 checks are made all the same: the shape is a help, the check is the rule.
+Nothing is derived for a task with a `fix`: its checks are about the fixed
+result, not about what is written.
 
 ### Open tasks: several candidates, one kept
 

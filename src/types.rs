@@ -410,8 +410,24 @@ impl Typer<'_> {
                             .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first))) =>
                     {
                         let same = types.iter().all(|t| t.as_ref() == Some(&first));
+                        // `[k, "billing"]`: one of the few, and members of
+                        // it written out.
+                        let chosen = types
+                            .iter()
+                            .flatten()
+                            .find(|t| choices_of(t).is_some())
+                            .cloned();
+                        let all_members = chosen.as_ref().is_some_and(|c| {
+                            let choices = choices_of(c).unwrap_or_default();
+                            items.iter().zip(&types).all(|(item, t)| {
+                                t.as_ref() == Some(c)
+                                    || spelled(item).is_some_and(|s| choices.contains(&s))
+                            })
+                        });
                         Some(Type::List(Box::new(if same {
                             first
+                        } else if all_members {
+                            chosen.unwrap_or(first)
                         } else {
                             plain(&first).clone()
                         })))
@@ -563,6 +579,12 @@ impl Typer<'_> {
                         self.member(r, &a, line);
                         self.member(l, &b, line);
                         if let (Some(x), Some(y)) = (&a, &b) {
+                            // Through lists too: a list of one is never a
+                            // list of the other.
+                            let (mut x, mut y) = (x, y);
+                            while let (Type::List(i), Type::List(j)) = (x, y) {
+                                (x, y) = (i, j);
+                            }
                             if x != y && choices_of(x).is_some() && choices_of(y).is_some() {
                                 self.err(
                                     line,
@@ -595,7 +617,14 @@ impl Typer<'_> {
                     }
                     "+" => match (&a, &b) {
                         (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
-                        (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => a.clone(),
+                        // One of a few texts joined with any text: texts.
+                        (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => {
+                            if x == y {
+                                a.clone()
+                            } else {
+                                Some(Type::List(Box::new(plain(x).clone())))
+                            }
+                        }
                         (Some(Type::Text | Type::Url), _) | (_, Some(Type::Text | Type::Url)) => {
                             Some(Type::Text)
                         }
@@ -616,8 +645,18 @@ impl Typer<'_> {
                 }
             }
             Expr::Call(o, method, args) => {
-                // One of a few texts has a text's methods.
-                let of = self.expr(o, scopes, locals, line).map(|t| {
+                // One of a few texts has a text's methods; `.or` gives back
+                // one of the few when what stands in for it is one.
+                let whole = self.expr(o, scopes, locals, line);
+                if let (Some(t), "or", [Arg::Expr(x)]) = (&whole, method.as_str(), args.as_slice())
+                {
+                    if choices_of(t).is_some() {
+                        let other = self.expr(x, scopes, locals, line);
+                        self.fits(&other, t, line, "what `.or` gives instead");
+                        return whole;
+                    }
+                }
+                let of = whole.map(|t| {
                     if choices_of(&t).is_some() {
                         Type::Text
                     } else {
@@ -1048,8 +1087,32 @@ impl Typer<'_> {
                     }
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
-                Step::Let(name, e, line) => {
+                Step::Let(name, e, line, ty) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
+                    let got = match ty {
+                        // Held to its type when the run gets there. For one
+                        // of a few texts this is the way in from any text:
+                        // written out, it is checked now; worked out, then.
+                        Some(t) => {
+                            self.member(e, &Some(t.clone()), *line);
+                            if let Some(g) = &got {
+                                let via_text = choices_of(t).is_some()
+                                    && matches!(plain(g), Type::Text | Type::Url);
+                                if !via_text && !compatible(g, t) {
+                                    self.err(
+                                        *line,
+                                        format!(
+                                            "`{name}` is said to be {}, and is given {}",
+                                            article(t),
+                                            article(g)
+                                        ),
+                                    );
+                                }
+                            }
+                            Some(t.clone())
+                        }
+                        None => got,
+                    };
                     scopes.last_mut().unwrap().insert(name.clone(), got);
                 }
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),

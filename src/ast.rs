@@ -56,17 +56,17 @@ pub enum Ensure {
     /// A pure expression over the output, with its source text for the
     /// journal, and what it means in plain words when the program says so
     /// (`ensure line.words <= 5 else "at most five words"`).
-    Expr(Expr, String, Option<String>),
+    Expr(Expr, String, Option<Vec<Part>>),
     /// A model's verdict. The weakest check: a task cannot rest on it alone.
     Judge(Vec<Part>, String),
 }
 
 impl Ensure {
-    /// `: at most five words`, when the program says what the check means.
-    pub fn says(&self) -> String {
+    /// What the check means in the program's own words, when it says so.
+    pub fn words(&self) -> Option<&[Part]> {
         match self {
-            Ensure::Expr(_, _, Some(words)) => format!(": {words}"),
-            _ => String::new(),
+            Ensure::Expr(_, _, Some(words)) => Some(words),
+            _ => None,
         }
     }
     pub fn src(&self) -> String {
@@ -509,7 +509,9 @@ pub enum Step {
     /// `call tool(name: value) -> out: Type`: the engine calls a tool itself.
     Call(CallStep),
     /// `let name = value`: a name for a value, worked out without an agent.
-    Let(String, Expr, usize),
+    /// `let name: Kind = value` holds the value to a type when the run gets
+    /// there: the way a text becomes one of a few.
+    Let(String, Expr, usize, Option<Type>),
     /// `say "..."`: a line for whoever follows the run.
     Say(Say),
     /// `wait 30s`: nothing happens for that long.
