@@ -11,8 +11,9 @@ pub enum Type {
     Url,
     /// The answer to an `ask` step: approved or rejected by a human.
     Approval,
-    /// An agent handed to a workflow by whoever runs it: with what it was
-    /// given, to be named there (`agent:`, `by:`, `escalate to`).
+    /// An agent as a value: which one, and what it was given. Handed to a
+    /// workflow, kept in a list or a record, chosen by a task or a person,
+    /// and named where an agent works (`agent:`, `by:`, `escalate to`).
     Agent,
     List(Box<Type>),
     Named(String),
@@ -35,7 +36,7 @@ pub enum Expr {
     /// `name(a, b)`: a `rule` of the file, asked about these values.
     Rule(String, Vec<Expr>),
     /// `senior(company, effort: "high")`: an agent, given a value by name.
-    /// It stands only where an agent is handed to a workflow.
+    /// The value it makes is that agent with what it is given.
     Agent(AgentRef),
 }
 
@@ -178,17 +179,34 @@ pub struct AgentRef {
     /// (`writer(tone: "warm")`). Once the program is whole the values are
     /// in the agent's own order and this is empty.
     pub names: Vec<Option<String>>,
-    /// The name is an input of the workflow, of type `Agent`: the agent is
-    /// whichever was handed over, with what it was given there.
+    /// The name is not an agent of the program but a value that holds one
+    /// (an input, a `let`, the variable of a loop): the agent is whichever
+    /// that is, with what it was given where it was made.
     pub handed: bool,
+    /// `by: desk.worker`: the fields read from that value to reach the agent.
+    pub path: Vec<String>,
     pub line: usize,
+}
+
+impl AgentRef {
+    /// `desk.worker`, as written.
+    pub fn spelled(&self) -> String {
+        let mut s = self.name.clone();
+        for f in &self.path {
+            s.push('.');
+            s.push_str(f);
+        }
+        s
+    }
 }
 
 /// Spelled as what it says, wherever it was written: a program's
 /// fingerprint does not move with its lines.
 impl std::fmt::Debug for AgentRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.args.is_empty() {
+        if !self.path.is_empty() {
+            write!(f, "{:?}", self.spelled())
+        } else if self.args.is_empty() {
             write!(f, "{:?}", self.name)
         } else {
             write!(f, "{:?}{:?}", self.name, self.args)
@@ -453,6 +471,11 @@ pub struct Workflow {
     /// For such a task: the agent it names with `by:` has an `on fail` of
     /// its own. Set once the whole program is read.
     pub by_has_policy: bool,
+    /// Its inputs that are agents whose own `on fail` some task here rests
+    /// on: a task they perform says nothing of failures, and neither does
+    /// any workflow around it. Whoever hands such an agent over hands one
+    /// that has an `on fail`. Set once the whole program is read.
+    pub leans: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -507,8 +530,9 @@ pub struct Run {
     /// (`run welcome(company: c)`). Once the program is whole the values
     /// are in the order of the workflow's inputs and this is empty.
     pub names: Vec<Option<String>>,
-    /// For each value, the agent it names when the input it goes to is an
-    /// `Agent`. Filled once the program is whole.
+    /// For each value, the agent it names outright (`senior`,
+    /// `senior(company)`) when the input it goes to is an `Agent`. Filled
+    /// once the program is whole.
     pub agents: Vec<Option<AgentRef>>,
     pub out_name: String,
     pub line: usize,

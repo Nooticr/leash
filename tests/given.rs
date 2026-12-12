@@ -1,7 +1,8 @@
 //! What is given, and to whom: values by name, values for whoever a failed
 //! task is handed up to, the `on fail` of the agent it reaches, what a
-//! schedule gives the run it begins, an agent handed to a workflow, and the
-//! names a hook's message reads.
+//! schedule gives the run it begins, an agent handed to a workflow or kept
+//! as a value, what a nested workflow is given, and the names a hook's
+//! message reads.
 
 use serde_json::json;
 use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
@@ -880,27 +881,25 @@ workflow review({header}) -> Text {{
             ),
             main,
         ),
-        "`reviewer` is an agent handed to this workflow: it comes with what it was given",
+        "`reviewer` holds an agent, which comes with what it was given",
     );
-    // Whether it says anything of failures is not known here.
+    // It rests on the agent it is handed: the one handed says what
+    // happens on a failure.
     refused(
         &src(
             &review("text: Text, reviewer: Agent", "agent: reviewer"),
             main,
         ),
-        "task `judge_it` has no `on fail`",
+        "`review` leaves what happens on a failure to the agent it is handed as `reviewer`, and agent `plain` has no `on fail`",
     );
-    // An agent is named, not read.
-    refused(
-        &src(
-            &review(
-                "text: Text, reviewer: Agent",
-                &format!("agent: reviewer {on_fail} say \"by {{reviewer}}\""),
-            ),
-            main,
+    // Read as a value, it is its name.
+    accepted(&src(
+        &review(
+            "text: Text, reviewer: Agent",
+            &format!("agent: reviewer {on_fail} say \"by {{reviewer}}\""),
         ),
-        "`reviewer` is an agent handed to this workflow: it is named where an agent works",
-    );
+        main,
+    ));
     // The input says one thing.
     refused(
         &src(
@@ -919,11 +918,11 @@ workflow review({header}) -> Text {{
     for (call, why) in [
         (
             r#"run review("a draft", "plain") -> first"#,
-            "`review` takes an agent as `reviewer`: name one",
+            "is a Text, where an Agent is expected",
         ),
         (
             r#"run review("a draft", nobody) -> first"#,
-            "agent `nobody` is not declared",
+            "`nobody` is read before anything produces it",
         ),
         (
             r#"run review("a draft", senior) -> first"#,
@@ -935,7 +934,7 @@ workflow review({header}) -> Text {{
         ),
         (
             r#"run review(plain, plain) -> first"#,
-            "`plain` is read before anything produces it",
+            "`plain` is an agent; as a value it is written `plain(...)`",
         ),
     ] {
         refused(
@@ -948,30 +947,427 @@ workflow review({header}) -> Text {{
             why,
         );
     }
-    // Values by name are for an agent handed over, not for a value read.
-    refused(
-        &format!("{STAFF}\nmain() {{\n  let who = senior(company: \"Nord\")\n  return \"x\"\n}}"),
-        "`senior(...)` is given a value by name",
-    );
-    // An agent is an input of a workflow, and nothing else.
-    refused(
-        &format!(
-            "{STAFF}\nmain() {{\n  agent: plain\n  {on_fail}\n  task t -> out: Agent {{ goal: \"g\" ensure out.exists }}\n  ensure out.exists\n  return \"x\"\n}}"
-        ),
-        "`Agent` is the type of a workflow's input",
-    );
-    refused(
-        &format!("{STAFF}\ntype Team {{ lead: Agent }}\nmain() {{ return \"x\" }}"),
-        "`Agent` is the type of a workflow's input",
-    );
     // Its default is an agent that needs nothing more.
     refused(
         &format!("{STAFF}\nmain(reviewer: Agent = senior) {{ return \"x\" }}"),
-        "the default of `reviewer`: agent `senior` takes inputs and nothing here gives them",
+        "agent `senior` takes inputs and nothing here gives them",
     );
     refused(
         &format!("{STAFF}\nmain(reviewer: Agent = \"plain\") {{ return \"x\" }}"),
-        "the default of `reviewer` is an agent: name one",
+        "the default of `reviewer` is a Text, where an Agent is expected",
+    );
+}
+
+// --------------------------------------- what a nested workflow is given
+
+#[test]
+fn a_nested_workflow_is_given_its_inputs_where_it_stands() {
+    let src = |nested: &str, after: &str| {
+        format!(
+            r#"{STAFF}
+main(company: Text = "Nord") {{
+  agent: plain
+  on fail {{ notify owner "x" abort }}
+  draft: Text = task write {{ goal: "Write." ensure draft.exists }}
+  {nested}
+  ensure out.exists
+  return {after}
+}}"#
+        )
+    };
+    let polish = r#"workflow polish(text: Text = draft, limit: Int = 3, who: Agent = senior(company)) -> out: Text {
+    agent: who
+    after workflow { notify owner "polished {text} to {limit}" }
+    out: Text = task tidy { goal: "Tidy {text} to {limit} words." ensure out.exists }
+    ensure out.exists
+  }"#;
+    let p = accepted(&src(polish, r#""{draft} {out}""#));
+    let mut host = cast(&[("plain", json!("rough")), ("senior", json!("fine"))]);
+    let journal = scratch("nested.jsonl");
+    let out = run(&p, &mut host, &journal, json!({}));
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == "rough fine"),
+        "{out:?}"
+    );
+    // Its agent is the one it was given, with what that one was given.
+    assert_eq!(host.systems(), ["Plain.", "Senior at Nord, medium."]);
+    // Its hooks read what it was given.
+    assert!(
+        told(&journal).contains(&("owner".into(), "polished rough to 3".into())),
+        "{:?}",
+        told(&journal)
+    );
+    // Nobody is there to give it anything: each input says its value.
+    refused(
+        &src(
+            r#"workflow polish(text: Text) -> out: Text {
+    out: Text = task tidy { goal: "Tidy {text}." ensure out.exists }
+    ensure out.exists
+  }"#,
+            "out",
+        ),
+        "`polish` is played where it is written, so `text` says its value there",
+    );
+    // Held to what it says it takes.
+    refused(
+        &src(
+            r#"workflow polish(limit: Int = draft) -> out: Text {
+    out: Text = task tidy { goal: "Tidy to {limit}." ensure out.exists }
+    ensure out.exists
+  }"#,
+            "out",
+        ),
+        "`limit`, an input of `polish`, is a Text, where an Int is expected",
+    );
+    // Read where it stands: from what exists there.
+    refused(
+        &src(
+            r#"workflow polish(text: Text = later) -> out: Text {
+    out: Text = task tidy { goal: "Tidy {text}." ensure out.exists }
+    ensure out.exists
+  }"#,
+            "out",
+        ),
+        "`later` is read before anything produces it",
+    );
+    // What it is given is its own: the workflow around does not see it.
+    refused(
+        &src(polish, "text"),
+        "`text` is read before anything produces it",
+    );
+}
+
+// ------------------------------------------------- an agent is a value
+
+const DESK: &str = r#"
+type Desk { topic: Text, worker: Agent }
+
+workflow panel(text: Text, judges: List<Agent>) -> List<Text> {
+  on fail { notify owner "x" abort }
+  verdicts = for judge in judges {
+    task rate -> v: Text { by: judge goal: "Rate {text}" ensure v.exists }
+    yield "{judge}: {v}"
+  }
+  ensure verdicts.len > 0
+  return verdicts
+}
+
+workflow pick(urgent: Bool, company: Text) -> Agent {
+  who = if urgent {
+    yield senior(company, effort: "high")
+  } else {
+    yield junior(company)
+  }
+  return who
+}
+"#;
+
+#[test]
+fn an_agent_is_kept_in_a_list_a_record_and_a_result() {
+    let p = accepted(&format!(
+        r#"{STAFF}{DESK}
+main(company: Text = "Nord") {{
+  agents: [junior(company), senior(company, "high")]
+  on fail {{ notify owner "x" abort }}
+  let desk = Desk {{ topic: "billing", worker: senior() }}
+  run panel("a draft", [junior(), senior(company), plain()]) -> all
+  first: Text = task open {{ by: desk.worker goal: "Open {{desk.topic}}" ensure first.exists }}
+  who: Agent = task route {{ goal: "Who takes this?" ensure who.exists }}
+  last: Text = task close {{ by: who goal: "Close" ensure last.exists }}
+  run pick(true, company) -> chosen
+  end: Text = task sign {{ by: chosen goal: "Sign" ensure end.exists }}
+  ensure end.exists
+  return "{{all.len}} {{all.first}} | {{first}} {{who}} {{last}} {{chosen}} {{end}}"
+}}"#
+    ));
+    // `junior` hands in a name wherever it works: for `route`, an agent's.
+    let mut host = cast(&[("junior", json!("plain")), ("senior", json!("fine"))]);
+    let journal = scratch("values.jsonl");
+    let out = run(&p, &mut host, &journal, json!({}));
+    assert!(
+        // What the loop wrote reads each agent as its name.
+        matches!(&out, Outcome::Done(v) if v == "3 junior: plain | fine plain ok senior fine"),
+        "{out:?}"
+    );
+    assert_eq!(
+        host.systems(),
+        [
+            // The list: one as the workflow gave it its inputs, one given
+            // them there, one that takes none.
+            "Junior at Nord, plain.",
+            "Senior at Nord, medium.",
+            "Plain.",
+            // The record's: `senior()`, as the workflow named it.
+            "Senior at Nord, high.",
+            // `route`, by the first one; `close`, by whoever it chose.
+            "Junior at Nord, plain.",
+            "Plain.",
+            // The one a workflow worked out and returned.
+            "Senior at Nord, high.",
+        ]
+    );
+}
+
+#[test]
+fn an_agent_a_task_chooses_is_one_of_the_program() {
+    let p = accepted(&format!(
+        r#"{STAFF}
+main() {{
+  agent: plain
+  on fail {{ notify owner "nobody was chosen" abort }}
+  who: Agent = task route {{ goal: "Who takes this?" ensure who.exists }}
+  last: Text = task close {{ by: who goal: "Close" ensure last.exists }}
+  ensure last.exists
+  return last
+}}"#
+    ));
+    // The choice is shown to the model as the agents that need nothing more.
+    let shape = spina::expr::schema(&spina::ast::Type::Agent, &p.file);
+    assert_eq!(shape["enum"], json!(["plain"]));
+    // A name that is no agent is a result of the wrong type: refused.
+    let mut host = cast(&[("plain", json!("nobody"))]);
+    let journal = scratch("chosen.jsonl");
+    let out = run(&p, &mut host, &journal, json!({}));
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    assert!(events(&journal)
+        .iter()
+        .any(|e| e.to_string().contains("no agent `nobody`")));
+    // One that needs what nobody gave it is refused too.
+    let mut host = cast(&[("plain", json!("senior"))]);
+    let journal = scratch("chosen2.jsonl");
+    let out = run(&p, &mut host, &journal, json!({}));
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    assert!(events(&journal)
+        .iter()
+        .any(|e| e.to_string().contains("agent `senior` takes `company`")));
+}
+
+#[test]
+fn what_the_compiler_refuses_of_an_agent_as_a_value() {
+    let main = |body: &str| {
+        format!(
+            r#"{STAFF}{DESK}
+main(company: Text = "Nord", text: Text = "a draft") {{
+  agent: plain
+  on fail {{ notify owner "x" abort }}
+  {body}
+  ensure out.exists
+  return out
+}}"#
+        )
+    };
+    let task =
+        |by: &str| format!("out: Text = task t {{ by: {by} goal: \"g\" ensure out.exists }}");
+    accepted(&main(&format!(
+        "let who = senior(company)\n  {}",
+        task("who")
+    )));
+    // Where an agent works, an agent is named, or a value that holds one.
+    refused(
+        &main(&task("text")),
+        "`text` is a Text: where an agent works",
+    );
+    refused(&main(&task("nobody")), "agent `nobody` is not declared");
+    // A value that holds an agent comes with what it was given.
+    refused(
+        &main(&format!(
+            "let who = senior(company)\n  {}",
+            task("who(company)")
+        )),
+        "`who` holds an agent, which comes with what it was given",
+    );
+    // As a value, an agent is written with its brackets.
+    refused(
+        &main(&format!("let who = plain\n  {}", task("who"))),
+        "`plain` is an agent; as a value it is written `plain(...)`",
+    );
+    // Named alone, it has what it needs.
+    refused(
+        &main(&format!("let who = senior()\n  {}", task("who"))),
+        "agent `senior` takes inputs and nothing here gives them",
+    );
+    refused(
+        &main(&format!("let who = senior(tone: \"x\")\n  {}", task("who"))),
+        "agent `senior` has no input `tone`",
+    );
+    refused(
+        &main(&format!("let who = senior(3)\n  {}", task("who"))),
+        "`company`, given to agent `senior`, is an Int",
+    );
+    // One name, one thing.
+    refused(
+        &main(&format!("let plain = senior(company)\n  {}", task("plain"))),
+        "`plain` is an agent of the program and, here, a value that holds one",
+    );
+    // Agents are told apart by name.
+    refused(
+        &main(&format!(
+            "let who = plain()\n  {}\n  ensure who == plain()",
+            task("who")
+        )),
+        "compares an agent: compare its name",
+    );
+    accepted(&main(&format!(
+        "let who = plain()\n  {}\n  ensure \"{{who}}\" == \"plain\"",
+        task("who")
+    )));
+    // An agent goes no further than the program's workflows.
+    refused(
+        &format!("{STAFF}\nagent boss(helper: Agent) {{ provider: http url: \"http://agent.invalid\" }}\nmain() {{ return \"x\" }}"),
+        "an input of agent `boss` cannot hold an agent",
+    );
+    refused(
+        &format!("{STAFF}{DESK}\nsignal moved: Desk\nmain() {{ return \"x\" }}"),
+        "signal `moved` cannot hold an agent",
+    );
+    refused(
+        &format!("{STAFF}\nrule good(a: Agent) = true\nmain() {{ return \"x\" }}"),
+        "the rule `good` cannot hold an agent",
+    );
+}
+
+// -------------------- the `on fail` of an agent a workflow is handed
+
+const STRICT: &str = r#"
+agent strict(company: Text) {
+  provider: http
+  url:      "http://agent.invalid"
+  system:   "Strict at {company}."
+  on fail { notify lead "strict at {company} gave up" abort }
+}
+
+workflow review(text: Text, reviewer: Agent) -> Text {
+  agent: reviewer
+  task judge_it -> verdict: Text { goal: "Is this good? {text}" ensure verdict == "yes" }
+  ensure verdict.exists
+  return verdict
+}
+
+workflow outer(text: Text, r: Agent) -> Text {
+  on fail { notify owner "outer" abort }
+  run review(text, r) -> v
+  ensure v.exists
+  return v
+}
+"#;
+
+#[test]
+fn a_workflow_may_rest_on_the_on_fail_of_the_agent_it_is_handed() {
+    let src = |main: &str| format!("{STAFF}{STRICT}{main}");
+    let main = |call: &str| {
+        format!(
+            "\nmain(company: Text = \"Nord\") {{\n  on fail {{ notify owner \"main\" abort }}\n  {call}\n  ensure first.exists\n  return first\n}}"
+        )
+    };
+    // `review` says nothing of failures: it is handed an agent that does.
+    let p = accepted(&src(&main(
+        r#"run review("a draft", strict(company)) -> first"#,
+    )));
+    assert_eq!(p.file.workflow("review").unwrap().leans, ["reviewer"]);
+    let mut host = cast(&[("strict", json!("no"))]);
+    let journal = scratch("leans.jsonl");
+    let out = run(&p, &mut host, &journal, json!({}));
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    // It is that agent's words that are heard.
+    assert!(
+        told(&journal).contains(&("lead".into(), "strict at Nord gave up".into())),
+        "{:?}",
+        told(&journal)
+    );
+    // One that says nothing of failures is not handed over.
+    refused(
+        &src(&main(r#"run review("a draft", plain) -> first"#)),
+        "`review` leaves what happens on a failure to the agent it is handed as `reviewer`, and agent `plain` has no `on fail`: give `plain` one, or `review`",
+    );
+    // Handing it on is resting on it: the promise is asked one step up.
+    let p = accepted(&src(&main(
+        r#"run outer("a draft", strict(company)) -> first"#,
+    )));
+    assert_eq!(p.file.workflow("outer").unwrap().leans, ["r"]);
+    refused(
+        &src(&main(r#"run outer("a draft", plain) -> first"#)),
+        "`outer` leaves what happens on a failure to the agent it is handed as `r`, and agent `plain` has no `on fail`",
+    );
+    // An agent worked out on the way cannot be read by the compiler.
+    refused(
+        &src(&main(
+            "let who = strict(company)\n  run review(\"a draft\", who) -> first",
+        )),
+        "`review` leaves what happens on a failure to the agent it is handed as `reviewer`: hand it an agent named here",
+    );
+    // A default, a schedule and a test hand one over too.
+    refused(
+        &format!(
+            "{STAFF}{}",
+            STRICT.replace("reviewer: Agent)", "reviewer: Agent = plain)")
+        ),
+        "agent `plain` has no `on fail`",
+    );
+    refused(
+        &format!(
+            "{STAFF}{}",
+            STRICT.replace(
+                "  agent: reviewer\n",
+                "  agent: reviewer\n  schedule every 1d as owner with (text: \"x\", reviewer: plain)\n"
+            )
+        ),
+        "agent `plain` has no `on fail`",
+    );
+    refused(
+        &format!(
+            "{STAFF}{STRICT}\ntest \"t\" {{\n  run review(text: \"x\", reviewer: plain)\n  task judge_it returns \"yes\"\n  expect done\n}}"
+        ),
+        "agent `plain` has no `on fail`",
+    );
+    // From outside, it is looked at before the run begins.
+    let p = accepted(&format!("{STAFF}{STRICT}"));
+    let begin = |inputs: Value, journal: &str| {
+        let mut host = cast(&[("strict", json!("yes")), ("plain", json!("yes"))]);
+        let out = Engine::new(&p, &mut host)
+            .journal(journal)
+            .run(Some("review"), &inputs, &json!({}), "owner")
+            .unwrap()
+            .outcome;
+        (out, host.seen.len())
+    };
+    let (out, turns) = begin(
+        json!({"text": "x", "reviewer": "plain"}),
+        &scratch("leans-out.jsonl"),
+    );
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("agent `plain` has no `on fail`")),
+        "{out:?}"
+    );
+    assert_eq!(turns, 0);
+    let (out, _) = begin(
+        json!({"text": "x", "reviewer": {"agent": "strict", "given": {"company": "Sud"}}}),
+        &scratch("leans-in.jsonl"),
+    );
+    assert!(matches!(&out, Outcome::Done(v) if v == "yes"), "{out:?}");
+    // With an `on fail` of its own, the workflow takes any agent.
+    accepted(&format!(
+        "{STAFF}{}{}",
+        STRICT.replace(
+            "  agent: reviewer\n",
+            "  agent: reviewer\n  on fail { notify owner \"review\" abort }\n"
+        ),
+        main(r#"run review("a draft", plain) -> first"#)
+    ));
+    // An agent a nested workflow is given under a new name is not followed.
+    refused(
+        &format!(
+            r#"{STAFF}
+workflow review(text: Text, reviewer: Agent) -> Text {{
+  workflow inner(c: Agent = reviewer) -> verdict: Text {{
+    agent: c
+    task judge_it -> verdict: Text {{ goal: "Is this good? {{text}}" ensure verdict.exists }}
+    ensure verdict.exists
+  }}
+  ensure verdict.exists
+  return verdict
+}}"#
+        ),
+        "what the agent it is given says of failures cannot be read here",
     );
 }
 

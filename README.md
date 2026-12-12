@@ -210,9 +210,12 @@ does: the workflow that names it hands them over, in order or by name, and
 a task may hand its own. A workflow names as many agents as it needs; the
 first does every task that names nobody. Each agent can carry its own
 `on fail`, which a task plays unless it wrote one itself, and which takes
-over when a task climbs to that agent by `escalate to`. A workflow can be
-handed an agent by the one that runs it, as an input of type `Agent`. An
-address can be the name of a variable of the machine. These lines are from
+over when a task climbs to that agent by `escalate to`. An agent is also a
+value, of type `Agent`: handed to a workflow by the one that runs it, kept
+in a list or a record, chosen by a task. A workflow that says nothing of
+failures rests on the `on fail` of the agent it is handed, and the compiler
+checks every place that hands it one. An address can be the name of a
+variable of the machine. These lines are from
 [`examples/agents`](examples/agents/main.spina):
 
 ```
@@ -232,8 +235,8 @@ agent junior(company: Text, tone: Text = "plain") {
 
 agent expert(kind: Kind) { … }
 
-workflow review(text: Text, checker: Agent) -> Text {   // works with the agent it is handed
-  agent: checker
+workflow review(text: Text, checker: Agent) -> Text {   // works with the agent it is handed,
+  agent: checker                                        // and rests on its `on fail`
   …
 }
 
@@ -244,6 +247,16 @@ workflow main(message: Text, company: Text, tone: Text = "warm",
   kind: Kind = task sort { … }                       // by junior, the first
   advice: Text = task advise { by: expert(kind) … }  // given what `sort` found
   run review(text: reply, checker: checker) -> verdict
+
+  // Written inside another, a workflow says what it is given where it stands.
+  workflow second_look(text: Text = reply, readers: List<Agent> = [checker, billing_desk()])
+      -> notes: List<Text> {
+    notes = for reader in readers {
+      note: Text = task read { by: reader  goal: "One remark on this reply: {text}"  … }
+      yield "{reader}: {note}"                       // an agent reads as its name
+    }
+    …
+  }
   …
 }
 ```

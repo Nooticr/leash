@@ -932,15 +932,21 @@ impl<'s> Parser<'s> {
     fn agent_ref(&mut self) -> PResult<AgentRef> {
         let line = self.line();
         let name = self.ident()?;
-        let (mut args, mut names) = (vec![], vec![]);
+        let (mut args, mut names, mut path) = (vec![], vec![], vec![]);
         if self.is_sym("(") {
             (args, names) = self.given(&name)?;
+        } else {
+            // `desk.worker`: the agent a value holds.
+            while self.eat_sym(".") {
+                path.push(self.ident()?);
+            }
         }
         Ok(AgentRef {
             name,
             args,
             names,
             handed: false,
+            path,
             line,
         })
     }
@@ -1639,9 +1645,14 @@ impl<'s> Parser<'s> {
             }
             self.expect_sym(")")?;
         }
-        if !top && !params.is_empty() {
+        // One written inside another is played where it stands: nobody is
+        // there to give it anything, so each input says its own value.
+        if let (false, Some(p)) = (top, params.iter().find(|p| p.default.is_none())) {
             return Err(format!(
-                "line {line}: nested workflow `{name}` takes no parameters: it reads its parent's scope"
+                "line {line}: `{name}` is played where it is written, so `{}` says its value there: `{}: {} = value`",
+                p.name,
+                p.name,
+                crate::expr::type_name(&p.ty)
             ));
         }
         self.expect_sym("->")?;
@@ -1675,6 +1686,7 @@ impl<'s> Parser<'s> {
             frame: crate::journal::key_of(&[&header.to_string(), &body_frame.to_string()]),
             from_task: false,
             by_has_policy: false,
+            leans: vec![],
         })
     }
 
@@ -1823,6 +1835,7 @@ impl<'s> Parser<'s> {
             frame: def,
             from_task: true,
             by_has_policy: false,
+            leans: vec![],
         })
     }
 
@@ -3081,6 +3094,7 @@ impl<'s> Parser<'s> {
                             args,
                             names,
                             handed: false,
+                            path: vec![],
                             line,
                         }));
                     }

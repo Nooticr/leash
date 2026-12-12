@@ -326,7 +326,6 @@ caller chooses, it takes it as an input, of type `Agent`:
 ```
 workflow review(text: Text, checker: Agent) -> Text {
   agent: checker                        // also: agents: [...], by:, escalate to
-  on fail { retry 1  notify owner "No verdict"  abort }
   verdict: Text = task check { goal: "Is this good? {text}"  ensure … }
   ensure verdict.exists
   return verdict
@@ -344,9 +343,6 @@ workflow main(company: Text, checker: Agent = senior("Atelier Nord")) -> Text {
 
 - The agent comes with what it was given where it was handed over: in the
   workflow that receives it, it is named alone.
-- Whether the agent handed over has an `on fail` of its own is not known
-  where the workflow is written, so its tasks need one on them or on the
-  workflow. If it has one, it is played, as for any agent.
 - From outside (the command line, the server) the input is the agent's
   name, `checker=billing_desk`, for an agent that needs nothing more than
   its defaults, or the name and what it is given:
@@ -354,9 +350,83 @@ workflow main(company: Text, checker: Agent = senior("Atelier Nord")) -> Text {
   against the agent before the run begins. A test and a schedule write it
   as a workflow does: `run main(checker: senior("Sud"))`,
   `schedule … with (checker: senior("Sud"))`.
-- An `Agent` is an input of a workflow or of a task of its own, and nothing
-  else: not a result, not a field, not an item of a list, and not a value
-  to read (`"{checker}"` is refused).
+
+**Resting on its `on fail`.** `review` above says nothing of failures, on
+its task or on itself: it leaves them to the agent it is handed, as a
+workflow may leave them to an agent it names. The compiler then holds
+every place that hands `review` an agent to it: the agent handed has an
+`on fail`.
+
+- `run review(reply, senior(...))`: `senior` has one, or the line is
+  refused, with the two ways out (give `senior` one, or `review`).
+- `run review(reply, checker)`, where `checker` is an input of the workflow
+  that runs it: that workflow now rests on `checker` too, and the same is
+  asked of whoever hands *it* an agent, and so on up.
+- A default, what a schedule gives and what a test gives are looked at the
+  same way. An agent that comes from outside is looked at before the run
+  begins, with its type.
+- A workflow with an `on fail` of its own, or whose tasks have one, rests
+  on nothing: it takes any agent.
+
+Only an agent the compiler can read is followed this way: one named where
+it is handed over, or an input handed on under its own name. An agent
+worked out during the run (see below) is not: a task it performs has an
+`on fail` on it or on a workflow around, and it is not handed to a workflow
+that rests on what it is handed.
+
+### An agent is a value
+
+`Agent` is a type like another. A list holds agents, a record has one for a
+field, a workflow returns one, a `let` names one, a task or a person
+chooses one:
+
+```
+type Desk { topic: Text, worker: Agent }
+
+workflow panel(text: Text, judges: List<Agent>) -> List<Text> {
+  on fail { retry 1  notify owner "A judge gave no verdict"  abort }
+  verdicts = for judge in judges {
+    task rate -> v: Text { by: judge  goal: "Rate this: {text}"  ensure v.exists }
+    yield "{judge}: {v}"                     // an agent reads as its name
+  }
+  ensure verdicts.len == judges.len
+  return verdicts
+}
+
+workflow main(company: Text) -> Text {
+  agents: [junior(company), senior(company, "high")]
+  …
+  let desk = Desk { topic: "billing", worker: senior() }
+  run panel(draft, [junior(), senior(company), billing_desk()]) -> verdicts
+  task open -> first: Text { by: desk.worker  … }
+
+  who: Agent = task route { goal: "Who should take this? {message}"  ensure who.exists }
+  task close -> last: Text { by: who  … }
+  …
+}
+```
+
+- **Written as a value**, an agent has its brackets: `senior(company)`,
+  `senior(company, effort: "high")`. `senior()` is the agent as a workflow
+  around gave it its inputs, or else with its defaults. A bare name is
+  enough where an `Agent` is wanted outright: where an agent works, what a
+  `run` gives an `Agent` input, a default, what a schedule or a test gives.
+- **Named where an agent works** (`agent:`, `agents:`, `by:`,
+  `escalate to`), a value is named alone, by its name or its path
+  (`desk.worker`, `judges.first`): it comes with what it was given where
+  it was made. A value that holds an agent is not named like an agent of
+  the program.
+- **Read as text**, it is its name: `"{judge}"`. Two agents are told apart
+  that way (`"{who}" == "senior"`); `==` on the agents themselves is
+  refused.
+- **Chosen by a task**, it is one of the program's agents: the model is
+  shown the names of those that need nothing more than their defaults, and
+  what it hands in is held to that. A name that is no agent, or an agent
+  that takes what nobody gave it, is a result of the wrong type. An `ask`
+  lets a person choose the same way.
+- An agent stays among workflows, their tasks and their records. A tool
+  neither takes nor answers one, a signal carries none, a rule is not
+  about one, and an agent is not given another.
 
 ### An address the machine holds
 
@@ -715,13 +785,30 @@ task research -> fact: Fact {
 | Kind of workflow | Written | What it reads |
 |---|---|---|
 | root | `workflow name(params) -> Type { … }` | its parameters |
-| nested | `workflow name -> output: Type { … }` inside another | what its parent reads |
+| nested | `workflow name(inputs) -> output: Type { … }` inside another | what its parent reads, and what it is given |
 | reused | `run name(args) -> output` | its arguments only |
 
 What a `run`, a `start` or a `spawn` gives is written in the order of the
 workflow's inputs, or by name, or the first ones in order and the rest by
 name: `run welcome(name, company: "Atelier Nord")`. An input passed over
 keeps its default.
+
+A workflow written inside another is played where it stands, so nobody
+hands it anything: an input of its own says its value there, read from what
+its parent can read as the workflow begins, and held to its type.
+
+```
+workflow polish(text: Text = draft, limit: Int = 80, by_whom: Agent = senior(company)) -> out: Text {
+  agent: by_whom
+  after workflow { notify owner "Polished to {limit} words" }
+  out: Text = task tidy { goal: "Bring this under {limit} words: {text}"  ensure out.words <= limit }
+  ensure out.exists
+}
+```
+
+The names are the nested workflow's own: its tasks, its hooks and its
+agents read them, and the workflow around does not. Moved to the top of the
+file, it is a workflow that a `run` gives the same inputs.
 
 **What an agent is given to read.** The values its task mentions: the names in
 its `goal`, its own `system` text and its `ensure`s. `reads:` adds others. It
@@ -730,8 +817,9 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, and those declared
-with `type Name { field: Type }` or `type Name = "one" | "other"`.
+Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, `Agent` (§2),
+and those declared with `type Name { field: Type }` or
+`type Name = "one" | "other"`.
 
 ```
 type Kind   = "billing" | "bug" | "question"
@@ -1424,9 +1512,15 @@ test "a spike begins the campaign, from where the team stands" {
 - a value given by a name the workflow or the agent does not have, given
   twice, or in order after one given by name; an input with no default
   passed over;
-- an `Agent` anywhere but as an input of a workflow; an agent handed over
-  and then given values, or read as a value; an `Agent` input named like an
-  agent; a value for an `Agent` input that names no agent;
+- an `Agent` in what a tool takes or answers, in a signal, in a rule or in
+  what an agent is given; a value that holds an agent and is then given
+  values, or is named like an agent of the program; an agent's bare name
+  read as a value; `==` between agents; anything but an agent where one
+  works;
+- an agent with no `on fail` handed to a workflow that rests on the
+  `on fail` of the agent it is handed, or an agent the compiler cannot read
+  handed to one;
+- an input of a nested workflow that does not say its value;
 - a `notify` or an `ask` whose message reads a name nothing bears where it
   is played;
 - a schedule that gives an input the workflow does not have, or a value
@@ -1699,10 +1793,13 @@ What the files rest on:
   in an `ensure`.
 - **In a test**, a workflow begun by a `spawn` or a signal is put on record and
   not played.
-- **A nested workflow** takes no inputs: it reads what its parent reads.
-- **An agent handed to a workflow** is assumed, where the workflow is
-  written, to say nothing of failures: its tasks need an `on fail` on them
-  or on the workflow, even when every agent it will ever be handed has one.
+- **An agent worked out during the run** (out of a list or a record,
+  chosen by a task or a person, returned by a workflow) is not followed by
+  the compiler: what it says of failures is not known where it works, so a
+  task it performs has an `on fail` on it or above, and it is not handed to
+  a workflow that rests on the agent it is handed.
+- **An agent chosen by a task or a person** is one that needs nothing more
+  than its defaults: a name is chosen, not what the agent is given.
 - **A hook's message** is checked for names that exist nowhere in its
   workflow, not for whether each is there yet when the hook is played: a
   name produced further down shows as `{?}` until then.

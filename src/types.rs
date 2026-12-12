@@ -193,12 +193,6 @@ pub fn check(f: &File) -> Vec<String> {
                 let Some(p) = w.params.iter().find(|p| &p.name == name) else {
                     continue;
                 };
-                if p.ty == Type::Agent {
-                    if let Some(r) = value.as_agent(s.line) {
-                        t.agent_ref(&r, &scopes);
-                    }
-                    continue;
-                }
                 t.member(value, &Some(p.ty.clone()), s.line);
                 let got = t.expr(value, &scopes, &mut vec![], s.line);
                 t.fits(
@@ -210,11 +204,7 @@ pub fn check(f: &File) -> Vec<String> {
             }
         }
         for p in &w.params {
-            if let (Type::Agent, Some(d)) = (&p.ty, &p.default) {
-                if let Some(r) = d.as_agent(w.line) {
-                    t.agent_ref(&r, &scopes);
-                }
-            } else if let Some(d) = &p.default {
+            if let Some(d) = &p.default {
                 t.member(d, &Some(p.ty.clone()), w.line);
                 let got = t.expr(d, &scopes, &mut vec![], w.line);
                 t.fits(&got, &p.ty, w.line, &format!("the default of `{}`", p.name));
@@ -533,17 +523,7 @@ impl Typer<'_> {
                 }
                 Some(Type::Text)
             }
-            Expr::Var(n) => {
-                let t = Self::lookup(scopes, locals, n);
-                if t == Some(Type::Agent) {
-                    self.err(
-                        line,
-                        format!("`{n}` is an agent handed to this workflow: it is named where an agent works (`agent:`, `by:`, `escalate to`) or handed on (`run w({n})`), not read as a value"),
-                    );
-                    return None;
-                }
-                t
-            }
+            Expr::Var(n) => Self::lookup(scopes, locals, n),
             Expr::Field(o, name) => {
                 let of = self.expr(o, scopes, locals, line);
                 self.field(&of, name, line)
@@ -623,8 +603,12 @@ impl Typer<'_> {
                 }
                 None
             }
-            // Refused by name where it does not belong; typed where it does.
-            Expr::Agent(_) => None,
+            Expr::Agent(r) => self.agent_made(&r.name, &r.args, &r.names, scopes, locals, line),
+            Expr::Rule(name, args)
+                if self.f.rule(name).is_none() && self.f.agent(name).is_some() =>
+            {
+                self.agent_made(name, args, &[], scopes, locals, line)
+            }
             Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
                 for a in args {
                     let got = self.expr(a, scopes, locals, line);
@@ -777,7 +761,12 @@ impl Typer<'_> {
                                 );
                             }
                         }
-                        if let (Some(x), Some(y)) = (&a, &b) {
+                        if a == Some(Type::Agent) || b == Some(Type::Agent) {
+                            self.err(
+                                line,
+                                format!("`{op}` compares an agent: compare its name, as in `\"{{checker}}\" {op} \"senior\"`"),
+                            );
+                        } else if let (Some(x), Some(y)) = (&a, &b) {
                             if !compatible(x, y) {
                                 self.err(
                                     line,
@@ -1077,10 +1066,63 @@ impl Typer<'_> {
         }
     }
 
+    /// `senior(company, effort: "high")` as a value: what it is given is of
+    /// the types the agent takes.
+    fn agent_made(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        names: &[Option<String>],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let agent = self.f.agent(name)?;
+        let ordered =
+            crate::link::in_order("", args, names, &agent.params).unwrap_or_else(|_| args.to_vec());
+        for (x, p) in ordered.iter().zip(&agent.params) {
+            let got = self.expr(x, scopes, locals, line);
+            self.member(x, &Some(p.ty.clone()), line);
+            self.fits(
+                &got,
+                &p.ty,
+                line,
+                &format!("`{}`, given to agent `{name}`,", p.name),
+            );
+        }
+        Some(Type::Agent)
+    }
+
     /// What an agent is given, where it is named, is of the types it takes.
+    /// A value named there holds an agent.
     fn agent_ref(&mut self, r: &AgentRef, scopes: &Scopes) {
         if r.handed {
+            let mut of = Self::lookup(scopes, &[], &r.name);
+            for f in &r.path {
+                of = self.field(&of, f, r.line);
+            }
+            if let Some(t) = of.filter(|t| *t != Type::Agent) {
+                self.err(
+                    r.line,
+                    format!(
+                        "`{}` is {}: where an agent works, an agent is named, or a value that holds one",
+                        r.spelled(),
+                        article(&t)
+                    ),
+                );
+            }
             return;
+        }
+        // One name, one thing: a value that holds an agent is not named
+        // like an agent of the program.
+        if Self::lookup(scopes, &[], &r.name) == Some(Type::Agent) {
+            self.err(
+                r.line,
+                format!(
+                    "`{}` is an agent of the program and, here, a value that holds one: give the value another name",
+                    r.name
+                ),
+            );
         }
         let agent = self.f.agent(&r.name);
         for (i, x) in r.args.iter().enumerate() {
@@ -1195,7 +1237,21 @@ impl Typer<'_> {
                     bind(scopes, &t.out_name, Some(t.out_type.clone()), None);
                 }
                 Step::Workflow(w) => {
-                    scopes.push(HashMap::new());
+                    let mut own = HashMap::new();
+                    for p in &w.params {
+                        if let Some(d) = &p.default {
+                            self.member(d, &Some(p.ty.clone()), w.line);
+                            let got = self.expr(d, scopes, &mut vec![], w.line);
+                            self.fits(
+                                &got,
+                                &p.ty,
+                                w.line,
+                                &format!("`{}`, an input of `{}`,", p.name, w.name),
+                            );
+                        }
+                        own.insert(p.name.clone(), Some(p.ty.clone()));
+                    }
+                    scopes.push(own);
                     self.workflow(w, scopes);
                     scopes.pop();
                     if let Some(n) = &w.out_name {

@@ -1140,6 +1140,7 @@ pub fn team_status(
             file: &program.file,
             globals: &globals,
             scopes: &[],
+            agents: &[],
         };
         met = !team.targets.is_empty();
         for (e, src, _) in &team.targets {

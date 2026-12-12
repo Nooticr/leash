@@ -11,6 +11,10 @@ pub struct Env<'e> {
     pub file: &'e File,
     pub globals: &'e HashMap<String, Value>,
     pub scopes: &'e [HashMap<String, Value>],
+    /// The agents the workflows around have named, each as the value it
+    /// is with what it was given there, the nearest last: what an agent
+    /// named alone in an expression is.
+    pub agents: &'e [(String, Value)],
 }
 
 type Locals = Vec<(String, Value)>;
@@ -32,8 +36,73 @@ impl Env<'_> {
 pub fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
+        // An agent reads as its name.
+        Value::Object(m)
+            if m.len() == 2
+                && m.get("agent").is_some_and(Value::is_string)
+                && m.get("given").is_some_and(Value::is_object) =>
+        {
+            m["agent"].as_str().unwrap_or_default().to_string()
+        }
         other => other.to_string(),
     }
+}
+
+/// The value an agent named in an expression makes: named alone, the agent
+/// as a workflow around gave it its inputs; else the agent with what it is
+/// given here, and its defaults for the rest.
+fn agent_made(
+    decl: &AgentDecl,
+    args: &[Expr],
+    names: &[Option<String>],
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
+    if args.is_empty() {
+        if let Some((_, v)) = env.agents.iter().rev().find(|(n, _)| n == &decl.name) {
+            return Ok(v.clone());
+        }
+    }
+    let what = format!("agent `{}`", decl.name);
+    let ordered =
+        crate::link::in_order(&what, args, names, &decl.params).map_err(|e| e.join("; "))?;
+    if ordered.len() > decl.params.len() {
+        return Err(format!(
+            "agent `{}` takes {} input(s), got {}: it is `{}`",
+            decl.name,
+            decl.params.len(),
+            ordered.len(),
+            decl.signature()
+        ));
+    }
+    let mut given = Map::new();
+    for (i, p) in decl.params.iter().enumerate() {
+        let v = match (ordered.get(i), &p.default) {
+            (Some(e), _) => eval(e, env, locals, host)?,
+            (None, Some(d)) => {
+                let plain = Env {
+                    file: env.file,
+                    globals: env.globals,
+                    scopes: &[],
+                    agents: &[],
+                };
+                eval(d, &plain, &mut vec![], host)?
+            }
+            (None, None) => {
+                return Err(format!(
+                    "agent `{}` takes `{}` and nothing here gives it: it is `{}`",
+                    decl.name,
+                    p.name,
+                    decl.signature()
+                ))
+            }
+        };
+        conform(&v, &p.ty, env.file)
+            .map_err(|m| format!("agent `{}`, `{}`: {m}", decl.name, p.name))?;
+        given.insert(p.name.clone(), v);
+    }
+    Ok(serde_json::json!({"agent": decl.name, "given": given}))
 }
 
 fn field(v: &Value, name: &str) -> Value {
@@ -249,12 +318,12 @@ pub fn eval(
         }
         // What the language itself answers: a run of numbers, the smaller
         // and the larger of two.
-        // Only where an agent is handed over; the compiler keeps it there.
         Expr::Agent(r) => {
-            return Err(format!(
-                "`{}(...)` names an agent: it is handed to a workflow, not read as a value",
-                r.name
-            ))
+            let decl = env
+                .file
+                .agent(&r.name)
+                .ok_or_else(|| format!("no agent `{}`", r.name))?;
+            agent_made(decl, &r.args, &r.names, env, locals, host)?
         }
         Expr::Rule(name, args) if BUILT_IN.contains(&name.as_str()) => {
             let mut given = vec![];
@@ -279,6 +348,15 @@ pub fn eval(
                 }
             }
         }
+        // `senior(company)`: an agent, given its inputs in order. `senior()`
+        // is the agent as a workflow around gave it its inputs, or else
+        // with the defaults it declares.
+        Expr::Rule(name, args)
+            if env.file.rule(name).is_none() && env.file.agent(name).is_some() =>
+        {
+            let decl = env.file.agent(name).expect("just found");
+            agent_made(decl, args, &[], env, locals, host)?
+        }
         Expr::Rule(name, args) => {
             let rule = env
                 .file
@@ -293,6 +371,7 @@ pub fn eval(
                 file: env.file,
                 globals: env.globals,
                 scopes: &[],
+                agents: &[],
             };
             Value::Bool(boolean(
                 eval(&rule.body, &inner, &mut given, host)?,
@@ -824,8 +903,20 @@ pub fn schema(t: &Type, f: &File) -> Value {
         Type::Text => json!({"type": "string"}),
         Type::Int => json!({"type": "integer"}),
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
+        // An agent is chosen by its name, among those that need nothing
+        // more than what they already have.
         Type::Agent => {
-            json!({"type": "string", "description": "The name of an agent of the program"})
+            let ready: Vec<&str> = f
+                .agents
+                .iter()
+                .filter(|a| a.required() == 0)
+                .map(|a| a.name.as_str())
+                .collect();
+            if ready.is_empty() {
+                json!({"type": "string", "description": "The name of an agent of the program"})
+            } else {
+                json!({"type": "string", "enum": ready, "description": "The name of one of these agents"})
+            }
         }
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
         Type::List(inner) => json!({"type": "array", "items": schema(inner, f)}),

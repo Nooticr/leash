@@ -42,6 +42,7 @@ fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
         file,
         globals: &globals,
         scopes: &scopes,
+        agents: &[],
     };
     expr::eval(e, &env, &mut Vec::new(), &mut NoHost)
 }

@@ -219,6 +219,19 @@ pub fn preflight(
             None if p.default.is_none() => return Err(format!("input `{}` is missing", p.name)),
             None => {}
         }
+        // A workflow that leaves failures to the agent it is handed is
+        // handed one that says what happens then.
+        if let (true, Some(v)) = (wf.leans.contains(&p.name), inputs.get(&p.name)) {
+            if let Ok((agent, _)) = expr::agent_given(v, file) {
+                if agent.on_fail.is_none() {
+                    return Err(format!(
+                        "input `{}`: {}",
+                        p.name,
+                        crate::link::unheard(&wf.name, &p.name, &agent.name)
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -281,8 +294,7 @@ struct Rung<'a> {
 }
 
 /// What a run is given when nobody is there to give it: the values written
-/// with a schedule or a test, worked out with nothing around them. A value
-/// for an `Agent` input names an agent.
+/// with a schedule or a test, worked out with nothing around them.
 pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Result<Value, String> {
     let globals: HashMap<String, Value> = file
         .texts
@@ -293,30 +305,15 @@ pub fn plain_inputs(file: &File, wf: &Workflow, given: &[(String, Expr)]) -> Res
         file,
         globals: &globals,
         scopes: &[],
+        agents: &[],
     };
-    let plain = |e: &Expr| expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost);
     let mut inputs = serde_json::Map::new();
     for (name, e) in given {
-        let agent = wf
-            .params
-            .iter()
-            .any(|p| &p.name == name && p.ty == Type::Agent);
-        let v = match (agent, e.as_agent(0)) {
-            (true, Some(r)) => {
-                let decl = file
-                    .agent(&r.name)
-                    .ok_or_else(|| format!("input `{name}`: no agent `{}`", r.name))?;
-                let mut values = serde_json::Map::new();
-                for (x, p) in r.args.iter().zip(&decl.params) {
-                    values.insert(
-                        p.name.clone(),
-                        plain(x).map_err(|m| format!("input `{name}`: {m}"))?,
-                    );
-                }
-                json!({"agent": decl.name, "given": values})
-            }
-            _ => plain(e).map_err(|m| format!("input `{name}`: {m}"))?,
-        };
+        if !wf.params.iter().any(|p| &p.name == name) {
+            continue;
+        }
+        let v = expr::eval(e, &env, &mut Vec::new(), &mut crate::host::NoHost)
+            .map_err(|m| format!("input `{name}`: {m}"))?;
         inputs.insert(name.clone(), v);
     }
     Ok(Value::Object(inputs))
@@ -364,6 +361,8 @@ pub struct Runtime<'a, 'h> {
     /// Every agent the enclosing workflows name, innermost last: a task or
     /// an `escalate to` reaches them by name.
     bound: Vec<Arc<Bound>>,
+    /// The same agents, each as the value it is where one is read.
+    bound_values: Vec<(String, Value)>,
     /// The agents the `on fail` of the enclosing workflows escalate to with
     /// values of their own (`escalate to senior(company)`), each given them
     /// as its workflow began. Found by where the words are in the program.
@@ -437,6 +436,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             system: vec![],
             agents: vec![],
             bound: vec![],
+            bound_values: vec![],
             raised: vec![],
             // Imported texts are values every step can read.
             globals: file
@@ -578,6 +578,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             system: self.system.clone(),
             agents: self.agents.clone(),
             bound: self.bound.clone(),
+            bound_values: self.bound_values.clone(),
             raised: self.raised.clone(),
             globals: self.globals.clone(),
             scopes: self.scopes.clone(),
@@ -643,16 +644,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for p in &wf.params {
             let v = match (inputs.get(&p.name), &p.default) {
                 (Some(v), _) => v.clone(),
-                (None, Some(d)) => {
-                    let made = match p.ty {
-                        Type::Agent => self.agent_value(d, None),
-                        _ => self.eval(d),
-                    };
-                    match made {
-                        Ok(v) => v,
-                        Err(m) => return Outcome::Failed(format!("input `{}`: {m}", p.name)),
-                    }
-                }
+                (None, Some(d)) => match self.eval(d) {
+                    Ok(v) => v,
+                    Err(m) => return Outcome::Failed(format!("input `{}`: {m}", p.name)),
+                },
                 (None, None) => Value::Null,
             };
             if let Err(m) = conform(&v, &p.ty, self.file) {
@@ -867,6 +862,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             file: self.file,
             globals: &self.globals,
             scopes: &self.scopes,
+            agents: &self.bound_values,
         };
         expr::eval(e, &env, &mut Vec::new(), self.host)
     }
@@ -896,6 +892,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             file: self.file,
             globals: &self.globals,
             scopes: &self.scopes,
+            agents: &self.bound_values,
         };
         let mut ms = 0i64;
         let mut guard = Guard {
@@ -962,16 +959,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn bind_agent(&mut self, r: &AgentRef) -> Result<Arc<Bound>, String> {
         let file: &'a File = self.file;
         if r.handed {
-            let v = self
-                .scopes
-                .iter()
-                .rev()
-                .find_map(|s| s.get(&r.name))
-                .cloned()
-                .ok_or_else(|| format!("no agent was handed over as `{}`", r.name))?;
+            if !self.scopes.iter().any(|s| s.contains_key(&r.name)) {
+                return Err(format!("`{}` holds no agent here", r.name));
+            }
+            // Read as any value is: `desk.worker`, `judges.first`.
+            let mut read = Expr::Var(r.name.clone());
+            for f in &r.path {
+                read = Expr::Field(Box::new(read), f.clone());
+            }
+            let v = self.eval(&read)?;
+            if v.is_null() {
+                return Err(format!("`{}` holds no agent here", r.spelled()));
+            }
             return self
                 .agent_from(&v)
-                .map_err(|m| format!("`{}`: {m}", r.name));
+                .map_err(|m| format!("`{}`: {m}", r.spelled()));
         }
         let decl = file
             .agent(&r.name)
@@ -1022,13 +1024,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// The value handed to a workflow for an `Agent` input: the agent the
     /// words name, with what they give it, from what can be read here.
     fn agent_value(&mut self, e: &Expr, named: Option<&AgentRef>) -> Result<Value, String> {
-        let r = match named {
-            Some(r) => r.clone(),
-            None => e
-                .as_agent(0)
-                .ok_or("an agent is named: `senior`, or `senior(value)`")?,
-        };
-        Ok(self.bind_agent(&r)?.value())
+        match named {
+            Some(r) => Ok(self.bind_agent(r)?.value()),
+            // A value like another, which holds an agent.
+            None => self.eval(e),
+        }
     }
 
     /// The agent with its inputs settled: its `system` text and the
@@ -1373,6 +1373,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(first) = named.first() {
             self.agents.push(first.clone());
         }
+        let values_len = self.bound_values.len();
+        self.bound_values
+            .extend(named.iter().map(|b| (b.agent.name.clone(), b.value())));
         self.bound.extend(named);
         let own_system = match &b.system {
             Some(parts) => {
@@ -1444,6 +1447,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.agents.pop();
         }
         self.bound.truncate(bound_len);
+        self.bound_values.truncate(values_len);
         self.raised.truncate(raised_len);
 
         self.hooks.truncate(hooks_len);
@@ -1755,7 +1759,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Step::Workflow(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
                     let p = format!("{path}/{}{idx}", w.name);
-                    self.scopes.push(HashMap::new());
+                    // What it is given is read where it stands, as it
+                    // begins, and held to what it says it takes.
+                    let mut own = HashMap::new();
+                    for input in &w.params {
+                        let Some(d) = &input.default else { continue };
+                        let v = self.ev(d)?;
+                        conform(&v, &input.ty, self.file).map_err(|m| {
+                            Stop::Failed(format!("`{}`, `{}`: {m}", w.name, input.name))
+                        })?;
+                        own.insert(input.name.clone(), v);
+                    }
+                    self.scopes.push(own);
                     let r = self.workflow(w, &a, &p);
                     self.scopes.pop();
                     let v = r?;
