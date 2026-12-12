@@ -122,7 +122,7 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         );
         if !built.is_empty() {
             note.push_str(&format!(
-                " The engine builds {} at the first run in the container (a few minutes, once): the image holds git, cmake and a compiler for that, and what is built is kept with the models.",
+                " The engine builds {} at the first run in the container (minutes, once): the image holds git, cmake and a compiler for that, and what is built is kept with the models.",
                 each(&built)
             ));
         }

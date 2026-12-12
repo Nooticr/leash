@@ -842,7 +842,9 @@ project with git, built with CMake, and the program is kept under
 `~/.cache/spina/servers`, where every later run finds it. The engine says
 so as it begins, every minute while it goes, and when it is done; the build
 is not a turn of the task that waited for it, and two runs that need the
-same server build it once. It takes a few minutes, once per machine.
+same server build it once. It is paid once per machine: on four
+processors, a minute for `whisper-server`, four for `llama-server`, a
+quarter of an hour for `sd-server`.
 
 | | |
 |---|---|
@@ -2838,8 +2840,10 @@ What the files rest on:
   in and one file comes out: no picture is read, none is edited, nothing
   is streamed, and a file made by a run stays under `out/` until someone
   removes it. The default way to serve each kind is the one its server's
-  own documentation gives; the catalogue's models were checked against
-  their repositories, not each run on every machine. `Audio` and `Image`
+  own documentation gives. The catalogue's models were checked against
+  their repositories; four were run for real, one of each kind
+  (`qwen_0_5b`, `whisper_tiny`, `tiny_voca`, `sdxs`), on servers the
+  engine built on Linux, and the others were not. `Audio` and `Image`
   are names of the language now: a program's own type takes another.
 - **A server the engine builds** is built from its project's sources as
   they are that day, with the project's own settings, for the processor:
@@ -2847,7 +2851,8 @@ What the files rest on:
   program, in `<program>.txt`), no graphics card is used, and it is not
   built again when its project moves on (remove it from
   `~/.cache/spina/servers/bin` to have that). The build needs the network,
-  git, CMake and a C++ compiler; the engine installs none of them.
+  git, CMake and a C++ compiler; the engine installs none of them. It was
+  run on Linux; on macOS and Windows it is written and not yet tried.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

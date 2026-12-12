@@ -308,7 +308,7 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     let log = home.join(format!("{}.log", r.program));
     let _ = std::fs::remove_file(&log);
     eprintln!(
-        "spina: `{}` is not on this machine: building it from {} ({url}), once. This takes a few minutes; its log is {}",
+        "spina: `{}` is not on this machine: building it from {} ({url}), once. This takes minutes (the image server, up to a quarter of an hour); its log is {}",
         r.program,
         r.project,
         log.display()
@@ -424,8 +424,7 @@ pub fn state(program: &str) -> String {
         return "NOT on this machine, and `SPINA_BUILD` says not to build it".into();
     }
     match missing_tools().as_slice() {
-        [] => "not on this machine: the engine builds it at the first run (a few minutes, once)"
-            .into(),
+        [] => "not on this machine: the engine builds it at the first run (minutes, once)".into(),
         missing => format!(
             "NOT on this machine, and the engine cannot build it without {}: {}",
             missing.join(", "),
