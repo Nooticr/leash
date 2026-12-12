@@ -353,7 +353,8 @@ is read or written. A search does not go into `.git`, `target` or
 `node_modules`, follows no link, and skips files over 10 MB, which
 `read_file` refuses. An agent never writes the program itself (`*.spina`),
 `tools.lock`, `.env`, a journal (`*.jsonl`) or anything under `.git`, and
-never a folder. In `spina test`, `write_file` writes nothing: a test says
+never a folder; names are compared without case and without trailing dots
+or spaces, as macOS and Windows read them. In `spina test`, `write_file` writes nothing: a test says
 what it answers (`tool write_file returns "..."`), or the call fails.
 The policy speaks of them as any tool: `owner approves spina.write_file`.
 
@@ -365,12 +366,15 @@ tools cli { allow: [git, cargo] root: "." timeout: 30s }
 
 Each one is a tool that takes `args: List<Text>` and answers what it
 printed. It is started directly, never through a shell, so an argument is
-an argument; it runs in `root` (a folder inside the program's directory), with only
+an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
 the call's key in `SPINA_CALL_KEY`; an argument holding a `..`, or a path
-from `/` or `~` (also after `=`, `:`, `@` or a short option such as `-C`),
-is refused; at its `timeout` it is stopped with everything it started, and
-it is read up to 400 KB. A set with `allow` lists programs and nothing
+from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
+one-letter options such as `-uo/x`), or one that goes through a link, is
+refused; at its `timeout` it is stopped with everything it started, and
+it is read up to 400 KB. A program that leaves its group on purpose
+(`setsid`, a daemon) is beyond the engine's reach: the call still ends at
+its time, but that program keeps running. A set with `allow` lists programs and nothing
 else. Ending well is an answer, and so is ending with 1 and nothing on the
 error output (`grep` finding nothing); anything else, a signal included, is
 a failure. This keeps mistakes
@@ -388,8 +392,8 @@ let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k
 
 The second text is a part of the file's name, or a pattern with `*`; it
 must name one file, and a refusal lists what there is. A file already in
-the cache is used without asking the hub, and a download whose size is not
-the one announced is thrown away. `HF_TOKEN`, when set, is sent for gated
+the cache is used without asking the hub, and a download is kept only
+when its size is the one the hub announced. `HF_TOKEN`, when set, is sent for gated
 models, over https only. An agent can run such a model itself:
 
 ```
@@ -402,7 +406,7 @@ agent here {
 
 The engine fetches the model, starts the server on a free port of this
 machine, waits until it answers, speaks to it one JSON object a turn with
-the reply held to its shape, and stops it when the run is over. Inference
+the reply held to its shape, and stops it, with all it started, when the run is over or the engine is interrupted (Ctrl-C). Inference
 is the server's: llama.cpp's `llama-server` by default, or any command
 that serves an OpenAI-shaped API, written with `{model}` and `{port}`.
 

@@ -977,7 +977,17 @@ impl Host for LiveHost {
         // A program of this machine, run directly, in the set's directory.
         if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
             let base = self.file.root.clone().unwrap_or_default();
-            let dir = base.join(ep.root.as_deref().unwrap_or("."));
+            let root = ep.root.as_deref().unwrap_or(".");
+            // The folder itself is reached through no link: written inside,
+            // it must be inside.
+            if crate::machine::arguments_in(&serde_json::json!({ "args": [root] }), Some(&base))
+                .is_err()
+            {
+                return Err(format!(
+                    "`tools {set}`: its `root` goes through a link; give a folder of the program's directory"
+                ));
+            }
+            let dir = base.join(root);
             let limit = ep
                 .timeout
                 .as_deref()

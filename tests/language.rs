@@ -9491,6 +9491,14 @@ workflow main() -> Text {
         "sub/.git/hooks/pre-commit",
         ".",
         "out",
+        "MAIN.SPINA",
+        "Tools.lock",
+        ".ENV",
+        ".Git/config",
+        "run.JSONL",
+        "main.spina.",
+        "main.spina ",
+        ".git./config",
     ] {
         assert!(write(path, true).is_err(), "{path} was written");
     }
@@ -9517,7 +9525,7 @@ fn a_program_of_the_machine_is_run_directly_and_only_if_it_is_allowed() {
             "main.spina",
             r#"
 use roles { owner }
-tools cli { allow: [echo, sleep, ls] root: "." timeout: 1s }
+tools cli { allow: [echo, sleep, ls] root: "." timeout: 3s }
 workflow main(word: Text = "hello; ls /") -> Text {
   on fail { retry 0 then notify owner "x" then abort }
   call echo(args: ["-n", word]) -> said: Text
@@ -9543,7 +9551,7 @@ workflow main(word: Text = "hello; ls /") -> Text {
             root,
             program,
             &json!({"args": args}),
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(3),
             "k",
         )
     };
@@ -9577,6 +9585,38 @@ workflow main(word: Text = "hello; ls /") -> Text {
     assert!(began.elapsed() < std::time::Duration::from_secs(10));
     // Killed by a signal is not an answer.
     assert!(run("sh", json!(["-c", "kill -9 $$"])).is_err());
+    // A path anywhere in a cluster of one-letter options, or after a comma.
+    for args in [
+        json!(["-uo/tmp/x", "a"]),
+        json!(["--x=a,/etc"]),
+        json!(["-xf~/x"]),
+    ] {
+        assert!(run("ls", args.clone()).is_err(), "{args}");
+    }
+    // A link on the way is refused, however the path is written.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", root.join("lnk")).unwrap();
+    assert!(run("cat", json!(["lnk/hostname"]))
+        .unwrap_err()
+        .contains("link"));
+    // A program that leaves its group still holding the output (the
+    // `sleep 1` gives it the time to leave): the call ends at its time anyway.
+    let began = std::time::Instant::now();
+    assert!(run("sh", json!(["-c", "setsid sleep 30 & sleep 1"]))
+        .unwrap_err()
+        .contains("outside its group"));
+    assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    // A set's folder through a link leads nowhere.
+    let original = std::fs::read_to_string(root.join("main.spina")).unwrap();
+    let src = original.replace("root: \".\"", "root: \"lnk\"");
+    std::fs::write(root.join("main.spina"), &src).unwrap();
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let r = Engine::live(&p)
+        .journal(&scratch("cli-link.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(!matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    std::fs::write(root.join("main.spina"), &original).unwrap();
     // A set of programs holds programs only, and its folder stays inside.
     refused(
         &std::fs::read_to_string(root.join("main.spina"))
@@ -9624,11 +9664,16 @@ fn a_model_is_fetched_from_the_hub_once_and_then_read_from_the_cache() {
             let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
             sink.lock().unwrap().push(path.clone());
             let body = if path.starts_with("/api/models/") {
-                json!({"siblings": [{"rfilename": "README.md"}, {"rfilename": "tiny-q4_k_m.gguf"}, {"rfilename": "tiny-q8_0.gguf"}]}).to_string()
+                json!({"siblings": [{"rfilename": "README.md"}, {"rfilename": "tiny-q4_k_m.gguf"}, {"rfilename": "tiny-q8_0.gguf"}, {"rfilename": "cut-q5.gguf"}]}).to_string()
             } else {
                 "GGUF-not-really-a-model".to_string()
             };
             let mut out = &stream;
+            if path.contains("/resolve/") && path.contains("cut-") {
+                // No size said, and the body ends when the connection does.
+                write!(out, "HTTP/1.0 200 OK\r\n\r\nGGUF-cut").unwrap();
+                continue;
+            }
             write!(
                 out,
                 "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -9677,6 +9722,10 @@ workflow main() -> Text {
     let both = spina::hub::pick("someone/tiny-GGUF", "tiny").unwrap_err();
     assert!(both.contains("q4_k_m") && both.contains("q8_0"), "{both}");
     assert!(spina::hub::pick("../etc", "x").is_err());
+    // A file whose size the hub did not say is not kept: a cut one could
+    // not be told from a whole one.
+    assert!(spina::hub::download("someone/tiny-GGUF", "cut-q5").is_err());
+    assert!(!cache.join("someone/tiny-GGUF/cut-q5.gguf").exists());
 }
 
 #[test]

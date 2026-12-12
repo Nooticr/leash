@@ -54,12 +54,61 @@ pub fn model_path(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> 
     Ok(p.to_string_lossy().to_string())
 }
 
+/// The groups of the servers running now, for a signal to stop them: a
+/// server leads a group of its own, so Ctrl-C reaches the engine only.
+#[cfg(unix)]
+static GROUPS: [std::sync::atomic::AtomicI32; 32] =
+    [const { std::sync::atomic::AtomicI32::new(0) }; 32];
+
+#[cfg(unix)]
+extern "C" fn on_signal(sig: libc::c_int) {
+    use std::sync::atomic::Ordering;
+    for g in &GROUPS {
+        let pgid = g.load(Ordering::SeqCst);
+        if pgid > 0 {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+    // Then the engine ends as the signal meant it to.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+#[cfg(unix)]
+fn watch(pgid: i32) {
+    use std::sync::atomic::Ordering;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(sig, on_signal as *const () as libc::sighandler_t);
+        }
+    });
+    for g in &GROUPS {
+        if g.compare_exchange(0, pgid, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            return;
+        }
+    }
+}
+
 /// A server and whatever it started: its whole group goes, then it is
 /// waited for, so nothing outlives the run and no zombie is left.
 fn stop(child: &mut Child) {
     #[cfg(unix)]
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    {
+        use std::sync::atomic::Ordering;
+        let pgid = child.id() as i32;
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+        for g in &GROUPS {
+            let _ = g.compare_exchange(pgid, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -75,6 +124,9 @@ impl Servers {
             if child.try_wait().ok().flatten().is_none() {
                 return Ok(url.clone());
             }
+            // Stopped on its own: what it left behind goes before another
+            // is started.
+            stop(child);
         }
         let model = model_path(a, root)?;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -128,6 +180,8 @@ impl Servers {
             .stderr(Stdio::from(err))
             .spawn()
             .map_err(|e| format!("agent `{}`: `{program}` could not be started: {e}", a.name))?;
+        #[cfg(unix)]
+        watch(child.id() as i32);
         let url = format!("http://127.0.0.1:{port}/v1");
         let probe = ureq::AgentBuilder::new()
             .timeout(Duration::from_secs(5))
@@ -138,6 +192,7 @@ impl Servers {
                 break;
             }
             if let Some(status) = child.try_wait().ok().flatten() {
+                stop(&mut child);
                 let said = std::fs::read_to_string(&log).unwrap_or_default();
                 let tail: String = {
                     let all: Vec<char> = said.trim().chars().collect();

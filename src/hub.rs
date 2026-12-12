@@ -211,7 +211,9 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
         format!("downloading `{file}`: {e}")
     })?;
     out.flush().map_err(|e| e.to_string())?;
-    if expected.is_some_and(|n| n != got) || got == 0 {
+    // Without a size announced, a download cut short could not be told
+    // from a whole one: it is not kept.
+    if expected != Some(got) || got == 0 {
         let _ = std::fs::remove_file(&part);
         return Err(format!(
             "downloading `{file}`: {got} bytes came, {} were announced",

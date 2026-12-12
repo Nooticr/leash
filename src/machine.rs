@@ -24,6 +24,28 @@ const MOST: usize = 100_000;
 /// The arguments a call carries, refused if one reaches outside the set's
 /// directory.
 pub fn arguments(args: &Value) -> Result<Vec<String>, String> {
+    arguments_in(args, None)
+}
+
+/// Whether a path written from `dir` goes through a link on the way: what
+/// is checked as text must be what the program opens.
+fn through_link(dir: &Path, given: &str) -> bool {
+    let mut at = dir.to_path_buf();
+    for part in Path::new(given).components() {
+        if let std::path::Component::Normal(name) = part {
+            at.push(name);
+            match std::fs::symlink_metadata(&at) {
+                Ok(m) if m.file_type().is_symlink() => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+    false
+}
+
+/// The same, and no argument names a path through a link of `dir`.
+pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, String> {
     let list = args["args"]
         .as_array()
         .ok_or("`args` is a list of texts: [\"-n\", \"TODO\", \"src\"]")?;
@@ -33,14 +55,14 @@ pub fn arguments(args: &Value) -> Result<Vec<String>, String> {
             return Err(format!("{a} is not a text: every argument is one"));
         };
         // Every place a path can start in an argument: the argument itself,
-        // after `=`, `:` or `@`, and after a one-letter option (`-C..`,
-        // `-o/x`).
+        // after `=`, `:`, `@` or `,`, and anywhere in a cluster of
+        // one-letter options (`-C..`, `-o/x`, `-uo/x`).
         let mut starts: Vec<&str> = vec![a];
-        for sep in ['=', ':', '@'] {
+        for sep in ['=', ':', '@', ','] {
             starts.extend(a.match_indices(sep).map(|(i, _)| &a[i + 1..]));
         }
-        if a.starts_with('-') && !a.starts_with("--") && a.len() > 2 {
-            starts.push(&a[2..]);
+        if a.starts_with('-') && !a.starts_with("--") {
+            starts.extend(a.char_indices().skip(1).map(|(i, _)| &a[i..]));
         }
         let outside = a.contains("..")
             || a.contains('\0')
@@ -51,6 +73,13 @@ pub fn arguments(args: &Value) -> Result<Vec<String>, String> {
             return Err(format!(
                 "`{a}` reaches outside the directory these programs run in: use paths inside it, without `..`"
             ));
+        }
+        if let Some(dir) = dir {
+            if starts.iter().any(|s| through_link(dir, s)) {
+                return Err(format!(
+                    "`{a}` goes through a link: these programs are given paths without one"
+                ));
+            }
         }
         out.push(a.to_string());
     }
@@ -87,7 +116,7 @@ pub fn run(
     limit: Duration,
     key: &str,
 ) -> Result<Value, String> {
-    let argv = arguments(args)?;
+    let argv = arguments_in(args, Some(dir))?;
     let mut cmd = Command::new(program);
     cmd.args(&argv)
         .current_dir(dir)
@@ -113,8 +142,12 @@ pub fn run(
         .map_err(|e| format!("`{program}` could not be started: {e}"))?;
     let out = child.stdout.take().unwrap();
     let err = child.stderr.take().unwrap();
-    let read_out = std::thread::spawn(move || capped(out));
-    let read_err = std::thread::spawn(move || capped(err));
+    // Read on threads that report back, so that output held open by
+    // something the group kill could not reach does not hold the call.
+    let (to_out, read_out) = std::sync::mpsc::channel();
+    let (to_err, read_err) = std::sync::mpsc::channel();
+    std::thread::spawn(move || to_out.send(capped(out)));
+    std::thread::spawn(move || to_err.send(capped(err)));
     let began = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
@@ -141,10 +174,20 @@ pub fn run(
             t
         }
     };
-    let (stdout, stderr) = (
-        text(read_out.join().unwrap_or_default()),
-        text(read_err.join().unwrap_or_default()),
+    // The pipes close once the group is gone; one that stays open was
+    // handed to a program that left the group (`setsid`, a daemon), which
+    // the engine cannot stop: the call ends at its time all the same.
+    let wait = limit
+        .saturating_sub(began.elapsed())
+        .max(Duration::from_secs(1));
+    let held = format!(
+        "`{program}` left a program running outside its group that holds its output: the call is ended, that program is not stopped"
     );
+    let first = read_out.recv_timeout(wait).map_err(|_| held.clone())?;
+    let second = read_err
+        .recv_timeout(Duration::from_secs(1))
+        .map_err(|_| held)?;
+    let (stdout, stderr) = (text(first), text(second));
     if status.success() || (status.code() == Some(1) && stderr.trim().is_empty()) {
         return Ok(json!(stdout));
     }
