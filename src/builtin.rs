@@ -13,8 +13,10 @@ use serde_json::{json, Value};
 /// The set they live in: `spina.calc`.
 pub const SET: &str = "spina";
 
+type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
+
 /// Name, what the agent is told, what it takes, what it answers.
-fn table() -> Vec<(&'static str, &'static str, Vec<(&'static str, Type)>, Type)> {
+fn table() -> Vec<Entry> {
     let text = || Type::Text;
     vec![
         (
