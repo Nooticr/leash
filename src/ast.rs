@@ -584,6 +584,8 @@ pub struct Endpoint {
     /// as `tool name { describe: "..." input { ... } output: Type }`. Their
     /// `method` is empty: the server makes the request, not the engine.
     pub contracts: Vec<ApiTool>,
+    /// The engine's own tools (`use tools { calc }`): no server behind them.
+    pub builtin: bool,
     pub line: usize,
 }
 

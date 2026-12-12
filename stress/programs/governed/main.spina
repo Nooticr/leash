@@ -15,6 +15,7 @@ agent worker {
 
 tools shop { url: "__TOOLS__" use: [list_orders, record_entry, has_entry, fetch_page] }
 use roles { owner }
+use tools { calc }
 
 type Order { id: Text, item: Text, quantity: Int, unit_cents: Int }
 
@@ -73,9 +74,9 @@ workflow main(book: Text = "nightly") -> Text {
     ensure order.id == "A-103"
   }
   task compute -> total: Int {
-    goal:  "The total in cents of this order: its quantity times its unit price"
+    goal:  "The total in cents of this order: its quantity times its unit price. Work it out with calc."
     reads: [order]
-    tools: []
+    tools: [calc]
     ensure fair(total, order)
   }
   task record -> receipt: Text {

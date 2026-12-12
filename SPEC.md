@@ -267,6 +267,34 @@ does not make a `Text` safe: a tool whose answer is text can answer any text,
 and that text is data for the agent to work on. Give a tool the narrowest
 `output` its use allows.
 
+### The engine's own tools
+
+```
+use tools { calc, word_count }
+```
+
+Some things a model gets wrong and a program gets right every time: a sum,
+the number of words in a sentence, whether a text holds a given word. A small
+model gets them wrong often. The engine brings a few tools for exactly that,
+with no server behind them:
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `calc` | `expression: Text` (numbers, `+ - * / %`, brackets) | `Text`: the result, whole when it is whole |
+| `sum` | `numbers: List<Int>` | `Int` |
+| `word_count` | `text: Text` | `Int` |
+| `char_count` | `text: Text` | `Int` |
+| `first_words` | `text: Text, words: Int` | `Text`: the text cut to that many words |
+| `contains` | `text: Text, part: Text` | `Bool`, letter for letter |
+
+They are tools like any other: a task is offered them in its `tools:`, a
+`call` or a `check` uses them with no model at all, and the policy speaks of
+them as `spina.calc`. Each has its contract, is the same on every machine and
+needs no lock; under `tools verified only` they are verified as they stand.
+Where the answer must be exact, a `call` is better than a task with a tool:
+`call calc(expression: "{order.quantity} * {order.unit_cents}") -> total: Text`
+asks no model anything.
+
 ### The lock: the tool that was read is the tool that runs
 
 ```
@@ -834,7 +862,9 @@ test "a spike begins the campaign, from where the team stands" {
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
 - `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
-- a tool of an MCP server given a contract with no `describe` or no `input`;
+- a tool of an MCP server given a contract with no `describe` or no `input`,
+  a contract on a handler, two inputs of one name; `use tools` naming a tool
+  the engine does not bring;
   a `call` that does not give a tool what its contract takes;
 - under `tools verified only`, a tool with no contract, no test or no lock.
 
@@ -853,7 +883,8 @@ model turn at a time.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
-3. The model calls `submit`. The engine compares the output with its type, then
+3. The model calls `submit`. The engine compares the output with its type (a
+   text with nothing in it is not a result, whatever the checks say), then
    evaluates each `ensure`. All that fails is reported at once, with what was
    measured (`line.words is 7`, `tag is "Founded"`); once one has failed, a
    `check` or a `judge` is no longer paid for.

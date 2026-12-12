@@ -459,7 +459,9 @@ impl LiveHost {
                  {{\"{name}\": {}}}\n\
                  Each <...> is a place for you to fill in; keep the keys as they are.\n\
                  There are no tools in this task and nothing to look up: \
-                 write the result yourself, from what you are given.\n",
+                 write the result yourself, from what you are given.\n\
+                 Wherever you are told to call `submit` or to hand in the result, \
+                 that JSON object is how: reply with it.\n",
                 shape_of(schema)
             ));
         } else {

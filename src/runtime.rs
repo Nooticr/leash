@@ -1207,7 +1207,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"tool": full, "args": args, "key": key}),
                     );
                     let began = Instant::now();
-                    let result = self.host.tool_keyed(&full, &args, &key);
+                    let result = match crate::builtin::call(&full, &args) {
+                        Some(own) => own,
+                        None => self.host.tool_keyed(&full, &args, &key),
+                    };
                     let ms = began.elapsed().as_millis() as i64;
                     self.charge(0, ms);
                     let (ok, shown) = match &result {
@@ -2572,7 +2575,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                 }
                 let began = Instant::now();
-                let answered = self.host.tool_keyed(&full, &call.args, &key);
+                let answered = match crate::builtin::call(&full, &call.args) {
+                    Some(own) => own,
+                    None => self.host.tool_keyed(&full, &call.args, &key),
+                };
                 // An answer that is not what the contract says is not shown
                 // to the agent: it is the one thing here nobody wrote down.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
@@ -2764,6 +2770,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "`{}` is not a {}: {m}",
                 t.out_name,
                 expr::type_name(&t.out_type)
+            );
+            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
+            return Err(m);
+        }
+        // A text with nothing in it is not a result: the task is tried again
+        // here, where the agent can be told, and not found empty three steps
+        // on by a check that can only fail the run.
+        if matches!(t.out_type, Type::Text | Type::Url)
+            && v.as_str().is_some_and(|s| s.trim().is_empty())
+        {
+            let m = format!(
+                "`{}` is empty: hand in the text itself, not an empty one",
+                t.out_name
             );
             self.emit(a, p, "output.rejected", n, json!({"reason": m}));
             return Err(m);

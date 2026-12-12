@@ -304,7 +304,10 @@ pub fn eval(
                 conform_args(&args, c, env.file)
                     .map_err(|why| format!("`check {tool}` was not made: {why}"))?;
             }
-            let answer = host.tool(&full, &args)?;
+            let answer = match crate::builtin::call(&full, &args) {
+                Some(own) => own?,
+                None => host.tool(&full, &args)?,
+            };
             match contract.and_then(|c| c.output.as_ref()) {
                 Some(ty) => conform_answer(&answer, ty, env.file).map_err(|why| {
                     format!(

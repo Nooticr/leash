@@ -233,6 +233,17 @@ tools web {
 policy { tools verified only }
 ```
 
+**Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
+counts, cutting a text to a length, finding a word: things a small model gets
+wrong and a program gets right. No server, no key, no lock.
+
+```
+use tools { calc, word_count }
+
+call calc(expression: "{quantity} * {unit_cents}") -> total: Text   // no model asked
+task slogan -> line: Text { goal: "…" tools: [word_count] ensure line.words <= 5 }
+```
+
 **Time and background work** (SPEC §6). A workflow can start on a schedule,
 beside another step, or as a run of its own.
 

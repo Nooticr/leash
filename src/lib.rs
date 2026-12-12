@@ -8,6 +8,7 @@
 pub mod ast;
 pub mod audit;
 pub mod board;
+pub mod builtin;
 pub mod check;
 pub mod expr;
 pub mod format;
@@ -197,6 +198,15 @@ impl Program {
             merged.policy_gate_lines.extend(f.policy_gate_lines);
             merged.workflows.extend(f.workflows);
             merged.tests.extend(f.tests);
+        }
+        // Each file may ask for some of the engine's own tools: one set.
+        let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
+        if own.len() > 1 {
+            let asked: Vec<String> = own.iter().flat_map(|e| e.names.clone()).collect();
+            merged.tools.retain(|e| !e.builtin);
+            merged
+                .tools
+                .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
         }
         merged.roles.sort();
         merged.roles.dedup();

@@ -488,7 +488,9 @@ impl<'a> Checker<'a> {
             scripted.contains(name) || (answered.contains(name) && !agents_have.contains(name))
         };
         let mut missing = vec![];
-        for e in &self.f.tools {
+        // The engine's own tools are verified by being the engine's: nothing
+        // is served, and they are tested with it.
+        for e in self.f.tools.iter().filter(|e| !e.builtin) {
             let api = !e.apis.is_empty();
             for name in &e.names {
                 let full = format!("{}.{name}", e.name);

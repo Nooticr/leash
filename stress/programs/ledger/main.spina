@@ -25,6 +25,7 @@ tools shop {
   }
 }
 use roles { owner }
+use tools { calc }
 
 type Order { id: Text, item: Text, quantity: Int, unit_cents: Int }
 type Entry { order: Text, total_cents: Int }
@@ -34,9 +35,9 @@ workflow book_one(order: Order, book: Text) -> Entry {
   on fail { retry 2 then notify owner "An order could not be booked" then abort }
 
   task compute -> total: Int {
-    goal:  "The total in cents of this order: its quantity times its unit price"
+    goal:  "The total in cents of this order: its quantity times its unit price. Work it out with calc."
     reads: [order]
-    tools: []
+    tools: [calc]
     ensure total == order.quantity * order.unit_cents
   }
 

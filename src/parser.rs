@@ -222,7 +222,21 @@ impl<'s> Parser<'s> {
                 match what.as_str() {
                     "roles" => f.roles.extend(self.ident_block()?),
                     "context" => f.context.extend(self.ident_block()?),
-                    _ => return self.err("expected `roles` or `context` after `use`"),
+                    // The engine's own tools. Asked for in several places,
+                    // they are one set.
+                    "tools" => {
+                        let line = self.line();
+                        let mut asked: Vec<String> = f
+                            .tools
+                            .iter()
+                            .filter(|e| e.builtin)
+                            .flat_map(|e| e.names.clone())
+                            .collect();
+                        asked.extend(self.ident_block()?);
+                        f.tools.retain(|e| !e.builtin);
+                        f.tools.push(crate::builtin::endpoint(&asked, line)?);
+                    }
+                    _ => return self.err("expected `roles`, `context` or `tools` after `use`"),
                 }
             } else if self.eat_kw("import") {
                 let line = self.line();

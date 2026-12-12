@@ -13,6 +13,7 @@ agent worker {
 
 tools web { url: "__TOOLS__" use: [fetch_page] }
 use roles { owner }
+use tools { word_count }
 
 type Fact { text: Text, quote: Text }
 type Card { company: Text, founded: Int, slogan: Text, tags: List<Text>, notes: List<Text>, size: Text }
@@ -38,8 +39,8 @@ workflow main(company: Text) -> Card {
 
   parallel {
     task slogan -> line: Text {
-      goal:  "A slogan for {company}, from this fact: {fact.text}"
-      tools: []
+      goal:  "A slogan for {company}, from this fact: {fact.text}. Count its words with word_count before you hand it in."
+      tools: [word_count]
       ensure line.words <= 5
       ensure line.ends_with("!")
     }
