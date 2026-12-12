@@ -1072,7 +1072,7 @@ impl Typer<'_> {
                     self.workflow(w, scopes);
                     scopes.pop();
                     if let Some(n) = &w.out_name {
-                        bind(scopes, &n, Some(w.out_type.clone()), false);
+                        bind(scopes, n, Some(w.out_type.clone()), false);
                     }
                 }
                 Step::Run(r) => {
@@ -1131,7 +1131,7 @@ impl Typer<'_> {
                     let made = Self::yielded(self.yields.pop().unwrap_or_default())
                         .map(|t| Type::List(Box::new(t)));
                     if let Some(b) = &f.bind {
-                        bind(scopes, &b, made, false);
+                        bind(scopes, b, made, false);
                     }
                 }
                 Step::If(i) => {
@@ -1174,7 +1174,7 @@ impl Typer<'_> {
                     scopes.pop();
                     let made = Self::yielded(self.yields.pop().unwrap_or_default());
                     if let Some(b) = &r.bind {
-                        bind(scopes, &b, made, false);
+                        bind(scopes, b, made, false);
                     }
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
