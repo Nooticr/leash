@@ -9,6 +9,11 @@ pub enum Type {
     Int,
     Bool,
     Url,
+    /// A recording, by the path of its file: what a model that reads a
+    /// text aloud hands in, and what one that writes down speech is given.
+    Audio,
+    /// A picture, by the path of its file.
+    Image,
     /// The answer to an `ask` step: approved or rejected by a human.
     Approval,
     /// An agent as a value: which one, and what it was given. Handed to a
@@ -1322,6 +1327,21 @@ pub struct AgentDecl {
     pub model_ref: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
+    /// What its model does, when that is not answering in words: hearing,
+    /// speaking, drawing (`does: text_to_image`, or said by the model's
+    /// place in the catalogue, `hub::text_to_image::sdxs`).
+    pub does: Option<crate::catalogue::Kind>,
+    /// A second file the model needs beside the first, as a pattern of the
+    /// same repository: `{with}` in `serve`.
+    pub with: Option<String>,
+    /// How the catalogue says this model is served, when the agent does not.
+    pub served: Option<String>,
+    /// `voice: "alloy"`: whose voice reads, for a model that speaks.
+    pub voice: Option<String>,
+    /// `size: "512x512"`: how large a picture is, for a model that draws.
+    pub size: Option<String>,
+    /// `language: "fr"`: what is spoken, for a model that hears.
+    pub language: Option<String>,
     /// For a `remote` agent: how long a task waits for the run it began on
     /// the other side, as written (`10m`). Ten minutes if unset.
     pub timeout: Option<String>,
@@ -1527,7 +1547,9 @@ impl File {
                 Some((base, _)) => base.clone(),
                 None => n.clone(),
             }),
-            Type::Text | Type::Int | Type::Bool | Type::Url => Some(crate::expr::type_name(t)),
+            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image => {
+                Some(crate::expr::type_name(t))
+            }
             _ => None,
         }
     }
@@ -1594,6 +1616,11 @@ pub struct ModelDecl {
     pub name: String,
     pub repo: String,
     pub file: String,
+    /// What the model does: `hub::text::...`, `hub::text_to_image(...)`.
+    pub kind: crate::catalogue::Kind,
+    /// A second file it needs, and how the catalogue says it is served.
+    pub with: Option<String>,
+    pub serve: Option<String>,
     pub line: usize,
 }
 

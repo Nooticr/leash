@@ -6,6 +6,10 @@
 //! speaks to any such server, one JSON object a turn, the reply held to its
 //! shape. The server is stopped when the run is over. Inference is the
 //! server's: the engine does not carry a model runtime of its own.
+//!
+//! A model that hears, speaks or draws is served the same way, by the
+//! server of its kind (`catalogue.rs`): whisper.cpp's, llama.cpp's,
+//! stable-diffusion.cpp's, or the command the agent's `serve` gives.
 
 use crate::ast::AgentDecl;
 use std::collections::HashMap;
@@ -52,6 +56,25 @@ pub fn model_path(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> 
         ));
     }
     Ok(p.to_string_lossy().to_string())
+}
+
+/// The second file of an agent's model, when it has one: fetched from the
+/// same repository.
+fn with_path(a: &AgentDecl) -> Result<Option<String>, String> {
+    match (&a.source, &a.with) {
+        (Some((repo, _)), Some(pattern)) => crate::hub::download(repo, pattern).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// How an agent's model is served: what the agent says, else what the
+/// catalogue says of the model, else the way of its kind.
+pub fn command(a: &AgentDecl) -> String {
+    let kind = a.does.unwrap_or(crate::catalogue::Kind::Text);
+    a.serve
+        .clone()
+        .or_else(|| a.served.clone())
+        .unwrap_or_else(|| kind.serve(a.with.is_some()).to_string())
 }
 
 /// The groups of the servers running now, for a signal to stop them: a
@@ -133,29 +156,45 @@ impl Servers {
             // is started.
             stop(child);
         }
+        // What would stop the server from starting is said before
+        // anything is fetched: a model is not downloaded for nothing.
+        let template = command(a);
+        if template.contains("{with}") && (a.source.is_none() || a.with.is_none()) {
+            return Err(format!(
+                "agent `{}`: its `serve` takes a second file (`{{with}}`), and its model has none: `hub::{}(\"owner/name\", \"file\", \"second file\")`",
+                a.name,
+                a.does.unwrap_or(crate::catalogue::Kind::Text).word()
+            ));
+        }
+        match template.split_whitespace().next() {
+            None => return Err(format!("agent `{}`: `serve` is empty", a.name)),
+            Some(program) if !program.contains('/') && !crate::machine::found(program) => {
+                let (server, from) = a.does.unwrap_or(crate::catalogue::Kind::Text).server();
+                return Err(format!(
+                    "agent `{}`: `{program}` is not on this machine. Install {from} (its `{server}`), or say how to serve a model with `serve: \"... {{model}} ... {{port}}\"`",
+                    a.name
+                ));
+            }
+            Some(_) => {}
+        }
         let model = model_path(a, root)?;
+        let with = with_path(a)?;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
             .map_err(|e| format!("no free port on this machine: {e}"))?;
-        let template = a.serve.as_deref().unwrap_or(DEFAULT);
         // Words, not a shell: a model's path with a space in it stays one.
         let words: Vec<String> = template
             .split_whitespace()
             .map(|w| {
                 w.replace("{model}", &model)
+                    .replace("{with}", with.as_deref().unwrap_or(""))
                     .replace("{port}", &port.to_string())
             })
             .collect();
         let Some((program, args)) = words.split_first() else {
             return Err(format!("agent `{}`: `serve` is empty", a.name));
         };
-        if !program.contains('/') && !crate::machine::found(program) {
-            return Err(format!(
-                "agent `{}`: `{program}` is not on this machine. Install llama.cpp (its `llama-server`), or say how to serve a model with `serve: \"... {{model}} ... {{port}}\"`",
-                a.name
-            ));
-        }
         // A log of its own, created new: a name taken in advance by a link
         // is refused, not followed.
         let log = std::env::temp_dir().join(format!(
@@ -193,8 +232,12 @@ impl Servers {
             .build();
         let began = Instant::now();
         loop {
-            if probe.get(&format!("{url}/models")).call().is_ok() {
-                break;
+            // It answers: with its models, or, for a server that has no such
+            // page, by saying so. One still loading says 503, and is waited
+            // for.
+            match probe.get(&format!("{url}/models")).call() {
+                Ok(_) | Err(ureq::Error::Status(400..=499, _)) => break,
+                Err(_) => {}
             }
             if let Some(status) = child.try_wait().ok().flatten() {
                 stop(&mut child);

@@ -212,6 +212,58 @@ fn a_word_says_what_follows_it() {
 
 /// Where a type is written, the types: the language's and the program's.
 #[test]
+fn a_model_is_offered_by_what_it_does() {
+    let dir = scratch("models");
+    // After `hub::`, the kinds; after a kind, the catalogue's models of it.
+    let kinds = offered(&dir, "model: \"claude-haiku-5-5\"", "model: hub::§");
+    assert_eq!(
+        kinds,
+        ["text", "speech_to_text", "text_to_speech", "text_to_image"]
+    );
+    let texts = offered(&dir, "model: \"claude-haiku-5-5\"", "model: hub::text::§");
+    has(&texts, &["qwen_0_5b", "smollm_360m", "gemma_1b"]);
+    lacks(&texts, &["whisper_tiny", "sdxs"]);
+    let ears = offered(
+        &dir,
+        "model: \"claude-haiku-5-5\"",
+        "model: hub::speech_to_text::§",
+    );
+    has(&ears, &["whisper_tiny", "whisper_base"]);
+    lacks(&ears, &["qwen_0_5b"]);
+    // Half a name typed: still the models of that kind.
+    let typed = offered(
+        &dir,
+        "model: \"claude-haiku-5-5\"",
+        "model: hub::text_to_image::sd§",
+    );
+    has(&typed, &["sdxs", "sd_turbo"]);
+    // And at the top of a file, where a model is named for several agents.
+    let top = offered(
+        &dir,
+        "type Fact {",
+        "let small = await hub::text_to_speech::§\n\ntype Fact {",
+    );
+    has(&top, &["tiny_voca", "kokoro"]);
+    // What an agent's settings are, where they are written.
+    has(
+        &offered(&dir, "model: \"claude-haiku-5-5\"", "model: §"),
+        &["hub"],
+    );
+    assert_eq!(
+        offered(&dir, "model: \"claude-haiku-5-5\"", "does: §"),
+        ["text", "speech_to_text", "text_to_speech", "text_to_image"]
+    );
+    has(
+        &offered(&dir, "provider: anthropic", "provider: §"),
+        &["anthropic", "openai", "local"],
+    );
+    has(
+        &offered(&dir, "  model: \"claude-haiku-5-5\"", "  §"),
+        &["does", "voice", "size", "language", "model"],
+    );
+}
+
+#[test]
 fn a_type_is_offered_where_a_type_is_written() {
     let dir = scratch("types");
     for (old, new) in [
@@ -437,7 +489,7 @@ fn an_editor_is_offered_what_fits_the_place() {
     let hello = ed.ask("initialize", json!({"capabilities": {}}));
     assert_eq!(
         hello["result"]["capabilities"]["completionProvider"]["triggerCharacters"],
-        json!(["."])
+        json!([".", ":"])
     );
     ed.say("initialized", json!({}));
     ed.say(

@@ -88,9 +88,29 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         }
     }
     if !local.is_empty() {
+        // Each server once, with the agents it runs for.
+        let mut servers: Vec<(String, Vec<&str>)> = vec![];
+        for a in file.agents.iter().filter(|a| a.provider == "local") {
+            let command = crate::serve_local::command(a);
+            let program = command.split_whitespace().next().unwrap_or_default();
+            let kind = a.does.unwrap_or(crate::catalogue::Kind::Text);
+            let said = match kind.server() {
+                (p, project) if p == program => format!("`{p}` ({project})"),
+                _ => format!("`{program}`"),
+            };
+            match servers.iter_mut().find(|(s, _)| *s == said) {
+                Some((_, who)) => who.push(&a.name),
+                None => servers.push((said, vec![&a.name])),
+            }
+        }
+        let needs: Vec<String> = servers
+            .iter()
+            .map(|(s, who)| format!("{s} for {}", who.join(", ")))
+            .collect();
         notes.push(format!(
-            "agent(s) {} run a model on the machine itself: the image needs `llama-server` (llama.cpp) on its PATH, or make the agent `provider: openai` with the address of a model server in a variable. Models are kept in the `models` volume.",
-            local.join(", ")
+            "agent(s) {} run a model on the machine itself: the image needs {} on its PATH, or make the agent `provider: openai` with the address of a model server in a variable. Models are kept in the `models` volume.",
+            local.join(", "),
+            needs.join("; ")
         ));
     }
     if file
@@ -128,6 +148,20 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         "\n# Models fetched from the hub are kept outside the image too.\nENV SPINA_MODELS=/models\nVOLUME /models\n"
     };
 
+    // Recordings and pictures a run makes are files: kept outside the
+    // image, as its runs are.
+    let makes = file.agents.iter().any(|a| {
+        matches!(
+            a.does,
+            Some(crate::catalogue::Kind::TextToSpeech | crate::catalogue::Kind::TextToImage)
+        )
+    });
+    let out_env = if makes {
+        "\n# What its models say aloud and draw is kept outside the image too.\nENV SPINA_OUT=/out\nVOLUME /out\n"
+    } else {
+        ""
+    };
+
     let dockerfile = format!(
         r#"# Written by `spina docker`. An image of this program, on the engine's.
 #
@@ -151,7 +185,7 @@ RUN spina check /app && spina test /app
 # Runs live outside the image: a container that replaces another picks up
 # the runs it was playing, and the questions people have yet to answer.
 VOLUME /runs
-{models_env}
+{models_env}{out_env}
 # Keys and addresses are the machine's: given when the container starts
 # (`-e NAME`, or `environment:` in compose.yaml), never copied into the
 # image. `.env` stays out of it (see .dockerignore).
@@ -169,10 +203,11 @@ CMD ["serve", "/app", "--host", "0.0.0.0", "--port", "{port}", "--runs", "/runs"
 .env
 .env.*
 !.env.example
-# Runs are the machine's, in a volume.
+# Runs are the machine's, in a volume; so is what they made.
 *.jsonl
 *.jsonl.playing
 runs/
+out/
 .git/
 target/
 node_modules/
@@ -190,6 +225,11 @@ compose.yaml
         ("", "")
     } else {
         ("      - models:/models\n", "  models:\n")
+    };
+    let (out_mount, out_volume) = if makes {
+        ("      - out:/out\n", "  out:\n")
+    } else {
+        ("", "")
     };
     let compose = format!(
         r#"# Written by `spina docker`.   docker compose up --build
@@ -218,11 +258,11 @@ services:
         required: false
     volumes:
       - runs:/runs
-{models_mount}    restart: unless-stopped
+{models_mount}{out_mount}    restart: unless-stopped
 
 volumes:
   runs:
-{models_volume}"#
+{models_volume}{out_volume}"#
     );
 
     Container {

@@ -10,6 +10,7 @@ pub mod ast;
 pub mod audit;
 pub mod board;
 pub mod builtin;
+pub mod catalogue;
 pub mod check;
 pub mod container;
 pub mod endpoint;
@@ -26,6 +27,7 @@ pub mod link;
 pub mod live;
 pub mod lsp;
 pub mod machine;
+pub mod media;
 pub mod migrate;
 pub mod names;
 pub mod offers;
@@ -529,33 +531,10 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
     merged.roles.dedup();
     merged.context.sort();
     merged.context.dedup();
-    // `model: qwen`: the model named at the top of a file, once.
-    let mut unknown = vec![];
-    for (i, m) in merged.models.iter().enumerate() {
-        if merged.models[..i].iter().any(|o| o.name == m.name) {
-            unknown.push(locate(
-                &format!("line {}: the model `{}` is named twice", m.line, m.name),
-                &files,
-            ));
-        }
-    }
-    for a in &mut merged.agents {
-        if let Some(name) = &a.model_ref {
-            match merged.models.iter().find(|m| &m.name == name) {
-                Some(m) => {
-                    a.model = m.file.clone();
-                    a.source = Some((m.repo.clone(), m.file.clone()));
-                }
-                None => unknown.push(locate(
-                    &format!(
-                        "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`",
-                        a.line, a.name
-                    ),
-                    &files,
-                )),
-            }
-        }
-    }
+    let unknown: Vec<String> = name_models(&mut merged)
+        .iter()
+        .map(|e| locate(e, &files))
+        .collect();
     if !unknown.is_empty() {
         return Err(unknown);
     }
@@ -575,6 +554,40 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
     })
 }
 
+/// `model: qwen`: each agent that names a model of the top of a file is
+/// given it. Answers what is wrong: a model named twice, or not at all.
+fn name_models(file: &mut ast::File) -> Vec<String> {
+    let mut wrong = vec![];
+    for (i, m) in file.models.iter().enumerate() {
+        if file.models[..i].iter().any(|o| o.name == m.name) {
+            wrong.push(format!(
+                "line {}: the model `{}` is named twice",
+                m.line, m.name
+            ));
+        }
+    }
+    for a in &mut file.agents {
+        if let Some(name) = &a.model_ref {
+            match file.models.iter().find(|m| &m.name == name) {
+                Some(m) => {
+                    a.model = m.file.clone();
+                    a.source = Some((m.repo.clone(), m.file.clone()));
+                    if m.kind != catalogue::Kind::Text {
+                        a.does = Some(m.kind);
+                    }
+                    a.with = m.with.clone();
+                    a.served = m.serve.clone();
+                }
+                None => wrong.push(format!(
+                    "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await hub::text::qwen_0_5b`",
+                    a.line, a.name
+                )),
+            }
+        }
+    }
+    wrong
+}
+
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
@@ -584,6 +597,10 @@ impl Program {
                 "line {}: `import` needs files: load the program from disk",
                 i.line
             )]);
+        }
+        let wrong = name_models(&mut file);
+        if !wrong.is_empty() {
+            return Err(wrong);
         }
         let errs = verify(&mut file);
         if !errs.is_empty() {

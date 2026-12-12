@@ -5,7 +5,7 @@
 //   spina run  examples/start      # needs llama.cpp (its `llama-server`) installed
 
 // 1. The model: fetched once, then read from a cache on this machine.
-let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+let model = await hub::text::qwen_0_5b
 
 // 2. The agent that runs it. The engine starts the model's server, and
 //    stops it when the run is over. An agent takes inputs, as a workflow

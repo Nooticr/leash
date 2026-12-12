@@ -3282,7 +3282,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut stuck = 0u32;
         // A remote agent is handed the whole task: one turn is one run on
         // the other side, and a refused result is a failed attempt.
-        let by_default = if agent.provider == "remote" { 1 } else { 12 };
+        // So with a model that hears, speaks or draws: asked the same
+        // again, it would answer the same.
+        let by_default = if agent.provider == "remote" || agent.does.is_some() {
+            1
+        } else {
+            12
+        };
         let max_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
         // The same when a dead process plays the attempt again, another
         // once the attempt has failed.
@@ -3367,6 +3373,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     turn,
                     system: &system,
+                    goal: &goal,
+                    reads: &t.reads,
+                    wants: &t.out_type,
                     messages: &messages,
                     tools: &offered,
                     stuck,
@@ -3376,7 +3385,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     key: &format!("{turn_key}:{turn}"),
                     halt: &self.halt.clone(),
                 })
-                .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns));
+                .map_err(|m| {
+                    // Said once, whoever said it first.
+                    let who = format!("agent `{}`: ", agent.name);
+                    let m = m.strip_prefix(&who).unwrap_or(&m);
+                    Fault::Attempt(format!("{who}{m}"), turns)
+                });
             let reply = match reply {
                 Ok(r) => r,
                 Err(fault) => {
@@ -4464,7 +4478,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // here, where the agent can be told, and not found empty three steps
         // on by a check that can only fail the run.
         if !t.allow_empty
-            && matches!(t.out_type, Type::Text | Type::Url)
+            && matches!(
+                t.out_type,
+                Type::Text | Type::Url | Type::Audio | Type::Image
+            )
             && v.as_str().is_some_and(|s| s.trim().is_empty())
         {
             let m = format!(

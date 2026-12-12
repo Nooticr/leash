@@ -21,8 +21,8 @@ COPY --from=build /src/target/release/spina /usr/local/bin/spina
 # Not root: an agent's file tools and the programs a `tools ... { allow }`
 # set lists run as the engine does.
 RUN useradd --create-home --uid 10001 spina \
-    && mkdir -p /app /runs /models \
-    && chown spina:spina /app /runs /models
+    && mkdir -p /app /runs /models /out \
+    && chown spina:spina /app /runs /models /out
 USER spina
 WORKDIR /app
 ENTRYPOINT ["spina"]

@@ -7,7 +7,7 @@
 
 agent here {
   provider:  local
-  model:     huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+  model:     hub::text::qwen_0_5b
   max_turns: 4
 }
 

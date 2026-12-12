@@ -116,4 +116,28 @@ fn what_would_not_work_in_a_container_is_said() {
     );
     assert!(file(&c, "Dockerfile").contains("ENV SPINA_MODELS=/models"));
     assert!(file(&c, "compose.yaml").contains("- models:/models"));
+    // A program that only writes makes no file to keep.
+    assert!(!file(&c, "Dockerfile").contains("SPINA_OUT"));
+
+    // Each kind of model has its own server, and what the models say aloud
+    // and draw is kept in a volume of its own.
+    let studio = Program::load("examples/studio").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let c = container(&studio, "studio", 7700);
+    let note = c.notes.iter().find(|n| n.contains("run a model")).unwrap();
+    assert!(
+        note.contains("`whisper-server` (whisper.cpp) for ear"),
+        "{note}"
+    );
+    assert!(
+        note.contains("`llama-server` (llama.cpp) for writer, voice"),
+        "{note}"
+    );
+    assert!(
+        note.contains("`sd-server` (stable-diffusion.cpp) for brush"),
+        "{note}"
+    );
+    assert!(file(&c, "Dockerfile").contains("ENV SPINA_OUT=/out"));
+    assert!(file(&c, "compose.yaml").contains("- out:/out"));
+    assert!(file(&c, "compose.yaml").contains("  out:\n"));
+    assert!(file(&c, ".dockerignore").contains("out/"));
 }

@@ -62,9 +62,13 @@ const TESTS: [&str; 9] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 13] = [
+const AGENT: [&str; 17] = [
     "provider",
     "model",
+    "does",
+    "voice",
+    "size",
+    "language",
     "serve",
     "url",
     "key",
@@ -95,7 +99,9 @@ const VALUES: [&str; 9] = [
 ];
 
 /// The types the language has of its own.
-const TYPES: [&str; 7] = ["Text", "Int", "Bool", "Url", "List", "Approval", "Agent"];
+const TYPES: [&str; 9] = [
+    "Text", "Int", "Bool", "Url", "Audio", "Image", "List", "Approval", "Agent",
+];
 
 /// A bracket that is open where the editor stands.
 #[derive(Debug, Clone, Copy)]
@@ -465,7 +471,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
             }
             None => {}
         },
-        Type::Text | Type::Url => text(out),
+        Type::Text | Type::Url | Type::Audio | Type::Image => text(out),
         Type::Int => own(out, &[("int", "Int")], &["or"]),
         Type::List(inner) => {
             let item = type_name(inner);
@@ -802,6 +808,39 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
         return out.0;
     }
 
+    // After `hub::`: what a model can do; after `hub::text::`, the models
+    // of the catalogue that do it. Known without reading the program.
+    if lead.ends_with("::") {
+        let mut start = lead.len() - 2;
+        while let Some(c) = lead[..start]
+            .chars()
+            .next_back()
+            .filter(|c| is_part(*c) || *c == ':')
+        {
+            start -= c.len_utf8();
+        }
+        let path = &lead[start..lead.len() - 2];
+        if path == "hub" {
+            for kind in crate::catalogue::KINDS {
+                out.add(
+                    kind.word(),
+                    MODULE,
+                    &format!("a model that {}", kind.says()),
+                );
+            }
+            return out.0;
+        }
+        if let Some(kind) = path
+            .strip_prefix("hub::")
+            .and_then(crate::catalogue::Kind::of)
+        {
+            for m in crate::catalogue::MODELS.iter().filter(|m| m.kind == kind) {
+                out.add(m.name, VARIABLE, &format!("{} ({})", m.about, m.repo));
+            }
+            return out.0;
+        }
+    }
+
     let Some(seen) = seen_with(file, None) else {
         // Nothing is known of the program yet: the words of the place.
         out.words(if frames.is_empty() { &TOP } else { &STEPS });
@@ -892,6 +931,34 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
     });
     if declares {
         return vec![];
+    }
+
+    // In an agent: what its model is, and what it does.
+    if after_colon && place == "agent" {
+        match key {
+            "does" => {
+                for kind in crate::catalogue::KINDS {
+                    out.add(
+                        kind.word(),
+                        KEYWORD,
+                        &format!("a model that {}", kind.says()),
+                    );
+                }
+                return out.0;
+            }
+            "model" => {
+                out.add("hub", MODULE, "a model of the hub: hub::text::qwen_0_5b");
+                for m in &f.models {
+                    out.add(&m.name, VARIABLE, &format!("model: {}", m.repo));
+                }
+                return out.0;
+            }
+            "provider" => {
+                out.words(&["anthropic", "openai", "local", "http", "remote"]);
+                return out.0;
+            }
+            _ => {}
+        }
     }
 
     // After a word that says what comes next.

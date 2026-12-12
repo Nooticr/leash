@@ -310,6 +310,143 @@ impl LiveHost {
         serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))
     }
 
+    // ---- models that hear, speak and draw ----
+
+    /// One task of a model that does not answer in words: one request to
+    /// the address of its kind, and what comes back handed in as the
+    /// task's result. A recording or a picture is written to a file first,
+    /// and it is the file's path that is handed in.
+    fn media(&mut self, req: &TurnRequest, kind: crate::catalogue::Kind) -> Result<Turn, String> {
+        use crate::catalogue::Kind;
+        use crate::media;
+        let a = req.agent;
+        let Some(out) = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .and_then(|t| t.schema["required"][0].as_str())
+        else {
+            return Err(format!(
+                "it {}: it performs tasks, and cannot be asked anything else",
+                kind.says()
+            ));
+        };
+        let wanted = req.wants.solid();
+        let (base, key) = match a.provider.as_str() {
+            "local" => (self.servers.start(a, self.file.root.as_deref())?, None),
+            "openai" => (
+                a.url
+                    .clone()
+                    .unwrap_or_else(|| "https://api.openai.com/v1".into()),
+                key_of(&a.key, "OPENAI_API_KEY"),
+            ),
+            other => {
+                return Err(format!(
+                    "it {}, which a `local` or an `openai` agent does, not `{other}`",
+                    kind.says()
+                ))
+            }
+        };
+        let base = base.trim_end_matches('/').to_string();
+        let own = base.contains("://api.openai.com");
+        let http = self.agent_for(&base).clone();
+        let root = self.file.root.clone();
+        let value = match kind {
+            Kind::Text => unreachable!("an agent that answers in words is asked in words"),
+            Kind::SpeechToText => {
+                if *wanted != crate::ast::Type::Text {
+                    return Err(format!(
+                        "it writes down what a recording says, so its task hands in a text: `-> {out}: Text`"
+                    ));
+                }
+                let file = media::recording(req.reads, req.inputs, root.as_deref())?;
+                let heard = media::hear(
+                    &http,
+                    &base,
+                    key.as_deref(),
+                    &a.model,
+                    &file,
+                    a.language.as_deref(),
+                    req.goal.trim(),
+                )?;
+                Value::String(heard)
+            }
+            Kind::TextToSpeech => {
+                if *wanted != crate::ast::Type::Audio {
+                    return Err(format!(
+                        "it reads a text aloud, so its task hands in a recording: `-> {out}: Audio`"
+                    ));
+                }
+                if req.goal.trim().is_empty() {
+                    return Err("it reads its task's `goal` aloud, and the goal is empty".into());
+                }
+                // A voice of its own for the one service that asks for one.
+                let voice = a.voice.as_deref().or(own.then_some("alloy"));
+                let to = media::place(root.as_deref(), req.key, req.task)?;
+                let path = media::speak(
+                    &http,
+                    &base,
+                    key.as_deref(),
+                    &a.model,
+                    req.goal.trim(),
+                    voice,
+                    &to,
+                )?;
+                Value::String(path)
+            }
+            Kind::TextToImage => {
+                if *wanted != crate::ast::Type::Image {
+                    return Err(format!(
+                        "it draws, so its task hands in a picture: `-> {out}: Image`"
+                    ));
+                }
+                if req.goal.trim().is_empty() {
+                    return Err(
+                        "it draws what its task's `goal` describes, and the goal is empty".into(),
+                    );
+                }
+                let to = media::place(root.as_deref(), req.key, req.task)?;
+                let path = media::draw(
+                    &http,
+                    &base,
+                    key.as_deref(),
+                    &a.model,
+                    req.goal.trim(),
+                    a.size.as_deref(),
+                    &to,
+                )?;
+                Value::String(path)
+            }
+        };
+        let args = json!({ out: value });
+        Ok(Turn {
+            text: String::new(),
+            raw: json!({"role": "assistant", "content": args.to_string()}),
+            calls: vec![ToolCall {
+                id: "handed_in".into(),
+                name: "submit".into(),
+                args,
+            }],
+            ..Default::default()
+        })
+    }
+
+    /// This machine's own addresses are reached directly; no proxy can.
+    fn agent_for(&self, url: &str) -> &ureq::Agent {
+        let host = url
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split(['/', ':'])
+            .next()
+            .unwrap_or("");
+        if matches!(host, "127.0.0.1" | "localhost") {
+            &self.local
+        } else {
+            &self.http
+        }
+    }
+
     // ---- models ----
 
     fn anthropic(&self, req: &TurnRequest) -> Result<Turn, String> {
@@ -1210,6 +1347,9 @@ impl Host for LiveHost {
     }
 
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        if let Some(kind) = req.agent.does {
+            return self.media(req, kind);
+        }
         match req.agent.provider.as_str() {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),
@@ -1231,6 +1371,9 @@ impl Host for LiveHost {
                     attempt: req.attempt,
                     turn: req.turn,
                     system: req.system,
+                    goal: req.goal,
+                    reads: req.reads,
+                    wants: req.wants,
                     messages: req.messages,
                     tools: req.tools,
                     inputs: req.inputs,
@@ -1352,6 +1495,9 @@ impl Host for LiveHost {
                 attempt: 1,
                 turn: 0,
                 system: "You check a result against one criterion. Be strict.",
+                goal: prompt,
+                reads: &[],
+                wants: &crate::ast::Type::Bool,
                 messages: &[Msg::User(question)],
                 tools: &tools,
                 inputs: &Value::Null,

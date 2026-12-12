@@ -67,6 +67,15 @@ fn named(
 
 /// What the naming of a file made of one of its tokens: for an editor,
 /// which asks what a name stands for and where else it is written.
+/// A model of the hub, as it is written where a model is named.
+struct HubModel {
+    kind: crate::catalogue::Kind,
+    repo: String,
+    file: String,
+    with: Option<String>,
+    serve: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Seen {
     /// The token as it is written.
@@ -1335,6 +1344,10 @@ impl<'s> Parser<'s> {
             line: self.line(),
             ..Default::default()
         };
+        // What the model's place in the catalogue says it does, and what
+        // `does:` says: one of them, or both the same.
+        let mut from_hub: Option<crate::catalogue::Kind> = None;
+        let mut said_does: Option<crate::catalogue::Kind> = None;
         self.bump();
         a.name = self.ident()?;
         // `agent writer(company: Text, tone: Text = "warm")`: what it is given.
@@ -1396,26 +1409,42 @@ impl<'s> Parser<'s> {
             }
             match key.as_str() {
                 "provider" => a.provider = self.ident()?,
-                // `huggingface("owner/name", "q4_k_m")`: fetched once.
-                "model" if self.is_kw("huggingface") => {
-                    self.bump();
-                    self.expect_sym("(")?;
-                    let repo = self.string()?;
-                    self.eat_sym(",");
-                    let file = if self.is_sym(")") {
-                        "gguf".to_string()
-                    } else {
-                        self.string()?
+                // `hub::text::qwen_0_5b`, `hub::text("owner/name", "q4_k_m")`:
+                // fetched once.
+                "model" if self.at_hub() => {
+                    let m = self.hub_model()?;
+                    a.model = m.file.clone();
+                    a.source = Some((m.repo, m.file));
+                    a.with = m.with;
+                    a.served = m.serve;
+                    from_hub = Some(m.kind);
+                }
+                // `does: speech_to_text`: what a model that is not of the
+                // hub does.
+                "does" => {
+                    let word = self.ident()?;
+                    let Some(kind) = crate::catalogue::Kind::of(&word) else {
+                        return Err(format!(
+                            "line {}: agent `{}`: `does` is {}, not `{word}`",
+                            a.line,
+                            a.name,
+                            crate::catalogue::KINDS
+                                .iter()
+                                .map(|k| format!("`{}`", k.word()))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
                     };
-                    self.expect_sym(")")?;
-                    a.model = file.clone();
-                    a.source = Some((repo, file));
+                    said_does = Some(kind);
                 }
                 "model" if matches!(self.peek(), Tok::Ident(_)) => {
                     a.model_ref = Some(self.ident()?)
                 }
                 "model" => a.model = self.string()?,
                 "serve" => a.serve = Some(self.string()?),
+                "voice" => a.voice = Some(self.string()?),
+                "size" => a.size = Some(self.string()?),
+                "language" => a.language = Some(self.string()?),
                 "url" => {
                     let what = format!("agent `{}`", a.name);
                     (a.url, a.url_var) = self.address(&what)?;
@@ -1450,7 +1479,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `timeout`, `price` and `on fail`, not `{key}`",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -1458,6 +1487,22 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
+        if let (Some(hub), Some(said)) = (from_hub, said_does) {
+            if hub != said {
+                return Err(format!(
+                    "line {}: agent `{}`: its model is one that {} (`hub::{}`), and `does` says `{}`",
+                    a.line,
+                    a.name,
+                    hub.says(),
+                    hub.word(),
+                    said.word()
+                ));
+            }
+        }
+        // An agent that answers in words is what it always was.
+        a.does = said_does
+            .or(from_hub)
+            .filter(|k| *k != crate::catalogue::Kind::Text);
         Ok(a)
     }
 
@@ -2044,7 +2089,16 @@ impl<'s> Parser<'s> {
             }
             if matches!(
                 name.as_str(),
-                "Text" | "Int" | "Bool" | "Url" | "Approval" | "Agent" | "List" | "Self"
+                "Text"
+                    | "Int"
+                    | "Bool"
+                    | "Url"
+                    | "Audio"
+                    | "Image"
+                    | "Approval"
+                    | "Agent"
+                    | "List"
+                    | "Self"
             ) {
                 return Err(format!(
                     "line {line}: `{name}` is a type already: a type that is taken has a name of its own (`T`)"
@@ -2241,7 +2295,9 @@ impl<'s> Parser<'s> {
         };
         // The type the methods are looked up under.
         let of = match &target {
-            Type::Text | Type::Int | Type::Bool | Type::Url => crate::expr::type_name(&target),
+            Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image => {
+                crate::expr::type_name(&target)
+            }
             Type::Named(n) => match self.applied.get(n) {
                 Some((base, args)) => {
                     let whole = args.len() == generics.len()
@@ -2984,6 +3040,8 @@ impl<'s> Parser<'s> {
             "Int" => Type::Int,
             "Bool" => Type::Bool,
             "Url" => Type::Url,
+            "Audio" => Type::Audio,
+            "Image" => Type::Image,
             "Approval" => Type::Approval,
             "Agent" => Type::Agent,
             "List" => {
@@ -3243,30 +3301,97 @@ impl<'s> Parser<'s> {
         let name = self.ident()?;
         self.expect_sym("=")?;
         self.eat_kw("await");
-        let what = match self.peek() {
-            Tok::Ident(w) => w.clone(),
-            _ => String::new(),
-        };
-        self.bump();
-        if what != "huggingface::download" {
+        if !self.at_hub() {
             return Err(format!(
-                "line {line}: at the top of a file, `let` names a model: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`; other values are named inside a workflow"
+                "line {line}: at the top of a file, `let` names a model: `let {name} = await hub::text::qwen_0_5b`, or `hub::text(\"owner/name\", \"q4_k_m\")` for any model of the hub; other values are named inside a workflow"
             ));
         }
+        let m = self.hub_model()?;
+        Ok(ModelDecl {
+            name,
+            repo: m.repo,
+            file: m.file,
+            kind: m.kind,
+            with: m.with,
+            serve: m.serve,
+            line,
+        })
+    }
+
+    /// Whether a model of the hub is written here: `hub::...`, or the
+    /// older `huggingface(...)` and `huggingface::download(...)`.
+    fn at_hub(&self) -> bool {
+        match self.peek() {
+            Tok::Ident(w) if w.starts_with("hub::") || w == "huggingface::download" => true,
+            // A name of the program's own may be `hub`: it is the hub only
+            // where it is given a model.
+            Tok::Ident(w) if w == "hub" || w == "huggingface" => {
+                matches!(self.peek_n(1), Tok::Sym("("))
+            }
+            _ => false,
+        }
+    }
+
+    /// A model of the hub: one of the catalogue by its path
+    /// (`hub::text::qwen_0_5b`), or any other written out under what it
+    /// does (`hub::text("owner/name", "q4_k_m")`).
+    fn hub_model(&mut self) -> PResult<HubModel> {
+        let line = self.line();
+        let what = self.ident()?;
+        let fail = |why: String| format!("line {line}: {why}");
+        if !self.is_sym("(") {
+            if !what.starts_with("hub") {
+                return Err(fail(format!(
+                    "`{what}` takes the model: `{what}(\"owner/name\", \"file\")`"
+                )));
+            }
+            let m = crate::catalogue::find(&what).map_err(fail)?;
+            return Ok(HubModel {
+                kind: m.kind,
+                repo: m.repo.to_string(),
+                file: m.file.to_string(),
+                with: m.with.map(String::from),
+                serve: m.serve.map(String::from),
+            });
+        }
+        let kind = if what.starts_with("huggingface") {
+            crate::catalogue::Kind::Text
+        } else {
+            match crate::catalogue::kind_of(&what).map_err(fail)? {
+                (kind, None) => kind,
+                (_, Some(_)) => {
+                    return Err(fail(format!(
+                        "`{what}` is a model of the catalogue: it is written alone, without `(...)`"
+                    )))
+                }
+            }
+        };
         self.expect_sym("(")?;
         let repo = self.string()?;
         self.eat_sym(",");
-        let file = if self.is_sym(")") {
+        let file = if !self.is_sym(")") {
+            self.string()?
+        } else if kind == crate::catalogue::Kind::Text {
             "gguf".to_string()
         } else {
-            self.string()?
+            return Err(fail(format!(
+                "`{what}(\"{repo}\")`: say which file of the repository is the model, by a part of its name: `{what}(\"{repo}\", \"file\")`"
+            )));
+        };
+        self.eat_sym(",");
+        // A second file some models need beside the first.
+        let with = if self.is_sym(")") {
+            None
+        } else {
+            Some(self.string()?)
         };
         self.expect_sym(")")?;
-        Ok(ModelDecl {
-            name,
+        Ok(HubModel {
+            kind,
             repo,
             file,
-            line,
+            with,
+            serve: None,
         })
     }
 
@@ -3806,10 +3931,28 @@ impl<'s> Parser<'s> {
             self.expect_sym("=")?;
             // `let model = await huggingface::download("owner/name", "q4")`:
             // a call to the hub, made once and kept in the journal.
-            let awaited = self.is_kw("await")
-                && matches!(self.peek_n(1), Tok::Ident(h) if h.starts_with("huggingface::"));
+            let hub = |t: &Tok| matches!(t, Tok::Ident(h) if h.starts_with("huggingface::") || h.starts_with("hub::"));
+            let awaited = self.is_kw("await") && hub(self.peek_n(1));
             if awaited {
                 self.bump();
+            }
+            if matches!(self.peek(), Tok::Ident(h) if h.starts_with("hub::")) {
+                // `let model = await hub::text::qwen_0_5b`: the same call,
+                // with what the catalogue says of the model.
+                let m = self.hub_model()?;
+                self.uses_hub = true;
+                return Ok(Step::Call(CallStep {
+                    tool: "download".into(),
+                    args: vec![
+                        ("repo".into(), Expr::Lit(Value::from(m.repo))),
+                        ("file".into(), Expr::Lit(Value::from(m.file))),
+                    ],
+                    out_name: name,
+                    out_type: ty.unwrap_or(Type::Text),
+                    line,
+                    num: next_num(n),
+                    def: self.fingerprint(start),
+                }));
             }
             if matches!(self.peek(), Tok::Ident(h) if h.starts_with("huggingface::")) {
                 let what = self.ident()?;

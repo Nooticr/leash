@@ -413,7 +413,7 @@ impl Server {
                     "definitionProvider": true,
                     "documentSymbolProvider": true,
                     "documentFormattingProvider": true,
-                    "completionProvider": {"triggerCharacters": ["."]},
+                    "completionProvider": {"triggerCharacters": [".", ":"]},
                     "referencesProvider": true,
                     "renameProvider": {"prepareProvider": true},
                 },

@@ -22,7 +22,7 @@ pub fn cache() -> PathBuf {
 }
 
 /// The hub's address: `SPINA_HUB_URL`, for a mirror, or the hub itself.
-fn base() -> String {
+pub fn base() -> String {
     std::env::var("SPINA_HUB_URL")
         .unwrap_or_else(|_| "https://huggingface.co".into())
         .trim_end_matches('/')

@@ -211,7 +211,7 @@
     },
     "constant": {
       "name": "constant.language.spina",
-      "match": "\\b(true|false|none|auto|done|failed|waiting|refused|reject|anthropic|openai|http|remote|off|low|medium|high|xhigh|max)\\b"
+      "match": "\\b(true|false|none|auto|done|failed|waiting|refused|reject|anthropic|openai|http|remote|off|low|medium|high|xhigh|max|speech_to_text|text_to_speech|text_to_image)\\b"
     },
     "type": {
       "name": "entity.name.type.spina",
@@ -231,7 +231,7 @@
     },
     "macro": {
       "name": "entity.name.function.macro.spina",
-      "match": "\\b(say|huggingface::download|huggingface)\\b"
+      "match": "\\b(say|huggingface::download|huggingface|hub(?=::))\\b"
     },
     "call": {
       "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\()",

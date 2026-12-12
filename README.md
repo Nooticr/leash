@@ -18,7 +18,7 @@ choose the next step, drop one, or declare itself done.
 
 ```
 // 1. The model: fetched once, then read from a cache on this machine.
-let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+let model = await hub::text::qwen_0_5b
 
 // 2. The agent that runs it. The engine starts the model's server, and
 //    stops it when the run is over. An agent takes inputs, as a workflow
@@ -453,10 +453,37 @@ model fetched from Hugging Face and served on the machine by the engine.
 use tools { read_file, write_file, find_files, grep }
 tools cli { allow: [git] }
 
-let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+let model = await hub::text::qwen_0_5b
 
-agent here { provider: local  model: huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m") }
+agent here { provider: local  model: hub::text::qwen_0_5b }
 ```
+
+**Models by name, and not only words** (SPEC §3, [`examples/studio`](examples/studio/main.spina)).
+A model is named from a small catalogue of open models that run on a laptop
+(`spina models` lists it; an editor offers it after `hub::`), or written
+out for any other model of Hugging Face. The path says what the model does:
+answer in words, write down a recording, read a text aloud, draw.
+
+```
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+agent other  { provider: local  model: hub::text("bartowski/Llama-3.2-1B-Instruct-GGUF", "Q4_K_M") }
+agent ear    { provider: local  model: hub::speech_to_text::whisper_tiny }
+agent voice  { provider: local  model: hub::text_to_speech::tiny_voca }
+agent brush  { provider: local  model: hub::text_to_image::sdxs }
+
+task hear -> said: Text    { by: ear    reads: [memo]             ensure said.words >= 2 }
+task say  -> spoken: Audio { by: voice  goal: "{reply}"           ensure spoken.exists }
+task draw -> cover: Image  { by: brush  goal: "A small paper card" ensure cover.exists }
+```
+
+A recording and a picture are values like any other (`Audio`, `Image`: a
+file, by its path), a task that makes one is checked, retried and tested
+like any other, and the compiler holds each task to what its model does.
+Each kind is served on the machine by its own open server, which the
+engine starts and stops: llama.cpp, whisper.cpp, stable-diffusion.cpp
+(`spina doctor` says which a program needs and whether it is installed). A
+hosted service that speaks the same API is an `openai` agent with `does:
+speech_to_text`.
 
 **Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
 counts, cutting a text to a length, finding a word: things a small model gets
@@ -569,7 +596,8 @@ missing.
 | `spina fmt <program>` | one layout for every program |
 | `spina analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `spina lsp` | the same, as a language server for an editor |
-| `spina doctor <program>` | the keys and addresses this machine must hold |
+| `spina doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
+| `spina models` | the models a program can name: `hub::text::qwen_0_5b`, … |
 | `spina tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
 | `spina tools check <program>` | whether a locked tool has changed on its server |
 | `spina docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
@@ -789,6 +817,7 @@ SPEC §14 has the full list.
 | [`examples/outline`](examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
 | [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
+| [`examples/studio`](examples/studio/) | a voice memo heard, answered, read aloud and given a picture: four small models, each of a kind |
 | [`examples/sdr`](examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |
 | [`examples/handoff`](examples/handoff/) | a task handed to a remote agent, with a local one behind it |
 | [`examples/project`](examples/project/) | a program over folders: workflows, tasks and tools as modules |
@@ -797,6 +826,8 @@ SPEC §14 has the full list.
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |
 | `src/plan.rs`, `src/runtime.rs`, `src/journal.rs`, `src/audit.rs` | the plan, the engine, the journal, the proof |
 | `src/live.rs` | real models, MCP servers, HTTP APIs |
+| `src/catalogue.rs`, `src/hub.rs`, `src/serve_local.rs` | the models a program can name, fetching one, serving it on this machine |
+| `src/media.rs` | models that hear, speak and draw: the three requests, and the files they make |
 | `Dockerfile`, `src/container.rs` | the engine's image, and what `spina docker` writes for a program |
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
 | `src/endpoint.rs` | what an exposed workflow answers: the card, OpenAPI, the socket's frames |

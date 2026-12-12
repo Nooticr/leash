@@ -999,6 +999,13 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             (s.starts_with("http://") || s.starts_with("https://"))
                 && !s.chars().any(|c| c.is_whitespace() || c.is_control())
         }),
+        // A file by its path: one line, with the ending of its kind.
+        Type::Audio => v
+            .as_str()
+            .is_some_and(|s| crate::media::named_as(s, &crate::media::AUDIO)),
+        Type::Image => v
+            .as_str()
+            .is_some_and(|s| crate::media::named_as(s, &crate::media::IMAGE)),
         Type::List(inner) => {
             let Value::Array(items) = v else {
                 return Err(format!("expected a list, got {}", short(v, 40)));
@@ -1141,7 +1148,7 @@ pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, Stri
     let chosen =
         matches!(ty, Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
     let value = match (ty, answer) {
-        (Type::Text | Type::Url, v) => Value::String(text(v)),
+        (Type::Text | Type::Url | Type::Audio | Type::Image, v) => Value::String(text(v)),
         (_, v) if chosen => Value::String(text(v)),
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
@@ -1481,6 +1488,12 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
         Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
+        Type::Audio => {
+            json!({"type": "string", "description": "The path of a recording (.wav, .mp3, ...)"})
+        }
+        Type::Image => {
+            json!({"type": "string", "description": "The path of a picture (.png, .jpg, ...)"})
+        }
         Type::List(inner) => json!({"type": "array", "items": schema_in(inner, f, full, inside)}),
         Type::Optional(inner) => {
             json!({"anyOf": [schema_in(inner, f, full, inside), {"type": "null"}]})
@@ -1534,6 +1547,8 @@ pub fn type_name(t: &Type) -> String {
         Type::Int => "Int".into(),
         Type::Bool => "Bool".into(),
         Type::Url => "Url".into(),
+        Type::Audio => "Audio".into(),
+        Type::Image => "Image".into(),
         Type::Approval => "Approval".into(),
         Type::Agent => "Agent".into(),
         Type::List(i) => format!("List<{}>", type_name(i)),

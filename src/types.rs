@@ -15,6 +15,9 @@ type Scopes = Vec<HashMap<String, Ty>>;
 struct Typer<'a> {
     f: &'a File,
     errs: Vec<String>,
+    /// For each open workflow, the agent that performs its tasks that name
+    /// none, when the program says which by name.
+    performers: Vec<Option<String>>,
     /// What the `yield`s of each open block hand out.
     yields: Vec<Vec<Ty>>,
     /// Beside each open `yields`: whether anything yielded there holds two
@@ -219,7 +222,9 @@ fn key_of(t: &Type) -> Option<String> {
     match t {
         Type::Named(n) if n.is_empty() => None,
         Type::Named(n) => Some(origin(n).map(|(base, _)| base).unwrap_or_else(|| n.clone())),
-        Type::Text | Type::Int | Type::Bool | Type::Url => Some(type_name(t)),
+        Type::Text | Type::Int | Type::Bool | Type::Url | Type::Audio | Type::Image => {
+            Some(type_name(t))
+        }
         _ => None,
     }
 }
@@ -296,6 +301,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
     let mut t = Typer {
         f,
         errs: vec![],
+        performers: vec![],
         yields: vec![],
         yield_mix: vec![],
         lit: None,
@@ -532,6 +538,9 @@ fn compatible(a: &Type, b: &Type) -> bool {
         },
         // An address is a text, and a text may turn out to be an address.
         (Type::Text | Type::Url, Type::Text | Type::Url) => true,
+        // A file is known by its path, which is a text: a text may turn
+        // out to be one. A recording is never a picture.
+        (Type::Text, Type::Audio | Type::Image) | (Type::Audio | Type::Image, Type::Text) => true,
         (Type::List(x), Type::List(y)) => compatible(x, y),
         // `none` stands for any optional, and a value where it may be none.
         (Type::Optional(x), Type::Optional(y)) => {
@@ -1087,7 +1096,7 @@ impl<'a> Typer<'a> {
                             article(inner_w)
                         ),
                     ),
-                    (Some(texts), None) if matches!(plain(inner_g), Type::Text | Type::Url) => {
+                    (Some(texts), None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image) => {
                         if let Some(bad) = texts.iter().find(|t| !choices.contains(t)) {
                             self.err(
                                 line,
@@ -1098,7 +1107,7 @@ impl<'a> Typer<'a> {
                             );
                         }
                     }
-                    (None, None) if matches!(plain(inner_g), Type::Text | Type::Url) => self.err(
+                    (None, None) if matches!(plain(inner_g), Type::Text | Type::Url | Type::Audio | Type::Image) => self.err(
                         line,
                         format!(
                             "{what} is a text, where {} is expected: a {name} is one of {}, and a text could be anything",
@@ -1600,10 +1609,16 @@ impl<'a> Typer<'a> {
         }
         match (name, plain(t)) {
             ("exists", _) => Some(Type::Bool),
-            ("len", Type::List(_) | Type::Text | Type::Url) => Some(Type::Int),
-            ("words", Type::Text | Type::Url) => Some(Type::Int),
-            ("lower" | "upper" | "trim", Type::Text | Type::Url) => Some(Type::Text),
-            ("lines", Type::Text | Type::Url) => Some(Type::List(Box::new(Type::Text))),
+            ("len", Type::List(_) | Type::Text | Type::Url | Type::Audio | Type::Image) => {
+                Some(Type::Int)
+            }
+            ("words", Type::Text | Type::Url | Type::Audio | Type::Image) => Some(Type::Int),
+            ("lower" | "upper" | "trim", Type::Text | Type::Url | Type::Audio | Type::Image) => {
+                Some(Type::Text)
+            }
+            ("lines", Type::Text | Type::Url | Type::Audio | Type::Image) => {
+                Some(Type::List(Box::new(Type::Text)))
+            }
             ("int", Type::Text | Type::Int) => Some(Type::Int),
             ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
             ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
@@ -2182,7 +2197,8 @@ impl<'a> Typer<'a> {
                                 Some(Type::List(Box::new(plain(x).clone())))
                             }
                         }
-                        (Some(Type::Text | Type::Url), _) | (_, Some(Type::Text | Type::Url)) => {
+                        (Some(Type::Text | Type::Url | Type::Audio | Type::Image), _)
+                        | (_, Some(Type::Text | Type::Url | Type::Audio | Type::Image)) => {
                             Some(Type::Text)
                         }
                         (Some(x), Some(y)) => {
@@ -2272,12 +2288,13 @@ impl<'a> Typer<'a> {
                     ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
                         let needle = self.expr(x, scopes, locals, line);
                         match (&of, method.as_str()) {
-                            (Some(Type::Text | Type::Url), _) => self.fits(
-                                &needle,
-                                &Type::Text,
-                                line,
-                                &format!("what `.{method}` looks for"),
-                            ),
+                            (Some(Type::Text | Type::Url | Type::Audio | Type::Image), _) => self
+                                .fits(
+                                    &needle,
+                                    &Type::Text,
+                                    line,
+                                    &format!("what `.{method}` looks for"),
+                                ),
                             (Some(Type::List(inner)), "contains") => {
                                 let inner = (**inner).clone();
                                 self.fits(&needle, &inner, line, "what `.contains` looks for");
@@ -2343,9 +2360,9 @@ impl<'a> Typer<'a> {
                     ("split", [Arg::Expr(x)]) => {
                         let sep = self.expr(x, scopes, locals, line);
                         self.fits(&sep, &Type::Text, line, "what `.split` cuts at");
-                        if let Some(other) =
-                            of.as_ref().filter(|t| !matches!(t, Type::Text | Type::Url))
-                        {
+                        if let Some(other) = of.as_ref().filter(|t| {
+                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image)
+                        }) {
                             self.err(
                                 line,
                                 format!("`.split` cuts a text, and this is {}", article(other)),
@@ -2361,9 +2378,9 @@ impl<'a> Typer<'a> {
                             let got = self.expr(e, scopes, locals, line);
                             self.fits(&got, &Type::Text, line, what);
                         }
-                        if let Some(other) =
-                            of.as_ref().filter(|t| !matches!(t, Type::Text | Type::Url))
-                        {
+                        if let Some(other) = of.as_ref().filter(|t| {
+                            !matches!(t, Type::Text | Type::Url | Type::Audio | Type::Image)
+                        }) {
                             self.err(
                                 line,
                                 format!(
@@ -2631,7 +2648,10 @@ impl<'a> Typer<'a> {
                                     ),
                                 );
                             }
-                        } else if !matches!(plain(solid), Type::Text | Type::Url) {
+                        } else if !matches!(
+                            plain(solid),
+                            Type::Text | Type::Url | Type::Audio | Type::Image
+                        ) {
                             self.err(
                                 line,
                                 format!(
@@ -3178,6 +3198,108 @@ impl<'a> Typer<'a> {
     }
 
     fn workflow(&mut self, w: &Workflow, scopes: &mut Scopes) {
+        // Who performs the tasks below: the first agent named here, or
+        // whoever does around it. An agent held as a value is not known.
+        let performer = match w.body.agents.first() {
+            Some(r) if r.handed => None,
+            Some(r) => Some(r.name.clone()),
+            None => self.performers.last().cloned().flatten(),
+        };
+        self.performers.push(performer);
+        self.workflow_inner(w, scopes);
+        self.performers.pop();
+    }
+
+    /// A task given to a model that hears, speaks or draws: what it reads
+    /// and what it hands in are those of the model's kind.
+    fn media_task(&mut self, t: &Task, scopes: &Scopes) {
+        use crate::catalogue::Kind;
+        let performer = match &t.by {
+            Some(b) if b.handed => None,
+            Some(b) => Some(b.name.clone()),
+            None => self.performers.last().cloned().flatten(),
+        };
+        let Some(agent) = performer.and_then(|n| self.f.agent(&n)) else {
+            return;
+        };
+        let Some(kind) = agent.does else { return };
+        let who = format!(
+            "task `{}` is given to `{}`, which {}",
+            t.name,
+            agent.name,
+            kind.says()
+        );
+        for (what, names) in [
+            ("tools", &t.tools),
+            ("requires", &t.requires),
+            ("answer", &t.answer_from),
+        ] {
+            if !names.is_empty() {
+                self.err(
+                    t.line,
+                    format!(
+                        "{who}: it calls no tool, so `{what}: [{}]` has no place here",
+                        names.join(", ")
+                    ),
+                );
+            }
+        }
+        if t.ensures.iter().any(|e| matches!(e, Ensure::Judge(..))) {
+            self.err(
+                t.line,
+                format!("{who}: it cannot judge its own result, so the task's checks are ones the engine computes"),
+            );
+        }
+        let out = plain(&t.out_type);
+        let hands_in = |want: &Type, word: &str| {
+            (out != want).then(|| {
+                format!(
+                    "{who}: it hands in {word} (`-> {}: {}`), not {}",
+                    t.out_name,
+                    type_name(want),
+                    article(&t.out_type)
+                )
+            })
+        };
+        let wrong = match kind {
+            Kind::Text => None,
+            Kind::TextToSpeech => hands_in(&Type::Audio, "a recording"),
+            Kind::TextToImage => hands_in(&Type::Image, "a picture"),
+            Kind::SpeechToText => hands_in(&Type::Text, "a text"),
+        };
+        if let Some(why) = wrong {
+            self.err(t.line, why);
+        }
+        if kind == Kind::SpeechToText {
+            {
+                // The one recording it is given, by name.
+                let heard: Vec<&String> = t
+                    .reads
+                    .iter()
+                    .filter(|n| {
+                        Self::lookup(scopes, &[], n).is_some_and(|ty| *plain(&ty) == Type::Audio)
+                    })
+                    .collect();
+                if heard.len() != 1 {
+                    self.err(
+                        t.line,
+                        format!(
+                            "{who}: it is given one recording, an `Audio`, by `reads: [name]`; this task gives it {}",
+                            match heard.len() {
+                                0 => "none".to_string(),
+                                n => format!(
+                                    "{n} ({})",
+                                    heard.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                                ),
+                            }
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    fn workflow_inner(&mut self, w: &Workflow, scopes: &mut Scopes) {
         for r in &w.body.agents {
             self.agent_ref(r, scopes);
         }
@@ -3234,6 +3356,7 @@ impl<'a> Typer<'a> {
                     if let Some(by) = &t.by {
                         self.agent_ref(by, scopes);
                     }
+                    self.media_task(t, scopes);
                     self.parts(&t.goal, scopes, t.line);
                     if let Some(sys) = &t.system {
                         self.parts(sys, scopes, t.line);
@@ -3475,8 +3598,11 @@ impl<'a> Typer<'a> {
                                 if to_few && (self.lit.is_some() || choices_of(ig).is_some()) {
                                     self.fits(&got, t, *line, &format!("`{name}`"));
                                 }
-                                let via_text =
-                                    to_few && matches!(plain(ig), Type::Text | Type::Url);
+                                let via_text = to_few
+                                    && matches!(
+                                        plain(ig),
+                                        Type::Text | Type::Url | Type::Audio | Type::Image
+                                    );
                                 if !via_text && !compatible(g, t) {
                                     self.err(
                                         *line,

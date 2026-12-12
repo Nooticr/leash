@@ -164,7 +164,7 @@ pub fn check(f: &File) -> Vec<String> {
     for t in &f.types {
         if matches!(
             t.name.as_str(),
-            "Text" | "Int" | "Bool" | "Url" | "Approval" | "List"
+            "Text" | "Int" | "Bool" | "Url" | "Audio" | "Image" | "Approval" | "List"
         ) {
             c.err(
                 t.line,
@@ -1714,6 +1714,75 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
+            // A model that hears, speaks or draws is asked one thing a
+            // task, over the address of its kind: it is told nothing else.
+            use crate::catalogue::Kind;
+            let kind = a.does.unwrap_or(Kind::Text);
+            if let Some(does) = a.does {
+                if !matches!(a.provider.as_str(), "local" | "openai") {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}` {}: such a model is `provider: local` (served on this machine) or `provider: openai` (a server that speaks that API), not `{}`",
+                            a.name,
+                            does.says(),
+                            a.provider
+                        ),
+                    );
+                }
+                let theirs = [
+                    (
+                        "system",
+                        a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some(),
+                    ),
+                    ("thinking", a.thinking.is_some() || gives("thinking")),
+                    ("tool_calls", a.tool_calls.is_some()),
+                    ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
+                ];
+                for (setting, _) in theirs.iter().filter(|(_, set)| *set) {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}` {}: it is given its task and nothing else, so `{setting}` would not be heard",
+                            a.name,
+                            does.says()
+                        ),
+                    );
+                }
+            }
+            for (setting, said, wanted) in [
+                ("voice", &a.voice, Kind::TextToSpeech),
+                ("size", &a.size, Kind::TextToImage),
+                ("language", &a.language, Kind::SpeechToText),
+            ] {
+                if said.is_some() && kind != wanted {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: `{setting}` is for a model that {} (`does: {}`), and this one {}",
+                            a.name,
+                            wanted.says(),
+                            wanted.word(),
+                            kind.says()
+                        ),
+                    );
+                }
+            }
+            if let Some(size) = &a.size {
+                let whole = |n: &str| n.parse::<u32>().is_ok_and(|n| (16..=8192).contains(&n));
+                if !size
+                    .split_once('x')
+                    .is_some_and(|(w, h)| whole(w) && whole(h))
+                {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: `size` is a width and a height in points: `size: \"512x512\"`",
+                            a.name
+                        ),
+                    );
+                }
+            }
             if a.provider == "local" && gives("model") {
                 self.err(
                     a.line,
@@ -1737,7 +1806,7 @@ impl<'a> Checker<'a> {
                 "local" if a.model.is_empty() && a.source.is_none() => self.err(
                     a.line,
                     format!(
-                        "agent `{}` is `local`: its `model` is a file (`\"models/x.gguf\"`) or `huggingface(\"owner/name\", \"q4_k_m\")`",
+                        "agent `{}` is `local`: its `model` is one of the catalogue (`hub::text::qwen_0_5b`; `spina models` lists them), any model of the hub (`hub::text(\"owner/name\", \"q4_k_m\")`) or a file (`\"models/x.gguf\"`)",
                         a.name
                     ),
                 ),
@@ -2794,7 +2863,15 @@ impl<'a> Checker<'a> {
 
     fn task(&mut self, t: &'a Task, scopes: &mut Scopes, inh: &Inherited<'a>) {
         self.ty(&t.out_type, t.line);
-        if t.goal.is_empty() {
+        // A model that writes down a recording needs no words of its own:
+        // what it is given to do is the recording.
+        let hears =
+            t.by.as_ref()
+                .map(|b| b.name.as_str())
+                .or(inh.agent)
+                .and_then(|n| self.f.agent(n))
+                .is_some_and(|a| a.does == Some(crate::catalogue::Kind::SpeechToText));
+        if t.goal.is_empty() && !hears {
             self.err(t.line, format!("task `{}` has no `goal`", t.name));
         }
         if t.ensures.is_empty() {

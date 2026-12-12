@@ -29,6 +29,7 @@ const USAGE: &str = "spina: a workflow language for agents
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys and addresses this machine must hold
+  spina models                           the models a program can name: hub::text::qwen_0_5b, ...
   spina docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
@@ -168,6 +169,10 @@ fn real_main() -> i32 {
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("models") if pos.len() == 1 => {
+            print!("{}", spina::catalogue::listing());
+            Ok(0)
+        }
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
@@ -491,6 +496,27 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
         println!("{:<24} {:<26} {state}", n.what, n.var);
     }
     for a in &program.file.agents {
+        if a.provider == "local" {
+            // What runs it is this machine's to have: say whether it does.
+            let command = spina::serve_local::command(a);
+            let server = command.split_whitespace().next().unwrap_or_default();
+            let model = match (&a.source, &a.with) {
+                (Some((repo, file)), Some(with)) => format!("{repo} ({file}, {with})"),
+                (Some((repo, file)), None) => format!("{repo} ({file})"),
+                (None, _) => a.model.clone(),
+            };
+            println!(
+                "agent {:<18} local {model}, {}; served by `{server}`: {}",
+                a.name,
+                a.does.unwrap_or(spina::catalogue::Kind::Text).says(),
+                if server.contains('/') || spina::machine::found(server) {
+                    "on this machine"
+                } else {
+                    "NOT on this machine"
+                }
+            );
+            continue;
+        }
         println!(
             "agent {:<18} {} {}{}",
             a.name,
@@ -506,6 +532,10 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     for e in program.file.tools.iter().chain(&program.file.handler_sets) {
         if e.builtin {
             println!("{:<24} the engine's own: {}", e.name, e.names.join(", "));
+            continue;
+        }
+        if e.hub {
+            println!("{:<24} the hub of models: {}", e.name, spina::hub::base());
             continue;
         }
         let at = match (&e.url, &e.url_var) {
@@ -751,7 +781,15 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // text "42" where a Text is expected, and the number where an Int is.
     for (k, v) in given {
         let ty = wf.params.iter().find(|p| p.name == k).map(|p| p.ty.solid());
-        let text = matches!(ty, Some(spina::ast::Type::Text | spina::ast::Type::Url));
+        let text = matches!(
+            ty,
+            Some(
+                spina::ast::Type::Text
+                    | spina::ast::Type::Url
+                    | spina::ast::Type::Audio
+                    | spina::ast::Type::Image
+            )
+        );
         // `outcome=Skipped`: a shape of an enum that carries nothing, by
         // its name. One that carries something is written as JSON.
         let shape = match ty {

@@ -40,14 +40,14 @@ const OWN_METHODS: [&str; 15] = [
 /// is one of them. (A word that says something in one place only, such as
 /// `to`, is tried like any other: the program read again says whether it
 /// can be a name where it would be written.)
-const TAKEN: [&str; 69] = [
+const TAKEN: [&str; 71] = [
     "workflow", "task", "agent", "type", "enum", "fn", "rule", "tools", "api", "handlers",
     "signal", "policy", "team", "test", "use", "import", "public", "private", "let", "run", "call",
     "ask", "say", "wait", "fail", "ensure", "return", "yield", "if", "else", "match", "for", "in",
     "parallel", "repeat", "until", "start", "await", "spawn", "emit", "post", "expose", "access",
     "on", "notify", "retry", "abort", "escalate", "goal", "by", "check", "judge", "none", "true",
-    "false", "Text", "Int", "Bool", "Url", "List", "Approval", "trait", "impl", "self", "Self",
-    "result", "main", "not", "and",
+    "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "List", "Approval", "trait", "impl",
+    "self", "Self", "result", "main", "not", "and",
 ];
 
 /// A stretch of one line of a file: where a name is written.

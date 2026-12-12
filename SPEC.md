@@ -106,7 +106,7 @@ private rule polite(t: Text) = t.words >= 1
 **The top of a file** holds declarations, and three short forms:
 
 ```
-let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+let model = await hub::text::qwen_0_5b              // a model of the catalogue
 
 agent here(company: Text) {                        // what it is given
   provider: local
@@ -128,9 +128,11 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 }
 ```
 
-- `let name = await huggingface::download(repo, file)` names a model, for an
-  agent's `model:`, once in the whole program. No other value is named at the
-  top: values live inside workflows.
+- `let name = await hub::text::qwen_0_5b` names a model, for an agent's
+  `model:`, once in the whole program: one of the catalogue by its path, or
+  any model of the hub written out, `hub::text("owner/name", "q4_k_m")`
+  (§3, "Models by name"). No other value is named at the top: values live
+  inside workflows.
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
   name, `run welcome(name, company) -> note`, from any workflow. Its agent is
   the one of the workflow that runs it, unless it says `by:` itself; its
@@ -196,6 +198,10 @@ agent writer {
   key:        MY_KEY                 // the NAME of a variable, never the key
 }
 ```
+
+An agent answers in words unless it says otherwise: `does: speech_to_text`,
+`text_to_speech` or `text_to_image` is a model that hears, speaks or draws
+(§3, "Models that hear, speak and draw").
 
 Any agent plugs in through one of these doors:
 
@@ -769,34 +775,162 @@ a failure. This keeps mistakes
 inside the directory; it is not a sandbox: a program listed does what its
 options let it do. List `bash` and an agent can do anything the engine can.
 
-**Models from the hub.** A step fetches a model file, once, into a cache on
-this machine (`SPINA_MODELS`, or `~/.cache/spina/models`), and answers its
-path; the call is on record like any, so a run played again does not fetch
-it again:
+### Models by name
+
+A model is named, not spelled. The engine carries a small catalogue of open
+models that run on a laptop, each checked against its repository on Hugging
+Face, and a model is one of them by its path:
 
 ```
-let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+let small = await hub::text::qwen_0_5b                 // at the top of a file, for several agents
+agent here  { provider: local  model: small }
+agent there { provider: local  model: hub::text::smollm_360m }    // or where it is used
 ```
 
-The second text is a part of the file's name, or a pattern with `*`; it
-must name one file, and a refusal lists what there is. A file already in
-the cache is used without asking the hub, and a download is kept only
-when its size is the one the hub announced. `HF_TOKEN`, when set, is sent for gated
-models, over https only. An agent can run such a model itself:
+The path says what the model does, then which it is. `spina models` prints
+the catalogue, with the size of each and the repository it comes from:
+
+| Path | What the model does | Served by | To begin with |
+|---|---|---|---|
+| `hub::text::…` | answers in words | llama.cpp's `llama-server` | `qwen_0_5b` (491 MB), `smollm_360m`, `qwen3_0_6b`, `gemma_1b`, `llama_1b`, up to `qwen3_4b` |
+| `hub::speech_to_text::…` | writes down what a recording says | whisper.cpp's `whisper-server` | `whisper_tiny` (78 MB), `whisper_base`, `whisper_small`, each also `_en` |
+| `hub::text_to_speech::…` | reads a text aloud | llama.cpp's `llama-server` | `tiny_voca` (26 MB), `kokoro`, `soprano` |
+| `hub::text_to_image::…` | draws what a text describes | stable-diffusion.cpp's `sd-server` | `sdxs` (683 MB), `sd_turbo`, `sd_1_5` |
+
+A name the catalogue does not have is refused by the compiler, with the
+names it has for that kind; an editor offers them after `hub::` and after
+`hub::text::`. **Any other model of the hub is written out** under what it
+does, by its repository and a part of its file's name:
+
+```
+agent here  { provider: local  model: hub::text("bartowski/Llama-3.2-1B-Instruct-GGUF", "Q4_K_M") }
+agent voice { provider: local  model: hub::text_to_speech("ggml-org/Kokoro-82M-GGUF", "Kokoro-82M-F32*", "mmproj-*") }
+```
+
+- The second text is a part of the file's name, or a pattern with `*`; it
+  must name one file, and a refusal lists what there is. A text model's file
+  can go unsaid when the repository holds one `.gguf`.
+- A third text names a second file some models need beside the first (a
+  voice's decoder): it is fetched from the same repository, and is `{with}`
+  in the agent's `serve`.
+- The catalogue is a list in the engine, not a service: it does not change
+  under a program, and a model it lists stays where its repository keeps it.
+  Each model has a licence of its own, on its page of the hub.
+- `huggingface("owner/name", "q4_k_m")` and `huggingface::download(…)`, as
+  written before the catalogue, are still read: they are `hub::text(…)`.
+
+**Fetching.** A model is fetched once, into a cache on this machine
+(`SPINA_MODELS`, or `~/.cache/spina/models`). A file already in the cache is
+used without asking the hub, and a download is kept only when its size is
+the one the hub announced. `HF_TOKEN`, when set, is sent for gated models,
+over https only; `SPINA_HUB_URL` names a mirror. A step can fetch a model
+too and be answered its path (`let file = await hub::text::qwen_0_5b`, in a
+workflow); the call is on record like any, so a run played again does not
+fetch it again.
+
+**Serving.** For an agent that is `provider: local`, the engine fetches the
+model, starts its server on a free port of this machine, waits until it
+answers, and stops it, with all it started, when the run is over or the
+engine is interrupted (Ctrl-C). Inference is the server's: the engine
+carries no model runtime of its own, so the server of the model's kind is
+installed on the machine (`spina doctor` says which a program needs, and
+whether each is there). Nothing is fetched for a server that is not.
 
 ```
 agent here {
   provider: local
-  model:    huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")   // or a file: "models/x.gguf"
-  serve:    "llama-server -m {model} --port {port} --ctx-size 8192"   // the default
+  model:    hub::text::qwen_0_5b                                    // or a file: "models/x.gguf"
+  serve:    "llama-server -m {model} --port {port} --ctx-size 8192" // the default for a text model
 }
 ```
 
-The engine fetches the model, starts the server on a free port of this
-machine, waits until it answers, speaks to it one JSON object a turn with
-the reply held to its shape, and stops it, with all it started, when the run is over or the engine is interrupted (Ctrl-C). Inference
-is the server's: llama.cpp's `llama-server` by default, or any command
-that serves an OpenAI-shaped API, written with `{model}` and `{port}`.
+`serve` is any command that serves an OpenAI-shaped API, written with
+`{model}` and `{port}` (and `{with}`); the agent's own is the last word,
+then what the catalogue says of the model, then the way of its kind. A text
+model is spoken to one JSON object a turn, the reply held to its shape.
+
+### Models that hear, speak and draw
+
+A program is not only words. A model that writes down speech, one that
+reads aloud and one that draws are agents like any other, and their work
+is a task like any other: it has a result, `ensure` says when it is ready,
+`on fail` says what happens when it is not, and a test scripts it.
+
+```
+agent ear   { provider: local  model: hub::speech_to_text::whisper_tiny }
+agent voice { provider: local  model: hub::text_to_speech::tiny_voca }
+agent brush { provider: local  model: hub::text_to_image::sdxs  size: "512x512" }
+
+main(memo: Audio) -> Card {
+  agent: writer                                   // a text model, for the rest
+
+  task hear -> said: Text {                       // hears: one recording in, its words out
+    by:    ear
+    reads: [memo]
+    ensure said.words >= 2
+  }
+  task answer -> reply: Text {
+    goal: "Answer this voice memo in one friendly sentence: {said}"
+    ensure reply.words <= 30
+  }
+  task say -> spoken: Audio {                     // speaks: its goal read aloud
+    by:   voice
+    goal: "{reply}"
+    ensure spoken.exists
+  }
+  task draw -> cover: Image {                     // draws: its goal drawn
+    by:   brush
+    goal: "A small paper card on a wooden desk, warm morning light"
+    ensure cover.exists
+  }
+  ensure spoken.exists && cover.exists
+  return Card { said: said, reply: reply, spoken: spoken, cover: cover }
+}
+```
+
+- **`Audio` and `Image`** are types: a recording and a picture, each by the
+  path of its file. A text is taken for one where its name ends as such a
+  file does (`.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`…; `.png`, `.jpg`,
+  `.webp`…), and is refused otherwise, where it comes in. A recording is
+  not a picture. Like an address, each reads as a text (`spoken.ends_with(".wav")`).
+- **A model that speaks** is given its task's `goal`, with the values written
+  in, and nothing else; the task hands in an `Audio`. **A model that draws**
+  is given its goal the same way and hands in an `Image`. **A model that
+  hears** is given the one `Audio` its task `reads:` and hands in a `Text`;
+  its goal is optional, and is words the recording is likely to hold (names,
+  terms), not an instruction.
+- **The file is the engine's.** What the model answers is written under
+  `out/<run>/` beside the program (or under `SPINA_OUT`), named by the
+  task and the attempt, and its first bytes are looked at: an answer that
+  is not a recording, or not a picture, is a failed attempt, not a file. The
+  path handed in is written out in full.
+- **The compiler holds the task to the model's kind**, wherever the agent is
+  named in the program: what it hands in, the one recording a hearing task
+  reads, no `tools`, no `judge` of its own work. An agent that comes in as a
+  value is held to the same when the task is played.
+- **One request a task.** Such a model is asked once an attempt, over the
+  address OpenAI gave its kind (`/audio/transcriptions`, `/audio/speech`,
+  `/images/generations`), which the three servers above answer too. A result
+  its `ensure` refuses is a failed attempt: asked the same again, the model
+  would answer the same.
+- **What it may say of itself**: `voice: "…"` for a model that speaks (the
+  server's own names), `size: "512x512"` for one that draws, `language:
+  "fr"` for one that hears (it guesses otherwise). It takes no `system`, no
+  `thinking`, no `tool_calls`: it is told its task and nothing else.
+- **A model that is not of the hub says what it does**: any server or
+  service that speaks that API is an `openai` agent with `does:`.
+
+```
+agent ear   { provider: openai  model: "whisper-1"    does: speech_to_text }   // key: OPENAI_API_KEY
+agent brush { provider: openai  url: STUDIO_URL  model: "sdxl"  does: text_to_image }
+agent voice { provider: local   model: "models/voice.gguf"  does: text_to_speech
+              serve: "my-tts --model {model} --port {port}" }
+```
+
+- **In a test** such a task is scripted like any other, and nothing is
+  served: `task say returns "out/say.wav"`.
+
+[`examples/studio`](examples/studio/main.spina) is the workflow above, whole.
 
 ### The lock: the tool that was read is the tool that runs
 
@@ -886,7 +1020,7 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, `Agent` (§2),
+Types: `Text`, `Int`, `Bool`, `Url`, `Audio` and `Image` (§3), `List<T>`, `Approval`, `Agent` (§2),
 those declared with `type Name { field: Type }` or
 `type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
 `?` when the value may not be there (§5).
@@ -2400,7 +2534,8 @@ that holds the certificate.
 | `spina lsp` | the analyzer as a language server, for an editor |
 | `spina test` | plays the program's tests |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
-| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing |
+| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is installed |
+| `spina models` | the catalogue: the models a program can name, by what they do |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `spina migrate` | carries a waiting run over to a changed program |
@@ -2576,6 +2711,8 @@ put together, as it last could be.
 | after a `.` | what the value has: the fields and methods of its type and the language's own for it (`len`, `first`, `map` of a list; `upper`, `contains` of a text). The type is the compiler's, for a name the item binds and the fields read of it (`lead.fact?.`), for `self`, and in a test for a name of the run. A value that may be none has `exists` and `or`; read with `?.`, what it would have. Where the type cannot be told (the result of a call), every field and method there is |
 | after a set of tools and a `.` (`approve tool_call social.`) | its tools |
 | after `agent:`, `by:`, `escalate to` | the agents |
+| after `hub::`, and after `hub::text::` | what a model can do; the models of the catalogue that do it, each with its size and repository |
+| in an agent, after `provider:`, `model:`, `does:` | the providers; `hub` and the models named at the top; what a model can do |
 | after `run`, `spawn`, `start` | the workflows and tasks |
 | after `emit`, `post` | the signals, the metrics |
 | after `notify`, `ask`, `as`, `by`, and in the lists of `access` | the roles |
@@ -2621,10 +2758,12 @@ What the files rest on:
 - **The engine stops when asked**, as the first process of a container or
   under `--init`.
 - **The server listens beyond the container**: set `SPINA_TOKEN`.
-- An agent with `provider: local` needs `llama-server` in the image and a
-  place to keep its model (`/models`, a volume): the engine's image holds
-  neither, and `spina docker` says so when the program has one. Programs a
-  `tools … { allow }` set lists must be installed in the image too.
+- An agent with `provider: local` needs the server of its model's kind in
+  the image (`llama-server`, `whisper-server`, `sd-server`) and a place to
+  keep its model (`/models`, a volume): the engine's image holds neither,
+  and `spina docker` says which servers when the program has one. What a
+  model says aloud or draws is kept in a volume of its own (`/out`).
+  Programs a `tools … { allow }` set lists must be installed in the image too.
 
 ## 14. What this version does not do yet
 
@@ -2665,6 +2804,16 @@ What the files rest on:
   know the type of a name, not of every value: after a call or `x => x.`
   they offer every field and method. A run begun under the old names is
   resumed under them: rename between runs.
+- **Models that hear, speak and draw** are asked once a task and are not
+  stopped mid-request. A recording or a picture is known by its file's name
+  and first bytes: how long a recording is, how large a picture, and what
+  either holds are not things an `ensure` can ask yet. One recording goes
+  in and one file comes out: no picture is read, none is edited, nothing
+  is streamed, and a file made by a run stays under `out/` until someone
+  removes it. The default way to serve each kind is the one its server's
+  own documentation gives; the catalogue's models were checked against
+  their repositories, not each run on every machine. `Audio` and `Image`
+  are names of the language now: a program's own type takes another.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

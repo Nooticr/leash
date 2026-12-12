@@ -128,6 +128,13 @@ pub struct TurnRequest<'c> {
     pub attempt: u32,
     pub turn: u32,
     pub system: &'c str,
+    /// The task's own words, with its values written in: what a model that
+    /// speaks reads aloud, and what one that draws is asked to draw.
+    pub goal: &'c str,
+    /// The names the task's `reads:` lists; their values are in `inputs`.
+    pub reads: &'c [String],
+    /// The type of what the task hands in.
+    pub wants: &'c crate::ast::Type,
     pub messages: &'c [Msg],
     pub tools: &'c [ToolSpec],
     /// What the agent is given to read: the values its task mentions.
