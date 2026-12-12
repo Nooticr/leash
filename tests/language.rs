@@ -11500,3 +11500,69 @@ workflow main() -> Text {{
     assert_eq!(journal.matches(r#""kind":"tool.called""#).count(), 1);
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
 }
+
+/// The last review of choice types found six places where a text that is
+/// none of the choices, or another kind of choice, got past the compiler.
+#[test]
+fn every_written_choice_is_held_at_compile_time() {
+    let program = |body: &str, fix: &str, test: &str| {
+        format!(
+            r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+use roles {{ owner }}
+type Kind = "billing" | "bug" | "question"
+type Colour = "red" | "bug"
+workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<Kind> = ["bug"]) -> Kind {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+{body}
+  task t -> out: Kind {{ goal: "g" {fix} ensure out.exists }}
+  task many -> all: List<Kind> {{ goal: "g" fix: all.map(x => x.lower.trim) ensure all.len > 0 }}
+  ensure out.exists
+  return out
+}}
+{test}"#
+        )
+    };
+    let no = |body: &str, fix: &str, test: &str, why: &str| refused(&program(body, fix, test), why);
+    no(
+        r#"  let xs: List<Kind> = [k, "zzz"]"#,
+        "",
+        "",
+        r#""zzz" is not a Kind"#,
+    );
+    no(
+        r#"  let xs: List<Kind> = ks + ["zzz"]"#,
+        "",
+        "",
+        r#""zzz" is not a Kind"#,
+    );
+    no("  let xs = [k, c]", "", "", "two kinds of choice");
+    no(
+        r#"  x = if free == "a" { yield k } else { yield c }"#,
+        "",
+        "",
+        "two kinds of choice",
+    );
+    no(
+        r#"  ensure ks == ["bug", "zzz"]"#,
+        "",
+        "",
+        r#""zzz" is not a Kind"#,
+    );
+    no("", r#"fix: "zzz""#, "", r#""zzz" is not a Kind"#);
+    no("", "fix: c", "", "Colour");
+    no(
+        "",
+        "",
+        "test \"t\" {\n  run main() as owner\n  task t returns \"bug\"\n  task many returns [\"bug\"]\n  expect result != \"zzz\"\n}",
+        r#""zzz" is not a Kind"#,
+    );
+    // What stays right: a fix as a text on a list of choices, a list of
+    // one kind with its choices written out, a test that names a choice.
+    accepted(&program(
+        r#"  let xs: List<Kind> = [k, "billing"] + ks"#,
+        "fix: out.lower.trim",
+        "test \"t\" {\n  run main() as owner\n  task t returns \"bug\"\n  task many returns [\"bug\"]\n  expect result == \"bug\"\n}",
+    ));
+}

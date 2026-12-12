@@ -248,6 +248,25 @@ impl Typer<'_> {
 
     /// A text written out where one of a few texts is expected must be one
     /// of them.
+    /// The texts written out in a list (or lists joined with `+`) where a
+    /// list of choices is wanted, each held to the choices.
+    fn written_in(&mut self, e: &Expr, want: &Type, line: usize) {
+        let Type::List(inner) = want else { return };
+        match e {
+            Expr::List(items) => {
+                for item in items {
+                    self.member(item, &Some((**inner).clone()), line);
+                    self.written_in(item, inner, line);
+                }
+            }
+            Expr::Binary(l, "+", r) => {
+                self.written_in(l, want, line);
+                self.written_in(r, want, line);
+            }
+            _ => {}
+        }
+    }
+
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
         // A text written out, with nothing worked into it.
         let written = match e {
@@ -402,6 +421,20 @@ impl Typer<'_> {
                     .iter()
                     .map(|i| self.expr(i, scopes, locals, line))
                     .collect();
+                // Two kinds of choice in one list: never one list of either.
+                let kinds: Vec<&Type> = types.iter().flatten().collect();
+                if let Some(first) = kinds.first() {
+                    if let Some(other) = kinds.iter().find(|t| two_kinds(t, first)) {
+                        self.err(
+                            line,
+                            format!(
+                                "a list holds {} and {}: two kinds of choice are never one",
+                                article(first),
+                                article(other)
+                            ),
+                        );
+                    }
+                }
                 // A list of one known kind; anything else is left to the run.
                 match types.first().cloned().flatten() {
                     Some(first)
@@ -578,6 +611,14 @@ impl Typer<'_> {
                         // choice would otherwise just be false, for ever.
                         self.member(r, &a, line);
                         self.member(l, &b, line);
+                        // `ks == ["bug", "zzz"]`: each text written out in a
+                        // list compared with a list of choices.
+                        if let Some(t) = &a {
+                            self.written_in(r, t, line);
+                        }
+                        if let Some(t) = &b {
+                            self.written_in(l, t, line);
+                        }
                         if let (Some(x), Some(y)) = (&a, &b) {
                             // Through lists too: a list of one is never a
                             // list of the other.
@@ -618,6 +659,17 @@ impl Typer<'_> {
                     "+" => match (&a, &b) {
                         (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
                         // One of a few texts joined with any text: texts.
+                        (Some(Type::List(x)), Some(Type::List(y))) if two_kinds(x, y) => {
+                            self.err(
+                                line,
+                                format!(
+                                    "`+` joins a list of {} and a list of {}: two kinds of choice are never one",
+                                    type_name(x),
+                                    type_name(y)
+                                ),
+                            );
+                            None
+                        }
                         (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => {
                             if x == y {
                                 a.clone()
@@ -951,10 +1003,15 @@ impl Typer<'_> {
                     for (fix, src) in &t.fixes {
                         let got = self.expr(fix, scopes, &mut vec![], t.line);
                         // A fix on one of a few texts works on it as a text
-                        // (`out.lower.trim`); the choices are held after it.
-                        let want = match choices_of(&t.out_type) {
-                            Some(_) => Type::Text,
-                            None => t.out_type.clone(),
+                        // (`out.lower.trim`, `out.map(x => x.trim)` for a
+                        // list); the choices are held after it. A text
+                        // written out is held now, and another kind of
+                        // choice is never one of these.
+                        self.member(fix, &Some(t.out_type.clone()), t.line);
+                        self.written_in(fix, &t.out_type, t.line);
+                        let want = match (&got, as_text(&t.out_type)) {
+                            (Some(g), Some(text)) if !two_kinds_deep(g, &t.out_type) => text,
+                            _ => t.out_type.clone(),
                         };
                         self.fits(
                             &got,
@@ -1056,7 +1113,16 @@ impl Typer<'_> {
                     // Both branches must hand out the same kind of thing.
                     let known: Vec<&Type> = types.iter().flatten().collect();
                     if let Some(first) = known.first() {
-                        if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
+                        if let Some(other) = known.iter().find(|t| two_kinds(t, first)) {
+                            self.err(
+                                i.line,
+                                format!(
+                                    "one branch of this `if` yields {}, another {}: two kinds of choice are never one",
+                                    article(first),
+                                    article(other)
+                                ),
+                            );
+                        } else if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
                             self.err(
                                 i.line,
                                 format!(
@@ -1089,6 +1155,11 @@ impl Typer<'_> {
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
                 Step::Let(name, e, line, ty) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
+                    if let Some(t) = ty {
+                        // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
+                        // in it is held now, whatever stands beside it.
+                        self.written_in(e, t, *line);
+                    }
                     let got = match ty {
                         // Held to its type when the run gets there. For one
                         // of a few texts this is the way in from any text:
@@ -1216,5 +1287,29 @@ impl Typer<'_> {
                 }
             }
         }
+    }
+}
+
+/// Two different types that are each one of a few texts.
+fn two_kinds(a: &Type, b: &Type) -> bool {
+    a != b && choices_of(a).is_some() && choices_of(b).is_some()
+}
+
+/// The same, through lists.
+fn two_kinds_deep(a: &Type, b: &Type) -> bool {
+    let (mut x, mut y) = (a, b);
+    while let (Type::List(i), Type::List(j)) = (x, y) {
+        (x, y) = (i, j);
+    }
+    two_kinds(x, y)
+}
+
+/// `Kind` as a text, `List<Kind>` as a list of texts: what a fix may give
+/// on its way to the choices.
+fn as_text(t: &Type) -> Option<Type> {
+    match t {
+        Type::List(i) => as_text(i).map(|x| Type::List(Box::new(x))),
+        t if choices_of(t).is_some() => Some(Type::Text),
+        _ => None,
     }
 }

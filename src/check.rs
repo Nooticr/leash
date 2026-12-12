@@ -1233,6 +1233,19 @@ impl<'a> Checker<'a> {
                                 known.extend(self.f.team.iter().flat_map(|t| t.metrics.iter().map(|m| m.name.clone())));
                                 let scopes = vec![known];
                                 self.names(x, &scopes, &mut vec![], *line);
+                                // `expect result == "zzz"` where the result is
+                                // one of a few texts: never true (and its `!=`
+                                // never false), so refused like anywhere else.
+                                let out = self.f.workflow(&t.workflow).map(|w| w.out_type.clone());
+                                if let (Some(out), Expr::Binary(l, "==" | "!=", r)) = (out, x) {
+                                    for (side, other) in [(l, r), (r, l)] {
+                                        if matches!(&**side, Expr::Var(v) if v == "result") {
+                                            if let Some(bad) = self.not_a_choice(other, &out) {
+                                                self.err(*line, format!("test \"{}\": {bad}", t.name));
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             Expectation::Outcome(_) | Expectation::Called(_) => {}
                         }
@@ -2040,6 +2053,34 @@ impl<'a> Checker<'a> {
     }
 
     /// Every name an expression reads was produced above it.
+    /// A text written out where one of a type's few texts is wanted, and
+    /// not one of them: what to say of it.
+    fn not_a_choice(&self, e: &Expr, want: &Type) -> Option<String> {
+        let Type::Named(n) = want else { return None };
+        let d = self.f.type_decl(n)?;
+        if d.choices.is_empty() {
+            return None;
+        }
+        let s = match e {
+            Expr::Lit(serde_json::Value::String(s)) => s.clone(),
+            Expr::Str(parts) => parts
+                .iter()
+                .map(|p| match p {
+                    Part::Lit(t) => Some(t.as_str()),
+                    Part::Expr(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()?
+                .concat(),
+            _ => return None,
+        };
+        (!d.choices.contains(&s)).then(|| {
+            format!(
+                "{s:?} is not a {n}: it is one of {}",
+                crate::expr::one_of(&d.choices)
+            )
+        })
+    }
+
     fn names(&mut self, e: &Expr, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         match e {
             Expr::Lit(_) => {}
