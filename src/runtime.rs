@@ -2355,14 +2355,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // As a text, quoted: a value that holds a quote
                         // or a line break stays one value, and cannot
                         // write lines of its own into the list of checks.
+                        // (The two line breaks JSON leaves as they are, too.)
                         let (from, to) = (
                             format!("\"{text}\""),
-                            Value::String(expr::text(&v)).to_string(),
+                            Value::String(expr::text(&v))
+                                .to_string()
+                                .replace('\u{2028}', "\\u2028")
+                                .replace('\u{2029}', "\\u2029"),
                         );
                         if shown.contains(&from) && expr::text(&v).len() <= 300 {
                             shown = shown.replace(&from, &to);
                         } else {
-                            below.push(format!("\"{text}\" is \"{}\"", expr::short(&v, 200)));
+                            below.push(format!(
+                                "{} is {}",
+                                Value::String(text.clone()),
+                                Value::String(expr::short(&v, 200))
+                            ));
                         }
                     }
                 }
@@ -2435,10 +2443,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The tools this attempt has called and been answered by: what the
         // task `requires` is held against it.
         let mut answered_by: Vec<String> = vec![];
-        // A required tool that does its thing once, and did it in an
-        // earlier attempt of this task (refused afterwards, or cut by a dead
-        // process): the thing is done. This attempt does not owe the call
-        // and may not make it again; it is told what was sent and answered.
+        // A required tool that does its thing once has one call to make for
+        // the task, not one an attempt. What the journal holds of it:
+        //   - an answer: the thing is done. This attempt does not owe the
+        //     call, may not make it again, and is told what was answered.
+        //   - a call in doubt (sent, and the process died before its answer;
+        //     or answered with something its contract does not allow): the
+        //     work may be done, and only the tool can say. The engine asks
+        //     again that very call, under its key. Until it gets an answer
+        //     it can pass on, no agent is run for this task: an agent would
+        //     ask for something else, and that would be a second write.
         for short in &t.requires {
             let Some(full) = self.file.full_tool(short) else {
                 continue;
@@ -2446,21 +2460,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !self.file.contract(&full).is_some_and(|c| c.once) {
                 continue;
             }
-            // What the journal holds of this tool at this task: its last
-            // call, and whether an answer came back after it.
-            let (answer, last_call) = self.journal.with(|j| {
+            let (answer, doubt) = self.journal.with(|j| {
                 let mine: Vec<&Value> = j
                     .events
                     .iter()
                     .filter(|e| e["addr"] == a && e["data"]["tool"] == full.as_str())
                     .filter(|e| e["data"]["by"].is_null())
+                    .filter(|e| e["kind"] == "tool.called" || e["kind"] == "tool.returned")
                     .collect();
+                let sent = mine
+                    .iter()
+                    .rev()
+                    .find(|e| e["kind"] == "tool.called")
+                    .map(|e| e["data"]["args"].clone())
+                    .unwrap_or(Value::Null);
                 let answer = mine
                     .iter()
                     .rev()
                     .find(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == true)
                     .map(|e| {
-                        // Whole, where it was kept whole.
                         let d = &e["data"];
                         if d["answer"].is_null() {
                             d["result"].clone()
@@ -2468,24 +2486,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             d["answer"].clone()
                         }
                     });
-                let called = mine.iter().rposition(|e| e["kind"] == "tool.called");
-                let unanswered = called
-                    .filter(|i| !mine[*i..].iter().any(|e| e["kind"] == "tool.returned"))
-                    .map(|i| {
-                        (
-                            mine[i]["data"]["args"].clone(),
-                            mine[i]["data"]["key"].clone(),
-                        )
-                    });
-                let sent = called.map(|i| mine[i]["data"]["args"].clone());
-                (answer.zip(sent), unanswered)
+                // The first call whose answer never came, or came and could
+                // not be passed on.
+                let doubt = mine.iter().enumerate().find_map(|(i, e)| {
+                    if e["kind"] != "tool.called" {
+                        return None;
+                    }
+                    let next = mine.get(i + 1);
+                    let cut = next.is_none_or(|n| n["kind"] == "tool.called");
+                    let unfit = next.is_some_and(|n| n["data"]["doubt"] == true);
+                    (cut || unfit).then(|| (e["data"]["args"].clone(), e["data"]["key"].clone()))
+                });
+                (answer.map(|a| (a, sent)), doubt)
             });
             let mut done = answer;
-            // Sent, and the process died before the answer: the call may
-            // have done its work. The engine asks again the very same call,
-            // under the same key, so that a tool that writes writes once;
-            // what it answers is what the first call would have answered.
-            if let (None, Some((sent, Value::String(key)))) = (&done, &last_call) {
+            if let (None, Some((sent, Value::String(key)))) = (&done, &doubt) {
+                // Under the same gate as when it was first made.
+                if let Some(src) = self.gate(&full) {
+                    self.emit(
+                        a,
+                        p,
+                        "gate.blocked",
+                        attempt,
+                        json!({"tool": full, "require": src, "again": true}),
+                    );
+                    return Err(Fault::Attempt(
+                        format!("`{full}` blocked by gate: {src}"),
+                        0,
+                    ));
+                }
                 self.emit(
                     a,
                     p,
@@ -2493,14 +2522,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     json!({"tool": full, "args": sent, "key": key, "again": true}),
                 );
-                // Through the same gate, and held to the same contract, as
-                // when an agent makes it: an answer that is not what the
-                // contract says is not shown, and what a failing tool says
-                // stays on record.
-                let again = match self.gate(&full) {
-                    Some(src) => Err(format!("`{full}` blocked by gate: {src}")),
-                    None => self.host.tool_keyed(&full, sent, key),
-                };
+                let again = self.host.tool_keyed(&full, sent, key);
+                // Held to its contract like any answer.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
                 let held = match (again, output) {
                     (Ok(v), Some(ty)) => expr::conform_answer(&v, ty, self.file)
@@ -2522,22 +2545,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         done = Some((Value::from(content), sent.clone()));
                     }
                     Err((answered, why)) => {
+                        // What it said stays on record, for people. Neither
+                        // the agent nor a later attempt is told it.
                         self.emit(
                             a,
                             p,
                             "tool.returned",
                             attempt,
-                            json!({"tool": full, "ok": false, "result": "not shown", "contract": why, "again": true}),
+                            json!({"tool": full, "ok": false, "result": "not shown", "contract": why, "again": true, "doubt": true}),
                         );
-                        // It answered, with something its contract does not
-                        // allow: the call was made, and is not made again.
-                        // What it said is not passed on.
-                        if answered {
-                            done = Some((
-                                Value::from("something that is not what its contract says, and is not shown"),
-                                sent.clone(),
-                            ));
-                        }
+                        return Err(Fault::Attempt(
+                            format!(
+                                "`{short}` was sent for this task and its answer was not had; asked again as it was, it {}. Nothing else is tried: another call could do the work twice",
+                                if answered {
+                                    "answered something its contract does not allow"
+                                } else {
+                                    "failed"
+                                }
+                            ),
+                            0,
+                        ));
                     }
                 }
             }
@@ -2556,6 +2583,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The call that failed last, and how many times running it has been
         // made again as it was.
         let mut failed_last: Option<String> = None;
+        // Whether what was refused on the last turn was a sum.
+        let mut calc_refused = false;
         let mut stuck = 0u32;
         let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
         let mut turns = 0i64;
@@ -2611,13 +2640,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Going round on a sum it cannot be given: `calc` is
                     // narrowed to the sums of the numbers the task can
                     // read, written by name, and the model picks one.
-                    if shaped
-                        && stuck > 0
-                        && spec.name == "calc"
-                        && failed_last
-                            .as_deref()
-                            .is_some_and(|f| f.starts_with("calc "))
-                    {
+                    if shaped && stuck > 0 && spec.name == "calc" && calc_refused {
                         let menu = crate::builtin::sums(&inputs);
                         if !menu.is_empty()
                             && self.file.full_tool("calc").as_deref() == Some("spina.calc")
@@ -2696,6 +2719,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // Set where the engine itself refuses a call in a way that
             // cannot change: what "going round" is counted on.
             let mut certain = false;
+            let mut calc_now = false;
             let mut submitted = None;
             for call in &reply.calls {
                 // A small model that has the answer often hands it in under a
@@ -2731,7 +2755,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         ),
                         is_error: true,
                     });
-                    certain = true;
                     continue;
                 }
                 if call.name == "submit" || misnamed {
@@ -3043,6 +3066,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The engine's own tools fail the same way every time.
                 if is_error && full.starts_with("spina.") {
                     certain = true;
+                    calc_now |= full == "spina.calc";
                 }
                 if !is_error {
                     if !answered_by.contains(&call.name) {
@@ -3061,7 +3085,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "tool.returned",
                     attempt,
                     match &unfit {
-                        Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms}),
+                        Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
+                            "doubt": answered_unfit && self.file.contract(&full).is_some_and(|c| c.once)}),
                         // What a tool that does its thing once answered is
                         // kept whole: no later attempt can ask it again.
                         None if !is_error && self.file.contract(&full).is_some_and(|c| c.once) => {
@@ -3116,6 +3141,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 _ => 0,
             };
             failed_last = now;
+            calc_refused = calc_now;
             if stuck >= 3 {
                 let said = results
                     .iter()
@@ -3258,7 +3284,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         match en.words() {
             // On one line, whatever the values in it hold: a value cannot
             // start a line of its own among the checks.
-            Some(parts) => format!(": {}", self.render(parts)).replace(['\n', '\r'], " "),
+            Some(parts) => format!(": {}", self.render(parts)),
             None => String::new(),
         }
     }
@@ -3466,6 +3492,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // Only for a server that writes under the shape: a model that
         // calls tools natively gains nothing from four hundred numbers.
+        fn sane(schema: &mut Value) {
+            if let (Some(lo), Some(hi)) = (schema["minimum"].as_i64(), schema["maximum"].as_i64()) {
+                if lo > hi {
+                    if let Some(m) = schema.as_object_mut() {
+                        m.remove("minimum");
+                        m.remove("maximum");
+                    }
+                }
+            }
+            if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+                props.values_mut().for_each(sane);
+            }
+        }
+        sane(&mut schema);
         if shaped {
             listed(&mut schema);
         }

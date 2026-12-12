@@ -7882,6 +7882,14 @@ workflow main() -> Text {{
     assert_eq!(seen.len(), 4);
     // Asked the strict way first, with the type's choices in the shape.
     assert_eq!(seen[0]["response_format"]["type"], "json_schema");
+    // Nothing in a shape that is not part of one (a `properties` of
+    // nothing was once written into every result's).
+    for request in seen.iter() {
+        assert!(
+            !request["response_format"].to_string().contains("null"),
+            "{request}"
+        );
+    }
     let shape = &seen[0]["response_format"]["json_schema"]["schema"];
     assert_eq!(
         shape["properties"]["t"]["properties"]["kind"]["enum"],
@@ -8880,7 +8888,7 @@ fn a_required_tool_that_does_its_thing_once_does_it_once_for_the_task() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(
-        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("calling `fetch` first") || m.contains("`fetch` was never called")),
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("calling `fetch` first") || m.contains("`fetch` never answered")),
         "{:?}",
         r.outcome
     );
@@ -9286,11 +9294,68 @@ fn what_a_cut_write_answers_is_held_to_its_contract_when_asked_again() {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
-    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
-    assert!(host.0.contains("was already called"), "{}", host.0);
-    assert!(!host.0.contains("SECRET-TEXT"), "{}", host.0);
+    // The call is in doubt and its second answer cannot be passed on: no
+    // agent is run, nothing else is sent, and the task fails, told.
+    let Outcome::Failed(why) = &r.outcome else {
+        panic!("{:?}", r.outcome)
+    };
+    assert!(
+        why.contains("answered something its contract does not allow"),
+        "{why}"
+    );
+    assert!(host.0.is_empty(), "no agent was asked: {}", host.0);
     let record = std::fs::read_to_string(&j).unwrap();
     assert!(!record.contains("\"answer\":\"SECRET"), "{record}");
+    assert!(!why.contains("SECRET"), "{why}");
+    assert!(kinds(&j).iter().any(|x| x == "notify.sent"));
+}
+
+#[test]
+fn a_call_in_doubt_is_only_ever_asked_again_as_it_was() {
+    // Cut before its answer; asked again, the tool fails; asked again on
+    // the next attempt, it answers. One call, one key, three sendings, and
+    // never the other note the agent would have written.
+    let p = accepted(NOTE);
+    let mut host = script(
+        vec![
+            ("fetch", json!({"url": "note v1"})),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Ok(json!("written"))],
+    );
+    let j = scratch("doubt.jsonl");
+    let _ = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let key = host.keys[0].clone();
+    let lines: Vec<String> = std::fs::read_to_string(&j)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    let cut = lines
+        .iter()
+        .position(|l| l.contains("\"tool.called\""))
+        .unwrap();
+    std::fs::write(&j, lines[..=cut].join("\n") + "\n").unwrap();
+    let _ = std::fs::remove_file(format!("{j}.playing"));
+
+    let mut host = script(
+        vec![
+            ("fetch", json!({"url": "another note"})),
+            ("fetch", json!({"url": "another note"})),
+            ("fetch", json!({"url": "another note"})),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Err("503".into()), Ok(json!("written"))],
+    );
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.keys, [key.clone(), key], "the same call, and no other");
 }
 
 #[test]
