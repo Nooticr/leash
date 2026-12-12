@@ -2863,19 +2863,28 @@ What the files rest on:
   in and one file comes out: no picture is read, none is edited, nothing
   is streamed, and a file made by a run stays under `out/` until someone
   removes it. The default way to serve each kind is the one its server's
-  own documentation gives. The catalogue's models were checked against
-  their repositories; four were run for real, one of each kind
-  (`qwen_0_5b`, `whisper_tiny`, `tiny_voca`, `sdxs`), on servers the
-  engine built on Linux, and the others were not. `Audio` and `Image`
+  own documentation gives. Every model of the catalogue was run for
+  real once, on servers the engine built on Linux, on a processor: what
+  each is good for beyond one task of its kind is not measured. `Audio` and `Image`
   are names of the language now: a program's own type takes another.
-- **A server the engine builds** is built from its project's sources as
-  they are that day, with the project's own settings, for the processor:
-  no version is pinned (the address and the commit are kept beside the
-  program, in `<program>.txt`), no graphics card is used, and it is not
-  built again when its project moves on (remove it from
-  `~/.cache/spina/servers/bin` to have that). The build needs the network,
-  git, CMake and a C++ compiler; the engine installs none of them. It was
-  run on Linux; on macOS and Windows it is written and not yet tried.
+- **A server the engine builds** is one version, the one written in the
+  engine: a newer model that needs a newer server waits for a newer
+  engine, or for `SPINA_BUILD=latest`. A server built earlier is kept when
+  the engine moves on, until `spina prepare --rebuild yes`. The build and
+  everything it fetches need the network, once.
+- **What was run, and what was not.** On Linux, with the machine's own
+  compiler: the three servers built by the engine at the versions it
+  names, every model of the catalogue played on them
+  (`cargo test --test live -- --ignored`), and the image `spina docker`
+  writes built and run. The engine's own tools (CMake, Ninja, Zig's
+  compiler) were fetched and used to build a small project, not yet the
+  three servers themselves. A build for a graphics card, and its fallback,
+  were played against a stand-in on a machine with no card: no server was
+  built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
+  its tests compile, and nothing was run there: `.github/workflows/ci.yml`
+  plays the suite and the real servers on the three systems when it is
+  let to. On Windows a server the engine started is not stopped by
+  Ctrl-C, only by the end of the run.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:
