@@ -53,16 +53,25 @@ pub enum StructItem {
 
 #[derive(Debug, Clone)]
 pub enum Ensure {
-    /// A pure expression over the output, with its source text for the journal.
-    Expr(Expr, String),
+    /// A pure expression over the output, with its source text for the
+    /// journal, and what it means in plain words when the program says so
+    /// (`ensure line.words <= 5 else "at most five words"`).
+    Expr(Expr, String, Option<String>),
     /// A model's verdict. The weakest check: a task cannot rest on it alone.
     Judge(Vec<Part>, String),
 }
 
 impl Ensure {
+    /// `: at most five words`, when the program says what the check means.
+    pub fn says(&self) -> String {
+        match self {
+            Ensure::Expr(_, _, Some(words)) => format!(": {words}"),
+            _ => String::new(),
+        }
+    }
     pub fn src(&self) -> String {
         match self {
-            Ensure::Expr(_, s) => s.clone(),
+            Ensure::Expr(_, s, _) => s.clone(),
             Ensure::Judge(_, s) => format!("judge \"{s}\""),
         }
     }

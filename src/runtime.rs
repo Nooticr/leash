@@ -1793,7 +1793,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"ensure": en.src(), "why": why, "seq": seq, "def": def, "credits": paid}),
                     );
                     if !ok {
-                        let m = format!("ensure failed: {}", en.src());
+                        let m = format!("ensure failed: {}{}", en.src(), en.says());
                         self.note_deciders(&a, path, &m);
                         return Err(Stop::Failed(m));
                     }
@@ -1902,7 +1902,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         output: &Value,
     ) -> (bool, String) {
         match en {
-            Ensure::Expr(e, _) => match self.eval_checked(e) {
+            Ensure::Expr(e, _, _) => match self.eval_checked(e) {
                 Ok(Value::Bool(b)) => (b, String::new()),
                 Ok(v) => (false, format!("the condition is {v}, not true or false")),
                 Err(m) => (false, m),
@@ -2213,7 +2213,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
             match en {
-                Ensure::Expr(e, _) => expr::reads(e, &mut bound, &mut wanted),
+                Ensure::Expr(e, _, _) => expr::reads(e, &mut bound, &mut wanted),
                 Ensure::Judge(parts, _) => expr::parts_read(parts, &mut bound, &mut wanted),
             }
         }
@@ -2275,8 +2275,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ));
             let mut asked = vec![];
             for en in &t.ensures {
-                prompt.push_str(&format!("\n- {}", en.src()));
-                if let Ensure::Expr(e, _) = en {
+                // In the program's own words where it gave some: a small
+                // model reads "at most five words" better than a condition.
+                prompt.push_str(&format!("\n- {}{}", en.src(), en.says()));
+                if let Ensure::Expr(e, _, _) = en {
                     expr::rules_asked(e, &mut asked);
                     // The values written into a text are known now: say them,
                     // or the agent sees only braces.
@@ -2908,7 +2910,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for en in &t.ensures {
             let costly = match en {
                 Ensure::Judge(..) => true,
-                Ensure::Expr(e, _) => expr::has_check(e),
+                Ensure::Expr(e, _, _) => expr::has_check(e),
             };
             if costly && !failed.is_empty() {
                 continue;
@@ -2938,15 +2940,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             );
             if !ok {
                 let was = match en {
-                    Ensure::Expr(e, _) if !expr::has_check(e) => self.measured(e),
+                    Ensure::Expr(e, _, _) if !expr::has_check(e) => self.measured(e),
                     // A check is not measured again, but its texts can be said.
-                    Ensure::Expr(e, _) => match self.spelled_out(e) {
+                    Ensure::Expr(e, _, _) => match self.spelled_out(e) {
                         said if said.is_empty() => String::new(),
                         said => format!(" ({})", said.join(", ")),
                     },
                     _ => String::new(),
                 };
-                failed.push(format!("ensure failed: {}{was}", en.src()));
+                failed.push(format!("ensure failed: {}{was}{}", en.src(), en.says()));
             }
         }
         self.scopes.pop();

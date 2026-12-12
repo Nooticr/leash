@@ -724,7 +724,7 @@ impl Typer<'_> {
 
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
-            Ensure::Expr(e, src) => {
+            Ensure::Expr(e, src, _) => {
                 let t = self.expr(e, scopes, &mut vec![], line);
                 self.boolean(&t, line, &format!("`ensure {src}`"));
             }

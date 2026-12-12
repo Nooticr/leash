@@ -22,7 +22,7 @@ pub fn plan_hash_of(sources: &[&str], texts: &[&str]) -> String {
             Ok(tokens) => {
                 for t in tokens {
                     let piece = match t.tok {
-                        Tok::Ident(s) | Tok::Dur(s) => s,
+                        Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s,
                         Tok::Str(s) => format!("{s:?}"),
                         Tok::Int(n) => n.to_string(),
                         Tok::Sym(s) => s.to_string(),

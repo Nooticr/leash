@@ -15,6 +15,9 @@ pub struct Parser<'s> {
     blocks: usize,
     /// `explore: N` and `pick: "..."` of the task just read, if it had them.
     explore: (Option<i64>, Option<String>),
+    /// `note: Text = task draft { ... }`: what the task about to be read
+    /// hands in, said before it.
+    named: Option<(String, Type)>,
     /// The hidden name of the `else if` about to be read, when the chain it
     /// belongs to has a name on its left.
     chained: Option<String>,
@@ -35,6 +38,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         line_off,
         blocks: 0,
         explore: (None, None),
+        named: None,
         chained: None,
     };
     p.file()
@@ -81,6 +85,7 @@ fn describe(t: &Tok) -> String {
     match t {
         Tok::Ident(s) => format!("`{s}`"),
         Tok::Int(n) => n.to_string(),
+        Tok::Dec(s) => s.clone(),
         Tok::Dur(s) => s.clone(),
         Tok::Str(_) => "a string".into(),
         Tok::Sym(s) => format!("`{s}`"),
@@ -365,6 +370,91 @@ impl<'s> Parser<'s> {
                         self.bump();
                         self.expect_kw("only")?;
                         f.policy.push(Policy::VerifiedOnly(line));
+                    } else if self.is_kw("only")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "verified")
+                    {
+                        // `only verified tools`
+                        self.bump();
+                        self.bump();
+                        self.expect_kw("tools")?;
+                        f.policy.push(Policy::VerifiedOnly(line));
+                    } else if matches!(self.peek(), Tok::Ident(_))
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "approves")
+                    {
+                        // `owner approves mail.* within 24h`
+                        let role = self.ident()?;
+                        self.bump();
+                        let pattern = self.dotted()?;
+                        let limit = if self.eat_kw("within") {
+                            match self.bump() {
+                                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => Some(d),
+                                _ => {
+                                    return Err(format!(
+                                        "line {line}: `within` takes a duration of a minute or more: 30m, 24h, 2d"
+                                    ))
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        f.policy.push(Policy::Approve(pattern, role, limit, line));
+                    } else if self.is_kw("at")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "most")
+                    {
+                        // `at most 20 calls to mail.*`, `at most 300 turns`,
+                        // `at most 2.00 USD per day`
+                        self.bump();
+                        self.bump();
+                        let amount = match self.bump() {
+                            Tok::Int(n) => n.to_string(),
+                            Tok::Dec(d) => d,
+                            Tok::Str(s) => plain(&s),
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: `at most` takes a number: `at most 20 calls to set.tool`, `at most 300 turns`, `at most 2.00 USD`"
+                                ))
+                            }
+                        };
+                        let whole = amount.parse::<i64>().ok();
+                        if self.eat_kw("calls") {
+                            self.expect_kw("to")?;
+                            let pattern = self.dotted()?;
+                            let n = whole.ok_or(format!(
+                                "line {line}: a number of calls is a whole number"
+                            ))?;
+                            f.policy.push(Policy::LimitCalls(pattern, n, line));
+                        } else if self.eat_kw("turns") {
+                            let n = whole.ok_or(format!(
+                                "line {line}: a number of turns is a whole number"
+                            ))?;
+                            f.policy.push(Policy::LimitTurns(n, line));
+                        } else {
+                            let micros = decimal_micros(&amount).ok_or(format!(
+                                "line {line}: `{amount}` is not an amount: write 2.00"
+                            ))?;
+                            // What follows the number says what it counts.
+                            let named = matches!(self.peek(), Tok::Ident(c) if c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()));
+                            if !named {
+                                return Err(format!(
+                                    "line {line}: `at most {amount}` of what? `calls to set.tool`, `turns`, or a currency: `at most {amount} USD`"
+                                ));
+                            }
+                            let currency = self.ident()?;
+                            let mut daily = false;
+                            if self.eat_kw("per") {
+                                match self.ident()?.as_str() {
+                                    "day" => daily = true,
+                                    "run" => {}
+                                    _ => {
+                                        return Err(format!(
+                                            "line {line}: a money limit is `per run` or `per day`"
+                                        ))
+                                    }
+                                }
+                            }
+                            f.policy
+                                .push(Policy::LimitMoney(micros, currency, amount, daily, line));
+                        }
                     } else if self.eat_kw("limit") {
                         if self.eat_kw("tool_call") {
                             let pattern = self.dotted()?;
@@ -402,7 +492,7 @@ impl<'s> Parser<'s> {
                         }
                     } else {
                         return Err(format!(
-                            "line {line}: a policy holds `approve tool_call ... by role`, `gate tool_call ... {{ require ... }}` and `limit ...`"
+                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}` and `only verified tools`"
                         ));
                     }
                     self.eat_sym(",");
@@ -598,6 +688,47 @@ impl<'s> Parser<'s> {
             line,
             ..Default::default()
         };
+        // Written like a function: what it takes, what it answers, then
+        // (for an api) its request, `once`, and what the agent is told.
+        //   tool add_note(id: Int, body: Text) -> Text once post "/notes/{id}" "Add a note."
+        if self.eat_sym("(") {
+            t.has_input = true;
+            while !self.is_sym(")") {
+                let name = self.ident()?;
+                self.expect_sym(":")?;
+                t.inputs.push((name, self.ty()?));
+                self.eat_sym(",");
+            }
+            self.expect_sym(")")?;
+            if self.eat_sym("->") {
+                t.output = Some(self.ty()?);
+            }
+            loop {
+                if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                    self.bump();
+                    t.once = true;
+                } else if api
+                    && t.method.is_empty()
+                    && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete"))
+                    && matches!(self.peek_n(1), Tok::Str(_))
+                {
+                    t.method = self.ident()?;
+                    t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
+                } else if t.describe.is_empty() && matches!(self.peek(), Tok::Str(_)) {
+                    t.describe = self.label()?;
+                } else {
+                    break;
+                }
+            }
+            if self.is_sym("{") {
+                return Err(format!(
+                    "line {}: tool `{}` is written like a function: it has no `{{ ... }}` after it",
+                    self.line(),
+                    t.name
+                ));
+            }
+            return Ok(t);
+        }
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             let twice = |what: &str, name: &str, line: usize| {
@@ -1240,6 +1371,26 @@ impl<'s> Parser<'s> {
 
     fn step(&mut self, n: &mut usize) -> PResult<Step> {
         let line = self.line();
+        // `note: Text = task draft { ... }`: the result first, as for any
+        // name that is given a value.
+        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
+            let mut k = 2;
+            while matches!(
+                self.peek_n(k),
+                Tok::Ident(_) | Tok::Sym("<") | Tok::Sym(">")
+            ) {
+                k += 1;
+            }
+            if matches!(self.peek_n(k), Tok::Sym("="))
+                && matches!(self.peek_n(k + 1), Tok::Ident(w) if w == "task")
+            {
+                let name = self.ident()?;
+                self.expect_sym(":")?;
+                let ty = self.ty()?;
+                self.expect_sym("=")?;
+                self.named = Some((name, ty));
+            }
+        }
         if self.is_kw("task") {
             self.explore = (None, None);
             let mut t = self.task()?;
@@ -1509,7 +1660,7 @@ impl<'s> Parser<'s> {
         let words: Vec<String> = self.toks[start..self.pos]
             .iter()
             .map(|t| match &t.tok {
-                Tok::Ident(s) | Tok::Dur(s) => s.clone(),
+                Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s.clone(),
                 Tok::Str(s) => format!("{s:?}"),
                 Tok::Int(n) => n.to_string(),
                 Tok::Sym(s) => s.to_string(),
@@ -1523,7 +1674,7 @@ impl<'s> Parser<'s> {
         let words: Vec<String> = self.toks[start..end]
             .iter()
             .map(|t| match &t.tok {
-                Tok::Ident(s) | Tok::Dur(s) => s.clone(),
+                Tok::Ident(s) | Tok::Dur(s) | Tok::Dec(s) => s.clone(),
                 Tok::Str(s) => format!("{s:?}"),
                 Tok::Int(n) => n.to_string(),
                 Tok::Sym(s) => s.to_string(),
@@ -1726,6 +1877,7 @@ impl<'s> Parser<'s> {
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
+                None,
             )],
             on_fail: t.on_fail.clone(),
             line,
@@ -1762,10 +1914,22 @@ impl<'s> Parser<'s> {
         let start = self.pos;
         self.expect_kw("task")?;
         let name = self.ident()?;
-        self.expect_sym("->")?;
-        let out_name = self.ident()?;
-        self.expect_sym(":")?;
-        let out_type = self.ty()?;
+        let (out_name, out_type) = match self.named.take() {
+            Some(said) => {
+                if self.is_sym("->") {
+                    return self.err(
+                        "this task's result is named before it (`name: Type = task ...`): it is not named again with `->`",
+                    );
+                }
+                said
+            }
+            None => {
+                self.expect_sym("->")?;
+                let out_name = self.ident()?;
+                self.expect_sym(":")?;
+                (out_name, self.ty()?)
+            }
+        };
         self.expect_sym("{")?;
         let mut t = Task {
             name,
@@ -1880,7 +2044,15 @@ impl<'s> Parser<'s> {
             return Ok(Ensure::Judge(self.parts(&s, line)?, plain(&s)));
         }
         let (e, src) = self.expr_src()?;
-        Ok(Ensure::Expr(e, src))
+        // In plain words, for the agent that must meet it and the person
+        // who reads why it failed.
+        let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+            self.bump();
+            Some(self.string()?)
+        } else {
+            None
+        };
+        Ok(Ensure::Expr(e, src, says))
     }
 
     // ---- expressions ----
@@ -2015,6 +2187,10 @@ impl<'s> Parser<'s> {
                 self.expect_sym("}")?;
                 Ok(Expr::Struct(String::new(), items))
             }
+            Tok::Dec(d) => Err(format!(
+                "line {}: `{d}`: decimal numbers are not part of the language: use whole numbers",
+                self.line()
+            )),
             Tok::Sym("[") => {
                 self.bump();
                 let mut items = vec![];
@@ -2094,6 +2270,7 @@ impl<'s> Parser<'s> {
                 line_off: line.saturating_sub(1),
                 blocks: 0,
                 explore: (None, None),
+                named: None,
                 chained: None,
             };
             let e = p.expr()?;

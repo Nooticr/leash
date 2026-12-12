@@ -8079,3 +8079,136 @@ workflow main() -> Text {{
         r.outcome
     );
 }
+
+// ------------------------------------------- the syntax people read
+
+const READABLE: &str = r#"
+agent writer { provider: http url: "http://agent.invalid" price { input: "1" output: "1" currency: USD } }
+agent senior { provider: http url: "http://agent.invalid" price { input: "1" output: "1" currency: USD } }
+tools web {
+  tool fetch_page(url: Text) -> Text   "Read one page of a site."
+  tool record_entry(book: Text, total: Int) -> Text once   "Write an entry."
+}
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find_contact(email: Text) -> Text  get "/contacts/{email}"  "Find a contact."
+  tool add_note(id: Int, body: Text) -> Text once  post "/contacts/{id}/notes"  "Add a note."
+}
+use roles { owner }
+policy {
+  owner approves crm.add_note within 24h
+  at most 20 calls to crm.add_note
+  at most 300 turns
+  at most 2.00 USD
+  at most 20.50 USD per day
+}
+workflow main(name: Text = "Ana") -> Text {
+  agent: writer
+  on fail {
+    retry 1
+    escalate to senior
+    notify owner "Stuck"
+    abort
+  }
+  out: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure out.words <= 3   else "at most three words"
+    ensure out.contains(name)
+  }
+  ensure out.exists   else "there is a note"
+  return out
+}"#;
+
+#[test]
+fn the_same_program_in_the_words_a_person_would_use() {
+    let p = accepted(READABLE);
+    let f = &p.file;
+    // A tool written like a function is the contract it was before.
+    let fetch = f.contract("fetch_page").unwrap();
+    assert_eq!(fetch.describe, "Read one page of a site.");
+    assert!(fetch.has_input && fetch.output.is_some() && !fetch.once);
+    let add = f.contract("add_note").unwrap();
+    assert_eq!(
+        (add.method.as_str(), add.path.as_str()),
+        ("post", "/contacts/{id}/notes")
+    );
+    assert!(add.once);
+    assert_eq!(add.inputs.len(), 2);
+    // The policy's sentences are the policy's lines.
+    use spina::ast::Policy;
+    assert!(
+        matches!(&f.policy[0], Policy::Approve(t, r, Some(d), _) if t == "crm.add_note" && r == "owner" && d == "24h")
+    );
+    assert!(matches!(&f.policy[1], Policy::LimitCalls(t, 20, _) if t == "crm.add_note"));
+    assert!(matches!(&f.policy[2], Policy::LimitTurns(300, _)));
+    assert!(matches!(&f.policy[3], Policy::LimitMoney(2_000_000, c, _, false, _) if c == "USD"));
+    assert!(matches!(&f.policy[4], Policy::LimitMoney(20_500_000, c, _, true, _) if c == "USD"));
+
+    // A check's own words go to the agent with the refusal, and on record.
+    let mut host = script(
+        vec![
+            ("submit", json!({"out": "Hello there dear Ana"})),
+            ("submit", json!({"out": "Hello Ana"})),
+        ],
+        vec![Ok(json!(1))],
+    );
+    let j = scratch("readable.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "Hello Ana"),
+        "{:?}",
+        r.outcome
+    );
+    let record = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        record.contains("ensure failed: out.words <= 3 (out.words is 4): at most three words"),
+        "{record}"
+    );
+
+    // What does not read as a program.
+    refused(
+        &READABLE.replace("at most 2.00 USD\n", "at most 2.00\n"),
+        "of what?",
+    );
+    refused(
+        &READABLE.replace("at most 300 turns", "at most 3.5 turns"),
+        "whole number",
+    );
+    refused(
+        &READABLE.replace("within 24h", "within 5s"),
+        "a minute or more",
+    );
+    refused(
+        &READABLE.replace(
+            "out: Text = task draft {",
+            "out: Text = task draft -> out: Text {",
+        ),
+        "named before it",
+    );
+    refused(
+        &READABLE.replace(
+            r#"once   "Write an entry.""#,
+            r#"once   "Write an entry." { }"#,
+        ),
+        "written like a function",
+    );
+    refused(
+        &READABLE.replace("ensure out.words <= 3 ", "ensure out.words <= 3.5 "),
+        "decimal numbers",
+    );
+    // The older spelling of each still reads, and means the same.
+    accepted(
+        &READABLE
+            .replace("owner approves crm.add_note within 24h", "approve tool_call crm.add_note by owner timeout 24h")
+            .replace("at most 20 calls to crm.add_note", "limit tool_call crm.add_note to 20")
+            .replace("at most 2.00 USD\n", "limit money \"2.00\" USD\n")
+            .replace("out: Text = task draft {", "task draft -> out: Text {\n    tools: []")
+            .replace(
+                r#"tool fetch_page(url: Text) -> Text   "Read one page of a site.""#,
+                r#"tool fetch_page { describe: "Read one page of a site." input { url: Text } output: Text }"#,
+            ),
+    );
+}

@@ -1769,7 +1769,7 @@ impl<'a> Checker<'a> {
 
     fn ensure(&mut self, en: &Ensure, scopes: &Scopes, line: usize) {
         match en {
-            Ensure::Expr(e, _) => {
+            Ensure::Expr(e, _, _) => {
                 self.in_ensure = true;
                 self.names(e, scopes, &mut vec![], line);
                 self.in_ensure = false;

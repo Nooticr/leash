@@ -2,6 +2,8 @@
 pub enum Tok {
     Ident(String),
     Int(i64),
+    /// `2.50`: an amount, as written.
+    Dec(String),
     /// `30m`, `48h`: a number with a unit.
     Dur(String),
     Str(String),
@@ -72,10 +74,19 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             while i < b.len() && b[i].is_ascii_digit() {
                 i += 1;
             }
+            // `2.50`: an amount of money in the policy, and nothing else.
             if b.get(i) == Some(&b'.') && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()) {
-                return Err(format!(
-                    "line {line}: decimal numbers are not part of the language: use whole numbers"
-                ));
+                i += 1;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                out.push(Token {
+                    tok: Tok::Dec(src[start..i].to_string()),
+                    line,
+                    start,
+                    end: i,
+                });
+                continue;
             }
             let num_end = i;
             while i < b.len() && b[i].is_ascii_alphabetic() {
