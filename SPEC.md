@@ -478,9 +478,9 @@ what is left is to hand in. And it has then done its work for the task, not
 for the attempt: a later attempt (after a refused hand-in, or a process that
 died) does not owe the call, may not make it again, and is told what was
 sent and what was answered (the first 4,000 characters; the record keeps
-20,000). A call left in doubt, because the process died after it left and
-before its answer came, or because it answered something its contract does
-not allow, is asked again by the engine itself, as it was and under the
+20,000). A call left in doubt (the process died after it left and before its
+answer came; it failed; or it answered something its contract does not
+allow) ends its attempt there, and is asked again by the engine itself, as it was and under the
 same key: the work may be done, and only the tool can say. Until it gives
 an answer that can be passed on, no agent is run for the task, since an
 agent would ask for something else and that could do the work twice; if it

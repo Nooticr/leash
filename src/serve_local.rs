@@ -25,7 +25,7 @@ pub struct Servers {
 impl Drop for Servers {
     fn drop(&mut self) {
         if let Ok(mut all) = self.running.lock() {
-            for (_, (_, child)) in all.iter_mut() {
+            for (_, child) in all.values_mut() {
                 let _ = child.kill();
                 let _ = child.wait();
             }

@@ -2373,18 +2373,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if shown.contains(&from) && expr::text(&v).len() <= 300 {
                             shown = shown.replace(&from, &to);
                         } else {
-                            below.push(format!(
+                            below.push(expr::one_line(&format!(
                                 "{} is {}",
                                 Value::String(text.clone()),
                                 Value::String(expr::short(&v, 200))
-                            ));
+                            )));
                         }
                     }
                 }
                 // The check's words may speak of the result, which is not
                 // there yet: it is named, not shown as missing.
                 let words = self.said_before(en, &t.out_name);
-                prompt.push_str(&format!("\n- {shown}{words}"));
+                prompt.push_str(&format!(
+                    "\n- {}",
+                    expr::one_line(&format!("{shown}{words}"))
+                ));
                 for line in below {
                     prompt.push_str(&format!("\n  where {line}"));
                 }
@@ -2404,11 +2407,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for (i, why) in refused.iter().enumerate() {
                 // One refusal, one line: a value quoted in it cannot start
                 // a line of its own.
-                prompt.push_str(&format!(
-                    "\n- attempt {}: {}",
-                    i + 1,
-                    why.replace(['\n', '\r'], " ")
-                ));
+                prompt.push_str(&format!("\n- attempt {}: {}", i + 1, expr::one_line(why)));
             }
             prompt.push_str("\nThe result must get past all of these at once.");
         }
@@ -3080,6 +3079,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     certain = true;
                     calc_now |= full == "spina.calc";
                 }
+                let in_doubt = is_error
+                    && t.requires.contains(&call.name)
+                    && self.file.contract(&full).is_some_and(|c| c.once);
                 if !is_error {
                     if !answered_by.contains(&call.name) {
                         answered_by.push(call.name.clone());
@@ -3098,16 +3100,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     match &unfit {
                         Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
-                            "doubt": answered_unfit && self.file.contract(&full).is_some_and(|c| c.once)}),
+                            "doubt": in_doubt}),
                         // What a tool that does its thing once answered is
                         // kept whole: no later attempt can ask it again.
                         None if !is_error && self.file.contract(&full).is_some_and(|c| c.once) => {
                             let kept: String = content.chars().take(20_000).collect();
                             json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": kept, "ms": ms})
                         }
+                        None if in_doubt => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms, "doubt": true}),
                         None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
                     },
                 );
+                // A required tool that does its thing once, and may have done
+                // it: the attempt ends here. Another call in it, with other
+                // arguments, could do the work a second time; the next attempt
+                // asks this very call again, under its key, before any agent.
+                if in_doubt {
+                    return Err(Fault::Attempt(
+                        format!(
+                            "`{}` was sent and its answer cannot be passed on: it is asked again as it was before anything else",
+                            call.name
+                        ),
+                        turns,
+                    ));
+                }
                 results.push(ToolResult {
                     id: call.id.clone(),
                     name: call.name.clone(),
@@ -3325,7 +3341,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
-        text.replace(['\n', '\r'], " ")
+        expr::one_line(&text)
     }
 
     /// The shape of a task's result, with what its checks say of it that a

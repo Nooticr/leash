@@ -916,3 +916,9 @@ pub fn templates(e: &Expr, out: &mut Vec<(String, Expr)>) {
         _ => {}
     }
 }
+
+/// On one line: whatever breaks a line in a text (`\n`, `\r`, and the two
+/// separators JSON leaves as they are) is a space.
+pub fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r', '\u{2028}', '\u{2029}', '\u{85}'], " ")
+}
