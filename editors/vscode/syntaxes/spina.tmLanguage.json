@@ -88,7 +88,7 @@
     "declaration": {
       "patterns": [
         {
-          "match": "\\b(type|enum)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(type|enum|trait)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.type.spina storage.type.spina"
@@ -97,6 +97,27 @@
               "name": "entity.name.type.spina"
             }
           }
+        },
+        {
+          "match": "\\b(impl)\\b(?:\\s*<[^>]*>)?\\s+([\\p{L}_][\\p{L}\\p{N}_:]*)(?:\\s+(for)\\s+([\\p{L}_][\\p{L}\\p{N}_:]*))?",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.spina storage.type.spina"
+            },
+            "2": {
+              "name": "entity.name.type.spina"
+            },
+            "3": {
+              "name": "keyword.control.spina"
+            },
+            "4": {
+              "name": "entity.name.type.spina"
+            }
+          }
+        },
+        {
+          "match": "\\b(self|Self)\\b",
+          "name": "variable.language.spina"
         },
         {
           "match": "\\b(signal)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",

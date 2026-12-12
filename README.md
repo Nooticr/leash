@@ -330,6 +330,40 @@ compiler refuses a `match` that leaves a value with no arm, an arm nothing
 reaches, and what may be none read as if it were there; `??`, `?.` and
 `!= none` are the ways through.
 
+**Types that take types, methods and traits** (SPEC §5,
+[`examples/outline`](examples/outline/main.spina)). The rest of what is
+borrowed, for programs whose values have more to them:
+
+```
+type Section { title: Text, parts: List<Section> }   // a type that holds itself
+type Page<T> { items: List<T>, more: Int }           // a type that takes a type
+
+trait Summary {                                      // what several types can do
+  fn line(self) -> Text
+  fn bullet(self) -> Text = "- {self.line()}"        // written once, for all
+}
+
+impl Section {                                       // methods: called with a `.`
+  fn size(self) -> Int = 1 + self.parts.map(p => p.size()).sum
+}
+impl Summary for Section { fn line(self) -> Text = "{self.title} ({self.size() - 1} below)" }
+impl Summary for Source  { fn line(self) -> Text = "{self.name}, {self.year}" }
+
+fn listed<T: Summary>(items: List<T>) -> Text = items.map(i => i.bullet()).join("\n")
+fn widest(parts: List<Section>) -> (Text, Int) { … }  // a tuple: two values at once
+
+let (title, size) = widest(outline.parts)
+```
+
+Which method a call means, and which type an `fn` like `listed` is used
+with, is settled by the compiler: by the time a run is played there are only
+plain values and plain `fn`s, so a run played again from its journal does the
+same. A model asked for a `Section` is shown the shape and held to it however
+deep its answer goes; a `Page<Lead>` and a `(Lead, Int)` are described to a
+model and by an endpoint like any type written out by hand. A `match` on a
+tuple or on what a shape carries is refused when it leaves something out, and
+told what: `(false, false)`.
+
 **Steps that need no model** (SPEC §6). `call` uses a tool directly, with no
 model turn spent. `let`, `if`/`else if`, `for`, `repeat up to N until`,
 `parallel { }`, `say`, `wait` and `fail` are ordinary control flow, and
@@ -742,6 +776,7 @@ SPEC §14 has the full list.
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
 | [`examples/triage`](examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
+| [`examples/outline`](examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
 | [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
 | [`examples/sdr`](examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |

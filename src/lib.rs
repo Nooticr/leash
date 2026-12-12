@@ -17,6 +17,7 @@ pub mod expr;
 pub mod files;
 pub mod flow;
 pub mod format;
+pub mod generic;
 pub mod host;
 pub mod hub;
 pub mod journal;
@@ -83,14 +84,29 @@ fn locate(err: &str, files: &[String]) -> String {
 /// Everything the compiler refuses a whole program for, each pass on a
 /// program the one before found nothing to say about.
 pub fn verify(file: &mut ast::File) -> Vec<String> {
+    // Types that take types, and the methods of each type, are in place
+    // before anything reads them.
+    let mut errs = generic::prepare(file);
     // What a value is given to is settled before anything is checked.
-    let mut errs = link::link(file);
+    if errs.is_empty() {
+        errs = link::link(file);
+    }
     if errs.is_empty() {
         errs = check::check(file);
     }
-    // Types are worked out on a program whose names all resolve.
+    // Types are worked out on a program whose names all resolve. They say
+    // which `fn` each method call is a call of: after them, none is left
+    // as a method.
     if errs.is_empty() {
-        errs = types::check(file);
+        let next = generic::number(file);
+        {
+            let (said, settled) = types::settle(file, next);
+            errs = said;
+            if errs.is_empty() {
+                generic::settle(file, settled);
+                link::lean(file);
+            }
+        }
     }
     // Where its agents go is followed in a program whose values all have
     // their types.
@@ -424,6 +440,9 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         merged.roles.extend(f.roles);
         merged.context.extend(f.context);
         merged.types.extend(f.types);
+        merged.applied.extend(f.applied);
+        merged.traits.extend(f.traits);
+        merged.impls.extend(f.impls);
         merged.rules.extend(f.rules);
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);

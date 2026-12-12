@@ -89,8 +89,9 @@ is its own, even where its module declares the same name. In a module a name
 says one thing: two declarations of one name there are refused.
 
 **`public` and `private`.** What a module declares (`workflow`, `task`, `agent`,
-`type`, `rule`, `tools`, `api`, `signal`, a model's `let`) is seen by that
-module and the modules below it. `public` before the declaration lets any
+`type`, `enum`, `rule`, `fn`, `trait`, `tools`, `api`, `signal`, a model's
+`let`) is seen by that module and the modules below it. A method is not
+declared by a module: it goes wherever its type goes (§5). `public` before the declaration lets any
 module reach it by its path; `private` says the default aloud. Reaching a
 private name from elsewhere is refused, with the file, the line, the name, its
 module and the word to add. A set of tools that is not public keeps its tools:
@@ -1211,7 +1212,8 @@ value of the wrong type; an agent is shown the shapes as what it may hand in.
 On the command line, a shape that carries nothing is its name
 (`spina run . o=Skipped`).
 
-An enum does not hold itself, directly or through another type.
+An enum may take types (`enum Result<T, E>`) and may hold itself (`enum
+Tree`): both are below.
 
 ### A value that may not be there: `T?`
 
@@ -1277,6 +1279,7 @@ An arm is a pattern, `=>`, and the value. A pattern is:
 | `"bug"`, `3`, `-1`, `true`, `none` | that value |
 | `Sent(to, at)` | that shape; its parts in order, each a pattern again |
 | `Sent(to: who)` | that shape; the parts named, the others left alone |
+| `(0, name)` | a tuple; each part a pattern again |
 | `name` | anything, and calls it `name` in the arm |
 | `_` | anything, and names nothing |
 | `a \| b` | what either takes; both give the same names |
@@ -1290,6 +1293,189 @@ of a Bool, and that a `T?` may be none: a `match` that leaves one out is
 refused and told which, and so is an arm that an earlier one already covers.
 Of a number or a free text there is no end to the values: the last arm takes
 the rest (`_ => …`). An arm with an `if` does not count as covering anything.
+
+Arms that take a value apart are held together. Of a `(Bool, Bool)`, `(true,
+_)`, `(false, true)` and `(false, false)` leave nothing out; without the
+last, the refusal names what is left: `(false, false)`. The same goes for
+what a shape carries (`Node(Leaf(_), Leaf(_))` and `Node(Node(_, _), _)`
+leave out `Node(Leaf(_), Node(_, _))`).
+
+Arms are written one to a line. On one line they are parted with `,`: after
+an arm that ends on a name, `(` would otherwise read as that name being
+called.
+
+### Several values side by side: a tuple
+
+```
+fn best(leads: List<Lead>) -> (Lead, Int) = (leads.first, leads.first.size * 2)
+
+let (lead, score) = best(leads)        // each part under a name; `_` for one not read
+let pair = (lead, score)
+let who  = pair.0                      // a part by its place, from 0
+
+for (lead, score) in ranked { … }
+let lines = ranked.map((lead, score) => "{lead.name}: {score}")
+```
+
+`(Lead, Int)` is a lead and a number, in that order: two values or more,
+each of its own type, with no name to declare. It is for what an `fn` or a
+task gives when it gives more than one thing; what is kept and passed around
+is better a `type`, whose parts have names.
+
+- A part is read by its place (`.0`, `.1`), or the tuple is taken apart: by
+  `let (a, b) = …`, by `for (a, b) in …`, by a lambda (`(a, b) => …`), by an
+  arm of a `match` (`(0, name) => …`).
+- Taking apart gives as many names as there are parts: one too many or too
+  few is refused, and so is a tuple that may be none (`(Lead, Int)?`) until
+  `??` or a `match` has settled it.
+- Outside the program a tuple is a list of exactly that many values, each of
+  its type: `[{"name": "Nord", …}, 12]`. What a model hands in, an input
+  and an endpoint's description say so.
+- An agent is not kept in a tuple: give it a field of a `type`, where it has
+  a name the compiler can follow.
+
+### A type that takes a type: `Page<T>`
+
+```
+type Page<T> { items: List<T>, next: Text? }
+enum Result<T, E> { Ok(value: T)  Err(error: E) }
+
+fn first<T>(xs: List<T>) -> T? = if xs.len > 0 { xs.first } else { none }
+fn half(n: Int) -> Result<Int, Text> = if n % 2 == 0 { Ok(n / 2) } else { Err("odd") }
+
+let page = Page { items: leads }                 // a Page<Lead>
+page: Page<Lead> = task gather { … }             // what the agent hands in is one
+```
+
+A `type`, an `enum` and an `fn` may take types, named between `<` and `>`
+after their own name. `Page<T>` is not a type yet; `Page<Lead>` is one, with
+a `Lead` wherever `Page` wrote `T`, and it is checked, shown to an agent and
+described by an endpoint like a type written out by hand.
+
+- **Which types** is worked out from the values: `Page { items: leads }` is a
+  `Page<Lead>`, `first(leads)` gives a `Lead?`, `Ok(3)` is a `Result<Int, _>`
+  whose other type is settled by where it goes. Where a type is written (an
+  input, a field, what an `fn` gives, a `let x: …`), it is written whole:
+  `Page` alone is refused, and so is `Page<Lead, Int>`.
+- **One name, one type.** `fn same<T>(a: T, b: T)` given a number and a text
+  is refused: `T` is one type in one call.
+- **An `fn` knows nothing of a type it takes**: `x.name`, `x + 1` are refused
+  of a `T`, which could be anything. It may hold it, pass it on, put it in a
+  list or a tuple, give it back. To ask more of it, say so with a trait
+  (below).
+- The name a type is taken under is not the name of a type or a trait of
+  the program.
+
+### Methods: `impl`
+
+```
+impl Lead {
+  fn label(self) -> Text = "{self.name} ({self.size})"
+  fn bigger(self, than: Int = 3) -> Bool = self.size > than
+}
+
+impl<T> Page<T> {
+  fn head(self) -> T? = self.items.first
+}
+
+let shown = lead.label()
+let big   = leads.filter(l => l.bigger(10))
+let first = page.head()?.label() ?? "nobody"
+```
+
+A method is an `fn` that belongs to a type: written in an `impl` of that
+type, it takes the value it is called on first, under the name `self`, and
+is called with a `.` after the value. It is an `fn` in everything else: pure,
+typed at both ends, free to call itself. `Self` is the type of the `impl`.
+
+- **Which method** is settled by the type of the value, before the run:
+  `lead.label()` is the `label` of `Lead`, and of a number it is refused. A
+  type has one method of a name; a method may share its name with a field
+  (`lead.name` reads, `lead.name()` calls) or with an `fn`.
+- **What may be none is not asked**: `page.head().label()` is refused like
+  any read of what may be none; `?.label()` asks if it is there.
+- **Its values go in order**, after the value it is called on; one with a
+  default may be left out. It is not given `x => …`: that is for the
+  language's own methods, whose names (`map`, `filter`, `count`, `at`, …) a
+  program's method does not take.
+- **An `impl` is for** a type or an enum of the program, or for `Text`,
+  `Int`, `Bool` or `Url`. Of a type that takes types it is for every one of
+  them: `impl<T> Page<T>`, not `impl Page<Lead>`. Several `impl`s of one
+  type add up.
+- A method goes wherever its type goes: it is neither `public` nor
+  `private`, and it is not a name of its module.
+- A value whose type nothing says (a context value) is given a type first:
+  `let who: Lead = user`, then `who.label()`.
+
+### What several types can do: `trait`
+
+```
+trait Describe {
+  fn describe(self) -> Text                        // each type writes its own
+  fn loud(self) -> Text = self.describe().upper    // written once, for all
+}
+
+impl Describe for Lead { fn describe(self) -> Text = self.label() }
+impl Describe for Int  { fn describe(self) -> Text = "number {self}" }
+impl<T> Describe for Page<T> { fn describe(self) -> Text = "{self.items.len} items" }
+
+fn show<T: Describe>(x: T) -> Text = "<{x.describe()}>"
+
+show(lead)      // <Nord (40)>
+show(7)         // <number 7>
+```
+
+A trait names methods. A type answers to it with `impl Trait for Type`,
+which writes each method the trait only names, with the same inputs and the
+same result; the ones the trait writes out are the type's too, unless it
+writes its own. An `fn` that takes a type may then ask for it: `<T:
+Describe>` takes any type that answers, and inside, `x.describe()` and
+`x.loud()` are allowed, and nothing else is. Several are asked with `+`:
+`<T: Describe + Rank>`.
+
+- **Held where it is called.** `show(true)` is refused: there is no `impl
+  Describe for Bool`. An `fn` that passes its own `T` on to `show` says `<T:
+  Describe>` itself.
+- **Settled before the run.** For each type `show` is used with, the compiler
+  writes it out with that type's methods in place. Nothing is looked up
+  while a run is played, and a run played again from its journal calls the
+  same ones.
+- **A trait is not a type.** `fn f(x: Describe)` and `List<Describe>` are
+  refused: a value is of one type, and a list holds one. What may be one of
+  several things is an `enum`.
+- `Self` in a trait is the type that answers: `fn same(self, other: Self) ->
+  Bool` takes another of the same type.
+- A trait takes no type of its own and says at least one method; a type
+  answers to it once. Two traits that say a method of the same name cannot
+  both be answered by one type.
+
+### A type that holds itself
+
+```
+enum Tree { Leaf(value: Int)  Node(left: Tree, right: Tree) }
+type Folder { name: Text, inside: List<Folder> }
+type Link { value: Int, next: Link? }
+enum Chain<T> { End  Link(head: T, tail: Chain<T>) }
+
+fn total(t: Tree) -> Int {
+  match t {
+    Leaf(v)    => v
+    Node(l, r) => total(l) + total(r)
+  }
+}
+```
+
+A type may hold a value of its own type, directly or through another, as
+long as a value of it can end somewhere: through another shape of the enum
+(`Leaf`), a part that may be none, or a list, which may be empty. `type A {
+a: A }` is refused: every value of it would hold another.
+
+It is walked by an `fn` or a method that calls itself, which stops 48 calls
+deep (above). What an agent hands in and what comes from outside is held to
+the type however deep it goes. The description given to a model and by an
+endpoint writes the type out two levels down and then says in words that the
+same form goes on: a model is told the shape, and its answer is checked
+whole.
 
 ## 6. Order, loops and branches
 
@@ -1845,7 +2031,27 @@ test "a spike begins the campaign, from where the team stands" {
 - a `match` that leaves a value with no arm, an arm no value can reach, a
   pattern that is not of the type matched, a shape that is not of any enum
   or taken with the wrong parts, a `|` whose sides give different names,
-  arms of different types; as a step, a last arm with an `if`.
+  arms of different types; as a step, a last arm with an `if`;
+- a tuple of fewer than two values, a part read past its end or of what is
+  not a tuple, one taken apart into the wrong number of names or while it
+  may be none, an agent kept in one;
+- a type that takes types written without them, with too many or too few,
+  or given a larger one of itself without end; a type taken under the name
+  of a type or a trait of the program, or twice; anything read of a type an
+  `fn` takes that not every type has; one name given two types in one call;
+- a method that does not take `self` first, is named like one of the
+  language's own or like another method of its type, is asked of a type
+  that has none of that name, of what may be none, or of a value whose type
+  nothing says; one given too many values, too few, one of the wrong type,
+  a value by name or `x => …`; an `impl` of a type that is not declared, of
+  a list or a tuple, or of one `Page<Lead>` rather than every `Page<T>`;
+- a trait declared twice, with no method, with one said twice, or taking a
+  type; an `impl` of a trait that leaves out a method the trait only names,
+  writes one otherwise than the trait says it, adds one the trait does not
+  have, or answers twice; a trait written where a type goes; an `fn` used
+  with a type that does not answer to what it asks, or that passes on a
+  type of which it asked nothing;
+- a type that holds itself with no way for a value to end.
 
 Errors show the line and, for a misspelt name, the closest one.
 
@@ -2246,7 +2452,7 @@ characters of the line it is about.
 | error | `rules` | a rule of the language broken (§10) |
 | error | `types` | a value that is not of the type its place wants |
 | error | `flow` | an agent that could fail with nobody told |
-| warning | `unused` | an `fn`, a rule, a type, an agent or a task nothing names; an input or a `let` nothing reads |
+| warning | `unused` | an `fn`, a method, a rule, a type, an agent or a task nothing names; an input or a `let` nothing reads |
 | warning | `constant` | an `if`, an `ensure` or an `until` with no name in it: always the same |
 | warning | `secret` | what looks like a key, written in the program |
 | warning | `open-door` | an endpoint that is `open` and has no `limit` |
@@ -2363,13 +2569,29 @@ What the files rest on:
   rename, no references, and offers the same completions everywhere.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
-- **Borrowed from Rust, and what was left there.** An enum does not hold
-  itself, so there is no tree or linked list of them. There is no type with a
-  parameter of its own but `List<T>` and `T?`: a result-or-error is an enum
-  written for the case. No tuple, no trait, no method declared by the
-  program: an `fn` takes what it works on as its first input. A value at
-  the level of the file is an `fn` that takes nothing. An `fn` is not named
-  directly where an agent works; give what it gives a name first.
+- **Borrowed from Rust, and what was left there.** A trait is not a type:
+  there is no `dyn`, no list of things that only share a trait; what may be
+  one of several things is an `enum`. A trait takes no type, inherits from
+  no other, and holds methods only: nothing without `self` (`Lead::new`),
+  no constant. An `impl` of a type that takes types is for all of them and
+  asks nothing of what they are given (`impl<T: Describe> Page<T>` is
+  refused): an `fn` that takes the page says what it needs. There is no
+  `impl` for a list, a tuple or what may be none. A program's method does
+  not take the name of one of the language's own, takes its values in
+  order, and is not given `x => …`: a function is not a value. The types a
+  type is given are never written where a value is built (`Page<Lead> { …
+  }`): they come from the values, or from the type the value is held to
+  (`let p: Page<Lead> = …`); a type nothing settles (`none_of()`) holds
+  whatever it is given. An `fn` that asks something of a type is written
+  out once for each type it is used with, 500 at most, and types are given
+  types 24 deep at most. A value at the level of the file is an `fn` that
+  takes nothing. An `fn` is not named directly where an agent works; give
+  what it gives a name first.
+- **A tuple** holds two values or more, and no agent. In an arm, a part that
+  may be none is not known to be there because an arm above took `none`:
+  read it with `?.` or name the rest with a `match` of its own.
+- **A type that holds itself** is described to a model two levels down, then
+  in words; an `fn` that walks it stops 48 calls deep.
 - **What may be none** is known to be there by the way the question was
   written: `pick(leads, 1 + 1)` is not known from a question asked of
   `pick(leads, 2)`. Two values that may both be none are not

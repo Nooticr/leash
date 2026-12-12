@@ -194,8 +194,8 @@ fn what_the_compiler_refuses() {
 fn declarations_the_compiler_refuses() {
     let base = program(TASK);
     refused(
-        &format!("type A {{ next: List<B> }}\ntype B {{ back: A }}\n{base}"),
-        "contains itself",
+        &format!("type A {{ next: B }}\ntype B {{ back: A }}\n{base}"),
+        "contains itself with no way to end",
     );
     refused(
         &format!("type A {{ x: Text, x: Int }}\n{base}"),

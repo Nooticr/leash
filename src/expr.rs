@@ -112,6 +112,10 @@ fn field(v: &Value, name: &str) -> Value {
             return x.clone();
         }
     }
+    // `pair.0`: a part of a tuple, by its place.
+    if let (Value::Array(parts), Ok(i)) = (v, name.parse::<usize>()) {
+        return parts.get(i).cloned().unwrap_or(Value::Null);
+    }
     match (name, v) {
         ("len", Value::Array(a)) => Value::from(a.len()),
         ("len", Value::String(s)) => Value::from(s.chars().count()),
@@ -216,7 +220,7 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
             reads(l, bound, out);
             reads(r, bound, out);
         }
-        Expr::List(items) => items.iter().for_each(|x| reads(x, bound, out)),
+        Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
         Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Agent(r) => r.args.iter().for_each(|x| reads(x, bound, out)),
@@ -272,7 +276,7 @@ pub fn has_check(e: &Expr) -> bool {
             .any(|p| matches!(p, Part::Expr(x) if has_check(x))),
         Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => has_check(o),
         Expr::Binary(l, _, r) => has_check(l) || has_check(r),
-        Expr::List(items) => items.iter().any(has_check),
+        Expr::List(items) | Expr::Tuple(items) => items.iter().any(has_check),
         Expr::Struct(_, items) => items.iter().any(|i| match i {
             StructItem::Spread(x) | StructItem::Field(_, x) => has_check(x),
         }),
@@ -328,6 +332,13 @@ pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
             true
         }
         Pattern::Lit(x) => same(x, v, f),
+        Pattern::Tuple(parts) => match v {
+            Value::Array(items) if items.len() == parts.len() => parts
+                .iter()
+                .zip(items)
+                .all(|(sub, item)| takes(sub, item, f, out)),
+            _ => false,
+        },
         Pattern::Variant(name, parts) => {
             let Some((_, shape)) = f.variant(name) else {
                 return false;
@@ -565,7 +576,7 @@ pub fn eval(
                 None => Value::from(-number(&v)?),
             }
         }
-        Expr::List(items) => {
+        Expr::List(items) | Expr::Tuple(items) => {
             let mut out = vec![];
             for i in items {
                 out.push(eval(i, env, locals, host)?);
@@ -1004,6 +1015,25 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
                 conform(v, inner, f)
             }
         }
+        // Whatever it stands for where it is used: held there.
+        Type::Param(_) => true,
+        Type::Tuple(parts) => {
+            let items = match v {
+                Value::Array(items) if items.len() == parts.len() => items,
+                _ => {
+                    return Err(format!(
+                        "expected {}: {} values side by side, got {}",
+                        type_name(t),
+                        parts.len(),
+                        short(v, 40)
+                    ))
+                }
+            };
+            for (i, (it, ty)) in items.iter().zip(parts).enumerate() {
+                conform(it, ty, f).map_err(|m| format!("part {i}: {m}"))?;
+            }
+            true
+        }
         Type::Named(name) => {
             let Some(decl) = f.type_decl(name) else {
                 return Ok(());
@@ -1409,16 +1439,51 @@ pub fn schema(t: &Type, f: &File) -> Value {
 }
 
 fn schema_with(t: &Type, f: &File, full: bool) -> Value {
+    schema_in(t, f, full, &mut vec![])
+}
+
+/// `inside` are the declared types this one is being described within: a
+/// type that holds itself is written out twice, then only named. What is
+/// handed in is held to the whole type whatever its depth.
+fn schema_in(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
+    use serde_json::json;
+    if let Type::Named(name) = t {
+        if inside.iter().filter(|n| *n == name).count() >= 2 {
+            return json!({"description": format!("another {name}, of the same form")});
+        }
+        inside.push(name.clone());
+        let out = schema_named(t, f, full, inside);
+        inside.pop();
+        return out;
+    }
+    schema_named(t, f, full, inside)
+}
+
+fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
     use serde_json::json;
     match t {
+        Type::Param(_) => json!({}),
+        Type::Tuple(parts) => {
+            let each: Vec<Value> = parts
+                .iter()
+                .map(|p| schema_in(p, f, full, inside))
+                .collect();
+            json!({
+                "type": "array",
+                "description": format!("Exactly {} values, in this order: {}", parts.len(), type_name(t)),
+                "minItems": parts.len(),
+                "maxItems": parts.len(),
+                "prefixItems": each,
+            })
+        }
         Type::Text => json!({"type": "string"}),
         Type::Int => json!({"type": "integer"}),
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
         Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
-        Type::List(inner) => json!({"type": "array", "items": schema_with(inner, f, full)}),
+        Type::List(inner) => json!({"type": "array", "items": schema_in(inner, f, full, inside)}),
         Type::Optional(inner) => {
-            json!({"anyOf": [schema_with(inner, f, full), {"type": "null"}]})
+            json!({"anyOf": [schema_in(inner, f, full, inside), {"type": "null"}]})
         }
         Type::Named(name) => match f.type_decl(name) {
             Some(decl) if !decl.choices.is_empty() => {
@@ -1434,7 +1499,7 @@ fn schema_with(t: &Type, f: &File, full: bool) -> Value {
                         props.insert("is".into(), json!({"type": "string", "enum": [x.tag()]}));
                         let mut required = vec!["is".to_string()];
                         for (n, ty) in &x.fields {
-                            props.insert(n.clone(), schema_with(ty, f, full));
+                            props.insert(n.clone(), schema_in(ty, f, full, inside));
                             if !matches!(ty, Type::Optional(_)) {
                                 required.push(n.clone());
                             }
@@ -1448,7 +1513,7 @@ fn schema_with(t: &Type, f: &File, full: bool) -> Value {
                 let props: Map<String, Value> = decl
                     .fields
                     .iter()
-                    .map(|(n, ty)| (n.clone(), schema_with(ty, f, full)))
+                    .map(|(n, ty)| (n.clone(), schema_in(ty, f, full, inside)))
                     .collect();
                 let required: Vec<&String> = decl
                     .fields
@@ -1477,7 +1542,13 @@ pub fn type_name(t: &Type) -> String {
             "none".into()
         }
         Type::Optional(i) => format!("{}?", type_name(i)),
+        Type::Named(n) if n.is_empty() => "_".into(),
         Type::Named(n) => n.clone(),
+        Type::Param(n) => n.clone(),
+        Type::Tuple(parts) => format!(
+            "({})",
+            parts.iter().map(type_name).collect::<Vec<_>>().join(", ")
+        ),
     }
 }
 

@@ -290,13 +290,20 @@ fn read(path: &str) -> Report {
     // What a value is given to is settled first: past a refusal there,
     // nothing else can be read.
     let mut found: Vec<(&'static str, String)> = vec![];
-    let linked = crate::link::link(&mut file);
+    let mut linked = crate::generic::prepare(&mut file);
+    if linked.is_empty() {
+        linked = crate::link::link(&mut file);
+    }
     let mut broke = false;
     if linked.is_empty() {
         let rules = crate::check::check(&file);
         let sound = rules.is_empty();
         found.extend(rules.into_iter().map(|e| ("rules", e)));
-        match pass(|| crate::types::check(&file)) {
+        // The types pass reads method calls as it numbers them: on a copy,
+        // so that what follows reads the program as it was written.
+        let mut numbered = file.clone();
+        let next = crate::generic::number(&mut numbered);
+        match pass(|| crate::types::settle(&numbered, next).0) {
             Some(errs) => found.extend(errs.into_iter().map(|e| ("types", e))),
             None => broke = true,
         }
@@ -682,11 +689,20 @@ fn lints(f: &ast::File, report: &mut Report) {
     };
     let mut declared: Vec<(usize, &str, String)> = vec![];
     for d in &f.fns {
-        declared.push((
-            d.line,
-            &d.name,
-            format!("fn `{}` is never called", last(&d.name)),
-        ));
+        match &d.method {
+            // A method a trait asks for is called through the trait.
+            Some(m) if m.by_trait.is_some() => {}
+            Some(m) => declared.push((
+                d.line,
+                &m.name,
+                format!("method `{}` of `{}` is never called", m.name, last(&m.of)),
+            )),
+            None => declared.push((
+                d.line,
+                &d.name,
+                format!("fn `{}` is never called", last(&d.name)),
+            )),
+        }
     }
     for d in &f.rules {
         declared.push((
@@ -695,7 +711,7 @@ fn lints(f: &ast::File, report: &mut Report) {
             format!("rule `{}` is never asked", last(&d.name)),
         ));
     }
-    for d in &f.types {
+    for d in f.types.iter().filter(|d| d.origin.is_none()) {
         let what = if d.variants.is_empty() {
             "type"
         } else {

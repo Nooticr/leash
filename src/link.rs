@@ -368,12 +368,16 @@ pub fn link(file: &mut File) -> Vec<String> {
             l.actions(acts);
         }
     }
-    // Where the agents go, once every name is settled: which inputs a
-    // workflow rests on, and which of its names.
+    lean(file);
+    l.errs
+}
+
+/// Where the agents go, once every name is settled: which inputs a
+/// workflow rests on, and which of its names.
+pub fn lean(file: &mut File) {
     let flow = crate::flow::analyze(file);
     for w in &mut file.workflows {
         w.leans = flow.leans.get(&w.name).cloned().unwrap_or_default();
         w.rests = flow.rests.get(&w.name).cloned().unwrap_or_default();
     }
-    l.errs
 }

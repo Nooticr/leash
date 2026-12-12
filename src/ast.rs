@@ -18,13 +18,66 @@ pub enum Type {
     List(Box<Type>),
     /// `Text?`: a value of that type, or none.
     Optional(Box<Type>),
+    /// A declared type by its name. One made from a type that takes types
+    /// (`Page<Lead>`) is a type of its own, named as it is written.
     Named(String),
+    /// `(Int, Text)`: a few values side by side, each of its own type.
+    Tuple(Vec<Type>),
+    /// `T`, inside the declaration that takes it: whatever type it is
+    /// given where the declaration is used.
+    Param(String),
 }
 
 impl Type {
     /// What `none` is before anything says what it could have been.
     pub fn nothing() -> Type {
         Type::Optional(Box::new(Type::Named(String::new())))
+    }
+    /// A part of a type nothing has said yet: the `E` of `Ok(3)`.
+    pub fn hole() -> Type {
+        Type::Named(String::new())
+    }
+    pub fn is_hole(&self) -> bool {
+        matches!(self, Type::Named(n) if n.is_empty())
+    }
+    /// The type with every `T` it mentions put for what it stands for. A
+    /// type made from one that takes types is named again with them
+    /// (`Page<T>` becomes `Page<Lead>`) and put on the list of those made.
+    pub fn with(&self, given: &[(String, Type)], made: &mut Applied) -> Type {
+        match self {
+            Type::Param(p) => given
+                .iter()
+                .find(|(n, _)| n == p)
+                .map(|(_, t)| t.clone())
+                .unwrap_or_else(|| self.clone()),
+            Type::List(i) => Type::List(Box::new(i.with(given, made))),
+            // `T?` where `T` is itself a `Text?`: still one `?`.
+            Type::Optional(i) => match i.with(given, made) {
+                inner @ Type::Optional(_) => inner,
+                inner => Type::Optional(Box::new(inner)),
+            },
+            Type::Tuple(parts) => Type::Tuple(parts.iter().map(|t| t.with(given, made)).collect()),
+            Type::Named(n) => match made.get(n).cloned() {
+                Some((base, args)) => {
+                    let args: Vec<Type> = args.iter().map(|t| t.with(given, made)).collect();
+                    apply(&base, args, made)
+                }
+                None => self.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    /// Whether a `T` is still somewhere in it.
+    pub fn open(&self, made: &Applied) -> bool {
+        match self {
+            Type::Param(_) => true,
+            Type::List(i) | Type::Optional(i) => i.open(made),
+            Type::Tuple(parts) => parts.iter().any(|t| t.open(made)),
+            Type::Named(n) => made
+                .get(n)
+                .is_some_and(|(_, args)| args.iter().any(|t| t.open(made))),
+            _ => false,
+        }
     }
     pub fn is_nothing(&self) -> bool {
         matches!(self, Type::Optional(inner) if matches!(&**inner, Type::Named(n) if n.is_empty()))
@@ -36,6 +89,24 @@ impl Type {
             other => other,
         }
     }
+}
+
+/// The types made from a type that takes types, by the name each is
+/// written under: which type, given what.
+pub type Applied = std::collections::BTreeMap<String, (String, Vec<Type>)>;
+
+/// `Page` given `Lead`: the type `Page<Lead>`, put on the list of those made.
+pub fn apply(base: &str, args: Vec<Type>, made: &mut Applied) -> Type {
+    let name = format!(
+        "{base}<{}>",
+        args.iter()
+            .map(crate::expr::type_name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    made.entry(name.clone())
+        .or_insert_with(|| (base.to_string(), args));
+    Type::Named(name)
 }
 
 /// `{ let half = n / 2  half + 1 }`: names given along the way, then the
@@ -58,6 +129,8 @@ pub enum Pattern {
     /// `Sent(to, at: _)`, `Skipped`: one shape of an `enum`, and what its
     /// parts must be in turn, in order or by name.
     Variant(String, Vec<(Option<String>, Pattern)>),
+    /// `(0, name)`: a few values side by side, each taken in turn.
+    Tuple(Vec<Pattern>),
 }
 
 impl Pattern {
@@ -66,12 +139,17 @@ impl Pattern {
         match self {
             Pattern::Bind(n) => out.push(n.clone()),
             Pattern::Variant(_, parts) => parts.iter().for_each(|(_, p)| p.binds(out)),
+            Pattern::Tuple(parts) => parts.iter().for_each(|p| p.binds(out)),
             Pattern::Wild | Pattern::Lit(_) => {}
         }
     }
     /// Takes whatever it is shown.
     pub fn takes_all(&self) -> bool {
-        matches!(self, Pattern::Wild | Pattern::Bind(_))
+        match self {
+            Pattern::Wild | Pattern::Bind(_) => true,
+            Pattern::Tuple(parts) => parts.iter().all(Pattern::takes_all),
+            _ => false,
+        }
     }
 }
 
@@ -106,6 +184,8 @@ pub enum Expr {
     Binary(Box<Expr>, &'static str, Box<Expr>),
     Struct(String, Vec<StructItem>),
     List(Vec<Expr>),
+    /// `(lead, 3)`: a few values side by side.
+    Tuple(Vec<Expr>),
     /// `check tool(name: value)`: the runtime itself calls a tool to verify a result.
     Check(String, Vec<(String, Expr)>),
     /// `name(a, b)`: a `rule` of the file, asked about these values.
@@ -462,7 +542,7 @@ impl Expr {
                     StructItem::Spread(e) | StructItem::Field(_, e) => (e, vec![]),
                 })
                 .collect(),
-            Expr::List(items) | Expr::Rule(_, items) => {
+            Expr::List(items) | Expr::Tuple(items) | Expr::Rule(_, items) => {
                 items.iter_mut().map(|e| (e, vec![])).collect()
             }
             Expr::Check(_, args) => args.iter_mut().map(|(_, e)| (e, vec![])).collect(),
@@ -524,7 +604,9 @@ impl Expr {
                     StructItem::Spread(e) | StructItem::Field(_, e) => (e, vec![]),
                 })
                 .collect(),
-            Expr::List(items) | Expr::Rule(_, items) => items.iter().map(|e| (e, vec![])).collect(),
+            Expr::List(items) | Expr::Tuple(items) | Expr::Rule(_, items) => {
+                items.iter().map(|e| (e, vec![])).collect()
+            }
             Expr::Check(_, args) => args.iter().map(|(_, e)| (e, vec![])).collect(),
             Expr::Agent(r) => r.args.iter().map(|e| (e, vec![])).collect(),
             Expr::If(c, a, b) => {
@@ -1031,6 +1113,11 @@ impl Step {
 #[derive(Debug, Clone)]
 pub struct TypeDecl {
     pub name: String,
+    /// `type Page<T> { ... }`: the types it takes, by the name each has
+    /// inside it. Such a declaration is no type yet: `Page<Lead>` is.
+    pub params: Vec<String>,
+    /// For a type made from one that takes types: which, given what.
+    pub origin: Option<(String, Vec<Type>)>,
     pub fields: Vec<(String, Type)>,
     /// `type Kind = "bug" | "question"`: the type is one of these texts and
     /// has no fields. Empty for a record.
@@ -1062,10 +1149,71 @@ impl Variant {
 #[derive(Debug, Clone)]
 pub struct FnDecl {
     pub name: String,
+    /// `fn first<T>(...)`, `fn show<T: Describe>(...)`: the types it takes,
+    /// and what each must be able to do.
+    pub generics: Vec<TypeParam>,
+    /// For a method (`impl Lead { fn label(self) ... }`): the type it is
+    /// of, the name it is called by, and the trait it answers to if any.
+    pub method: Option<Method>,
     pub params: Vec<Param>,
     pub out: Type,
     pub body: Block,
     pub line: usize,
+}
+
+/// `T`, or `T: Describe + Ranked`: a type a declaration takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: String,
+    pub bounds: Vec<String>,
+}
+
+/// What makes an `fn` a method: `lead.label()` calls the `label` of `Lead`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Method {
+    /// The type it is declared for, without what that type is given.
+    pub of: String,
+    pub name: String,
+    pub by_trait: Option<String>,
+}
+
+/// `trait Describe { fn describe(self) -> Text }`: what a type must be
+/// able to do to be called one. A method written out in full is the one a
+/// type that says nothing of it gets.
+#[derive(Debug, Clone)]
+pub struct TraitDecl {
+    pub name: String,
+    pub methods: Vec<FnDecl>,
+    /// Which of them are only said, not written out.
+    pub required: Vec<String>,
+    pub line: usize,
+}
+
+/// `impl Describe for Lead { ... }`, `impl Lead { ... }`.
+#[derive(Debug, Clone)]
+pub struct ImplDecl {
+    /// The declared type the methods are looked up under.
+    pub of: String,
+    /// The type as the `impl` writes it: what `self` is.
+    pub target: Type,
+    pub generics: Vec<TypeParam>,
+    pub by_trait: Option<String>,
+    /// The methods it writes, by the name each is called by.
+    pub methods: Vec<String>,
+    pub line: usize,
+}
+
+/// The name an `fn` that is a method goes by: `Lead.label`.
+pub fn method_name(of: &str, name: &str) -> String {
+    format!("{of}.{name}")
+}
+
+/// `.label#7`: a method called on a value whose type says which `label`
+/// it is, written this way until the types are worked out. The number
+/// tells one such call from another.
+pub fn site(name: &str) -> Option<(&str, usize)> {
+    let (called, n) = name.rsplit_once('#')?;
+    Some((called, n.parse().ok()?))
 }
 
 /// Each value a call gives, with the input it is for: in order, then by
@@ -1300,6 +1448,10 @@ pub struct File {
     pub roles: Vec<String>,
     pub context: Vec<String>,
     pub types: Vec<TypeDecl>,
+    /// The types made from a type that takes types, as they are written.
+    pub applied: Applied,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplDecl>,
     pub rules: Vec<RuleDecl>,
     pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
@@ -1355,6 +1507,35 @@ impl File {
     }
     pub fn func(&self, name: &str) -> Option<&FnDecl> {
         self.fns.iter().find(|x| x.name == name)
+    }
+    pub fn trait_decl(&self, name: &str) -> Option<&TraitDecl> {
+        self.traits.iter().find(|t| t.name == name)
+    }
+    /// The methods of this name, whatever type each is of.
+    pub fn methods(&self, name: &str) -> Vec<&FnDecl> {
+        self.fns
+            .iter()
+            .filter(|x| x.method.as_ref().is_some_and(|m| m.name == name))
+            .collect()
+    }
+    /// The type a method is looked up under: the declared type a value's
+    /// type was made from, or the type's own name.
+    pub fn method_key(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Named(n) if n.is_empty() => None,
+            Type::Named(n) => Some(match self.applied.get(n) {
+                Some((base, _)) => base.clone(),
+                None => n.clone(),
+            }),
+            Type::Text | Type::Int | Type::Bool | Type::Url => Some(crate::expr::type_name(t)),
+            _ => None,
+        }
+    }
+    /// Whether a type answers to a trait: some `impl Trait for Type`.
+    pub fn answers(&self, of: &str, by_trait: &str) -> bool {
+        self.impls
+            .iter()
+            .any(|i| i.of == of && i.by_trait.as_deref() == Some(by_trait))
     }
     /// The `enum` that has a shape of this name, and the shape.
     pub fn variant(&self, name: &str) -> Option<(&TypeDecl, &Variant)> {

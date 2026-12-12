@@ -1,0 +1,573 @@
+//! Types that take types, methods and traits: what is settled before the
+//! program is checked, and what is put in place once its types are known.
+//!
+//! By the time a program runs, none of it is left as such. `Page<Lead>` is
+//! a type of its own, with a `Lead` wherever `Page` wrote `T`. A method is
+//! an `fn` whose first input is `self`, and `lead.label()` is a call of
+//! the one its type has. An `fn` that asks something of a type it takes
+//! (`fn show<T: Describe>`) is written out once for each type it is used
+//! with. The engine plays plain values and plain `fn`s.
+
+use crate::ast::*;
+use std::collections::{BTreeMap, HashSet};
+
+/// The methods the language has on its own values: a program's method
+/// does not take one of these names.
+pub const OWN_METHODS: [&str; 16] = [
+    "all",
+    "any",
+    "at",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "count",
+    "first_words",
+    "join",
+    "map",
+    "filter",
+    "or",
+    "replace",
+    "split",
+    "take",
+    "skip",
+];
+
+/// How many types one program may make from those that take types: more
+/// is a type that makes a larger one of itself without end.
+const MOST_TYPES: usize = 2000;
+
+/// How deep types are given to types in one written type: deeper is a
+/// type that is given a larger one of itself each time.
+const DEEPEST: usize = 24;
+
+/// How many types deep this one is: `Page<List<Lead>>` is two.
+fn nest(t: &Type, applied: &Applied) -> usize {
+    match t {
+        Type::List(x) | Type::Optional(x) => 1 + nest(x, applied),
+        Type::Tuple(parts) => 1 + parts.iter().map(|p| nest(p, applied)).max().unwrap_or(0),
+        Type::Named(n) => match applied.get(n) {
+            Some((_, args)) => 1 + args.iter().map(|a| nest(a, applied)).max().unwrap_or(0),
+            None => 0,
+        },
+        _ => 0,
+    }
+}
+
+fn names(t: &Type) -> String {
+    crate::expr::type_name(t)
+}
+
+/// The declared type given these types: `Page<Lead>`, with a `Lead`
+/// wherever `Page` wrote `T`.
+pub fn made(base: &TypeDecl, name: &str, args: &[Type], applied: &mut Applied) -> TypeDecl {
+    let given: Vec<(String, Type)> = base
+        .params
+        .iter()
+        .cloned()
+        .zip(args.iter().cloned())
+        .collect();
+    TypeDecl {
+        name: name.to_string(),
+        params: vec![],
+        origin: Some((base.name.clone(), args.to_vec())),
+        fields: base
+            .fields
+            .iter()
+            .map(|(f, t)| (f.clone(), t.with(&given, applied)))
+            .collect(),
+        choices: vec![],
+        variants: base
+            .variants
+            .iter()
+            .map(|v| Variant {
+                name: v.name.clone(),
+                fields: v
+                    .fields
+                    .iter()
+                    .map(|(f, t)| (f.clone(), t.with(&given, applied)))
+                    .collect(),
+                line: v.line,
+            })
+            .collect(),
+        line: base.line,
+    }
+}
+
+/// Before anything is checked: every type written with the types it is
+/// given becomes a type of its own, every `impl` is held to its trait and
+/// given the methods the trait writes out for it.
+pub fn prepare(file: &mut File) -> Vec<String> {
+    let mut errs = vec![];
+    // A file prepared before (the analyzer reads a program more than
+    // once) starts again from what was written.
+    file.types.retain(|t| t.origin.is_none());
+    for t in &file.types {
+        if let Some(p) = t
+            .params
+            .iter()
+            .find(|p| file.types.iter().any(|x| &x.name == *p))
+        {
+            errs.push(format!(
+                "line {}: `{}` takes a type under the name `{p}`, which is a type of the program: give it another name",
+                t.line, t.name
+            ));
+        }
+    }
+    let taken = |g: &[TypeParam], line: usize, what: String, errs: &mut Vec<String>| {
+        for p in g {
+            if file.types.iter().any(|x| x.name == p.name)
+                || file.traits.iter().any(|x| x.name == p.name)
+            {
+                errs.push(format!(
+                    "line {line}: {what} takes a type under the name `{}`, which the program declares: give it another name",
+                    p.name
+                ));
+            }
+        }
+    };
+    for d in file.fns.iter().filter(|d| d.method.is_none()) {
+        taken(&d.generics, d.line, format!("fn `{}`", d.name), &mut errs);
+    }
+    for i in &file.impls {
+        taken(
+            &i.generics,
+            i.line,
+            format!("`impl` of `{}`", i.of),
+            &mut errs,
+        );
+    }
+    // Types of their own, until no new one is asked for.
+    let mut done: HashSet<String> = HashSet::new();
+    let mut last = (0, String::new());
+    let mut endless = false;
+    loop {
+        let todo: Vec<(String, (String, Vec<Type>))> = file
+            .applied
+            .iter()
+            .filter(|(name, _)| !done.contains(*name))
+            .map(|(n, a)| (n.clone(), a.clone()))
+            .collect();
+        if todo.is_empty() {
+            break;
+        }
+        for (name, (base, args)) in todo {
+            done.insert(name.clone());
+            if args.iter().any(|a| nest(a, &file.applied) > DEEPEST) {
+                endless = true;
+                last = (
+                    file.types
+                        .iter()
+                        .find(|t| t.name == base)
+                        .map(|t| t.line)
+                        .unwrap_or(0),
+                    base,
+                );
+                break;
+            }
+            let Some(decl) = file
+                .types
+                .iter()
+                .find(|t| t.name == base && t.origin.is_none())
+            else {
+                continue;
+            };
+            if decl.params.len() != args.len() {
+                continue;
+            }
+            let decl = decl.clone();
+            let inst = made(&decl, &name, &args, &mut file.applied);
+            last = (decl.line, decl.name.clone());
+            file.types.push(inst);
+        }
+        if endless || file.types.len() > MOST_TYPES {
+            errs.push(format!(
+                "line {}: `{}` is given a larger one of itself, without end (`{1}<List<T>>` inside `{1}<T>`): no value of it could be written out",
+                last.0, last.1
+            ));
+            break;
+        }
+    }
+    methods(file, &mut errs);
+    errs
+}
+
+/// What is wrong with the methods, traits and `impl`s as declared, and
+/// the methods a trait writes out, given to each type that does not.
+fn methods(file: &mut File, errs: &mut Vec<String>) {
+    let mut seen = HashSet::new();
+    for t in &file.traits {
+        if !seen.insert(t.name.clone()) {
+            errs.push(format!(
+                "line {}: trait `{}` is declared twice",
+                t.line, t.name
+            ));
+        }
+        if file.types.iter().any(|x| x.name == t.name) {
+            errs.push(format!(
+                "line {}: `{}` is a type already: a trait has a name of its own",
+                t.line, t.name
+            ));
+        }
+        for m in &t.methods {
+            if OWN_METHODS.contains(&m.name.as_str()) {
+                errs.push(format!(
+                    "line {}: `.{}(...)` is the language's own: give the method another name",
+                    m.line, m.name
+                ));
+            }
+            if !m.generics.is_empty() {
+                errs.push(format!(
+                    "line {}: a method said by a trait takes no type of its own (`{}`)",
+                    m.line, m.name
+                ));
+            }
+        }
+    }
+    let mut written: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut extra: Vec<FnDecl> = vec![];
+    for i in &file.impls {
+        let declared = file
+            .types
+            .iter()
+            .any(|t| t.name == i.of && t.origin.is_none());
+        let own = matches!(i.of.as_str(), "Text" | "Int" | "Bool" | "Url");
+        if !declared && !own {
+            errs.push(format!("line {}: type `{}` is not declared", i.line, i.of));
+            continue;
+        }
+        if let Some(t) = file.types.iter().find(|t| t.name == i.of) {
+            if t.params.len() != i.generics.len() {
+                errs.push(format!(
+                    "line {}: `{}` takes {} type(s): `impl<{}> {}<{1}> {{ ... }}`",
+                    i.line,
+                    i.of,
+                    t.params.len(),
+                    t.params.join(", "),
+                    i.of
+                ));
+                continue;
+            }
+        }
+        for m in &i.methods {
+            if OWN_METHODS.contains(&m.as_str()) {
+                errs.push(format!(
+                    "line {}: `.{m}(...)` is the language's own: give the method another name",
+                    i.line
+                ));
+            }
+            if let Some(first) = written.insert((i.of.clone(), m.clone()), i.line) {
+                errs.push(format!(
+                    "line {}: `{}` already has a method `{m}` (line {})",
+                    i.line,
+                    i.of,
+                    first % crate::FILE_SPAN
+                ));
+            }
+        }
+        let Some(by) = &i.by_trait else { continue };
+        let Some(t) = file.traits.iter().find(|t| &t.name == by) else {
+            errs.push(format!("line {}: trait `{by}` is not declared", i.line));
+            continue;
+        };
+        if file
+            .impls
+            .iter()
+            .filter(|x| x.of == i.of && x.by_trait.as_ref() == Some(by))
+            .count()
+            > 1
+        {
+            errs.push(format!(
+                "line {}: `{}` answers to `{by}` twice",
+                i.line, i.of
+            ));
+        }
+        for m in &i.methods {
+            if !t.methods.iter().any(|x| &x.name == m) {
+                errs.push(format!(
+                    "line {}: trait `{by}` has no method `{m}` (it has: {}): a method of `{of}` alone goes in `impl {of} {{ ... }}`",
+                    i.line,
+                    t.methods.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", "),
+                    of = i.of
+                ));
+            }
+        }
+        let me = [("Self".to_string(), i.target.clone())];
+        for said in &t.methods {
+            let mut wanted = said.clone();
+            for p in &mut wanted.params {
+                p.ty = p.ty.with(&me, &mut file.applied);
+            }
+            wanted.out = wanted.out.with(&me, &mut file.applied);
+            let full = method_name(&i.of, &said.name);
+            match file.fns.iter().find(|x| x.name == full) {
+                Some(has) if i.methods.contains(&said.name) => {
+                    let shape = |d: &FnDecl| {
+                        let ins: Vec<String> = d
+                            .params
+                            .iter()
+                            .map(|p| format!("{}: {}", p.name, names(&p.ty)))
+                            .collect();
+                        format!("({}) -> {}", ins.join(", "), names(&d.out))
+                    };
+                    if shape(has) != shape(&wanted) {
+                        errs.push(format!(
+                            "line {}: `{m}` of `{}` is `fn {m}{}`, and trait `{by}` says `fn {m}{}`",
+                            has.line,
+                            i.of,
+                            shape(has),
+                            shape(&wanted),
+                            m = said.name
+                        ));
+                    }
+                }
+                _ if t.required.contains(&said.name) => errs.push(format!(
+                    "line {}: `impl {by} for {}` leaves out `{}`: trait `{by}` only says it, so each type writes its own",
+                    i.line, i.of, said.name
+                )),
+                // The trait wrote it out: this type gets that one.
+                _ => {
+                    wanted.name = full;
+                    wanted.generics = i.generics.clone();
+                    wanted.method = Some(Method {
+                        of: i.of.clone(),
+                        name: said.name.clone(),
+                        by_trait: Some(by.clone()),
+                    });
+                    extra.push(wanted);
+                }
+            }
+        }
+    }
+    for g in file
+        .fns
+        .iter()
+        .flat_map(|d| d.generics.iter().map(move |g| (d, g)))
+    {
+        for b in &g.1.bounds {
+            if !file.traits.iter().any(|t| &t.name == b) {
+                errs.push(format!(
+                    "line {}: trait `{b}` is not declared (`{}: {b}`)",
+                    g.0.line, g.1.name
+                ));
+            }
+        }
+    }
+    file.fns.retain(|d| !extra.iter().any(|x| x.name == d.name));
+    file.fns.extend(extra);
+}
+
+/// Every expression of the program, those inside it first.
+pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
+    fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+        for (inner, _) in e.inner_mut() {
+            go(inner, f);
+        }
+        f(e);
+    }
+    fn body(b: &mut Body, f: &mut dyn FnMut(&mut Expr)) {
+        for e in b.exprs_mut() {
+            go(e, f);
+        }
+        steps(&mut b.steps, f);
+    }
+    fn steps(all: &mut [Step], f: &mut dyn FnMut(&mut Expr)) {
+        for s in all {
+            for e in s.exprs_mut() {
+                go(e, f);
+            }
+            if let Step::Workflow(w) = s {
+                body(&mut w.body, f);
+            }
+            for b in s.blocks_mut() {
+                steps(b, f);
+            }
+        }
+    }
+    for t in &mut file.tests {
+        for (_, value) in &mut t.args {
+            go(value, f);
+        }
+        for s in &mut t.steps {
+            match s {
+                TestStep::Given(_, e) | TestStep::Tool(_, e) | TestStep::Answer(_, _, Some(e)) => {
+                    go(e, f)
+                }
+                TestStep::Task(_, attempts) => {
+                    for a in attempts {
+                        for (_, args) in &mut a.calls {
+                            for (_, e) in args {
+                                go(e, f);
+                            }
+                        }
+                        if let Some(e) = &mut a.returns {
+                            go(e, f);
+                        }
+                    }
+                }
+                TestStep::Expect(Expectation::Expr(e, _), _) => go(e, f),
+                _ => {}
+            }
+        }
+    }
+    for a in &mut file.agents {
+        for d in a.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            go(d, f);
+        }
+        if let Some((acts, _)) = &mut a.on_fail {
+            let mut all = vec![];
+            actions_mut(acts, &mut all);
+            for e in all {
+                go(e, f);
+            }
+        }
+    }
+    for r in &mut file.rules {
+        go(&mut r.body, f);
+    }
+    for d in &mut file.fns {
+        fn_exprs(d, f);
+    }
+    for w in &mut file.workflows {
+        for d in w.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+            go(d, f);
+        }
+        for s in &mut w.body.schedules {
+            for (_, value) in &mut s.inputs {
+                go(value, f);
+            }
+        }
+        body(&mut w.body, f);
+    }
+}
+
+/// Every expression of one `fn`, those inside it first.
+pub fn fn_exprs(d: &mut FnDecl, f: &mut dyn FnMut(&mut Expr)) {
+    fn go(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+        for (inner, _) in e.inner_mut() {
+            go(inner, f);
+        }
+        f(e);
+    }
+    for x in d.params.iter_mut().filter_map(|p| p.default.as_mut()) {
+        go(x, f);
+    }
+    for (_, e) in &mut d.body.lets {
+        go(e, f);
+    }
+    go(&mut d.body.value, f);
+}
+
+/// Whether an `fn` is written out again for each type it is used with:
+/// it asks something of a type it takes.
+pub fn asks(d: &FnDecl) -> bool {
+    d.generics.iter().any(|g| !g.bounds.is_empty())
+}
+
+/// One call put in the form the types pass settles: a method called on a
+/// value (`lead.label()`), or an `fn` that is written out for each type.
+/// `next` numbers it.
+pub fn mark(e: &mut Expr, file: &File, next: &mut usize) {
+    match e {
+        Expr::Call(_, m, args)
+            if !OWN_METHODS.contains(&m.as_str())
+                && (!file.methods(m).is_empty()
+                    || file
+                        .traits
+                        .iter()
+                        .any(|t| t.methods.iter().any(|x| &x.name == m))) =>
+        {
+            // Refused by the checker, which knows the line.
+            if args.iter().any(|a| matches!(a, Arg::Lambda(..))) {
+                return;
+            }
+            let Expr::Call(of, m, args) = std::mem::replace(e, Expr::Lit(serde_json::Value::Null))
+            else {
+                unreachable!("matched just above")
+            };
+            let mut all = vec![*of];
+            all.extend(args.into_iter().map(|a| match a {
+                Arg::Expr(x) | Arg::Lambda(_, x) => x,
+            }));
+            *next += 1;
+            *e = Expr::Agent(AgentRef {
+                name: format!(".{m}#{next}"),
+                args: all,
+                names: vec![],
+                handed: false,
+                path: vec![],
+                line: 0,
+            });
+        }
+        Expr::Rule(name, args) if file.func(name).is_some_and(asks) => {
+            *next += 1;
+            *e = Expr::Agent(AgentRef {
+                name: format!("{name}#{next}"),
+                args: std::mem::take(args),
+                names: vec![],
+                handed: false,
+                path: vec![],
+                line: 0,
+            });
+        }
+        Expr::Agent(r) if site(&r.name).is_none() && file.func(&r.name).is_some_and(asks) => {
+            *next += 1;
+            r.name = format!("{}#{next}", r.name);
+        }
+        _ => {}
+    }
+}
+
+/// Once the names are checked and before the types are: every call the
+/// types decide is numbered. Gives the next number.
+pub fn number(file: &mut File) -> usize {
+    let mut next = 0;
+    let shown = file.clone();
+    each_expr(file, &mut |e| mark(e, &shown, &mut next));
+    next
+}
+
+/// A numbered call as it was written, for an `fn` nothing will ever call
+/// as it stands (it is written out again for each type).
+fn unmark(e: &mut Expr) {
+    let Expr::Agent(r) = e else { return };
+    let Some((called, _)) = site(&r.name) else {
+        return;
+    };
+    let called = called.to_string();
+    match called.strip_prefix('.') {
+        Some(m) => {
+            let mut args = std::mem::take(&mut r.args).into_iter();
+            let of = args.next().unwrap_or(Expr::Lit(serde_json::Value::Null));
+            *e = Expr::Call(Box::new(of), m.to_string(), args.map(Arg::Expr).collect());
+        }
+        None => r.name = called,
+    }
+}
+
+/// What the types pass settled: for each numbered call, the `fn` it is a
+/// call of, and the `fn`s written out for the types they are used with.
+#[derive(Default, Debug)]
+pub struct Settled {
+    pub calls: BTreeMap<usize, String>,
+    pub fns: Vec<FnDecl>,
+}
+
+/// Puts in place what the types pass settled. After it, a method call is
+/// a call of an `fn`, and nothing is left numbered.
+pub fn settle(file: &mut File, mut settled: Settled) {
+    let place = |e: &mut Expr| {
+        if let Expr::Agent(r) = e {
+            if let Some(target) = site(&r.name).and_then(|(_, n)| settled.calls.get(&n)) {
+                r.name = target.clone();
+                return;
+            }
+        }
+        unmark(e);
+    };
+    let mut place = place;
+    for d in &mut settled.fns {
+        fn_exprs(d, &mut place);
+    }
+    each_expr(file, &mut place);
+    file.fns.append(&mut settled.fns);
+}

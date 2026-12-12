@@ -434,7 +434,7 @@ impl<'a> Checker<'a> {
                         asks(x, out);
                     }
                 }
-                Expr::List(items) => items.iter().for_each(|a| asks(a, out)),
+                Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|a| asks(a, out)),
                 _ => {}
             }
         }
@@ -1110,9 +1110,71 @@ impl<'a> Checker<'a> {
                 "an Approval is a person's yes or no: there is always one".into(),
             ),
             Type::List(inner) | Type::Optional(inner) => self.ty(inner, line),
+            Type::Tuple(parts) => {
+                for p in parts {
+                    if crate::expr::holds_agent(p, self.f) {
+                        self.err(
+                            line,
+                            "an agent is not kept in a tuple: give it a field of a type, where it has a name".into(),
+                        );
+                    }
+                    self.ty(p, line);
+                }
+            }
+            // `Page<Lead>`: the type it is made from, and what it is given.
+            Type::Named(n) if self.f.applied.contains_key(n) => {
+                let (base, args) = self.f.applied[n].clone();
+                match self.f.type_decl(&base).filter(|d| d.origin.is_none()) {
+                    None => {
+                        let hint = near(&base, self.types.iter().copied());
+                        self.err(line, format!("type `{base}` is not declared{hint}"))
+                    }
+                    Some(d) if d.params.is_empty() => self.err(
+                        line,
+                        format!("`{base}` takes no type: it is written `{base}`, not `{n}`"),
+                    ),
+                    Some(d) if d.params.len() != args.len() => self.err(
+                        line,
+                        format!(
+                            "`{base}` takes {} type(s) (`{base}<{}>`), and is given {}",
+                            d.params.len(),
+                            d.params.join(", "),
+                            args.len()
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+                for a in &args {
+                    self.ty(a, line);
+                }
+            }
             Type::Named(n) if !self.types.contains(n.as_str()) => {
                 let hint = near(n, self.types.iter().copied());
-                self.err(line, format!("type `{n}` is not declared{hint}"))
+                if self.f.trait_decl(n).is_some() {
+                    self.err(
+                        line,
+                        format!("`{n}` is a trait, not a type: a value is of one type. To take any type that answers to it, write `fn name<T: {n}>(x: T)`"),
+                    )
+                } else {
+                    self.err(line, format!("type `{n}` is not declared{hint}"))
+                }
+            }
+            // A type that takes types is no type until it is given them.
+            Type::Named(n) => {
+                if let Some(d) = self.f.type_decl(n).filter(|d| !d.params.is_empty()) {
+                    self.err(
+                        line,
+                        format!(
+                            "`{n}` takes {} type(s): write which, `{n}<{}>`",
+                            d.params.len(),
+                            d.params
+                                .iter()
+                                .map(|_| "Text")
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    );
+                }
             }
             _ => {}
         }
@@ -1198,37 +1260,81 @@ impl<'a> Checker<'a> {
         self.err(line, format!("`on event {kind}` would never fire: {hint}"));
     }
 
-    /// A type that contains itself has no finite value to hand an agent.
+    /// A type may hold itself (a tree, a chain) as long as a value of it
+    /// can end: through a field that may be none, a list, or a shape of an
+    /// enum that does not hold it. One that cannot has no value at all.
     fn recursive_types(&mut self) {
-        fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
+        fn ends(t: &Type, done: &HashSet<&str>) -> bool {
             match t {
-                Type::List(inner) | Type::Optional(inner) => named(inner, out),
-                Type::Named(n) => out.push(n),
-                _ => {}
+                Type::List(_) | Type::Optional(_) => true,
+                Type::Tuple(parts) => parts.iter().all(|p| ends(p, done)),
+                Type::Named(n) => done.contains(n.as_str()),
+                _ => true,
             }
         }
-        fn reaches(f: &File, from: &str, goal: &str, seen: &mut HashSet<String>) -> bool {
-            let Some(decl) = f.type_decl(from) else {
-                return false;
+        // The types a value of which can be written out, found by going
+        // round until no new one is.
+        let mut done: HashSet<&str> = HashSet::new();
+        loop {
+            let before = done.len();
+            for t in &self.f.types {
+                let all = |fields: &[(String, Type)]| fields.iter().all(|(_, ty)| ends(ty, &done));
+                let can = if !t.choices.is_empty() {
+                    true
+                } else if !t.variants.is_empty() {
+                    t.variants.iter().any(|v| all(&v.fields))
+                } else {
+                    all(&t.fields)
+                };
+                if can {
+                    done.insert(&t.name);
+                }
+            }
+            if done.len() == before {
+                break;
+            }
+        }
+        for t in self.f.types.iter().filter(|t| t.origin.is_none()) {
+            if done.contains(t.name.as_str()) {
+                continue;
+            }
+            // Said of the type that holds itself, not of one that only
+            // holds such a type.
+            let own = |ty: &Type| -> bool {
+                fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
+                    match t {
+                        Type::Tuple(parts) => parts.iter().for_each(|p| named(p, out)),
+                        Type::Named(n) => out.push(n),
+                        _ => {}
+                    }
+                }
+                let mut out = vec![];
+                named(ty, &mut out);
+                out.iter()
+                    .any(|n| !done.contains(n) && self.f.type_decl(n).is_some())
             };
-            let mut next = vec![];
-            for (_, ty) in decl
+            let through: Vec<&str> = t
                 .fields
                 .iter()
-                .chain(decl.variants.iter().flat_map(|v| v.fields.iter()))
-            {
-                named(ty, &mut next);
-            }
-            next.iter()
-                .any(|n| *n == goal || (seen.insert(n.to_string()) && reaches(f, n, goal, seen)))
-        }
-        for t in &self.f.types {
-            if reaches(self.f, &t.name, &t.name, &mut HashSet::new()) {
-                self.errs.push(format!(
-                    "line {}: type `{}` contains itself",
-                    t.line, t.name
-                ));
-            }
+                .chain(t.variants.iter().flat_map(|v| v.fields.iter()))
+                .filter(|(_, ty)| own(ty))
+                .map(|(f, _)| f.as_str())
+                .collect();
+            let way = if t.variants.is_empty() {
+                format!(
+                    "let `{}` be none (`?`) or a list",
+                    through
+                        .first()
+                        .copied()
+                        .unwrap_or("the field that holds it")
+                )
+            } else {
+                "give it a shape that does not hold it".to_string()
+            };
+            self.errs.push(format!(
+                "line {}: type `{}` contains itself with no way to end: every value of it would hold another. To hold itself, {way}",
+                t.line, t.name
+            ));
         }
     }
 
@@ -3191,11 +3297,12 @@ impl<'a> Checker<'a> {
                 }
             }
             self.ty(&d.out, d.line);
-            if d.name
-                .rsplit("::")
-                .next()
-                .and_then(|n| n.chars().next())
-                .is_some_and(|c| c.is_uppercase())
+            if d.method.is_none()
+                && d.name
+                    .rsplit("::")
+                    .next()
+                    .and_then(|n| n.chars().next())
+                    .is_some_and(|c| c.is_uppercase())
             {
                 self.err(
                     d.line,
@@ -3219,7 +3326,12 @@ impl<'a> Checker<'a> {
             self.block_names(&d.body, &vec![inputs], &mut vec![], d.line);
         }
         let mut shapes: HashMap<&str, &str> = HashMap::new();
-        for t in self.f.types.iter().filter(|t| !t.variants.is_empty()) {
+        for t in self
+            .f
+            .types
+            .iter()
+            .filter(|t| !t.variants.is_empty() && t.origin.is_none())
+        {
             for v in &t.variants {
                 let tag = v.tag();
                 if !tag.chars().next().is_some_and(|c| c.is_uppercase()) {
@@ -3355,7 +3467,7 @@ impl<'a> Checker<'a> {
                 self.names(l, scopes, locals, line);
                 self.names(r, scopes, locals, line);
             }
-            Expr::List(items) => items
+            Expr::List(items) | Expr::Tuple(items) => items
                 .iter()
                 .for_each(|x| self.names(x, scopes, locals, line)),
             Expr::Agent(r) => self.agent_made(&r.name, &r.args, &r.names, scopes, locals, line),
@@ -3477,6 +3589,39 @@ impl<'a> Checker<'a> {
                     "at" => self.err(line, "`.at` takes a number: `.at(1)` is the first".into()),
                     "contains" | "starts_with" | "ends_with" => {
                         self.err(line, format!("`.{method}` takes one value"))
+                    }
+                    // A method of the program: which one, and whether the
+                    // value has it, is for the types to say.
+                    _ if !self.f.methods(method).is_empty()
+                        || self
+                            .f
+                            .traits
+                            .iter()
+                            .any(|t| t.methods.iter().any(|m| &m.name == method)) =>
+                    {
+                        if lambda || args.iter().any(|a| matches!(a, Arg::Lambda(..))) {
+                            self.err(
+                                line,
+                                format!("`.{method}(...)` is a method of the program: it is given values, not `x => ...`"),
+                            );
+                        }
+                    }
+                    _ if self.f.fns.iter().any(|d| d.method.is_some()) => {
+                        let mut has: Vec<&str> = self
+                            .f
+                            .fns
+                            .iter()
+                            .filter_map(|d| d.method.as_ref().map(|m| m.name.as_str()))
+                            .collect();
+                        has.sort();
+                        has.dedup();
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}(...)` does not exist: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take",
+                                has.join(", ")
+                            ),
+                        )
                     }
                     _ => self.err(
                         line,

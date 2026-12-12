@@ -31,6 +31,15 @@ pub struct Parser<'s> {
     str_locals: StrLocals,
     /// Those of the string read last.
     last_str: Option<std::rc::Rc<std::collections::HashSet<String>>>,
+    /// The types the declaration being read takes (`<T, U>`), by name.
+    type_params: Vec<String>,
+    /// What `Self` is, inside a `trait` or an `impl`.
+    self_ty: Option<Type>,
+    /// The types made from a type that takes types, as they are written.
+    applied: Applied,
+    /// Steps a step stood for more than one of (`let (a, b) = ...`): those
+    /// after the first, for whoever gathers the steps.
+    queued: Vec<Step>,
 }
 
 /// The name `lead?.company` gives the lead while it reads its field: one
@@ -90,6 +99,41 @@ fn named(
                 current += 1;
             }
         }
+        // `let (a, b) = ...`, `for (a, b) in ...`, `(a, b) => ...`, `(0, name)
+        // if name != "" => ...`: the names a tuple is taken apart into are
+        // the item's own.
+        if sym(toks.get(i), "(") {
+            let taken = i > 0 && matches!(ident(toks.get(i - 1)).as_deref(), Some("let" | "for"));
+            let called =
+                i > 0 && !taken && (ident(toks.get(i - 1)).is_some() || sym(toks.get(i - 1), ")"));
+            let mut k = i;
+            let mut d = 0i32;
+            while k < toks.len() {
+                if sym(toks.get(k), "(") {
+                    d += 1;
+                } else if sym(toks.get(k), ")") {
+                    d -= 1;
+                    if d == 0 {
+                        break;
+                    }
+                }
+                k += 1;
+            }
+            if taken || (!called && arm_follows(&toks, k + 1)) {
+                for j in i + 1..k {
+                    if let Some(n) = ident(toks.get(j)) {
+                        let small = n.chars().next().is_some_and(|c| !c.is_uppercase());
+                        if small
+                            && !n.contains("::")
+                            && !sym(toks.get(j + 1), ":")
+                            && !sym(toks.get(j + 1), "(")
+                        {
+                            locals.insert((block[i], n));
+                        }
+                    }
+                }
+            }
+        }
         let Some(name) = ident(toks.get(i)) else {
             continue;
         };
@@ -129,6 +173,8 @@ fn named(
                     | "api"
                     | "signal"
                     | "handlers"
+                    | "trait"
+                    | "impl"
                     | "task"
                     | "let"
                     | "main"
@@ -153,19 +199,20 @@ fn named(
         let kw = before.as_deref().unwrap_or("");
         let opens =
             sym(toks.get(i + 1), "{") || sym(toks.get(i + 1), "(") || sym(toks.get(i + 1), "->");
+        // A method (an `fn` inside an `impl` or a `trait`) is its type's:
+        // it is not a name of the module.
         let declared = matches!(
             kw,
             "workflow"
                 | "agent"
                 | "type"
                 | "rule"
-                | "fn"
                 | "enum"
                 | "tools"
                 | "api"
                 | "signal"
                 | "handlers"
-        ) || (depth == 0 && matches!(kw, "task" | "let"))
+        ) || (depth == 0 && matches!(kw, "task" | "let" | "fn" | "trait"))
             || (depth == 0
                 && (name == "main" || name.ends_with("::main"))
                 && opens
@@ -242,7 +289,9 @@ fn named(
             }
         }
         if sym(toks.get(i + 1), ":")
-            || matches!(kw, "let" | "for")
+            // (`impl Describe for Lead`, outside any brace, names a type.)
+            || kw == "let"
+            || (kw == "for" && depth > 0)
             || (sym(toks.get(i + 1), "=>") && !shape)
             || (!shape && guarded(&toks, i + 1))
             || bound_by_step
@@ -293,6 +342,11 @@ fn named(
         // emits, who it is escalated to, an agent or a model by name. There a
         // local of the same name hides nothing.
         let before = if i > 0 { ident(toks.get(i - 1)) } else { None };
+        // The name of a method, where it is declared: its type's, not the
+        // module's, whatever else the module calls by that name.
+        if before.as_deref() == Some("fn") && !declares[i] {
+            continue;
+        }
         let setting = if i >= 2 && sym(toks.get(i - 1), ":") {
             ident(toks.get(i - 2))
         } else {
@@ -421,6 +475,10 @@ pub fn parse_module<'a>(
         resolve,
         str_locals,
         last_str: None,
+        type_params: vec![],
+        self_ty: None,
+        applied: Default::default(),
+        queued: vec![],
     };
     p.file()
 }
@@ -662,6 +720,17 @@ impl<'s> Parser<'s> {
                 f.types.push(self.enum_decl()?);
             } else if self.is_kw("fn") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 f.fns.push(self.fn_decl()?);
+            } else if self.is_kw("trait") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                f.traits.push(self.trait_decl()?);
+            } else if self.is_kw("impl")
+                && matches!(
+                    self.peek_n(1),
+                    Tok::Ident(_) | Tok::Sym("<") | Tok::Sym("(")
+                )
+            {
+                let (decl, methods) = self.impl_decl()?;
+                f.impls.push(decl);
+                f.fns.extend(methods);
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let line = self.line();
                 self.bump();
@@ -939,11 +1008,16 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "fn" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "fn" | "trait" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
+                if self.is_kw("impl") {
+                    return Err(format!(
+                        "line {line}: an `impl` is neither public nor private: its methods go wherever their type goes"
+                    ));
+                }
                 if !declares {
                     return Err(format!(
-                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`, `tools`, `api`, `signal` or a model's `let`",
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`, `trait`, `tools`, `api`, `signal` or a model's `let`",
                         if public { "public" } else { "private" }
                     ));
                 }
@@ -977,7 +1051,7 @@ impl<'s> Parser<'s> {
                 f.tests.push(self.test()?);
             } else {
                 return self.err(
-                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `task`, `workflow`, `main` or `test`",
+                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main` or `test`",
                 );
             }
         }
@@ -997,6 +1071,7 @@ impl<'s> Parser<'s> {
                 ..Default::default()
             });
         }
+        f.applied = std::mem::take(&mut self.applied);
         Ok(f)
     }
 
@@ -1686,14 +1761,23 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.expect_kw("type")?;
         let name = self.ident()?;
+        let generics = self.generics(false)?;
+        let params: Vec<String> = generics.into_iter().map(|g| g.name).collect();
         // `type Kind = "bug" | "question"`: one of a few texts.
         if self.eat_sym("=") {
+            if !params.is_empty() {
+                return Err(format!(
+                    "line {line}: `{name}` is one of a few texts: it takes no type"
+                ));
+            }
             let mut choices = vec![self.string()?];
             while self.eat_sym("|") {
                 choices.push(self.string()?);
             }
             return Ok(TypeDecl {
                 name,
+                params: vec![],
+                origin: None,
                 fields: vec![],
                 choices,
                 variants: vec![],
@@ -1701,6 +1785,7 @@ impl<'s> Parser<'s> {
             });
         }
         self.expect_sym("{")?;
+        self.type_params = params.clone();
         let mut fields = vec![];
         while !self.is_sym("}") {
             let f = self.ident()?;
@@ -1708,9 +1793,12 @@ impl<'s> Parser<'s> {
             fields.push((f, self.ty()?));
             self.eat_sym(",");
         }
+        self.type_params.clear();
         self.expect_sym("}")?;
         Ok(TypeDecl {
             name,
+            params,
+            origin: None,
             fields,
             choices: vec![],
             variants: vec![],
@@ -1723,7 +1811,10 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.expect_kw("enum")?;
         let name = self.ident()?;
+        let generics = self.generics(false)?;
+        let params: Vec<String> = generics.into_iter().map(|g| g.name).collect();
         self.expect_sym("{")?;
+        self.type_params = params.clone();
         let mut variants = vec![];
         while !self.is_sym("}") {
             let vline = self.line();
@@ -1758,6 +1849,7 @@ impl<'s> Parser<'s> {
                 self.eat_sym("|");
             }
         }
+        self.type_params.clear();
         self.expect_sym("}")?;
         if variants.is_empty() {
             return Err(format!(
@@ -1766,6 +1858,8 @@ impl<'s> Parser<'s> {
         }
         Ok(TypeDecl {
             name,
+            params,
+            origin: None,
             fields: vec![],
             choices: vec![],
             variants,
@@ -1776,22 +1870,114 @@ impl<'s> Parser<'s> {
     /// `fn total(count: Int, price: Int = 7) -> Int { count * price }`, or
     /// on one line, `fn double(n: Int) -> Int = n * 2`.
     fn fn_decl(&mut self) -> PResult<FnDecl> {
+        Ok(self.fn_with(None, false)?.0)
+    }
+
+    /// `<T, U: Describe + Ranked>` after a declaration's name: the types
+    /// it takes. Only an `fn` says what one must be able to do.
+    fn generics(&mut self, bounds_too: bool) -> PResult<Vec<TypeParam>> {
+        let mut out: Vec<TypeParam> = vec![];
+        if !self.eat_sym("<") {
+            return Ok(out);
+        }
+        while !self.is_sym(">") {
+            let line = self.line();
+            let name = self.ident()?;
+            if out.iter().any(|p| p.name == name) {
+                return Err(format!(
+                    "line {line}: `{name}` is taken twice between `<` and `>`"
+                ));
+            }
+            if matches!(
+                name.as_str(),
+                "Text" | "Int" | "Bool" | "Url" | "Approval" | "Agent" | "List" | "Self"
+            ) {
+                return Err(format!(
+                    "line {line}: `{name}` is a type already: a type that is taken has a name of its own (`T`)"
+                ));
+            }
+            let mut bounds = vec![];
+            if self.is_sym(":") {
+                if !bounds_too {
+                    return Err(format!(
+                        "line {line}: a type holds a `{name}` whatever it can do: what it must be able to do is said by the `fn` that needs it (`fn show<{name}: Describe>(...)`)"
+                    ));
+                }
+                self.bump();
+                bounds.push(self.ident()?);
+                while self.eat_sym("+") {
+                    bounds.push(self.ident()?);
+                }
+            }
+            out.push(TypeParam { name, bounds });
+            self.eat_sym(",");
+        }
+        self.expect_sym(">")?;
+        if out.is_empty() {
+            return Err(format!(
+                "line {}: between `<` and `>` goes the name of a type that is taken: `<T>`",
+                self.line()
+            ));
+        }
+        Ok(out)
+    }
+
+    /// An `fn`, from its `fn`. `of` is the type it is a method of, which
+    /// `self` then is; in a `trait` it may be only said (`may_only_say`),
+    /// and the second thing given back is whether it was written out.
+    fn fn_with(&mut self, of: Option<&Type>, may_only_say: bool) -> PResult<(FnDecl, bool)> {
         let line = self.line();
         self.expect_kw("fn")?;
         let name = self.ident()?;
+        let outer = self.type_params.len();
+        let generics = self.generics(true)?;
+        for g in &generics {
+            if self.type_params.contains(&g.name) {
+                return Err(format!(
+                    "line {line}: `{}` is already a type taken here: give this one another name",
+                    g.name
+                ));
+            }
+            self.type_params.push(g.name.clone());
+        }
         if !self.is_sym("(") {
             return Err(format!(
                 "line {line}: `fn {name}` says what it is given, in brackets: `fn {name}(n: Int) -> Int {{ ... }}`"
             ));
         }
         self.bump();
-        let params = self.params()?;
+        let mut params = vec![];
+        let own = self.is_kw("self") && !matches!(self.peek_n(1), Tok::Sym(":"));
+        match (of, own) {
+            (Some(ty), true) => {
+                self.bump();
+                self.eat_sym(",");
+                params.push(Param {
+                    name: "self".into(),
+                    ty: ty.clone(),
+                    default: None,
+                });
+            }
+            (Some(_), false) => {
+                return Err(format!(
+                    "line {line}: a method is given the value it is called on, first and by the name `self`: `fn {name}(self, ...)`"
+                ))
+            }
+            (None, true) => {
+                return Err(format!(
+                    "line {line}: `self` is the value a method is called on: `fn {name}` is of no type (write it inside `impl Type {{ ... }}`)"
+                ))
+            }
+            (None, false) => {}
+        }
+        params.extend(self.params()?);
         if !self.eat_sym("->") {
             return Err(format!(
                 "line {line}: `fn {name}` says what it gives: `fn {name}(...) -> Type {{ ... }}`"
             ));
         }
         let out = self.ty()?;
+        let mut written = true;
         let body = if self.eat_sym("=") {
             Block {
                 lets: vec![],
@@ -1799,19 +1985,184 @@ impl<'s> Parser<'s> {
             }
         } else if self.is_sym("{") {
             self.block_expr("an `fn`")?
+        } else if may_only_say {
+            written = false;
+            Block {
+                lets: vec![],
+                value: Expr::Lit(Value::Null),
+            }
         } else {
             return Err(format!(
                 "line {}: after its type, `fn {name}` has its value: `{{ ... }}`, or `= ...` on one line",
                 self.line()
             ));
         };
-        Ok(FnDecl {
+        self.type_params.truncate(outer);
+        Ok((
+            FnDecl {
+                name,
+                generics,
+                method: None,
+                params,
+                out,
+                body,
+                line,
+            },
+            written,
+        ))
+    }
+
+    /// `trait Describe { fn describe(self) -> Text }`.
+    fn trait_decl(&mut self) -> PResult<TraitDecl> {
+        let line = self.line();
+        self.expect_kw("trait")?;
+        let name = self.ident()?;
+        if self.is_sym("<") {
+            return Err(format!(
+                "line {line}: a trait takes no type: `trait {name} {{ ... }}`"
+            ));
+        }
+        self.expect_sym("{")?;
+        let me = Type::Param("Self".into());
+        self.self_ty = Some(me.clone());
+        let (mut methods, mut required) = (vec![], vec![]);
+        while !self.is_sym("}") {
+            if !self.is_kw("fn") {
+                return Err(format!(
+                    "line {}: a trait holds methods: `fn name(self) -> Type` (found {})",
+                    self.line(),
+                    describe(self.peek())
+                ));
+            }
+            let (mut m, written) = self.fn_with(Some(&me), true)?;
+            if methods.iter().any(|x: &FnDecl| x.name == m.name) {
+                return Err(format!(
+                    "line {}: trait `{name}` says `{}` twice",
+                    m.line, m.name
+                ));
+            }
+            m.method = Some(Method {
+                of: "Self".into(),
+                name: m.name.clone(),
+                by_trait: Some(name.clone()),
+            });
+            if !written {
+                required.push(m.name.clone());
+            }
+            methods.push(m);
+        }
+        self.self_ty = None;
+        self.expect_sym("}")?;
+        if methods.is_empty() {
+            return Err(format!(
+                "line {line}: trait `{name}` asks for nothing: say at least one method"
+            ));
+        }
+        Ok(TraitDecl {
             name,
-            params,
-            out,
-            body,
+            methods,
+            required,
             line,
         })
+    }
+
+    /// `impl Lead { ... }`, `impl Describe for Lead { ... }`,
+    /// `impl<T> Page<T> { ... }`: the methods of a type, each an `fn` that
+    /// is given the value as `self`.
+    fn impl_decl(&mut self) -> PResult<(ImplDecl, Vec<FnDecl>)> {
+        let line = self.line();
+        self.expect_kw("impl")?;
+        let generics = self.generics(false)?;
+        self.type_params = generics.iter().map(|g| g.name.clone()).collect();
+        let first = self.ty()?;
+        let (by_trait, target) = if self.eat_kw("for") {
+            let Type::Named(t) = &first else {
+                return Err(format!(
+                    "line {line}: before `for` goes the name of a trait: `impl Describe for Lead`"
+                ));
+            };
+            (Some(t.clone()), self.ty()?)
+        } else {
+            (None, first)
+        };
+        // The type the methods are looked up under.
+        let of = match &target {
+            Type::Text | Type::Int | Type::Bool | Type::Url => crate::expr::type_name(&target),
+            Type::Named(n) => match self.applied.get(n) {
+                Some((base, args)) => {
+                    let whole = args.len() == generics.len()
+                        && args
+                            .iter()
+                            .zip(&generics)
+                            .all(|(a, g)| *a == Type::Param(g.name.clone()));
+                    if !whole {
+                        return Err(format!(
+                            "line {line}: an `impl` is for every `{base}`, whatever it is given: after `impl` go the names `{base}` takes its types under, each once and in order (`impl<T> Page<T> {{ ... }}`)"
+                        ));
+                    }
+                    base.clone()
+                }
+                None => n.clone(),
+            },
+            other => {
+                return Err(format!(
+                    "line {line}: an `impl` is for a declared type, or for Text, Int, Bool or Url, not for {}",
+                    crate::expr::type_name(other)
+                ))
+            }
+        };
+        if !generics.is_empty()
+            && !matches!(&target, Type::Named(n) if self.applied.contains_key(n))
+        {
+            return Err(format!(
+                "line {line}: `impl<{}>` is for a type that takes it: `impl<{0}> {of}<{0}> {{ ... }}`",
+                generics[0].name
+            ));
+        }
+        self.expect_sym("{")?;
+        self.self_ty = Some(target.clone());
+        let (mut fns, mut names) = (vec![], vec![]);
+        while !self.is_sym("}") {
+            if !self.is_kw("fn") {
+                return Err(format!(
+                    "line {}: an `impl` holds methods: `fn name(self) -> Type {{ ... }}` (found {})",
+                    self.line(),
+                    describe(self.peek())
+                ));
+            }
+            let (mut m, _) = self.fn_with(Some(&target), false)?;
+            if names.contains(&m.name) {
+                return Err(format!(
+                    "line {}: this `impl` writes `{}` twice",
+                    m.line, m.name
+                ));
+            }
+            names.push(m.name.clone());
+            m.method = Some(Method {
+                of: of.clone(),
+                name: m.name.clone(),
+                by_trait: by_trait.clone(),
+            });
+            m.name = method_name(&of, &m.name);
+            let mut all = generics.clone();
+            all.append(&mut m.generics);
+            m.generics = all;
+            fns.push(m);
+        }
+        self.self_ty = None;
+        self.type_params.clear();
+        self.expect_sym("}")?;
+        Ok((
+            ImplDecl {
+                of,
+                target,
+                generics,
+                by_trait,
+                methods: names,
+                line,
+            },
+            fns,
+        ))
     }
 
     /// Whether the `if` or the `match` that begins at this word holds
@@ -1854,14 +2205,32 @@ impl<'s> Parser<'s> {
     fn block_expr(&mut self, of: &str) -> PResult<Block> {
         self.expect_sym("{")?;
         let mut lets = vec![];
-        while self.is_kw("let")
-            && matches!(self.peek_n(1), Tok::Ident(_))
-            && matches!(self.peek_n(2), Tok::Sym("="))
-        {
-            self.bump();
-            let name = self.ident()?;
-            self.bump();
-            lets.push((name, self.expr()?));
+        loop {
+            if self.is_kw("let") && matches!(self.peek_n(1), Tok::Sym("(")) {
+                // `let (a, b) = pair`: each part under its own name.
+                self.bump();
+                let (whole, names) = self.tuple_names()?;
+                self.expect_sym("=")?;
+                lets.push((whole.clone(), self.expr()?));
+                for (i, name) in names.into_iter().enumerate() {
+                    if let Some(name) = name {
+                        lets.push((
+                            name,
+                            Expr::Field(Box::new(Expr::Var(whole.clone())), i.to_string()),
+                        ));
+                    }
+                }
+            } else if self.is_kw("let")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("="))
+            {
+                self.bump();
+                let name = self.ident()?;
+                self.bump();
+                lets.push((name, self.expr()?));
+            } else {
+                break;
+            }
         }
         if self.is_sym("}") {
             return Err(format!(
@@ -1890,6 +2259,65 @@ impl<'s> Parser<'s> {
         }
         self.bump();
         Ok(Block { lets, value })
+    }
+
+    /// `(a, _, c)` after a `let`: the names the parts of a tuple are given,
+    /// and the name the whole goes by meanwhile, which no program writes.
+    /// `(a, b) =>` is next: what a lambda takes, a tuple taken apart.
+    fn tuple_lambda_ahead(&self) -> bool {
+        if !self.is_sym("(") {
+            return false;
+        }
+        let mut k = 1;
+        loop {
+            if !matches!(self.peek_n(k), Tok::Ident(_)) {
+                return false;
+            }
+            match self.peek_n(k + 1) {
+                Tok::Sym(",") => k += 2,
+                Tok::Sym(")") => return matches!(self.peek_n(k + 2), Tok::Sym("=>")),
+                _ => return false,
+            }
+        }
+    }
+
+    /// A `(` that opens what a call is given stands on the line of the
+    /// name it follows: on a later line it begins something else (an arm
+    /// of a `match` that takes a tuple).
+    fn opens_call(&self) -> bool {
+        self.is_sym("(") && self.pos > 0 && self.toks[self.pos].line == self.toks[self.pos - 1].line
+    }
+
+    fn tuple_names(&mut self) -> PResult<(String, Vec<Option<String>>)> {
+        let line = self.line();
+        self.expect_sym("(")?;
+        let mut names = vec![];
+        while !self.is_sym(")") {
+            if !matches!(self.peek(), Tok::Ident(_)) {
+                return Err(format!(
+                    "line {line}: `let (a, b) = ...` gives each part a name, or `_` for a part that is not read (found {})",
+                    describe(self.peek())
+                ));
+            }
+            let name = self.ident()?;
+            if name != "_" && names.contains(&Some(name.clone())) {
+                return Err(format!(
+                    "line {line}: `{name}` is given twice in `let (...)`"
+                ));
+            }
+            names.push((name != "_").then_some(name));
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(")")?;
+        if names.len() < 2 {
+            return Err(format!(
+                "line {line}: `let (...)` takes a tuple apart: two names or more"
+            ));
+        }
+        let shown: Vec<&str> = names.iter().map(|n| n.as_deref().unwrap_or("_")).collect();
+        Ok((format!("({})", shown.join(", ")), names))
     }
 
     /// `if n > 10 { "many" } else { "few" }`, the `if` already read.
@@ -1934,6 +2362,24 @@ impl<'s> Parser<'s> {
                 self.bump();
                 Pattern::Lit(Value::from(-self.int()?))
             }
+            // `(0, name)`: a tuple, part by part.
+            Tok::Sym("(") => {
+                self.bump();
+                let mut parts = vec![];
+                while !self.is_sym(")") {
+                    parts.push(self.pattern()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym(")")?;
+                if parts.len() < 2 {
+                    return Err(format!(
+                        "line {line}: a tuple holds two values or more: `(0, name) => ...`"
+                    ));
+                }
+                Pattern::Tuple(parts)
+            }
             Tok::Ident(name) => {
                 self.bump();
                 match name.as_str() {
@@ -1968,10 +2414,16 @@ impl<'s> Parser<'s> {
                 }
             }
             other => {
+                // `=> n  (0, _) => ...` on one line reads as `n(0, _)`.
+                let hint = if matches!(other, Tok::Sym("=>")) {
+                    " (arms written on one line are parted with `,`)"
+                } else {
+                    ""
+                };
                 return Err(format!(
-                    "line {line}: an arm takes a text, a number, `true`, `false`, `none`, a shape of an enum, a name or `_`, found {}",
+                    "line {line}: an arm takes a text, a number, `true`, `false`, `none`, a shape of an enum, a tuple, a name or `_`, found {}{hint}",
                     describe(&other)
-                ))
+                ));
             }
         })
     }
@@ -2336,7 +2788,43 @@ impl<'s> Parser<'s> {
     }
 
     fn ty_solid(&mut self) -> PResult<Type> {
+        // `(Int, Text)`: a few values side by side.
+        if self.is_sym("(") {
+            let line = self.line();
+            self.bump();
+            let mut parts = vec![];
+            while !self.is_sym(")") {
+                parts.push(self.ty()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            if parts.len() < 2 {
+                return Err(format!(
+                    "line {line}: a tuple holds two values or more: `(Int, Text)`"
+                ));
+            }
+            return Ok(Type::Tuple(parts));
+        }
+        let line = self.line();
         let name = self.ident()?;
+        if self.type_params.contains(&name) {
+            if self.is_sym("<") {
+                return Err(format!(
+                    "line {line}: `{name}` is a type that is taken, whatever it is: it is given nothing"
+                ));
+            }
+            return Ok(Type::Param(name));
+        }
+        if name == "Self" {
+            return match &self.self_ty {
+                Some(t) => Ok(t.clone()),
+                None => Err(format!(
+                    "line {line}: `Self` is the type of an `impl` or of a `trait`: there is none here"
+                )),
+            };
+        }
         Ok(match name.as_str() {
             "Text" => Type::Text,
             "Int" => Type::Int,
@@ -2349,6 +2837,24 @@ impl<'s> Parser<'s> {
                 let inner = self.ty()?;
                 self.expect_sym(">")?;
                 Type::List(Box::new(inner))
+            }
+            // `Page<Lead>`: a declared type, given the types it takes.
+            _ if self.is_sym("<") => {
+                self.bump();
+                let mut args = vec![];
+                while !self.is_sym(">") {
+                    args.push(self.ty()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym(">")?;
+                if args.is_empty() {
+                    return Err(format!(
+                        "line {line}: `{name}<>` is given nothing: `{name}<Text>`"
+                    ));
+                }
+                apply(&name, args, &mut self.applied)
             }
             _ => Type::Named(name),
         })
@@ -2852,6 +3358,7 @@ impl<'s> Parser<'s> {
                 b.hooks.push(Hook::Gate(pattern, e, src));
             } else {
                 b.steps.push(self.step(&mut n)?);
+                b.steps.append(&mut self.queued);
             }
             // Whatever was just read and is not a step frames the steps.
             if b.steps.len() == steps_before {
@@ -3013,7 +3520,13 @@ impl<'s> Parser<'s> {
             let mut k = 2;
             while matches!(
                 self.peek_n(k),
-                Tok::Ident(_) | Tok::Sym("<") | Tok::Sym(">")
+                Tok::Ident(_)
+                    | Tok::Sym("<")
+                    | Tok::Sym(">")
+                    | Tok::Sym(",")
+                    | Tok::Sym("(")
+                    | Tok::Sym(")")
+                    | Tok::Sym("?")
             ) {
                 k += 1;
             }
@@ -3095,6 +3608,23 @@ impl<'s> Parser<'s> {
                 num: next_num(n),
                 def: self.fingerprint(start),
             }))
+        } else if self.is_kw("let") && matches!(self.peek_n(1), Tok::Sym("(")) {
+            // `let (lead, score) = best(leads)`: each part under its name.
+            self.bump();
+            let (whole, names) = self.tuple_names()?;
+            self.expect_sym("=")?;
+            let value = self.expr()?;
+            for (i, name) in names.into_iter().enumerate() {
+                if let Some(name) = name {
+                    self.queued.push(Step::Let(
+                        name,
+                        Expr::Field(Box::new(Expr::Var(whole.clone())), i.to_string()),
+                        line,
+                        None,
+                    ));
+                }
+            }
+            Ok(Step::Let(whole, value, line, None))
         } else if self.is_kw("let")
             && matches!(self.peek_n(1), Tok::Ident(_))
             && matches!(self.peek_n(2), Tok::Sym("=") | Tok::Sym(":"))
@@ -3388,6 +3918,7 @@ impl<'s> Parser<'s> {
         let mut steps = vec![];
         while !self.is_sym("}") {
             steps.push(self.step(n)?);
+            steps.append(&mut self.queued);
         }
         self.expect_sym("}")?;
         Ok(steps)
@@ -3475,7 +4006,12 @@ impl<'s> Parser<'s> {
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("for")?;
-        let var = self.ident()?;
+        // `for (lead, score) in ranked`: each part of an item under its name.
+        let (var, parts) = if self.is_sym("(") {
+            self.tuple_names()?
+        } else {
+            (self.ident()?, vec![])
+        };
         self.expect_kw("in")?;
         let iter = self.expr()?;
         let parallel = if self.eat_kw("parallel") {
@@ -3483,7 +4019,20 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
-        let steps = self.block(n)?;
+        let mut steps = self.block(n)?;
+        let apart: Vec<Step> = parts
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, name)| {
+                Some(Step::Let(
+                    name?,
+                    Expr::Field(Box::new(Expr::Var(var.clone())), i.to_string()),
+                    line,
+                    None,
+                ))
+            })
+            .collect();
+        steps.splice(0..0, apart);
         let def = self.fingerprint(start);
         Ok(For {
             bind,
@@ -3875,8 +4424,53 @@ impl<'s> Parser<'s> {
                 None
             };
             let line = self.line();
+            // `pair.0`, `nested.0.1`: a part of a tuple, by its place.
+            let place = match self.peek().clone() {
+                Tok::Int(n) if n >= 0 => Some(vec![n.to_string()]),
+                Tok::Dec(d)
+                    if d.split('.')
+                        .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) =>
+                {
+                    Some(d.split('.').map(String::from).collect())
+                }
+                _ => None,
+            };
+            if let Some(places) = place {
+                self.bump();
+                for p in places {
+                    e = Expr::Field(Box::new(e), p);
+                }
+                if let Some(of) = whole {
+                    e = Expr::Match(
+                        Box::new(of),
+                        vec![
+                            Arm {
+                                pats: vec![Pattern::Lit(Value::Null)],
+                                guard: None,
+                                body: Block {
+                                    lets: vec![],
+                                    value: Expr::Lit(Value::Null),
+                                },
+                                line,
+                            },
+                            Arm {
+                                pats: vec![Pattern::Bind(MAYBE.into())],
+                                guard: None,
+                                body: Block {
+                                    lets: vec![],
+                                    value: e,
+                                },
+                                line,
+                            },
+                        ],
+                        None,
+                    );
+                }
+                continue;
+            }
             let name = self.ident()?;
-            if self.eat_sym("(") {
+            if self.opens_call() {
+                self.bump();
                 let mut args = vec![];
                 while !self.is_sym(")") {
                     if matches!(self.peek(), Tok::Ident(_))
@@ -3885,6 +4479,37 @@ impl<'s> Parser<'s> {
                         let p = self.ident()?;
                         self.bump();
                         args.push(Arg::Lambda(p, self.expr()?));
+                    } else if matches!(self.peek(), Tok::Ident(_))
+                        && matches!(self.peek_n(1), Tok::Sym(":"))
+                    {
+                        return Err(format!(
+                            "line {}: `.{name}(...)` is given its values in order, without their names: `.{name}(3)`",
+                            self.line()
+                        ));
+                    } else if self.tuple_lambda_ahead() {
+                        // `pairs.map((lead, score) => ...)`: each item taken
+                        // apart, as an arm of a `match` would.
+                        let line = self.line();
+                        let (whole, names) = self.tuple_names()?;
+                        self.bump();
+                        let body = self.expr()?;
+                        let parts = names
+                            .into_iter()
+                            .map(|n| n.map(Pattern::Bind).unwrap_or(Pattern::Wild))
+                            .collect();
+                        let arm = Arm {
+                            pats: vec![Pattern::Tuple(parts)],
+                            guard: None,
+                            body: Block {
+                                lets: vec![],
+                                value: body,
+                            },
+                            line,
+                        };
+                        args.push(Arg::Lambda(
+                            whole.clone(),
+                            Expr::Match(Box::new(Expr::Var(whole)), vec![arm], None),
+                        ));
                     } else {
                         args.push(Arg::Expr(self.expr()?));
                     }
@@ -3932,6 +4557,23 @@ impl<'s> Parser<'s> {
             Tok::Sym("(") => {
                 self.bump();
                 let e = self.expr()?;
+                // `(lead, 3)`: with a comma, a few values side by side.
+                if self.is_sym(",") {
+                    let mut items = vec![e];
+                    while self.eat_sym(",") {
+                        if self.is_sym(")") {
+                            break;
+                        }
+                        items.push(self.expr()?);
+                    }
+                    self.expect_sym(")")?;
+                    if items.len() < 2 {
+                        return Err(format!(
+                            "line {line}: a tuple holds two values or more: `(lead, 3)`"
+                        ));
+                    }
+                    return Ok(Expr::Tuple(items));
+                }
                 self.expect_sym(")")?;
                 Ok(e)
             }
@@ -3976,7 +4618,7 @@ impl<'s> Parser<'s> {
                     _ => {}
                 }
                 // `name(a, b)`: a rule of the file, asked about these values.
-                if self.is_sym("(") {
+                if self.opens_call() {
                     let (args, names) = self.given(&name)?;
                     // Given a value by name, it is an agent handed to a
                     // workflow: `review(text, checker: senior(effort: "high"))`.
@@ -4051,6 +4693,10 @@ impl<'s> Parser<'s> {
                 resolve: self.resolve,
                 str_locals: Default::default(),
                 last_str: None,
+                type_params: vec![],
+                self_ty: None,
+                applied: Default::default(),
+                queued: vec![],
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {
@@ -4120,7 +4766,13 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.agents.iter().map(|a| a.name.clone()))
         .chain(f.types.iter().map(|t| t.name.clone()))
         .chain(f.rules.iter().map(|r| r.name.clone()))
-        .chain(f.fns.iter().map(|x| x.name.clone()))
+        .chain(
+            f.fns
+                .iter()
+                .filter(|x| x.method.is_none())
+                .map(|x| x.name.clone()),
+        )
+        .chain(f.traits.iter().map(|t| t.name.clone()))
         .chain(
             f.types
                 .iter()

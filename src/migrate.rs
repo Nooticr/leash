@@ -13,9 +13,28 @@ use std::collections::HashMap;
 /// A type spelled out down to its fields, so that changing a field of a type
 /// counts as changing every step that produces it.
 fn spelled(t: &Type, file: &File) -> String {
+    spelled_in(t, file, &mut vec![])
+}
+
+/// `inside` are the types being spelled out around this one: a type that
+/// holds itself is named there, not spelled again.
+fn spelled_in(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
+    if let Type::Named(n) = t {
+        if inside.contains(n) {
+            return n.clone();
+        }
+        inside.push(n.clone());
+        let out = spelled_named(t, file, inside);
+        inside.pop();
+        return out;
+    }
+    spelled_named(t, file, inside)
+}
+
+fn spelled_named(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
     match t {
-        Type::List(inner) => format!("List<{}>", spelled(inner, file)),
-        Type::Optional(inner) => format!("{}?", spelled(inner, file)),
+        Type::List(inner) => format!("List<{}>", spelled_in(inner, file, inside)),
+        Type::Optional(inner) => format!("{}?", spelled_in(inner, file, inside)),
         Type::Named(n) => match file.type_decl(n) {
             Some(d) if !d.choices.is_empty() => format!("{n}={:?}", d.choices),
             Some(d) if !d.variants.is_empty() => {
@@ -26,7 +45,7 @@ fn spelled(t: &Type, file: &File) -> String {
                         let fields: Vec<String> = v
                             .fields
                             .iter()
-                            .map(|(f, ty)| format!("{f}:{}", spelled(ty, file)))
+                            .map(|(f, ty)| format!("{f}:{}", spelled_in(ty, file, inside)))
                             .collect();
                         format!("{}({})", v.tag(), fields.join(","))
                     })
@@ -37,12 +56,20 @@ fn spelled(t: &Type, file: &File) -> String {
                 let fields: Vec<String> = d
                     .fields
                     .iter()
-                    .map(|(f, ty)| format!("{f}:{}", spelled(ty, file)))
+                    .map(|(f, ty)| format!("{f}:{}", spelled_in(ty, file, inside)))
                     .collect();
                 format!("{n}{{{}}}", fields.join(","))
             }
             None => n.clone(),
         },
+        Type::Tuple(parts) => format!(
+            "({})",
+            parts
+                .iter()
+                .map(|p| spelled_in(p, file, inside))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
         other => crate::expr::type_name(other),
     }
 }

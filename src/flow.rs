@@ -122,7 +122,9 @@ impl<'f> Walk<'f> {
                     }
                 }
             }
-            Expr::List(items) => items.iter().for_each(|x| self.mentions(x, top, line, out)),
+            Expr::List(items) | Expr::Tuple(items) => {
+                items.iter().for_each(|x| self.mentions(x, top, line, out))
+            }
             Expr::Check(tool, _) => {
                 let answers = self.f.contract(tool).and_then(|c| c.output.as_ref());
                 if answers.is_some_and(|t| crate::expr::holds_agent(t, self.f)) {
