@@ -2422,9 +2422,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .iter()
                 .filter(|r| !answered_by.contains(r))
                 .collect();
+            // Only where the engine writes the tools into the prompt itself
+            // (`tool_calls: json`): a model that calls tools natively is
+            // sent the same list every turn, because what it thought on an
+            // earlier turn is bound to the list it was given then (found
+            // with Claude Haiku 5.5, which refused the changed request).
+            // There the rule is held by the engine alone, below.
+            let shaped = agent.tool_calls.as_deref() == Some("json");
             let offered: Vec<ToolSpec> = tools
                 .iter()
                 .filter(|spec| {
+                    if !shaped {
+                        return true;
+                    }
                     if spec.name == "submit" {
                         return owed.is_empty();
                     }

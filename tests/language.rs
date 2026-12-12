@@ -8537,11 +8537,10 @@ workflow main() -> Text {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
-    // Until the tool has answered there is nothing to hand in with; once it
-    // has, being a tool that does its thing once, it is no longer offered.
-    assert_eq!(host.offered[0], ["fetch"]);
-    assert_eq!(host.offered[1], ["fetch"]);
-    assert_eq!(host.offered[2], ["submit"]);
+    // An agent that calls tools itself is offered the same list every
+    // turn: what it thought earlier is bound to the list it was given.
+    assert_eq!(host.offered[0], ["fetch", "submit"]);
+    assert_eq!(host.offered[2], ["fetch", "submit"]);
     // A model that hands in all the same is told what comes first, and the
     // attempt goes on.
     assert!(
@@ -8699,4 +8698,54 @@ workflow main() -> Text {
   expect done
 }"#
     ));
+}
+
+#[test]
+fn where_the_engine_writes_the_tools_itself_handing_in_is_withheld_until_the_work_is_done() {
+    let (mcp, _) = mcp_listing("Fetch a page.");
+    let (url, seen) = model_server(vec![
+        said(r#"{"tool": "fetch_page", "args": {"url": "https://a.example"}}"#),
+        said(r#"{"note": "a note"}"#),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 3 }}
+tools web {{ url: "{mcp}" tool fetch_page(url: Text) -> Text once "Read a page." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  note: Text = task t {{ goal: "g" tools: [fetch_page] requires: [fetch_page] ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("requires-json.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let seen = seen.lock().unwrap();
+    let offered = |i: usize| -> Vec<String> {
+        seen[i]["response_format"]["json_schema"]["schema"]["anyOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t["properties"]["tool"]["const"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect()
+    };
+    // First the work, and nothing else can be written; then the hand-in,
+    // the tool that does its thing once being no longer on offer.
+    assert_eq!(offered(0), ["fetch_page"]);
+    // Nothing is left but the result: it is asked for as it is.
+    let last = &seen[1]["response_format"]["json_schema"]["schema"];
+    assert!(
+        last["anyOf"].is_null() && last["properties"]["note"].is_object(),
+        "{last}"
+    );
 }
