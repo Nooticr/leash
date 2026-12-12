@@ -8664,7 +8664,7 @@ fn the_bounds_of_a_number_and_the_size_of_a_list_are_part_of_the_shape() {
 fn calc_reads_the_numbers_a_task_can_see_by_their_names() {
     let reads = json!({"order": {"id": "A-103", "quantity": 12, "unit_cents": 899}, "rate": "2.5"});
     let calc = |e: &str| {
-        spina::builtin::call_reading("spina.calc", &json!({"expression": e}), &reads).unwrap()
+        spina::builtin::call_reading("spina.calc", &json!({"expression": e}), &reads, None).unwrap()
     };
     assert_eq!(
         calc("order.quantity * order.unit_cents"),
@@ -9395,4 +9395,280 @@ fn a_value_put_into_a_check_cannot_write_checks_of_its_own() {
     );
     // Before there is a result, its measure is not made up.
     assert!(checks[0].contains("… words so far"), "{}", host.prompt);
+}
+
+// ------------------------------------------ the machine the engine runs on
+
+#[test]
+fn the_engines_file_tools_keep_to_the_programs_directory() {
+    let dir = project(
+        "files",
+        &[
+            (
+                "main.spina",
+                r#"
+use roles { owner }
+use tools { read_file, write_file, list_files, find_files, grep, file_exists }
+workflow main() -> Text {
+  on fail { retry 0 then notify owner "x" then abort }
+  call write_file(path: "out/report.md", text: "one\ntwo TODO\nthree") -> w: Text
+  call read_file(path: "out/report.md") -> back: Text
+  call list_files(path: "out") -> names: List<Text>
+  call find_files(pattern: "*.md") -> md: List<Text>
+  call grep(text: "TODO", path: "out") -> hits: Text
+  call file_exists(path: "out/report.md") -> there: Bool
+  call file_exists(path: "nothing.txt") -> not_there: Bool
+  ensure back == "one\ntwo TODO\nthree" && there && !not_there
+  let sep = ","
+  return "{names.join(sep)} | {md.join(sep)} | {hits}"
+}"#,
+            ),
+            ("notes/a.md", "nothing here"),
+        ],
+    );
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let r = Engine::live(&p)
+        .journal(&scratch("files.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "report.md | notes/a.md,out/report.md | out/report.md:2: two TODO"),
+        "{:?}",
+        r.outcome
+    );
+    // Nothing outside it: not by an absolute path, not by `..`, not by a link.
+    let root = std::path::Path::new(&dir);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", root.join("away")).unwrap();
+    for path in [
+        "/etc/hostname",
+        "../x",
+        "notes/../../x",
+        "~/x",
+        "away/hostname",
+    ] {
+        let answer = spina::builtin::call_reading(
+            "spina.read_file",
+            &json!({"path": path}),
+            &Value::Null,
+            Some(root),
+        )
+        .unwrap();
+        assert!(answer.is_err(), "{path}: {answer:?}");
+    }
+    let written = spina::builtin::call_reading(
+        "spina.write_file",
+        &json!({"path": "away/x", "text": "x"}),
+        &Value::Null,
+        Some(root),
+    )
+    .unwrap();
+    assert!(written.is_err(), "{written:?}");
+}
+
+#[test]
+fn a_program_of_the_machine_is_run_directly_and_only_if_it_is_allowed() {
+    let dir = project(
+        "cli",
+        &[(
+            "main.spina",
+            r#"
+use roles { owner }
+tools cli { allow: [echo, sleep, ls] root: "." timeout: 1s }
+workflow main(word: Text = "hello; ls /") -> Text {
+  on fail { retry 0 then notify owner "x" then abort }
+  call echo(args: ["-n", word]) -> said: Text
+  ensure said == "hello; ls /"
+  return said
+}"#,
+        )],
+    );
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    // An argument is an argument: no shell reads it.
+    let r = Engine::live(&p)
+        .journal(&scratch("cli.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "hello; ls /"),
+        "{:?}",
+        r.outcome
+    );
+    let root = std::path::Path::new(&dir);
+    let run = |program: &str, args: Value| {
+        spina::machine::run(
+            root,
+            program,
+            &json!({"args": args}),
+            std::time::Duration::from_secs(1),
+            "k",
+        )
+    };
+    assert!(run("ls", json!(["/"])).unwrap_err().contains("outside"));
+    assert!(run("ls", json!(["../"])).unwrap_err().contains("outside"));
+    assert!(run("ls", json!(["--dir=/etc"]))
+        .unwrap_err()
+        .contains("outside"));
+    assert!(run("sleep", json!(["5"]))
+        .unwrap_err()
+        .contains("did not finish"));
+    assert!(run("ls", json!(["no-such-file"]))
+        .unwrap_err()
+        .contains("ended with"));
+    // Only what the program lists is a tool.
+    refused(
+        &std::fs::read_to_string(root.join("main.spina"))
+            .unwrap()
+            .replace("call echo(", "call cat("),
+        "cat",
+    );
+}
+
+#[test]
+fn a_model_is_fetched_from_the_hub_once_and_then_read_from_the_cache() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let hub = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut l = String::new();
+                reader.read_line(&mut l).unwrap();
+                if l.trim().is_empty() {
+                    break;
+                }
+            }
+            let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+            sink.lock().unwrap().push(path.clone());
+            let body = if path.starts_with("/api/models/") {
+                json!({"siblings": [{"rfilename": "README.md"}, {"rfilename": "tiny-q4_k_m.gguf"}, {"rfilename": "tiny-q8_0.gguf"}]}).to_string()
+            } else {
+                "GGUF-not-really-a-model".to_string()
+            };
+            let mut out = &stream;
+            write!(
+                out,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    let cache = std::env::temp_dir().join(format!("spina-models-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cache);
+    std::env::set_var("SPINA_HUB_URL", &hub);
+    std::env::set_var("SPINA_MODELS", &cache);
+    let p = accepted(
+        r#"
+use roles { owner }
+workflow main() -> Text {
+  on fail { retry 0 then notify owner "x" then abort }
+  let model = await huggingface::download("someone/tiny-GGUF", "q4_k_m")
+  ensure model.ends_with("tiny-q4_k_m.gguf")
+  return model
+}"#,
+    );
+    for i in 0..2 {
+        let r = Engine::live(&p)
+            .journal(&scratch(&format!("hub-{i}.jsonl")))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        let Outcome::Done(path) = &r.outcome else {
+            panic!("{:?}", r.outcome)
+        };
+        assert_eq!(
+            std::fs::read_to_string(path.as_str().unwrap()).unwrap(),
+            "GGUF-not-really-a-model"
+        );
+    }
+    // The file once; the hub's list each time a file is chosen. (The lock
+    // is let go before the hub is asked again below.)
+    let fetched = asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| p.contains("/resolve/"))
+        .count();
+    assert_eq!(fetched, 1);
+    // A pattern that names two files is refused with both.
+    let both = spina::hub::pick("someone/tiny-GGUF", "tiny").unwrap_err();
+    assert!(both.contains("q4_k_m") && both.contains("q8_0"), "{both}");
+    assert!(spina::hub::pick("../etc", "x").is_err());
+}
+
+#[test]
+fn a_local_model_is_served_by_the_engine_for_as_long_as_the_run() {
+    // A stand-in for llama.cpp's server: it answers what an OpenAI-shaped
+    // server answers, with the result asked for.
+    let fake = r#"
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, body):
+        b = json.dumps(body).encode()
+        self.send_response(200); self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self): self.reply({"data": [{"id": "m"}]})
+    def do_POST(self):
+        n = int(self.headers["content-length"]); self.rfile.read(n)
+        self.reply({"choices": [{"message": {"role": "assistant", "content": "{\"note\": \"hello from the machine\"}"}}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 4}})
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+"#;
+    let dir = project(
+        "local-model",
+        &[
+            ("serve.py", fake),
+            ("tiny.gguf", "not a model"),
+            (
+                "main.spina",
+                r#"
+agent small { provider: local model: "tiny.gguf" serve: "python3 serve.py {port}" max_turns: 2 }
+use roles { owner }
+workflow main() -> Text {
+  agent: small
+  on fail { retry 0 then notify owner "x" then abort }
+  note: Text = task t { goal: "Say hello" ensure note.contains("hello") }
+  ensure note.exists
+  return note
+}"#,
+            ),
+        ],
+    );
+    // The command is read from the program's directory.
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let here = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    let r = Engine::live(&p).journal(&scratch("local-model.jsonl")).run(
+        None,
+        &json!({}),
+        &json!({}),
+        "owner",
+    );
+    std::env::set_current_dir(here).unwrap();
+    let r = r.unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "hello from the machine"),
+        "{:?}",
+        r.outcome
+    );
+    refused(
+        r#"
+agent small { provider: local }
+use roles { owner }
+workflow main() -> Text {
+  agent: small
+  on fail { retry 0 then notify owner "x" then abort }
+  note: Text = task t { goal: "g" ensure note.exists }
+  ensure note.exists
+  return note
+}"#,
+        "is `local`",
+    );
 }

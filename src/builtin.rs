@@ -50,6 +50,42 @@ fn table() -> Vec<Entry> {
             Type::Text,
         ),
         (
+            "read_file",
+            "Read a text file inside the program's directory. Give its path from there, like \"notes/today.md\".",
+            vec![("path", text())],
+            Type::Text,
+        ),
+        (
+            "write_file",
+            "Write a text file inside the program's directory, replacing what it held. Give its path from there and the whole text.",
+            vec![("path", text()), ("text", text())],
+            Type::Text,
+        ),
+        (
+            "list_files",
+            "List what a folder inside the program's directory holds, one name a line; a folder's name ends with /. Give \".\" for the directory itself.",
+            vec![("path", text())],
+            Type::List(Box::new(Type::Text)),
+        ),
+        (
+            "find_files",
+            "Find the files inside the program's directory whose path matches a pattern: * for any characters, like \"src/*.rs\" or \"*.md\".",
+            vec![("pattern", text())],
+            Type::List(Box::new(Type::Text)),
+        ),
+        (
+            "grep",
+            "Find the lines that hold a text, letter for letter, in a file or in every file under a folder inside the program's directory. Answers path:line: text, one a line.",
+            vec![("text", text()), ("path", text())],
+            Type::Text,
+        ),
+        (
+            "file_exists",
+            "Whether a file or folder exists inside the program's directory.",
+            vec![("path", text())],
+            Type::Bool,
+        ),
+        (
             "contains",
             "Whether a text holds a word or phrase, letter for letter, capitals included. Use it to make sure a required word is in your text.",
             vec![("text", text()), ("part", text())],
@@ -100,14 +136,22 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
 /// The answer of one of these tools, or None for a tool that is not one.
 /// Arguments have been held to the contract before this is reached.
 pub fn call(full: &str, args: &Value) -> Option<Result<Value, String>> {
-    call_reading(full, args, &Value::Null)
+    call_reading(full, args, &Value::Null, None)
 }
 
 /// The same, for an agent in a task: `reads` is what the task can read, and
 /// `calc` takes the names of the numbers in it (`order.quantity * 3`). A
 /// model that writes the name where the number goes has said what it means.
-pub fn call_reading(full: &str, args: &Value, reads: &Value) -> Option<Result<Value, String>> {
+pub fn call_reading(
+    full: &str,
+    args: &Value,
+    reads: &Value,
+    root: Option<&std::path::Path>,
+) -> Option<Result<Value, String>> {
     let name = full.strip_prefix(SET)?.strip_prefix('.')?;
+    if let Some(answer) = crate::files::call(name, args, root) {
+        return Some(answer);
+    }
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some(match name {
         "calc" => calc(&text("expression"), reads).map(Value::String),

@@ -120,6 +120,7 @@ enum Fault {
 /// The host as an `ensure` sees it: tools only, behind the gates, on record.
 struct Guard<'g> {
     inner: &'g mut dyn Host,
+    root: Option<&'g std::path::Path>,
     blocked: &'g HashMap<String, String>,
     log: &'g mut Vec<(String, Value, Result<String, String>, bool)>,
     ms: &'g mut i64,
@@ -141,7 +142,7 @@ impl Host for Guard<'_> {
         let began = Instant::now();
         // The engine's own tools answer here, past the gate and on the
         // record like any other.
-        let r = match crate::builtin::call(full, args) {
+        let r = match crate::builtin::call_reading(full, args, &Value::Null, self.root) {
             Some(own) => own,
             None => self.inner.tool(full, args),
         };
@@ -772,6 +773,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut ms = 0i64;
         let mut guard = Guard {
             inner: &mut *self.host,
+            root: self.file.root.as_deref(),
             blocked: &blocked,
             log: &mut self.checks,
             ms: &mut ms,
@@ -1269,7 +1271,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"tool": full, "args": args, "key": key}),
                     );
                     let began = Instant::now();
-                    let result = match crate::builtin::call(&full, &args) {
+                    let result = match crate::builtin::call_reading(
+                        &full,
+                        &args,
+                        &Value::Null,
+                        self.file.root.as_deref(),
+                    ) {
                         Some(own) => own,
                         None => self.host.tool_keyed(&full, &args, &key),
                     };
@@ -3011,7 +3018,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                 }
                 let began = Instant::now();
-                let answered = match crate::builtin::call_reading(&full, &call.args, &inputs) {
+                let answered = match crate::builtin::call_reading(
+                    &full,
+                    &call.args,
+                    &inputs,
+                    self.file.root.as_deref(),
+                ) {
                     Some(own) => own,
                     None => self.host.tool_keyed(&full, &call.args, &key),
                 };

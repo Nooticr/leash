@@ -594,6 +594,11 @@ pub struct AgentDecl {
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
+    /// `model: huggingface("owner/name", "q4_k_m")`: a model fetched from
+    /// the hub, for `provider: local`.
+    pub source: Option<(String, String)>,
+    /// How a local model is served: a command, with `{model}` and `{port}`.
+    pub serve: Option<String>,
     pub line: usize,
 }
 
@@ -618,6 +623,12 @@ pub struct Endpoint {
     pub contracts: Vec<ApiTool>,
     /// The engine's own tools (`use tools { calc }`): no server behind them.
     pub builtin: bool,
+    /// `allow: [grep, ls]`: programs of this machine, run directly.
+    pub cli: bool,
+    /// Where those programs run, from the program's directory. `.` if unset.
+    pub root: Option<String>,
+    /// `huggingface::download(...)`: models fetched from the hub.
+    pub hub: bool,
     pub line: usize,
 }
 

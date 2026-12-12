@@ -20,6 +20,8 @@ pub struct Parser<'s> {
     named: Option<(String, Type)>,
     /// Where that began: the name of the result is part of what the task is.
     named_at: Option<usize>,
+    /// A step asked the hub for a model: the file gets its `huggingface` set.
+    uses_hub: bool,
     /// The hidden name of the `else if` about to be read, when the chain it
     /// belongs to has a name on its left.
     chained: Option<String>,
@@ -42,6 +44,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         explore: (None, None),
         named: None,
         named_at: None,
+        uses_hub: false,
         chained: None,
     };
     p.file()
@@ -548,6 +551,22 @@ impl<'s> Parser<'s> {
                 );
             }
         }
+        if self.uses_hub && !f.tools.iter().any(|e| e.hub) {
+            f.tools.push(Endpoint {
+                name: "huggingface".into(),
+                names: vec!["download".into()],
+                hub: true,
+                contracts: vec![ApiTool {
+                    name: "download".into(),
+                    describe: "Download a model file from the Hugging Face hub, once, and answer its path on this machine.".into(),
+                    inputs: vec![("repo".into(), Type::Text), ("file".into(), Type::Text)],
+                    has_input: true,
+                    output: Some(Type::Text),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
         Ok(f)
     }
 
@@ -575,7 +594,23 @@ impl<'s> Parser<'s> {
             self.expect_sym(":")?;
             match key.as_str() {
                 "provider" => a.provider = self.ident()?,
+                // `huggingface("owner/name", "q4_k_m")`: fetched once.
+                "model" if self.is_kw("huggingface") => {
+                    self.bump();
+                    self.expect_sym("(")?;
+                    let repo = self.string()?;
+                    self.eat_sym(",");
+                    let file = if self.is_sym(")") {
+                        "gguf".to_string()
+                    } else {
+                        self.string()?
+                    };
+                    self.expect_sym(")")?;
+                    a.model = file.clone();
+                    a.source = Some((repo, file));
+                }
                 "model" => a.model = self.string()?,
+                "serve" => a.serve = Some(self.string()?),
                 "url" => a.url = Some(self.string()?),
                 "key" => a.key = Some(self.ident()?),
                 // The text itself, or the name of an imported file.
@@ -587,7 +622,7 @@ impl<'s> Parser<'s> {
                 "max_turns" => a.max_turns = Some(self.int()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens` and `max_turns`, not `{key}`",
+                        "line {}: an agent takes `provider`, `model`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens` and `max_turns`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -811,6 +846,28 @@ impl<'s> Parser<'s> {
             self.expect_sym(":")?;
             match key.as_str() {
                 "url" => e.url = Some(self.string()?),
+                // Programs of this machine: each one a tool.
+                "allow" => {
+                    e.cli = true;
+                    for program in self.ident_list()? {
+                        if e.contracts.iter().any(|c| c.name == program) {
+                            continue;
+                        }
+                        e.names.push(program.clone());
+                        e.contracts.push(ApiTool {
+                            describe: format!(
+                                "Run the `{program}` program on this machine, with these arguments, in the directory it is given; answers what it printed. Paths are inside that directory."
+                            ),
+                            inputs: vec![("args".into(), Type::List(Box::new(Type::Text)))],
+                            has_input: true,
+                            output: Some(Type::Text),
+                            line: e.line,
+                            name: program,
+                            ..Default::default()
+                        });
+                    }
+                }
+                "root" => e.root = Some(self.string()?),
                 "key" => e.key = Some(self.ident()?),
                 "use" => {
                     for n in self.ident_list()? {
@@ -832,7 +889,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: expected `url`, `key`, `use`, `timeout` or a `tool`, not `{key}`",
+                        "line {}: expected `url`, `key`, `use`, `timeout`, `allow`, `root` or a `tool`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -1478,6 +1535,7 @@ impl<'s> Parser<'s> {
             {
                 return self.step(n);
             }
+            let start = self.pos;
             let name = self.ident()?;
             let ty = if self.eat_sym(":") {
                 Some(self.ty()?)
@@ -1485,6 +1543,42 @@ impl<'s> Parser<'s> {
                 None
             };
             self.expect_sym("=")?;
+            // `let model = await huggingface::download("owner/name", "q4")`:
+            // a call to the hub, made once and kept in the journal.
+            let awaited = self.is_kw("await")
+                && matches!(self.peek_n(1), Tok::Ident(h) if h == "huggingface")
+                && matches!(self.peek_n(2), Tok::Sym("::"));
+            if awaited {
+                self.bump();
+            }
+            if self.is_kw("huggingface") && matches!(self.peek_n(1), Tok::Sym("::")) {
+                self.bump();
+                self.bump();
+                let what = self.ident()?;
+                if what != "download" {
+                    return self
+                        .err("the hub offers `huggingface::download(\"owner/name\", \"file\")`");
+                }
+                self.expect_sym("(")?;
+                let repo = self.expr()?;
+                self.eat_sym(",");
+                let file = if self.is_sym(")") {
+                    Expr::Lit(Value::from("gguf"))
+                } else {
+                    self.expr()?
+                };
+                self.expect_sym(")")?;
+                self.uses_hub = true;
+                return Ok(Step::Call(CallStep {
+                    tool: "download".into(),
+                    args: vec![("repo".into(), repo), ("file".into(), file)],
+                    out_name: name,
+                    out_type: ty.unwrap_or(Type::Text),
+                    line,
+                    num: next_num(n),
+                    def: self.fingerprint(start),
+                }));
+            }
             Ok(Step::Let(name, self.expr()?, line, ty))
         } else if self.is_kw("say")
             && !matches!(self.peek_n(1), Tok::Sym("=" | ":" | "." | "(" | "->"))
@@ -2301,6 +2395,7 @@ impl<'s> Parser<'s> {
                 explore: (None, None),
                 named: None,
                 named_at: None,
+                uses_hub: false,
                 chained: None,
             };
             let e = p.expr()?;

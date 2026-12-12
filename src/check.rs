@@ -553,6 +553,8 @@ impl<'a> Checker<'a> {
                     }
                 }
                 if !api
+                    && !e.cli
+                    && !e.hub
                     && !self.f.locking
                     && !self.f.lock.as_ref().is_some_and(|l| l.contains_key(&full))
                 {
@@ -997,17 +999,33 @@ impl<'a> Checker<'a> {
                     format!("agent `{}` is `http`: it needs a `url`", a.name),
                 ),
                 "http" => {}
+                // A model run on this machine: a file, or one from the hub.
+                "local" if a.model.is_empty() && a.source.is_none() => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}` is `local`: its `model` is a file (`\"models/x.gguf\"`) or `huggingface(\"owner/name\", \"q4_k_m\")`",
+                        a.name
+                    ),
+                ),
+                "local" if a.url.is_some() => self.err(
+                    a.line,
+                    format!(
+                        "agent `{}` is `local`: the engine starts its server, so it has no `url` (an `openai` agent does)",
+                        a.name
+                    ),
+                ),
+                "local" => {}
                 "" => self.err(
                     a.line,
                     format!(
-                        "agent `{}` needs a `provider`: anthropic, openai or http",
+                        "agent `{}` needs a `provider`: anthropic, openai, local or http",
                         a.name
                     ),
                 ),
                 other => self.err(
                     a.line,
                     format!(
-                        "agent `{}`: unknown provider `{other}` (anthropic, openai or http)",
+                        "agent `{}`: unknown provider `{other}` (anthropic, openai, local or http)",
                         a.name
                     ),
                 ),

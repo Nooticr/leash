@@ -24,6 +24,8 @@ pub struct LiveHost {
     judged: (u64, u64),
     /// The program, for its lock.
     file: File,
+    /// The servers of the agents whose model runs on this machine.
+    servers: std::sync::Arc<crate::serve_local::Servers>,
     /// For each model server, how far it goes in holding a reply to a
     /// shape: found out once, by asking, and shared by every fork.
     shapes: std::sync::Arc<std::sync::Mutex<HashMap<String, u8>>>,
@@ -92,6 +94,7 @@ impl LiveHost {
             next_id: 0,
             judged: (0, 0),
             file: file.clone(),
+            servers: Default::default(),
             shapes: Default::default(),
         }
     }
@@ -924,6 +927,30 @@ impl Host for LiveHost {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),
             "http" => self.custom(req),
+            // A model on this machine: its server started by the engine, then
+            // spoken to as any server of that kind, one JSON object a turn.
+            "local" => {
+                let url = self.servers.start(req.agent, self.file.root.as_deref())?;
+                let mut agent = req.agent.clone();
+                agent.provider = "openai".into();
+                agent.url = Some(url);
+                agent.tool_calls = Some("json".into());
+                agent.key = None;
+                let asked = TurnRequest {
+                    agent: &agent,
+                    path: req.path,
+                    task: req.task,
+                    attempt: req.attempt,
+                    turn: req.turn,
+                    system: req.system,
+                    messages: req.messages,
+                    tools: req.tools,
+                    inputs: req.inputs,
+                    scope: req.scope,
+                    stuck: req.stuck,
+                };
+                self.openai_json(&asked)
+            }
             other => Err(format!("unknown provider `{other}`")),
         }
     }
@@ -947,6 +974,24 @@ impl Host for LiveHost {
 
     fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
+        // A program of this machine, run directly, in the set's directory.
+        if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
+            let base = self.file.root.clone().unwrap_or_default();
+            let dir = base.join(ep.root.as_deref().unwrap_or("."));
+            let limit = ep
+                .timeout
+                .as_deref()
+                .and_then(crate::expr::duration_ms)
+                .map(|ms| Duration::from_millis(ms as u64))
+                .unwrap_or(Duration::from_secs(60));
+            return crate::machine::run(&dir, name, args, limit, key);
+        }
+        // A model from the hub, fetched once.
+        if self.tools.get(set).is_some_and(|e| e.hub) {
+            let repo = args["repo"].as_str().unwrap_or("");
+            let file = args["file"].as_str().unwrap_or("gguf");
+            return crate::hub::download(repo, file).map(Value::from);
+        }
         if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
             let tool = ep
                 .apis
