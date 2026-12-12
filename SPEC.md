@@ -675,7 +675,8 @@ size of a list (`tags.len == 3`), a type's choices, and, to a server that
 writes under a shape (`tool_calls: json`), the words of each text of a list
 (`tags.all(t => t.words == 1)`). And where a check says the result is found
 in what a tool answers (`ensure check about().contains("{founded}")`, or
-`.contains(quote)`), the tool is asked before the model writes and the
+`.contains(quote)`), the tool is asked before the model writes (through the gates, on the
+record, once: the check uses that answer) and the
 result is offered as the whole numbers in that answer the bounds allow, or
 as its sentences: a small model then takes the year on the page, not one it
 remembers. A model server that

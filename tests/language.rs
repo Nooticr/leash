@@ -11326,3 +11326,91 @@ workflow main() -> Text {{
         json!(r#"^[^ "\\]+$"#)
     );
 }
+
+/// What the review of the first version found: the early call skipped the
+/// gates and the record and was made twice; a type's choices and a length
+/// were overwritten; a minus sign was lost.
+#[test]
+fn what_a_check_offers_early_is_asked_once_through_the_gates() {
+    let program = |page: &str, url: &str, extra: &str, task: &str| {
+        format!(
+            r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 2 }}
+api site {{
+  url: "{page}"
+  tool about() -> Text  get "/about"  "The company's page."
+}}
+use roles {{ owner }}
+type Colour = "red" | "blue"
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  {extra}
+  {task}
+  return "ok"
+}}"#
+        )
+    };
+    let year = r#"task year -> founded: Int {
+    goal: "g"
+    tools: []
+    ensure founded > -10 && founded < 2026
+    ensure check about().contains("{founded}")
+  }
+  ensure founded.exists"#;
+    // Once: the check uses the answer the shape was made from.
+    let (page, sent) = http_service(vec![(200, r#""It was -5 degrees in 2017, at 3.5 pm.""#)]);
+    let (url, seen) = model_server(vec![said(r#"{"tool": "submit", "args": {"founded": -5}}"#)]);
+    let p = accepted(&program(&page, &url, "", year));
+    let j = scratch("early-once.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(sent.lock().unwrap().len(), 1);
+    let shape = &seen.lock().unwrap()[0]["response_format"]["json_schema"]["schema"];
+    assert_eq!(shape["properties"]["founded"]["enum"], json!([-5, 2017]));
+    let journal = std::fs::read_to_string(&j).unwrap();
+    assert_eq!(journal.matches(r#""kind":"tool.called""#).count(), 1);
+    // Gated: no call, and the shape says nothing of the page.
+    let (page, sent) = http_service(vec![(200, r#""Founded in 2017.""#)]);
+    let (url, seen) = model_server(vec![said(
+        r#"{"tool": "submit", "args": {"founded": 2017}}"#,
+    )]);
+    let p = accepted(&program(
+        &page,
+        &url,
+        "gate tool_call site.* { require 1 < 0 }",
+        year,
+    ));
+    let _ = Engine::live(&p).run(None, &json!({}), &json!({}), "owner");
+    assert_eq!(sent.lock().unwrap().len(), 0);
+    let shape = &seen.lock().unwrap()[0]["response_format"]["json_schema"]["schema"];
+    assert!(shape["properties"]["founded"]["enum"]
+        .as_array()
+        .is_none_or(|e| e.len() > 1));
+    // A type's choices stay; a sentence longer than the result may be is
+    // not offered.
+    let (page, _) = http_service(vec![(200, r#""Our colour is red. 2017.""#)]);
+    let (url, seen) = model_server(vec![
+        said(r#"{"tool": "submit", "args": {"c": "red"}}"#),
+        said(r#"{"tool": "submit", "args": {"q": "2017"}}"#),
+    ]);
+    let p = accepted(&program(
+        &page,
+        &url,
+        "",
+        r#"task colour -> c: Colour { goal: "g" tools: [] ensure check about().contains(c) }
+  task short -> q: Text { goal: "g" tools: [] ensure q.len <= 6  ensure check about().contains(q) }
+  ensure q.exists"#,
+    ));
+    let r = Engine::live(&p)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let seen = seen.lock().unwrap();
+    let shape = |i: usize| seen[i]["response_format"]["json_schema"]["schema"].clone();
+    assert_eq!(shape(0)["properties"]["c"]["enum"], json!(["red", "blue"]));
+    assert_eq!(shape(1)["properties"]["q"]["enum"], json!(["2017"]));
+}

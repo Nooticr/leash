@@ -124,6 +124,9 @@ struct Guard<'g> {
     blocked: &'g HashMap<String, String>,
     log: &'g mut Vec<(String, Value, Result<String, String>, bool)>,
     ms: &'g mut i64,
+    early: &'g mut HashMap<String, Value>,
+    /// Asked before the model writes: keep the answer for the check.
+    keep: bool,
 }
 
 impl Host for Guard<'_> {
@@ -138,6 +141,13 @@ impl Host for Guard<'_> {
             self.log
                 .push((full.to_string(), args.clone(), Err(src.clone()), true));
             return Err(format!("`{full}` blocked by gate: {src}"));
+        }
+        let key = format!("{full}\u{0}{args}");
+        if !self.keep {
+            // Already asked for this attempt, and on the record then.
+            if let Some(v) = self.early.get(&key) {
+                return Ok(v.clone());
+            }
         }
         let began = Instant::now();
         // The engine's own tools answer here, past the gate and on the
@@ -159,6 +169,9 @@ impl Host for Guard<'_> {
         };
         self.log
             .push((full.to_string(), args.clone(), shown, false));
+        if let (true, Ok(v)) = (self.keep, &r) {
+            self.early.insert(key, v.clone());
+        }
         r
     }
     fn judge(&mut self, a: &AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
@@ -311,6 +324,10 @@ pub struct Runtime<'a, 'h> {
     trigger: u32,
     /// Tool calls made by `check` in the `ensure` being evaluated.
     checks: Vec<(String, Value, Result<String, String>, bool)>,
+    /// What a check's tool answered when it was asked before the model
+    /// wrote (`drawn_from`), by tool and arguments: the check that follows
+    /// uses that answer rather than call again.
+    early: HashMap<String, Value>,
     /// Time the checks of the `ensure` being evaluated took, and model turns
     /// its judge was paid: both go on the event that records the verdict.
     check_ms: i64,
@@ -363,6 +380,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             in_hook: false,
             trigger: 0,
             checks: vec![],
+            early: HashMap::new(),
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
@@ -496,6 +514,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             in_hook: false,
             trigger: 0,
             checks: vec![],
+            early: HashMap::new(),
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
@@ -759,6 +778,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Evaluates an `ensure`. A `check tool(...)` in it is a tool call like
     /// any other: the gates apply, and what was called is kept for the journal.
     fn eval_checked(&mut self, e: &Expr) -> Result<Value, String> {
+        self.eval_guarded(e, false)
+    }
+
+    /// `keep`: asked before the model writes; what the tools answer is kept
+    /// for the checks of this attempt.
+    fn eval_guarded(&mut self, e: &Expr, keep: bool) -> Result<Value, String> {
         if !expr::has_check(e) {
             return self.eval(e);
         }
@@ -783,6 +808,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             blocked: &blocked,
             log: &mut self.checks,
             ms: &mut ms,
+            early: &mut self.early,
+            keep,
         };
         let out = expr::eval(e, &env, &mut Vec::new(), &mut guard);
         // The time a check takes is the workflow's time too.
@@ -2312,8 +2339,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "required": [t.out_name],
             }),
         });
+        // Each attempt asks afresh: a page may have changed since.
+        self.early.clear();
         if agent.tool_calls.as_deref() == Some("json") && t.fixes.is_empty() {
             self.drawn_from(t, &mut tools);
+            // On the record now, under this task, whatever comes of the turn.
+            self.flush_checks(a, p, attempt);
         }
         // One result of the right form, worked out now from what the task
         // can read. Shown as form, not as the answer.
@@ -3645,7 +3676,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if read.contains(&out) {
                 continue;
             }
-            let Ok(Value::String(text)) = self.eval(src) else {
+            // Through the gates, on the record and against the budget, like
+            // the check it stands for; refused, the shape says nothing more.
+            let Ok(Value::String(text)) = self.eval_guarded(src, true) else {
                 continue;
             };
             let Some(submit) = tools.iter_mut().find(|s| s.name == "submit") else {
@@ -3659,22 +3692,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Some("integer") => {
                     let lo = slot["minimum"].as_i64().unwrap_or(i64::MIN);
                     let hi = slot["maximum"].as_i64().unwrap_or(i64::MAX);
+                    let allowed = slot["enum"].as_array().cloned();
                     let mut seen = vec![];
-                    for w in text.split(|c: char| !c.is_ascii_digit()) {
-                        if let Ok(n) = w.parse::<i64>() {
-                            if n >= lo && n <= hi && !seen.contains(&n) {
-                                seen.push(n);
-                            }
+                    for n in numbers(&text) {
+                        let fits = n >= lo
+                            && n <= hi
+                            && allowed.as_ref().is_none_or(|a| a.contains(&Value::from(n)));
+                        if fits && !seen.contains(&n) {
+                            seen.push(n);
                         }
                     }
                     seen.into_iter().map(Value::from).collect()
                 }
+                // A type's choices are its own: the page does not replace them.
+                Some("string") if slot.get("enum").is_some() => continue,
                 Some("string") => {
+                    let least = slot["minLength"].as_u64().unwrap_or(0) as usize;
+                    let most = slot["maxLength"].as_u64().unwrap_or(u64::MAX) as usize;
                     let mut seen: Vec<String> = vec![];
-                    for piece in text.split(['.', '!', '?', '\n']) {
-                        let piece = piece.trim();
-                        if !piece.is_empty() && !seen.iter().any(|s| s == piece) {
-                            seen.push(piece.to_string());
+                    for piece in sentences(&text) {
+                        let len = piece.chars().count();
+                        if len >= least.max(1) && len <= most && !seen.contains(&piece) {
+                            seen.push(piece);
                         }
                     }
                     if seen.len() > 200 {
@@ -4017,4 +4056,63 @@ fn item_words(e: &Expr, out: &str) -> Option<i64> {
         }
         _ => None,
     }
+}
+
+/// The whole numbers written in a text, a minus sign before one included.
+/// One written with a separator (`1,999`) is not read as one.
+fn numbers(text: &str) -> Vec<i64> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            let run: String = chars[start..i].iter().collect();
+            let glued = |c: Option<&char>| matches!(c, Some(',' | '.'));
+            let joined_before =
+                start >= 2 && glued(chars.get(start - 1)) && chars[start - 2].is_ascii_digit();
+            let joined_after =
+                glued(chars.get(i)) && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit());
+            if !joined_before && !joined_after {
+                let minus = start >= 1
+                    && chars[start - 1] == '-'
+                    && (start == 1 || !chars[start - 2].is_alphanumeric());
+                if let Ok(n) = run.parse::<i64>() {
+                    out.push(if minus { -n } else { n });
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// A text's sentences: cut after `.`, `!` or `?` followed by a space, and at
+/// a line's end, so `3.5` and `J. Smith`-like words stay whole where they can.
+fn sentences(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut now = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if *c == '\n' {
+            out.push(std::mem::take(&mut now));
+            continue;
+        }
+        let ends =
+            matches!(c, '.' | '!' | '?') && chars.get(i + 1).is_none_or(|n| n.is_whitespace());
+        if !ends {
+            now.push(*c);
+            continue;
+        }
+        out.push(std::mem::take(&mut now));
+    }
+    out.push(now);
+    out.into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
