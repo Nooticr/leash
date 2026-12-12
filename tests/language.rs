@@ -10768,6 +10768,185 @@ test "t" {
         ],
         true,
     );
+    // What the review of #22's fixes found (#23). A string is cut as the
+    // parser cuts it: a brace in a comment or an escaped one hides nothing.
+    for (name, d) in [
+        (
+            "a_brace_in_a_comment",
+            &[
+                (
+                    "main.spina",
+                    r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task t(u: Text) -> note: Text {
+  goal: "x {u}"
+    ensure "{check page(slug: \"\\{\")}".contains(note)
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run t("home") -> n
+  ensure n.exists
+  return n
+}
+test "t" {
+  run main() as owner
+  tool page returns "hello bye"
+  task t returns "hello"
+  expect done
+}
+"#,
+                ),
+                (
+                    "secret/t.spina",
+                    r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+                ),
+            ][..],
+        ),
+        (
+            "an_escaped_brace",
+            &[
+                (
+                    "main.spina",
+                    r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task t(u: Text) -> note: Text {
+  goal: "x {u}"
+  ensure "{check page(slug: u) // {
+}".contains(note)
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run t("home") -> n
+  ensure n.exists
+  return n
+}
+test "t" {
+  run main() as owner
+  tool page returns "bye"
+  task t returns "hello"
+  expect done
+}
+"#,
+                ),
+                (
+                    "secret/t.spina",
+                    r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+                ),
+            ][..],
+        ),
+    ] {
+        let text = play(name, d, false);
+        assert!(text.contains("private to `secret::t`"), "{text}");
+    }
+    // Two brace-less items on one line, and a rule over two lines.
+    play(
+        "two_rules_on_one_line",
+        &[
+            (
+                "m/x.spina",
+                r#"rule lim(v: Int) = v > 10
+rule big(lim: Int) = lim > 5  rule chk(n: Int) = lim(n)
+public workflow go(v: Int) -> Int {
+  on fail { notify owner "x"  abort }
+  ensure chk(v)
+  return v
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Int {
+  on fail { notify owner "x"  abort }
+  run m::x::go(500) -> out
+  ensure out > 0
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == 500
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "two_rules_and_a_top_rule",
+        &[
+            (
+                "m/x.spina",
+                r#"rule lim(v: Int) = v > 10
+rule big(lim: Int) = lim > 5  rule chk(n: Int) = lim(n)
+public workflow go(v: Int) -> Int {
+  on fail { notify owner "x"  abort }
+  ensure chk(v)
+  return v
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"rule lim(v: Int) = v > 1000
+use roles { owner }
+main() -> Int {
+  on fail { notify owner "x"  abort }
+  run m::x::go(500) -> out
+  ensure out > 0
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == 500
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "a_rule_over_two_lines",
+        &[
+            (
+                "m/x.spina",
+                r#"rule crew(x: Int) = x > 0
+rule ok(n: Int, team: Int, crew: Int) = n > 0 &&
+  team > crew
+public workflow go(v: Int) -> Int {
+  on fail { notify owner "x"  abort }
+  ensure ok(v, 100, 50)
+  return v
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Int {
+  on fail { notify owner "x"  abort }
+  run m::x::go(500) -> out
+  ensure out > 0
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == 500
+}
+"#,
+            ),
+        ],
+        true,
+    );
     let text = play(
         "a_private_tool_called_from_outside",
         &[

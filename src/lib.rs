@@ -491,11 +491,9 @@ impl Program {
                     .collect();
                 format!("no workflow `{n}`. This program has: {}", known.join(", "))
             }),
-            None => self
-                .file
-                .workflow("main")
-                .or(self.file.workflows.first())
-                .ok_or_else(|| "this program has no workflow".to_string()),
+            // The same one a start without a name picks, for `plan`, an
+            // audit and a run begun in code alike.
+            None => self.startable(None),
         }
     }
 
@@ -1263,32 +1261,19 @@ fn module_of(root: &Path, file: &Path) -> String {
     parts.join("::")
 }
 
-/// The code between the braces of a string, each piece whole: `"a {x} b
-/// {f(y)}"` is `x` and `f(y)`. A brace written `\{` is not one (the lexer
-/// has already turned it into another character).
+/// The code between the braces of a string, cut exactly as the parser cuts
+/// it (`parser::parts`): from a `{` to the first `}` after it, with no
+/// nesting. What is checked is then what runs. A brace written `\{` is not
+/// one (the lexer has already turned it into another character).
 fn interpolations(text: &str) -> Vec<String> {
     let mut out = vec![];
-    let mut depth = 0usize;
-    let mut piece = String::new();
-    for c in text.chars() {
-        match c {
-            '{' => {
-                if depth > 0 {
-                    piece.push(c);
-                }
-                depth += 1;
-            }
-            '}' if depth > 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    out.push(std::mem::take(&mut piece));
-                } else {
-                    piece.push(c);
-                }
-            }
-            _ if depth > 0 => piece.push(c),
-            _ => {}
-        }
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        let Some(j) = rest[i..].find('}') else {
+            break;
+        };
+        out.push(rest[i + 1..i + j].to_string());
+        rest = &rest[i + j + 1..];
     }
     out
 }
