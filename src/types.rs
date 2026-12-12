@@ -32,6 +32,9 @@ struct Typer<'a> {
     /// What `one_type` just saw of two kinds of choice, for the `if` or the
     /// `match` it was asked by.
     one_mix: Option<String>,
+    /// The still values a question was asked of, each with the names it
+    /// reads: what is carried along when one of those names is asked about.
+    asked: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 /// The key, beside a name in its scope, that says the name holds two kinds
@@ -107,6 +110,7 @@ pub fn check(f: &File) -> Vec<String> {
         lit: None,
         mixed: HashMap::new(),
         one_mix: None,
+        asked: Default::default(),
     };
     for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
         if let Hook::Gate(_, cond, src) = h {
@@ -570,10 +574,15 @@ impl Typer<'_> {
                 } else {
                     return vec![];
                 };
-                let Some((base, key)) = Self::path(asked) else {
+                let Some((names, key)) = self.path(asked) else {
                     return vec![];
                 };
-                if !bound(&base) {
+                // A name nothing bears is said elsewhere; a shape of an
+                // `enum` written by its name is no name of a value.
+                if names
+                    .iter()
+                    .any(|n| !bound(n) && n != "none" && self.f.variant(n).is_none())
+                {
                     return vec![];
                 }
                 // What it is before the question, worked out in silence:
@@ -581,14 +590,37 @@ impl Typer<'_> {
                 let said = self.errs.len();
                 let was = self.expr(asked, scopes, &mut locals.to_vec(), 0);
                 self.errs.truncate(said);
-                match was {
-                    Some(Type::Optional(inner)) => vec![(key, Some(*inner))],
-                    _ => vec![],
+                let Some(Type::Optional(inner)) = was else {
+                    return vec![];
+                };
+                let mut all = vec![(key.clone(), Some(*inner))];
+                if matches!(asked.as_ref(), Expr::Var(_)) {
+                    // The name is the same one, now known to be there:
+                    // what was learnt of the values that read it comes
+                    // along, and is not hidden behind it.
+                    for (k, reads) in &self.asked {
+                        if reads.contains(&key) {
+                            if let Some(t) = Self::settled(scopes, locals, reads, k) {
+                                all.push((k.clone(), t));
+                            }
+                        }
+                    }
+                } else {
+                    self.asked.insert(key, names);
                 }
+                all
             }
             Expr::Binary(l, op, r) if (*op == "&&" && when) || (*op == "||" && !when) => {
                 let mut all = self.known(l, when, scopes, locals);
-                all.extend(self.known(r, when, scopes, locals));
+                // The right side is asked knowing what the left one
+                // settled: `lead != none && lead.note != none`.
+                let mut with = locals.to_vec();
+                with.extend(all.iter().cloned());
+                all.extend(self.known(r, when, scopes, &with));
+                // What was learnt of a name goes first: what was learnt of
+                // a value that reads it (`pick(x)`, `x.note`) is looked for
+                // before it, and is not taken for forgotten.
+                all.sort_by_key(|(key, _)| key.contains(['.', '(']));
                 all
             }
             Expr::Not(x) => self.known(x, !when, scopes, locals),
@@ -596,28 +628,123 @@ impl Typer<'_> {
         }
     }
 
-    /// `lead.note` as the name it begins with and the path it is: what a
-    /// question about it is remembered under.
-    fn path(e: &Expr) -> Option<(String, String)> {
-        match e {
-            Expr::Var(n) => Some((n.clone(), n.clone())),
-            Expr::Field(o, name) => {
-                let (base, key) = Self::path(o)?;
-                Some((base, format!("{key}.{name}")))
-            }
-            _ => None,
+    /// A value that is the same each time it is read, as the names it
+    /// reads and the words it is remembered under: a name, a field of such
+    /// a value (`lead.note`), what a method gives of one
+    /// (`leads.at(1).note`), what an `fn` gives of some (`pick(x)`). A
+    /// question asked of it holds for as long as those names are the same.
+    /// Not a tool call (`check`), which may answer otherwise the next time.
+    fn path(&self, e: &Expr) -> Option<(Vec<String>, String)> {
+        let mut names = vec![];
+        let key = self.still(e, &mut names, &mut vec![])?;
+        // A value written out in full is not a question to remember.
+        if !matches!(
+            e,
+            Expr::Var(_) | Expr::Field(..) | Expr::Call(..) | Expr::Rule(..) | Expr::Agent(_)
+        ) {
+            return None;
         }
+        names.sort();
+        names.dedup();
+        Some((names, key))
     }
 
-    /// What a question settled about a path, if the name it begins with
-    /// is still the one the question was asked of: a name given again
+    /// The words a still value is remembered under, with the names it
+    /// reads; `own` are the names its own `x => ...` give, which are no
+    /// names of the program around it.
+    fn still(&self, e: &Expr, names: &mut Vec<String>, own: &mut Vec<String>) -> Option<String> {
+        let all = |xs: &[Expr], names: &mut Vec<String>, own: &mut Vec<String>| {
+            xs.iter()
+                .map(|x| self.still(x, names, own))
+                .collect::<Option<Vec<String>>>()
+        };
+        Some(match e {
+            Expr::Lit(v) => v.to_string(),
+            Expr::Str(parts) => {
+                let mut out = String::from("\"");
+                for p in parts {
+                    match p {
+                        Part::Lit(t) => out.push_str(&t.replace('{', "{{")),
+                        Part::Expr(x) => {
+                            out.push('{');
+                            out.push_str(&self.still(x, names, own)?);
+                            out.push('}');
+                        }
+                    }
+                }
+                out + "\""
+            }
+            Expr::Var(n) => {
+                if !own.contains(n) {
+                    names.push(n.clone());
+                }
+                n.clone()
+            }
+            Expr::Field(o, name) => format!("{}.{name}", self.still(o, names, own)?),
+            Expr::Call(o, method, args) => {
+                let of = self.still(o, names, own)?;
+                let mut given = vec![];
+                for a in args {
+                    given.push(match a {
+                        Arg::Expr(x) => self.still(x, names, own)?,
+                        Arg::Lambda(p, body) => {
+                            own.push(p.clone());
+                            let b = self.still(body, names, own);
+                            own.pop();
+                            format!("{p} => {}", b?)
+                        }
+                    });
+                }
+                format!("{of}.{method}({})", given.join(", "))
+            }
+            Expr::Rule(name, args) if self.f.func(name).is_some() => {
+                format!("{name}({})", all(args, names, own)?.join(", "))
+            }
+            Expr::Agent(AgentRef {
+                name,
+                args,
+                names: given,
+                handed: false,
+                path,
+                ..
+            }) if self.f.func(name).is_some() && path.is_empty() => {
+                let values = all(args, names, own)?;
+                let said: Vec<String> = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| match given.get(i).cloned().flatten() {
+                        Some(n) => format!("{n}: {v}"),
+                        None => v.clone(),
+                    })
+                    .collect();
+                format!("{name}({})", said.join(", "))
+            }
+            Expr::Not(x) => format!("!({})", self.still(x, names, own)?),
+            Expr::Neg(x) => format!("-({})", self.still(x, names, own)?),
+            Expr::Binary(l, op, r) => format!(
+                "({} {op} {})",
+                self.still(l, names, own)?,
+                self.still(r, names, own)?
+            ),
+            Expr::List(items) => format!("[{}]", all(items, names, own)?.join(", ")),
+            _ => return None,
+        })
+    }
+
+    /// What a question settled about a still value, if the names it reads
+    /// are still the ones the question was asked of: a name given again
     /// nearer hides what was learnt of the one further out.
-    fn settled(scopes: &Scopes, locals: &[(String, Ty)], base: &str, key: &str) -> Option<Ty> {
+    fn settled(
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+        names: &[String],
+        key: &str,
+    ) -> Option<Ty> {
         for (n, t) in locals.iter().rev() {
             if n == key {
                 return Some(t.clone());
             }
-            if n == base {
+            if names.contains(n) {
                 return None;
             }
         }
@@ -625,7 +752,7 @@ impl Typer<'_> {
             if let Some(t) = sc.get(key) {
                 return Some(t.clone());
             }
-            if sc.contains_key(base) {
+            if names.iter().any(|n| sc.contains_key(n)) {
                 return None;
             }
         }
@@ -751,6 +878,15 @@ impl Typer<'_> {
         locals: &mut Vec<(String, Ty)>,
         line: usize,
     ) -> Ty {
+        // `leads.at(1).note`, `pick(x)`, after `... != none` was asked of
+        // it: what it is has been worked out, and said, where it was asked.
+        if matches!(e, Expr::Call(..) | Expr::Rule(..) | Expr::Agent(_)) {
+            if let Some((names, key)) = self.path(e) {
+                if let Some(t) = Self::settled(scopes, locals, &names, &key) {
+                    return t;
+                }
+            }
+        }
         match e {
             Expr::Lit(v) => match v {
                 serde_json::Value::Bool(_) => Some(Type::Bool),
@@ -810,8 +946,8 @@ impl Typer<'_> {
             }
             Expr::Field(o, name) => {
                 // `lead.note`, after `lead.note != none` was asked.
-                if let Some((base, key)) = Self::path(e) {
-                    if let Some(t) = Self::settled(scopes, locals, &base, &key) {
+                if let Some((names, key)) = self.path(e) {
+                    if let Some(t) = Self::settled(scopes, locals, &names, &key) {
                         return t;
                     }
                 }

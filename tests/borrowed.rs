@@ -748,6 +748,110 @@ test "no mail" {
 }
 
 #[test]
+fn what_was_asked_of_a_value_that_is_called_is_known_too() {
+    plays(
+        r#"
+use roles { owner }
+type Lead { name: Text, note: Text? }
+fn pick(leads: List<Lead>, n: Int) -> Lead? {
+  if leads.len >= n { leads.at(n) } else { none }
+}
+fn shout(t: Text) -> Text = t.upper
+fn best(leads: List<Lead>) -> Text? = pick(leads, 1)?.note
+fn same(t: Text?) -> Text? = t
+
+workflow main(leads: List<Lead>, i: Int = 1, word: Text? = "abc") -> Text {
+  access { decide: [owner] }
+  // Of a field of what a method gives.
+  let a = if leads.at(2).note != none { leads.at(2).note.len } else { 0 }
+  // Of what an fn gives, then of a field of it, in one question.
+  let b = if pick(leads, i) != none && pick(leads, i).note != none { pick(leads, i).note.upper } else { "nobody" }
+  // Of what is given by name, and of what is worked out to ask.
+  let c = if pick(n: i + 1, leads: leads) != none { pick(n: i + 1, leads: leads).name } else { "-" }
+  // Past an `ensure`, and past an `if` that leaves.
+  ensure pick(leads, 1) != none
+  let d = pick(leads, 1).name
+  if leads.first.note == none {
+    fail "no note"
+  }
+  let e = shout(leads.first.note)
+  // Through a value with a name of its own.
+  let f = if leads.filter(l => l.note != none && l.note.len > 2).first.note != none {
+    leads.filter(l => l.note != none && l.note.len > 2).first.note.len
+  } else {
+    0
+  }
+  // The name it reads may be asked about after it, in the same question.
+  let g = if best(leads) != none && i > 0 { best(leads).len } else { 0 }
+  // A name it reads, asked about later: it is the same name, and what was
+  // learnt of the value comes along.
+  let h = if same(word) != none {
+    if word != none { same(word).len + word.len } else { 0 }
+  } else {
+    0
+  }
+  // In a text, and in what an `ensure` goes on to ask.
+  ensure best(leads) != none && best(leads).len > 1
+  return "{a} {b} {c} {d} {e} {f} {g} {h} {best(leads).lower}"
+}
+
+test "asked once, read after" {
+  run main(leads: [Lead { name: "Ana", note: "Hello" }, Lead { name: "Bo", note: "hi" }]) as owner
+  expect done
+  expect result == "2 HELLO Bo Ana HELLO 5 5 6 hello"
+}
+test "nobody there" {
+  run main(leads: [Lead { name: "Ana" }]) as owner
+  expect failed
+}
+"#,
+    );
+    let decls = "fn pick(leads: List<Lead>, n: Int) -> Lead? = if leads.len >= n { leads.at(n) } else { none }\n";
+    let leads = "  let leads = [Lead { company: \"a\", size: 1 }]\n";
+    for (body, why) in [
+        // Asked of one value, read of another.
+        (
+            "  let w = if leads.at(1).note != none { leads.at(2).note.len } else { 0 }",
+            "`.len` is read of a Text?",
+        ),
+        (
+            "  let w = if pick(leads, 1) != none { pick(leads, 2).company } else { \"\" }",
+            "`.company` is read of a Lead?",
+        ),
+        (
+            "  let w = if pick(leads, n) != none { pick(leads, n + 1).company } else { \"\" }",
+            "`.company` is read of a Lead?",
+        ),
+        // Only where the question says so, and not past its braces.
+        (
+            "  let w = if pick(leads, 1) == none { pick(leads, 1).company } else { \"\" }",
+            "`.company` is read of a Lead?",
+        ),
+        (
+            "  if pick(leads, 1) != none { say \"x\" }\n  let w = pick(leads, 1).company",
+            "`.company` is read of a Lead?",
+        ),
+        // A name it reads, given again: it is no longer the value asked.
+        (
+            "  if pick(leads, n) != none {\n    for n in [1, 2] { let w = pick(leads, n).company }\n  }",
+            "`.company` is read of a Lead?",
+        ),
+        (
+            "  if leads.at(1).note != none {\n    let all = [leads].map(leads => leads.at(1).note.len)\n  }",
+            "`.len` is read of a Text?",
+        ),
+        // A name of its own inside is its own: another name there is
+        // another value.
+        (
+            "  if leads.filter(l => l.size > 1).first.note != none {\n    let w = leads.filter(x => x.size > 2).first.note.len\n  }",
+            "`.len` is read of a Text?",
+        ),
+    ] {
+        refused(&program(decls, &format!("{leads}{body}")), why);
+    }
+}
+
+#[test]
 fn a_shape_said_with_its_enum_and_arms_that_begin_below_zero() {
     plays(
         r#"

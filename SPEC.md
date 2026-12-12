@@ -1240,7 +1240,13 @@ always there, and the compiler holds the line between the two:
   an `if note == none { fail "…" }` or an `ensure note != none`, to the
   right of `note != none &&` and of `note == none ||`, and through `!`,
   `note` is a plain `Text`. The same holds for a field asked about
-  (`lead.note != none`), for as long as `lead` is the same `lead`;
+  (`lead.note != none`) and for anything that is the same each time it is
+  read: what a method gives (`leads.at(1).note != none`), what an `fn`
+  gives (`pick(leads, i) != none`), a field of either. It is known by the
+  way it is written, and for as long as the names it reads (`leads`, `i`)
+  are the same ones: written with another value (`pick(leads, i + 1)`), or
+  after one of those names was given again, it is asked again. What a
+  tool answers (`check …`) is not: it may answer otherwise the next time;
 - a `match` takes it apart: `none => …` and a name for the rest.
 
 `none` shows as `none` in a text. A value that came back with no value at all
@@ -2364,10 +2370,9 @@ What the files rest on:
   program: an `fn` takes what it works on as its first input. A value at
   the level of the file is an `fn` that takes nothing. An `fn` is not named
   directly where an agent works; give what it gives a name first.
-- **What may be none** is known to be there after a question asked of a
-  name or of a field of one, not of anything called
-  (`leads.at(1).note != none`, `pick(x) != none`): give it a name with
-  `let` first, or use `??`. Two values that may both be none are not
+- **What may be none** is known to be there by the way the question was
+  written: `pick(leads, 1 + 1)` is not known from a question asked of
+  `pick(leads, 2)`. Two values that may both be none are not
   compared with each other before one is settled. What `.first`, `.last`,
   `.int`, `.sum` and `.at` give when there is nothing is not a `T?`: it is
   met with `.or(…)`, not `??`.
