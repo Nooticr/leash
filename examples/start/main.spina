@@ -8,8 +8,18 @@
 let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
 
 // 2. The agent that runs it. The engine starts the model's server, and
-//    stops it when the run is over.
-agent here { provider: local  model: model }
+//    stops it when the run is over. An agent takes inputs, as a workflow
+//    does, and says itself what happens when its work fails.
+agent here(company: Text) {
+  provider: local
+  model: model
+  system: "You write for {company}: short, warm, and never more than asked."
+  on fail {
+    retry 2
+    notify owner "The note for {company} did not get there"
+    abort
+  }
+}
 
 // 3. A tool and a task. The task says what "done" means; the engine refuses
 //    anything else and asks again.
@@ -25,14 +35,9 @@ task welcome(name: Text, company: Text) -> note: Text {
   ensure note.lower.contains("welcome")    else "it welcomes them"
 }
 
-// 4. What `spina run` plays.
+// 4. What `spina run` plays. It hands the agent what the agent asks for.
 main(name: Text = "Ana", company: Text = "Atelier Nord") {
-  agent: here
-  on fail {
-    retry 2
-    notify owner "The note did not get there"
-    abort
-  }
+  agent: here(company)
 
   run welcome(name, company) -> note
   ensure note.exists

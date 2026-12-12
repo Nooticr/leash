@@ -13,20 +13,63 @@ use std::collections::HashMap;
 /// A type spelled out down to its fields, so that changing a field of a type
 /// counts as changing every step that produces it.
 fn spelled(t: &Type, file: &File) -> String {
+    spelled_in(t, file, &mut vec![])
+}
+
+/// `inside` are the types being spelled out around this one: a type that
+/// holds itself is named there, not spelled again.
+fn spelled_in(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
+    if let Type::Named(n) = t {
+        if inside.contains(n) {
+            return n.clone();
+        }
+        inside.push(n.clone());
+        let out = spelled_named(t, file, inside);
+        inside.pop();
+        return out;
+    }
+    spelled_named(t, file, inside)
+}
+
+fn spelled_named(t: &Type, file: &File, inside: &mut Vec<String>) -> String {
     match t {
-        Type::List(inner) => format!("List<{}>", spelled(inner, file)),
+        Type::List(inner) => format!("List<{}>", spelled_in(inner, file, inside)),
+        Type::Optional(inner) => format!("{}?", spelled_in(inner, file, inside)),
         Type::Named(n) => match file.type_decl(n) {
             Some(d) if !d.choices.is_empty() => format!("{n}={:?}", d.choices),
+            Some(d) if !d.variants.is_empty() => {
+                let shapes: Vec<String> = d
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        let fields: Vec<String> = v
+                            .fields
+                            .iter()
+                            .map(|(f, ty)| format!("{f}:{}", spelled_in(ty, file, inside)))
+                            .collect();
+                        format!("{}({})", v.tag(), fields.join(","))
+                    })
+                    .collect();
+                format!("{n}[{}]", shapes.join("|"))
+            }
             Some(d) => {
                 let fields: Vec<String> = d
                     .fields
                     .iter()
-                    .map(|(f, ty)| format!("{f}:{}", spelled(ty, file)))
+                    .map(|(f, ty)| format!("{f}:{}", spelled_in(ty, file, inside)))
                     .collect();
                 format!("{n}{{{}}}", fields.join(","))
             }
             None => n.clone(),
         },
+        Type::Tuple(parts) => format!(
+            "({})",
+            parts
+                .iter()
+                .map(|p| spelled_in(p, file, inside))
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
         other => crate::expr::type_name(other),
     }
 }
@@ -57,9 +100,37 @@ fn declarations(file: &File) -> u32 {
                 .map(|p| format!(" price {p:?}"))
                 .unwrap_or_default(),
         ));
+        // What an agent is given, what its text reads, where its address is
+        // kept and what it does on a failure: only when there is any, so a
+        // program written before agents took inputs reads as it did.
+        if !a.params.is_empty()
+            || a.system_parts.is_some()
+            || !a.given.is_empty()
+            || a.url_var.is_some()
+            || a.on_fail.is_some()
+        {
+            let inputs: Vec<String> = a
+                .params
+                .iter()
+                .map(|p| format!("{}:{} {:?}", p.name, spelled(&p.ty, file), p.default))
+                .collect();
+            all.push_str(&format!(
+                " takes [{}] system {:?} given {:?} at {:?} on fail {:?}\n",
+                inputs.join(","),
+                a.system_parts,
+                a.given,
+                a.url_var,
+                a.on_fail.as_ref().map(|(acts, _)| acts),
+            ));
+        }
     }
     for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {
         for e in sets {
+            // The name of the variable an address is kept in, like a key's:
+            // where it points on this machine is not the program's.
+            if let Some(var) = &e.url_var {
+                all.push_str(&format!("{kind} {} at {var}\n", e.name));
+            }
             all.push_str(&format!(
                 "{kind} {} {:?} {:?} {:?}{}\n",
                 e.name,
@@ -147,6 +218,21 @@ fn declarations(file: &File) -> u32 {
             r.name,
             params.join(", "),
             r.src
+        ));
+    }
+    // What an `fn` gives is part of every step that asks it.
+    for d in &file.fns {
+        let params: Vec<String> = d
+            .params
+            .iter()
+            .map(|p| format!("{}: {} = {:?}", p.name, spelled(&p.ty, file), p.default))
+            .collect();
+        all.push_str(&format!(
+            "fn {}({}) -> {} {:?}\n",
+            d.name,
+            params.join(", "),
+            spelled(&d.out, file),
+            d.body
         ));
     }
     let (mut roles, mut context) = (file.roles.clone(), file.context.clone());

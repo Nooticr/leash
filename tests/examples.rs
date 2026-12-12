@@ -140,3 +140,80 @@ fn the_start_example_passes_its_own_test() {
         );
     }
 }
+
+/// Several agents, each given its inputs, each with its own `on fail`.
+#[test]
+fn the_agents_example_passes_its_own_tests() {
+    let program =
+        spina::Program::load("examples/agents").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 4, "the example lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn the_desk_that_sorts_passes_its_own_tests() {
+    let program =
+        spina::Program::load("examples/triage").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 4, "examples/triage lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn the_outline_passes_its_own_tests() {
+    let program =
+        spina::Program::load("examples/outline").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 3, "examples/outline lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
+fn the_two_sides_of_a_door_pass_their_own_tests() {
+    for (dir, tests) in [("examples/sdr", 2), ("examples/handoff", 2)] {
+        let program = spina::Program::load(dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let reports = program.test();
+        assert_eq!(reports.len(), tests, "{dir} lost tests");
+        for r in reports {
+            assert!(
+                r.failures.is_empty(),
+                "{dir}, test \"{}\":\n{}",
+                r.name,
+                r.failures.join("\n")
+            );
+        }
+    }
+    // What the server would hand a caller of /sdr.
+    let program = spina::Program::load("examples/sdr").unwrap();
+    let (wf, e, rest) = spina::endpoint::find(&program.file, "/sdr/runs/x").unwrap();
+    assert_eq!((wf.name.as_str(), rest), ("main", vec!["runs", "x"]));
+    let card = spina::endpoint::card(&program.file, wf, e, &program.plan);
+    assert_eq!(card["auth"], "bearer");
+    assert_eq!(card["input"]["required"], serde_json::json!(["goal"]));
+    assert_eq!(
+        card["output"]["properties"]["lead"]["properties"]["fit"]["enum"],
+        serde_json::json!(["strong", "weak"])
+    );
+}

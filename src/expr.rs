@@ -11,6 +11,10 @@ pub struct Env<'e> {
     pub file: &'e File,
     pub globals: &'e HashMap<String, Value>,
     pub scopes: &'e [HashMap<String, Value>],
+    /// The agents the workflows around have named, each as the value it
+    /// is with what it was given there, the nearest last: what an agent
+    /// named alone in an expression is.
+    pub agents: &'e [(String, Value)],
 }
 
 type Locals = Vec<(String, Value)>;
@@ -32,8 +36,74 @@ impl Env<'_> {
 pub fn text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
+        Value::Null => "none".into(),
+        // An agent reads as its name.
+        Value::Object(m)
+            if m.len() == 2
+                && m.get("agent").is_some_and(Value::is_string)
+                && m.get("given").is_some_and(Value::is_object) =>
+        {
+            m["agent"].as_str().unwrap_or_default().to_string()
+        }
         other => other.to_string(),
     }
+}
+
+/// The value an agent named in an expression makes: named alone, the agent
+/// as a workflow around gave it its inputs; else the agent with what it is
+/// given here, and its defaults for the rest.
+fn agent_made(
+    decl: &AgentDecl,
+    args: &[Expr],
+    names: &[Option<String>],
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
+    if args.is_empty() {
+        if let Some((_, v)) = env.agents.iter().rev().find(|(n, _)| n == &decl.name) {
+            return Ok(v.clone());
+        }
+    }
+    let what = format!("agent `{}`", decl.name);
+    let ordered =
+        crate::link::in_order(&what, args, names, &decl.params).map_err(|e| e.join("; "))?;
+    if ordered.len() > decl.params.len() {
+        return Err(format!(
+            "agent `{}` takes {} input(s), got {}: it is `{}`",
+            decl.name,
+            decl.params.len(),
+            ordered.len(),
+            decl.signature()
+        ));
+    }
+    let mut given = Map::new();
+    for (i, p) in decl.params.iter().enumerate() {
+        let v = match (ordered.get(i), &p.default) {
+            (Some(e), _) => eval(e, env, locals, host)?,
+            (None, Some(d)) => {
+                let plain = Env {
+                    file: env.file,
+                    globals: env.globals,
+                    scopes: &[],
+                    agents: &[],
+                };
+                eval(d, &plain, &mut vec![], host)?
+            }
+            (None, None) => {
+                return Err(format!(
+                    "agent `{}` takes `{}` and nothing here gives it: it is `{}`",
+                    decl.name,
+                    p.name,
+                    decl.signature()
+                ))
+            }
+        };
+        conform(&v, &p.ty, env.file)
+            .map_err(|m| format!("agent `{}`, `{}`: {m}", decl.name, p.name))?;
+        given.insert(p.name.clone(), v);
+    }
+    Ok(serde_json::json!({"agent": decl.name, "given": given}))
 }
 
 fn field(v: &Value, name: &str) -> Value {
@@ -41,6 +111,10 @@ fn field(v: &Value, name: &str) -> Value {
         if let Some(x) = m.get(name) {
             return x.clone();
         }
+    }
+    // `pair.0`: a part of a tuple, by its place.
+    if let (Value::Array(parts), Ok(i)) = (v, name.parse::<usize>()) {
+        return parts.get(i).cloned().unwrap_or(Value::Null);
     }
     match (name, v) {
         ("len", Value::Array(a)) => Value::from(a.len()),
@@ -146,9 +220,10 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
             reads(l, bound, out);
             reads(r, bound, out);
         }
-        Expr::List(items) => items.iter().for_each(|x| reads(x, bound, out)),
+        Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
         Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
+        Expr::Agent(r) => r.args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Struct(_, items) => {
             for i in items {
                 match i {
@@ -169,6 +244,14 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
                 }
             }
         }
+        Expr::If(..) | Expr::Match(..) => {
+            for (x, names) in e.inner() {
+                let before = bound.len();
+                bound.extend(names);
+                reads(x, bound, out);
+                bound.truncate(before);
+            }
+        }
     }
 }
 
@@ -186,13 +269,14 @@ pub fn has_check(e: &Expr) -> bool {
         Expr::Check(..) => true,
         // A rule is a plain condition: the compiler keeps `check` out of it.
         Expr::Rule(_, args) => args.iter().any(has_check),
+        Expr::Agent(r) => r.args.iter().any(has_check),
         Expr::Lit(_) | Expr::Var(_) => false,
         Expr::Str(parts) => parts
             .iter()
             .any(|p| matches!(p, Part::Expr(x) if has_check(x))),
         Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => has_check(o),
         Expr::Binary(l, _, r) => has_check(l) || has_check(r),
-        Expr::List(items) => items.iter().any(has_check),
+        Expr::List(items) | Expr::Tuple(items) => items.iter().any(has_check),
         Expr::Struct(_, items) => items.iter().any(|i| match i {
             StructItem::Spread(x) | StructItem::Field(_, x) => has_check(x),
         }),
@@ -202,7 +286,220 @@ pub fn has_check(e: &Expr) -> bool {
                     Arg::Expr(x) | Arg::Lambda(_, x) => has_check(x),
                 })
         }
+        Expr::If(..) | Expr::Match(..) => e.inner().iter().any(|(x, _)| has_check(x)),
     }
+}
+
+/// How deep one `fn` may go into another before the engine says it will
+/// not end. Each level is a few frames of the engine's own stack, and a run
+/// may be played on a small one.
+pub const FN_DEPTH: usize = 48;
+
+/// The depth at which the calls move to a stack of their own, and its size:
+/// room for every level the cap allows, in a build that spares nothing.
+const FN_SPILL: usize = 6;
+const FN_STACK: usize = 64 << 20;
+
+thread_local! {
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The value a block gives: its names, each from those before, then its
+/// last line.
+fn block(b: &Block, env: &Env, locals: &mut Locals, host: &mut dyn Host) -> Result<Value, String> {
+    let before = locals.len();
+    for (name, e) in &b.lets {
+        let v = match eval(e, env, locals, host) {
+            Ok(v) => v,
+            Err(e) => {
+                locals.truncate(before);
+                return Err(e);
+            }
+        };
+        locals.push((name.clone(), v));
+    }
+    let out = eval(&b.value, env, locals, host);
+    locals.truncate(before);
+    out
+}
+
+/// Whether a pattern takes a value, and the names it gives its parts.
+pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
+    match p {
+        Pattern::Wild => true,
+        Pattern::Bind(n) => {
+            out.push((n.clone(), v.clone()));
+            true
+        }
+        Pattern::Lit(x) => same(x, v, f),
+        Pattern::Tuple(parts) => match v {
+            Value::Array(items) if items.len() == parts.len() => parts
+                .iter()
+                .zip(items)
+                .all(|(sub, item)| takes(sub, item, f, out)),
+            _ => false,
+        },
+        Pattern::Variant(name, parts) => {
+            let Some((_, shape)) = f.variant(name) else {
+                return false;
+            };
+            if v.get("is").and_then(Value::as_str) != Some(shape.tag()) {
+                return false;
+            }
+            for (i, (by_name, sub)) in parts.iter().enumerate() {
+                let field = match by_name {
+                    Some(n) => n.as_str(),
+                    None => match shape.fields.get(i) {
+                        Some((n, _)) => n.as_str(),
+                        None => return false,
+                    },
+                };
+                let inner = v.get(field).cloned().unwrap_or(Value::Null);
+                if !takes(sub, &inner, f, out) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+/// The values a call gives, each to the input it is for: in order, then by
+/// name, then the default the declaration writes, read from the inputs
+/// before it.
+#[allow(clippy::too_many_arguments)]
+fn bind_inputs(
+    what: &str,
+    params: &[Param],
+    args: &[Expr],
+    names: &[Option<String>],
+    fields: bool,
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Locals, String> {
+    let mut in_order = vec![];
+    let mut by_name: Vec<(String, Value)> = vec![];
+    for (i, a) in args.iter().enumerate() {
+        let v = eval(a, env, locals, host)?;
+        match names.get(i).cloned().flatten() {
+            Some(n) => by_name.push((n, v)),
+            None => in_order.push(v),
+        }
+    }
+    if in_order.len() > params.len() {
+        return Err(format!(
+            "{what} takes {} value(s), got {}",
+            params.len(),
+            in_order.len()
+        ));
+    }
+    if let Some((n, _)) = by_name
+        .iter()
+        .find(|(n, _)| !params.iter().any(|p| &p.name == n))
+    {
+        return Err(format!("{what} takes no `{n}`"));
+    }
+    let inner = Env {
+        file: env.file,
+        globals: env.globals,
+        scopes: &[],
+        agents: &[],
+    };
+    let mut given: Locals = vec![];
+    for (i, p) in params.iter().enumerate() {
+        let v = if let Some(v) = in_order.get(i) {
+            v.clone()
+        } else if let Some((_, v)) = by_name.iter().find(|(n, _)| n == &p.name) {
+            v.clone()
+        } else if let Some(d) = &p.default {
+            eval(d, &inner, &mut given, host)?
+        } else if fields && matches!(p.ty, Type::Optional(_)) {
+            // What a shape may carry and does not is none.
+            Value::Null
+        } else {
+            return Err(format!("{what} is not given `{}`", p.name));
+        };
+        given.push((p.name.clone(), v));
+    }
+    Ok(given)
+}
+
+/// `total(3, price: 9)`: the value an `fn` works out from what it is given.
+fn call_fn(
+    decl: &FnDecl,
+    args: &[Expr],
+    names: &[Option<String>],
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
+    let what = format!("`{}`", decl.name);
+    let mut given = bind_inputs(&what, &decl.params, args, names, false, env, locals, host)?;
+    for (p, (_, v)) in decl.params.iter().zip(&given) {
+        conform(v, &p.ty, env.file).map_err(|m| format!("{what}, `{}`: {m}", p.name))?;
+    }
+    let depth = DEPTH.with(|d| d.get());
+    if depth >= FN_DEPTH {
+        return Err(format!(
+            "{what} went {FN_DEPTH} calls deep without giving a value: an `fn` that calls itself must get nearer its end each time"
+        ));
+    }
+    let inner = Env {
+        file: env.file,
+        globals: env.globals,
+        scopes: &[],
+        agents: &[],
+    };
+    let out = if depth + 1 == FN_SPILL {
+        // From here down the calls are played on a stack made for them: a
+        // run is often on a small one (a server's thread, a test's), and
+        // how deep an `fn` may go must not depend on where it is played.
+        let given = &mut given;
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(FN_STACK)
+                .spawn_scoped(s, move || {
+                    DEPTH.with(|d| d.set(depth + 1));
+                    block(&decl.body, &inner, given, host)
+                })
+                .map_err(|e| format!("{what}: no room to go deeper ({e})"))?
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        })
+    } else {
+        DEPTH.with(|d| d.set(depth + 1));
+        let out = block(&decl.body, &inner, &mut given, host);
+        DEPTH.with(|d| d.set(depth));
+        out
+    };
+    let out = out?;
+    conform(&out, &decl.out, env.file)
+        .map_err(|m| format!("{what} gives {}: {m}", type_name(&decl.out)))?;
+    Ok(out)
+}
+
+/// `Sent(to: "ana", at: 3)`: a value of an `enum`, of that shape.
+fn shape_made(
+    shape: &Variant,
+    args: &[Expr],
+    names: &[Option<String>],
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
+    let what = format!("`{}`", shape.tag());
+    let params = shape.params();
+    let given = bind_inputs(&what, &params, args, names, true, env, locals, host)?;
+    let mut m = Map::new();
+    m.insert("is".into(), Value::String(shape.tag().to_string()));
+    for (p, (name, v)) in params.iter().zip(given) {
+        conform(&v, &p.ty, env.file).map_err(|why| format!("{what}, `{name}`: {why}"))?;
+        if !v.is_null() {
+            m.insert(name, v);
+        }
+    }
+    Ok(Value::Object(m))
 }
 
 pub fn eval(
@@ -223,9 +520,50 @@ pub fn eval(
             }
             Value::String(s)
         }
-        Expr::Var(n) => env
-            .get(n, locals)
-            .ok_or_else(|| format!("`{n}` is not defined here"))?,
+        Expr::Var(n) => match env.get(n, locals) {
+            Some(v) => v,
+            // `none`, where the program gave that name to nothing.
+            None if n == "none" => Value::Null,
+            None => match env.file.variant(n) {
+                Some((_, shape)) => shape_made(shape, &[], &[], env, locals, host)?,
+                None => return Err(format!("`{n}` is not defined here")),
+            },
+        },
+        Expr::If(cond, then, els) => {
+            if boolean(eval(cond, env, locals, host)?, "the condition of the `if`")? {
+                block(then, env, locals, host)?
+            } else {
+                block(els, env, locals, host)?
+            }
+        }
+        Expr::Match(of, arms, ruled) => {
+            let v = eval(of, env, locals, host)?;
+            for arm in arms.iter().skip(ruled.unwrap_or(0)) {
+                for pat in &arm.pats {
+                    let before = locals.len();
+                    let mut names = vec![];
+                    if !takes(pat, &v, env.file, &mut names) {
+                        continue;
+                    }
+                    locals.extend(names);
+                    let goes = match &arm.guard {
+                        Some(g) => eval(g, env, locals, host)
+                            .and_then(|x| boolean(x, "the `if` of the arm")),
+                        None => Ok(true),
+                    };
+                    let out = match goes {
+                        Ok(true) => Some(block(&arm.body, env, locals, host)),
+                        Ok(false) => None,
+                        Err(e) => Some(Err(e)),
+                    };
+                    locals.truncate(before);
+                    if let Some(out) = out {
+                        return out;
+                    }
+                }
+            }
+            return Err(format!("no arm of the `match` takes {}", short(&v, 60)));
+        }
         Expr::Field(o, name) => field(&eval(o, env, locals, host)?, name),
         Expr::Not(x) => Value::Bool(!boolean(
             eval(x, env, locals, host)?,
@@ -238,7 +576,7 @@ pub fn eval(
                 None => Value::from(-number(&v)?),
             }
         }
-        Expr::List(items) => {
+        Expr::List(items) | Expr::Tuple(items) => {
             let mut out = vec![];
             for i in items {
                 out.push(eval(i, env, locals, host)?);
@@ -247,6 +585,29 @@ pub fn eval(
         }
         // What the language itself answers: a run of numbers, the smaller
         // and the larger of two.
+        Expr::Agent(r) if env.file.func(&r.name).is_some() => {
+            let decl = env.file.func(&r.name).expect("just found");
+            call_fn(decl, &r.args, &r.names, env, locals, host)?
+        }
+        Expr::Agent(r) if env.file.variant(&r.name).is_some() => {
+            let (_, shape) = env.file.variant(&r.name).expect("just found");
+            shape_made(shape, &r.args, &r.names, env, locals, host)?
+        }
+        Expr::Agent(r) => {
+            let decl = env
+                .file
+                .agent(&r.name)
+                .ok_or_else(|| format!("no agent `{}`", r.name))?;
+            agent_made(decl, &r.args, &r.names, env, locals, host)?
+        }
+        Expr::Rule(name, args) if env.file.func(name).is_some() => {
+            let decl = env.file.func(name).expect("just found");
+            call_fn(decl, args, &[], env, locals, host)?
+        }
+        Expr::Rule(name, args) if env.file.variant(name).is_some() => {
+            let (_, shape) = env.file.variant(name).expect("just found");
+            shape_made(shape, args, &[], env, locals, host)?
+        }
         Expr::Rule(name, args) if BUILT_IN.contains(&name.as_str()) => {
             let mut given = vec![];
             for a in args {
@@ -270,6 +631,15 @@ pub fn eval(
                 }
             }
         }
+        // `senior(company)`: an agent, given its inputs in order. `senior()`
+        // is the agent as a workflow around gave it its inputs, or else
+        // with the defaults it declares.
+        Expr::Rule(name, args)
+            if env.file.rule(name).is_none() && env.file.agent(name).is_some() =>
+        {
+            let decl = env.file.agent(name).expect("just found");
+            agent_made(decl, args, &[], env, locals, host)?
+        }
         Expr::Rule(name, args) => {
             let rule = env
                 .file
@@ -284,6 +654,7 @@ pub fn eval(
                 file: env.file,
                 globals: env.globals,
                 scopes: &[],
+                agents: &[],
             };
             Value::Bool(boolean(
                 eval(&rule.body, &inner, &mut given, host)?,
@@ -365,8 +736,28 @@ pub fn eval(
                     "the right side",
                 )?));
             }
+            // What stands for a value when there is none is worked out
+            // only then.
+            if *op == "??" {
+                let a = eval(l, env, locals, host)?;
+                return if a.is_null() {
+                    eval(r, env, locals, host)
+                } else {
+                    Ok(a)
+                };
+            }
             let a = eval(l, env, locals, host)?;
             let b = eval(r, env, locals, host)?;
+            // Asked outright whether there is a value: `note == none`.
+            let asks_none = |x: &Expr| match x {
+                Expr::Lit(Value::Null) => true,
+                Expr::Var(n) => n == "none" && env.get(n, locals).is_none(),
+                _ => false,
+            };
+            if (*op == "==" || *op == "!=") && (asks_none(l) || asks_none(r)) {
+                let none = a.is_null() && b.is_null();
+                return Ok(Value::Bool(if *op == "==" { none } else { !none }));
+            }
             match *op {
                 // Two values that do not exist are not "equal": a misspelt
                 // field on both sides must not make a check pass.
@@ -376,8 +767,8 @@ pub fn eval(
                             .into(),
                     )
                 }
-                "==" => Value::Bool(a == b),
-                "!=" => Value::Bool(a != b),
+                "==" => Value::Bool(same(&a, &b, env.file)),
+                "!=" => Value::Bool(!same(&a, &b, env.file)),
                 // Two lists put end to end.
                 "+" if a.is_array() && b.is_array() => {
                     let mut all = a.as_array().cloned().unwrap_or_default();
@@ -458,7 +849,9 @@ pub fn eval(
                 ("contains" | "starts_with" | "ends_with", [Arg::Expr(x)]) => {
                     let needle = eval(x, env, locals, host)?;
                     Value::Bool(match (&recv, method.as_str()) {
-                        (Value::Array(a), "contains") => a.contains(&needle),
+                        (Value::Array(a), "contains") => {
+                            a.iter().any(|x| same(x, &needle, env.file))
+                        }
                         (Value::String(s), "contains") => s.contains(&text(&needle)),
                         (Value::String(s), "starts_with") => s.starts_with(&text(&needle)),
                         (Value::String(s), "ends_with") => s.ends_with(&text(&needle)),
@@ -599,6 +992,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Text => v.is_string(),
         Type::Int => v.is_i64() || v.is_u64(),
         Type::Bool | Type::Approval => v.is_boolean(),
+        Type::Agent => return agent_given(v, f).map(|_| ()),
         // An address has no space and no line break in it: a "URL" followed
         // by a paragraph is a paragraph.
         Type::Url => v.as_str().is_some_and(|s| {
@@ -614,10 +1008,55 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             }
             true
         }
+        Type::Optional(inner) => {
+            return if v.is_null() {
+                Ok(())
+            } else {
+                conform(v, inner, f)
+            }
+        }
+        // Whatever it stands for where it is used: held there.
+        Type::Param(_) => true,
+        Type::Tuple(parts) => {
+            let items = match v {
+                Value::Array(items) if items.len() == parts.len() => items,
+                _ => {
+                    return Err(format!(
+                        "expected {}: {} values side by side, got {}",
+                        type_name(t),
+                        parts.len(),
+                        short(v, 40)
+                    ))
+                }
+            };
+            for (i, (it, ty)) in items.iter().zip(parts).enumerate() {
+                conform(it, ty, f).map_err(|m| format!("part {i}: {m}"))?;
+            }
+            true
+        }
         Type::Named(name) => {
             let Some(decl) = f.type_decl(name) else {
                 return Ok(());
             };
+            if !decl.variants.is_empty() {
+                let tags: Vec<String> = decl.variants.iter().map(|x| x.tag().to_string()).collect();
+                let Some(shape) = f.variant_of(decl, v) else {
+                    return Err(format!(
+                        "expected a {name}: an object whose `is` is one of {}, got {}",
+                        one_of(&tags),
+                        short(v, 40)
+                    ));
+                };
+                for (field, ty) in &shape.fields {
+                    match v.get(field) {
+                        Some(x) => conform(x, ty, f)
+                            .map_err(|e| format!("{}.{field}: {e}", shape.tag()))?,
+                        None if matches!(ty, Type::Optional(_)) => {}
+                        None => return Err(format!("this {} has no `{field}`", shape.tag())),
+                    }
+                }
+                return Ok(());
+            }
             if !decl.choices.is_empty() {
                 return match v.as_str() {
                     Some(s) if decl.choices.iter().any(|c| c == s) => Ok(()),
@@ -634,6 +1073,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             for (field, ty) in &decl.fields {
                 match m.get(field) {
                     Some(x) => conform(x, ty, f).map_err(|e| format!("{name}.{field}: {e}"))?,
+                    None if matches!(ty, Type::Optional(_)) => {}
                     None => return Err(format!("{name} has no `{field}`")),
                 }
             }
@@ -721,6 +1161,26 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
                 .map(|x| only_declared(x, inner, f))
                 .collect(),
         ),
+        (Type::Optional(inner), v) if !v.is_null() => only_declared(v, inner, f),
+        (Type::Named(name), Value::Object(mut m))
+            if f.type_decl(name).is_some_and(|d| !d.variants.is_empty()) =>
+        {
+            let decl = f.type_decl(name).expect("just found");
+            let whole = Value::Object(m.clone());
+            match f.variant_of(decl, &whole) {
+                Some(shape) => {
+                    let mut out = Map::new();
+                    out.insert("is".into(), Value::String(shape.tag().to_string()));
+                    for (field, t) in &shape.fields {
+                        if let Some(x) = m.remove(field).filter(|x| !x.is_null()) {
+                            out.insert(field.clone(), only_declared(x, t, f));
+                        }
+                    }
+                    Value::Object(out)
+                }
+                None => whole,
+            }
+        }
         (Type::Named(name), Value::Object(mut m)) => match f.type_decl(name) {
             Some(decl) => Value::Object(
                 decl.fields
@@ -737,6 +1197,236 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
     }
 }
 
+/// An agent as a value: its name, or `{"agent": name, "given": {input:
+/// value}}`, the form a workflow hands it on in. Answers the agent and what
+/// it is given, held to the types it takes; an input passed over must have a
+/// default.
+pub fn agent_given<'f>(
+    v: &Value,
+    f: &'f File,
+) -> Result<(&'f crate::ast::AgentDecl, Map<String, Value>), String> {
+    let (name, given) = match v {
+        Value::String(name) => (name.as_str(), Map::new()),
+        Value::Object(m)
+            if m.get("agent").is_some_and(Value::is_string)
+                && m.keys().all(|k| k == "agent" || k == "given")
+                && m.get("given").is_none_or(Value::is_object) =>
+        {
+            (
+                m["agent"].as_str().unwrap_or_default(),
+                m.get("given")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        }
+        _ => {
+            return Err(format!(
+                "expected an agent, by its name, got {}",
+                short(v, 40)
+            ))
+        }
+    };
+    let Some(decl) = f.agent(name) else {
+        let known: Vec<&str> = f.agents.iter().map(|a| a.name.as_str()).collect();
+        return Err(format!(
+            "no agent `{name}` (there is: {})",
+            known.join(", ")
+        ));
+    };
+    for (input, value) in &given {
+        match decl.params.iter().find(|p| &p.name == input) {
+            Some(p) => {
+                conform(value, &p.ty, f).map_err(|m| format!("agent `{name}`, `{input}`: {m}"))?
+            }
+            None => {
+                return Err(format!(
+                    "agent `{name}` has no input `{input}`: it is `{}`",
+                    decl.signature()
+                ))
+            }
+        }
+    }
+    if let Some(p) = decl
+        .params
+        .iter()
+        .find(|p| p.default.is_none() && !given.contains_key(&p.name))
+    {
+        return Err(format!(
+            "agent `{name}` takes `{}` and nothing gives it: it is `{}`",
+            p.name,
+            decl.signature()
+        ));
+    }
+    Ok((decl, given))
+}
+
+/// Whether a value of this type holds an agent somewhere.
+pub fn holds_agent(t: &Type, f: &File) -> bool {
+    fn go(t: &Type, f: &File, seen: &mut Vec<String>) -> bool {
+        match t {
+            Type::Agent => true,
+            Type::List(inner) | Type::Optional(inner) => go(inner, f, seen),
+            Type::Named(n) if !seen.contains(n) => {
+                seen.push(n.clone());
+                f.type_decl(n).is_some_and(|d| {
+                    d.fields
+                        .iter()
+                        .chain(d.variants.iter().flat_map(|x| x.fields.iter()))
+                        .any(|(_, ty)| go(ty, f, seen))
+                })
+            }
+            _ => false,
+        }
+    }
+    go(t, f, &mut vec![])
+}
+
+/// The agents a value of this type holds, by name, wherever they are in it.
+pub fn agents_in(v: &Value, t: &Type, f: &File, out: &mut Vec<String>) {
+    match (t, v) {
+        (Type::Agent, _) => {
+            if let Ok((decl, given)) = agent_given(v, f) {
+                out.push(decl.name.clone());
+                // An agent may itself be given one.
+                for p in &decl.params {
+                    if let Some(x) = given.get(&p.name) {
+                        agents_in(x, &p.ty, f, out);
+                    }
+                }
+            }
+        }
+        (Type::List(inner), Value::Array(items)) => {
+            items.iter().for_each(|x| agents_in(x, inner, f, out))
+        }
+        (Type::Optional(inner), v) if !v.is_null() => agents_in(v, inner, f, out),
+        (Type::Named(n), Value::Object(m)) => {
+            let Some(decl) = f.type_decl(n) else {
+                return;
+            };
+            let fields = match f.variant_of(decl, v) {
+                Some(shape) => shape.fields.as_slice(),
+                None => decl.fields.as_slice(),
+            };
+            for (field, ty) in fields {
+                if let Some(x) = m.get(field) {
+                    agents_in(x, ty, f, out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An agent written out in full: every input it takes, in the order it
+/// declares them, each with the value it was given or its default. Two
+/// agents are the same when this is.
+fn agent_whole(v: &Value, f: &File) -> Option<Value> {
+    let looks = match v {
+        Value::String(name) => f.agent(name).is_some(),
+        Value::Object(m) => m.get("agent").is_some_and(Value::is_string),
+        _ => false,
+    };
+    if !looks {
+        return None;
+    }
+    let (decl, given) = agent_given(v, f).ok()?;
+    let globals = HashMap::new();
+    let plain = Env {
+        file: f,
+        globals: &globals,
+        scopes: &[],
+        agents: &[],
+    };
+    let mut whole = Map::new();
+    for p in &decl.params {
+        let value = match (given.get(&p.name), &p.default) {
+            (Some(x), _) => x.clone(),
+            (None, Some(d)) => eval(d, &plain, &mut vec![], &mut crate::host::NoHost).ok()?,
+            (None, None) => return None,
+        };
+        // What an agent is given may be an agent too.
+        let value = match p.ty {
+            Type::Agent => agent_whole(&value, f).unwrap_or(value),
+            _ => value,
+        };
+        whole.insert(p.name.clone(), value);
+    }
+    Some(serde_json::json!({"agent": decl.name, "given": whole}))
+}
+
+/// Whether two values are the same. An agent is the same as another when
+/// it is the same agent given the same things, however each was written:
+/// by its name alone, with its defaults spelt out, or in another order.
+pub fn same(a: &Value, b: &Value, f: &File) -> bool {
+    let agent = |v: &Value| matches!(v, Value::Object(m) if m.contains_key("agent") && m.keys().all(|k| k == "agent" || k == "given"));
+    match (a, b) {
+        _ if agent(a) || agent(b) => match (agent_whole(a, f), agent_whole(b, f)) {
+            (Some(x), Some(y)) => x == y,
+            _ => a == b,
+        },
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q, f))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, p)| y.get(k).is_some_and(|q| same(p, q, f)))
+        }
+        _ => a == b,
+    }
+}
+
+/// What a model, a person or a tool writes to choose an agent: the name of
+/// one that needs nothing more than its defaults, or an agent and what it
+/// is given. `full` is false inside what an agent is itself given, where an
+/// agent is chosen by name: the description stays finite.
+fn agent_schema(f: &File, full: bool) -> Value {
+    use serde_json::json;
+    let ready: Vec<&str> = f
+        .agents
+        .iter()
+        .filter(|a| a.required() == 0)
+        .map(|a| a.name.as_str())
+        .collect();
+    let by_name = if ready.is_empty() {
+        json!({"type": "string", "description": "The name of an agent of the program"})
+    } else {
+        json!({"type": "string", "enum": ready, "description": "The name of one of these agents"})
+    };
+    let with_inputs: Vec<&AgentDecl> = f.agents.iter().filter(|a| !a.params.is_empty()).collect();
+    if !full || with_inputs.is_empty() {
+        return by_name;
+    }
+    let mut ways = vec![];
+    if !ready.is_empty() {
+        ways.push(by_name);
+    }
+    for a in with_inputs {
+        let props: Map<String, Value> = a
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), schema_with(&p.ty, f, false)))
+            .collect();
+        let required: Vec<&String> = a
+            .params
+            .iter()
+            .filter(|p| p.default.is_none())
+            .map(|p| &p.name)
+            .collect();
+        ways.push(json!({
+            "type": "object",
+            "description": format!("The agent `{}`, and what it is given", a.name),
+            "properties": {
+                "agent": {"type": "string", "enum": [a.name]},
+                "given": {"type": "object", "properties": props, "required": required},
+            },
+            "required": ["agent", "given"],
+        }));
+    }
+    json!({"anyOf": ways})
+}
+
 /// `"bug", "question"`: the texts a type may be, as a person reads them.
 pub fn one_of(choices: &[String]) -> String {
     let all: Vec<String> = choices.iter().map(|c| format!("{c:?}")).collect();
@@ -745,24 +1435,92 @@ pub fn one_of(choices: &[String]) -> String {
 
 /// The JSON Schema a model is given for an output of this type.
 pub fn schema(t: &Type, f: &File) -> Value {
+    schema_with(t, f, true)
+}
+
+fn schema_with(t: &Type, f: &File, full: bool) -> Value {
+    schema_in(t, f, full, &mut vec![])
+}
+
+/// `inside` are the declared types this one is being described within: a
+/// type that holds itself is written out twice, then only named. What is
+/// handed in is held to the whole type whatever its depth.
+fn schema_in(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
+    use serde_json::json;
+    if let Type::Named(name) = t {
+        if inside.iter().filter(|n| *n == name).count() >= 2 {
+            return json!({"description": format!("another {name}, of the same form")});
+        }
+        inside.push(name.clone());
+        let out = schema_named(t, f, full, inside);
+        inside.pop();
+        return out;
+    }
+    schema_named(t, f, full, inside)
+}
+
+fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Value {
     use serde_json::json;
     match t {
+        Type::Param(_) => json!({}),
+        Type::Tuple(parts) => {
+            let each: Vec<Value> = parts
+                .iter()
+                .map(|p| schema_in(p, f, full, inside))
+                .collect();
+            json!({
+                "type": "array",
+                "description": format!("Exactly {} values, in this order: {}", parts.len(), type_name(t)),
+                "minItems": parts.len(),
+                "maxItems": parts.len(),
+                "prefixItems": each,
+            })
+        }
         Type::Text => json!({"type": "string"}),
         Type::Int => json!({"type": "integer"}),
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
+        Type::Agent => agent_schema(f, full),
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
-        Type::List(inner) => json!({"type": "array", "items": schema(inner, f)}),
+        Type::List(inner) => json!({"type": "array", "items": schema_in(inner, f, full, inside)}),
+        Type::Optional(inner) => {
+            json!({"anyOf": [schema_in(inner, f, full, inside), {"type": "null"}]})
+        }
         Type::Named(name) => match f.type_decl(name) {
             Some(decl) if !decl.choices.is_empty() => {
                 json!({"type": "string", "enum": decl.choices})
+            }
+            // One object per shape, told apart by what its `is` says.
+            Some(decl) if !decl.variants.is_empty() => {
+                let shapes: Vec<Value> = decl
+                    .variants
+                    .iter()
+                    .map(|x| {
+                        let mut props = Map::new();
+                        props.insert("is".into(), json!({"type": "string", "enum": [x.tag()]}));
+                        let mut required = vec!["is".to_string()];
+                        for (n, ty) in &x.fields {
+                            props.insert(n.clone(), schema_in(ty, f, full, inside));
+                            if !matches!(ty, Type::Optional(_)) {
+                                required.push(n.clone());
+                            }
+                        }
+                        json!({"type": "object", "properties": props, "required": required})
+                    })
+                    .collect();
+                json!({"anyOf": shapes})
             }
             Some(decl) => {
                 let props: Map<String, Value> = decl
                     .fields
                     .iter()
-                    .map(|(n, ty)| (n.clone(), schema(ty, f)))
+                    .map(|(n, ty)| (n.clone(), schema_in(ty, f, full, inside)))
                     .collect();
-                let required: Vec<&String> = decl.fields.iter().map(|(n, _)| n).collect();
+                let required: Vec<&String> = decl
+                    .fields
+                    .iter()
+                    .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
+                    .map(|(n, _)| n)
+                    .collect();
                 json!({"type": "object", "properties": props, "required": required})
             }
             None => json!({"type": "object"}),
@@ -777,8 +1535,20 @@ pub fn type_name(t: &Type) -> String {
         Type::Bool => "Bool".into(),
         Type::Url => "Url".into(),
         Type::Approval => "Approval".into(),
+        Type::Agent => "Agent".into(),
         Type::List(i) => format!("List<{}>", type_name(i)),
+        Type::Optional(i) if t.is_nothing() => {
+            let _ = i;
+            "none".into()
+        }
+        Type::Optional(i) => format!("{}?", type_name(i)),
+        Type::Named(n) if n.is_empty() => "_".into(),
         Type::Named(n) => n.clone(),
+        Type::Param(n) => n.clone(),
+        Type::Tuple(parts) => format!(
+            "({})",
+            parts.iter().map(type_name).collect::<Vec<_>>().join(", ")
+        ),
     }
 }
 

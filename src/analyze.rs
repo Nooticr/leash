@@ -1,0 +1,1050 @@
+//! `spina analyze`: everything there is to say about a program before it
+//! runs. What the compiler refuses, from every pass that can still be made
+//! once one has spoken; then, on a program it accepts, what is legal and
+//! probably not meant. Each remark has a code, a severity and a place, as
+//! text for a person or as JSON for a tool; the language server sends the
+//! same remarks to an editor.
+
+use crate::ast::{self, Ensure, Expr, Part, Step};
+use crate::lexer::{join_paths, lex, Tok, Token};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Severity {
+    /// The compiler refuses the program.
+    Error,
+    /// Accepted, and probably not what was meant.
+    Warning,
+    /// Accepted; something a reader would want to know.
+    Hint,
+}
+
+impl Severity {
+    pub fn word(self) -> &'static str {
+        match self {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Hint => "hint",
+        }
+    }
+}
+
+/// One remark. Lines and columns count from 1; a column is a character,
+/// and `end_column` is the first one past the remark.
+#[derive(Clone, Debug)]
+pub struct Diagnostic {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+    pub end_column: usize,
+    pub severity: Severity,
+    pub code: &'static str,
+    pub message: String,
+}
+
+/// The codes, and what each is about. An error's code is the pass that
+/// spoke; a warning's or a hint's is the thing it found.
+pub const CODES: &[(&str, &str)] = &[
+    ("syntax", "the file cannot be read as Spina"),
+    ("load", "the files of the program do not fit together"),
+    ("rules", "a rule of the language is broken"),
+    ("types", "a value is not of the type its place wants"),
+    ("flow", "an agent could fail with nobody told"),
+    ("internal", "the analyzer itself failed on this program"),
+    ("unused", "something is declared or named and never used"),
+    ("constant", "a condition that is always the same"),
+    ("secret", "what looks like a key, written in the program"),
+    ("open-door", "an endpoint anyone may call, with no limit"),
+    ("clear-text", "a key sent over plain http"),
+    ("undescribed", "an endpoint that does not say what it does"),
+    ("untested", "a workflow no test plays"),
+];
+
+pub struct Report {
+    /// What was asked for, as it was given.
+    pub program: String,
+    /// The files that were read, the entry first.
+    pub files: Vec<String>,
+    /// Their texts, in the same order.
+    pub sources: Vec<String>,
+    pub diagnostics: Vec<Diagnostic>,
+    /// The program put together, when its files could all be read: what
+    /// an editor looks declarations up in. It may have been refused.
+    pub file: Option<ast::File>,
+}
+
+impl Report {
+    pub fn count(&self, s: Severity) -> usize {
+        self.diagnostics.iter().filter(|d| d.severity == s).count()
+    }
+
+    pub fn json(&self) -> Value {
+        json!({
+            "program": self.program,
+            "files": self.files,
+            "summary": {
+                "errors": self.count(Severity::Error),
+                "warnings": self.count(Severity::Warning),
+                "hints": self.count(Severity::Hint),
+            },
+            "diagnostics": self.diagnostics.iter().map(|d| json!({
+                "file": d.file,
+                "line": d.line,
+                "column": d.column,
+                "end_column": d.end_column,
+                "severity": d.severity.word(),
+                "code": d.code,
+                "message": d.message,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Each remark with the line it is about under it, then the count.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for d in &self.diagnostics {
+            out.push_str(&format!(
+                "{}[{}]: {}\n",
+                d.severity.word(),
+                d.code,
+                d.message
+            ));
+            if d.line == 0 {
+                out.push_str(&format!("  --> {}\n\n", d.file));
+                continue;
+            }
+            out.push_str(&format!("  --> {}:{}:{}\n", d.file, d.line, d.column));
+            if let Some(text) = self.line_of(&d.file, d.line) {
+                let shown: String = text
+                    .chars()
+                    .map(|c| if c == '\t' { ' ' } else { c })
+                    .collect();
+                out.push_str(&format!("{:>6} | {}\n", d.line, shown.trim_end()));
+                out.push_str(&format!(
+                    "       | {}{}\n",
+                    " ".repeat(d.column.saturating_sub(1)),
+                    "^".repeat(d.end_column.saturating_sub(d.column).max(1))
+                ));
+            }
+            out.push('\n');
+        }
+        let (e, w, h) = (
+            self.count(Severity::Error),
+            self.count(Severity::Warning),
+            self.count(Severity::Hint),
+        );
+        if e + w + h == 0 {
+            out.push_str(&format!(
+                "ok: nothing to say about {} file(s)\n",
+                self.files.len().max(1)
+            ));
+        } else {
+            out.push_str(&format!("{e} error(s), {w} warning(s), {h} hint(s)\n"));
+        }
+        out
+    }
+
+    fn line_of(&self, file: &str, line: usize) -> Option<String> {
+        let text = match self.files.iter().position(|f| f == file) {
+            Some(i) => self.sources.get(i).cloned(),
+            None => None,
+        }
+        .or_else(|| crate::read_source(std::path::Path::new(file)).ok())?;
+        text.lines().nth(line.checked_sub(1)?).map(String::from)
+    }
+}
+
+/// Where in its line a remark points: the first name the message quotes
+/// that the line holds, or the line from its first word to its last.
+fn span(text: &str, message: &str) -> (usize, usize) {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut quoted = message.split('`').skip(1).step_by(2);
+    let found = quoted.find_map(|q| {
+        let tries = [q, q.rsplit("::").next().unwrap_or(q)];
+        tries.into_iter().filter(|t| !t.is_empty()).find_map(|t| {
+            text.match_indices(t).find_map(|(at, _)| {
+                let before = text[..at].chars().next_back();
+                let after = text[at + t.len()..].chars().next();
+                let whole = !(t.starts_with(word) && before.is_some_and(word))
+                    && !(t.ends_with(word) && after.is_some_and(word));
+                whole.then(|| {
+                    let col = text[..at].chars().count() + 1;
+                    (col, col + t.chars().count())
+                })
+            })
+        })
+    });
+    found.unwrap_or_else(|| {
+        let lead = text.len() - text.trim_start().len();
+        let col = text[..lead].chars().count() + 1;
+        (col, col + text.trim().chars().count().max(1))
+    })
+}
+
+/// `path:12: message`, as the loader writes its errors.
+fn located(err: &str) -> (String, usize, String) {
+    let mut from = 0;
+    while let Some(i) = err[from..].find(':') {
+        let at = from + i;
+        let rest = &err[at + 1..];
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        if digits > 0 && rest[digits..].starts_with(':') {
+            return (
+                err[..at].to_string(),
+                rest[..digits].parse().unwrap_or(0),
+                rest[digits + 1..].trim_start().to_string(),
+            );
+        }
+        from = at + 1;
+    }
+    match err.split_once(".spina: ") {
+        Some((file, msg)) => (format!("{file}.spina"), 0, msg.to_string()),
+        None => (String::new(), 0, err.to_string()),
+    }
+}
+
+/// A pass of the compiler, made even on a program an earlier pass refused:
+/// it may then meet what it never expects, and that is not the program's
+/// fault.
+fn pass<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
+/// Everything there is to say about the program at `path`: a file, or a
+/// directory holding a `main.spina`.
+pub fn analyze(path: &str) -> Report {
+    // Whatever the program holds, the analyzer answers: an editor asks at
+    // every keystroke, of texts that are half written.
+    pass(|| read(path)).unwrap_or_else(|| Report {
+        program: path.to_string(),
+        files: vec![path.to_string()],
+        sources: vec![],
+        diagnostics: vec![Diagnostic {
+            file: path.to_string(),
+            line: 0,
+            column: 1,
+            end_column: 2,
+            severity: Severity::Error,
+            code: "internal",
+            message: "the analyzer stopped on this program without a reason to give: `spina check` has the compiler's own word".into(),
+        }],
+        file: None,
+    })
+}
+
+fn read(path: &str) -> Report {
+    let mut report = Report {
+        program: path.to_string(),
+        files: vec![],
+        sources: vec![],
+        diagnostics: vec![],
+        file: None,
+    };
+    let merged = match crate::merge(path, false) {
+        Ok(m) => m,
+        Err(errs) => {
+            let code = if crate::stopped_on_syntax() {
+                "syntax"
+            } else {
+                "load"
+            };
+            for e in errs {
+                let (file, line, message) = located(&e);
+                let file = if file.is_empty() {
+                    path.to_string()
+                } else {
+                    file
+                };
+                let text = crate::read_source(std::path::Path::new(&file))
+                    .ok()
+                    .and_then(|t| t.lines().nth(line.saturating_sub(1)).map(String::from))
+                    .unwrap_or_default();
+                let (column, end_column) = span(&text, &message);
+                if !report.files.contains(&file) {
+                    report.files.push(file.clone());
+                }
+                report.diagnostics.push(Diagnostic {
+                    file,
+                    line,
+                    column,
+                    end_column,
+                    severity: Severity::Error,
+                    code,
+                    message,
+                });
+            }
+            return report;
+        }
+    };
+    let crate::Merged {
+        mut file,
+        files,
+        sources,
+        ..
+    } = merged;
+    report.files = files;
+    report.sources = sources;
+
+    // Each pass on its own, so that one remark does not hide the others.
+    // What a value is given to is settled first: past a refusal there,
+    // nothing else can be read.
+    let mut found: Vec<(&'static str, String)> = vec![];
+    let mut linked = crate::generic::prepare(&mut file);
+    if linked.is_empty() {
+        linked = crate::link::link(&mut file);
+    }
+    let mut broke = false;
+    if linked.is_empty() {
+        let rules = crate::check::check(&file);
+        let sound = rules.is_empty();
+        found.extend(rules.into_iter().map(|e| ("rules", e)));
+        // The types pass reads method calls as it numbers them: on a copy,
+        // so that what follows reads the program as it was written.
+        let mut numbered = file.clone();
+        let next = crate::generic::number(&mut numbered);
+        match pass(|| crate::types::settle(&numbered, next).0) {
+            Some(errs) => found.extend(errs.into_iter().map(|e| ("types", e))),
+            None => broke = true,
+        }
+        // Where agents go is followed only among names that all resolve.
+        if sound {
+            match pass(|| crate::flow::analyze(&file).errs) {
+                Some(errs) => found.extend(errs.into_iter().map(|e| ("flow", e))),
+                None => broke = true,
+            }
+        }
+    } else {
+        found.extend(linked.into_iter().map(|e| ("rules", e)));
+    }
+    if broke && found.is_empty() {
+        found.push((
+            "internal",
+            "the analyzer stopped on this program without a reason to give: `spina check` has the compiler's own word".into(),
+        ));
+    }
+    let mut seen = HashSet::new();
+    for (code, err) in found {
+        let (n, message) = err
+            .strip_prefix("line ")
+            .and_then(|r| r.split_once(':'))
+            .and_then(|(n, m)| {
+                n.parse::<usize>()
+                    .ok()
+                    .map(|n| (n, m.trim_start().to_string()))
+            })
+            .unwrap_or((0, err.clone()));
+        if !seen.insert((n, message.clone())) {
+            continue;
+        }
+        report.push(n, None, Severity::Error, code, message);
+    }
+
+    if report.count(Severity::Error) == 0 {
+        lints(&file, &mut report);
+    }
+    report.file = Some(file);
+    let order: HashMap<&str, usize> = report
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.as_str(), i))
+        .collect();
+    let mut all = std::mem::take(&mut report.diagnostics);
+    all.sort_by_key(|d| {
+        (
+            order.get(d.file.as_str()).copied().unwrap_or(usize::MAX),
+            d.line,
+            d.severity,
+            d.column,
+        )
+    });
+    report.diagnostics = all;
+    report
+}
+
+impl Report {
+    /// A remark at a line numbered as the compiler numbers them (the n-th
+    /// file's lines from n million). `at`: the very characters, when known.
+    fn push(
+        &mut self,
+        n: usize,
+        at: Option<(usize, usize)>,
+        severity: Severity,
+        code: &'static str,
+        message: String,
+    ) {
+        let idx = n / crate::FILE_SPAN;
+        let line = n % crate::FILE_SPAN;
+        let text = self
+            .sources
+            .get(idx)
+            .and_then(|t| t.lines().nth(line.saturating_sub(1)))
+            .unwrap_or("");
+        let (column, end_column) = at.unwrap_or_else(|| span(text, &message));
+        self.diagnostics.push(Diagnostic {
+            file: self
+                .files
+                .get(idx)
+                .or(self.files.first())
+                .cloned()
+                .unwrap_or_default(),
+            line,
+            column,
+            end_column,
+            severity,
+            code,
+            message,
+        });
+    }
+}
+
+// ------------------------------------------------------------------ lints
+
+/// One file as its words, with what the lints ask of them.
+struct Src {
+    toks: Vec<Token>,
+    /// How many braces are open before each word.
+    depth: Vec<usize>,
+    items: Vec<Item>,
+    /// Where each line begins, in bytes.
+    starts: Vec<usize>,
+    text: String,
+}
+
+/// A declaration at the level of the file, from its first word to its last.
+struct Item {
+    kind: String,
+    name: String,
+    from: usize,
+    to: usize,
+}
+
+const ITEMS: [&str; 16] = [
+    "workflow", "agent", "type", "enum", "rule", "fn", "tools", "api", "signal", "handlers",
+    "task", "test", "policy", "team", "use", "import",
+];
+
+fn last(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// The names a text could be reading: every word in it.
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+}
+
+impl Src {
+    fn read(text: &str) -> Option<Src> {
+        let toks = join_paths(lex(text).ok()?);
+        fn ident(t: Option<&Token>) -> Option<&str> {
+            match t.map(|t| &t.tok) {
+                Some(Tok::Ident(n)) => Some(n.as_str()),
+                _ => None,
+            }
+        }
+        let sym =
+            |t: Option<&Token>, s: &str| matches!(t.map(|t| &t.tok), Some(Tok::Sym(x)) if *x == s);
+        let mut depth = vec![0usize; toks.len()];
+        let mut items: Vec<Item> = vec![];
+        let (mut d, mut parens) = (0usize, 0usize);
+        for i in 0..toks.len() {
+            depth[i] = d;
+            match &toks[i].tok {
+                Tok::Sym("{") => d += 1,
+                Tok::Sym("}") => d = d.saturating_sub(1),
+                Tok::Sym("(") | Tok::Sym("[") => parens += 1,
+                Tok::Sym(")") | Tok::Sym("]") => parens = parens.saturating_sub(1),
+                _ => {}
+            }
+            let Some(word) = ident(toks.get(i)) else {
+                continue;
+            };
+            if depth[i] != 0 || parens != 0 {
+                continue;
+            }
+            let after_value =
+                i > 0 && matches!(&toks[i - 1].tok, Tok::Sym(s) if !matches!(*s, "}" | ")" | "]"));
+            let opened = matches!(
+                ident(toks.get(i.wrapping_sub(1))),
+                Some("public" | "private")
+            );
+            let (kind, name) = if word == "main"
+                && (sym(toks.get(i + 1), "(") || sym(toks.get(i + 1), "{"))
+                && !matches!(ident(toks.get(i.wrapping_sub(1))), Some("workflow"))
+            {
+                ("workflow", "main".to_string())
+            } else if ITEMS.contains(&word) && !after_value {
+                let name = match toks.get(i + 1).map(|t| &t.tok) {
+                    Some(Tok::Ident(n)) => n.clone(),
+                    Some(Tok::Str(s)) => s.clone(),
+                    Some(Tok::Sym("{")) => String::new(),
+                    _ => continue,
+                };
+                (word, name)
+            } else {
+                continue;
+            };
+            let from = if opened && i > 0 { i - 1 } else { i };
+            if let Some(prev) = items.last_mut() {
+                prev.to = from;
+            }
+            items.push(Item {
+                kind: kind.to_string(),
+                name,
+                from,
+                to: toks.len(),
+            });
+        }
+        let mut starts = vec![0];
+        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        Some(Src {
+            toks,
+            depth,
+            items,
+            starts,
+            text: text.to_string(),
+        })
+    }
+
+    /// How often a name is written between two words, in the open or
+    /// inside a text.
+    fn uses(&self, name: &str, from: usize, to: usize) -> usize {
+        self.toks[from..to.min(self.toks.len())]
+            .iter()
+            .map(|t| match &t.tok {
+                Tok::Ident(n) => usize::from(last(n) == name),
+                Tok::Str(s) => words(s).filter(|w| *w == name).count(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// The characters of a word, in its line.
+    fn columns(&self, t: &Token) -> (usize, usize) {
+        let start = self
+            .starts
+            .get(t.line.saturating_sub(1))
+            .copied()
+            .unwrap_or(0);
+        let col = self
+            .text
+            .get(start..t.start)
+            .map_or(0, |s| s.chars().count())
+            + 1;
+        let len = self
+            .text
+            .get(t.start..t.end)
+            .map_or(1, |s| s.chars().count());
+        (col, col + len)
+    }
+
+    fn item(&self, kinds: &[&str], name: &str) -> Option<&Item> {
+        self.items
+            .iter()
+            .find(|i| kinds.contains(&i.kind.as_str()) && i.name == last(name))
+    }
+}
+
+/// A declaration of one file, for an editor's outline.
+pub struct Symbol {
+    /// `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`, `test`, ...
+    pub kind: String,
+    pub name: String,
+    /// The lines it runs from and to, from 1.
+    pub line: usize,
+    pub end_line: usize,
+}
+
+/// What a file declares, from its words alone: it need not compile.
+pub fn outline(text: &str) -> Vec<Symbol> {
+    let Some(s) = Src::read(text) else {
+        return vec![];
+    };
+    s.items
+        .iter()
+        .filter(|i| !i.name.is_empty() && !matches!(i.kind.as_str(), "use" | "import"))
+        .map(|i| {
+            let named = s.toks[i.from..i.to.min(s.toks.len())]
+                .iter()
+                .find(|t| matches!(&t.tok, Tok::Ident(n) | Tok::Str(n) if n == &i.name));
+            let line = named.or(s.toks.get(i.from)).map_or(1, |t| t.line);
+            let end_line =
+                i.to.checked_sub(1)
+                    .and_then(|k| s.toks.get(k))
+                    .map_or(line, |t| t.line)
+                    .max(line);
+            Symbol {
+                kind: i.kind.clone(),
+                name: i.name.clone(),
+                line,
+                end_line,
+            }
+        })
+        .collect()
+}
+
+/// Where a remark about `message` points in a line: its columns, from 1.
+pub fn columns(text: &str, message: &str) -> (usize, usize) {
+    span(text, message)
+}
+
+fn constant(e: &Expr) -> bool {
+    match e {
+        Expr::Lit(_) => true,
+        Expr::Str(parts) => parts.iter().all(|p| matches!(p, Part::Lit(_))),
+        Expr::Binary(l, _, r) => constant(l) && constant(r),
+        Expr::Not(x) | Expr::Neg(x) => constant(x),
+        _ => false,
+    }
+}
+
+/// What looks like a key someone pasted: the marks the well-known ones
+/// begin with, followed by enough of what a key is made of.
+fn secret(s: &str) -> bool {
+    const MARKS: [(&str, usize); 10] = [
+        ("sk-ant-", 20),
+        ("sk-", 24),
+        ("ghp_", 30),
+        ("github_pat_", 30),
+        ("xoxb-", 20),
+        ("xoxp-", 20),
+        ("hf_", 28),
+        ("AKIA", 16),
+        ("AIza", 30),
+        ("glpat-", 18),
+    ];
+    if s.contains("-----BEGIN") && s.contains("PRIVATE KEY") {
+        return true;
+    }
+    MARKS.iter().any(|(mark, least)| {
+        s.match_indices(mark).any(|(at, _)| {
+            let fresh = !s[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric());
+            let body = s[at + mark.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                .count();
+            fresh && body >= *least
+        })
+    })
+}
+
+/// Whether a key sent to this address stays on this machine or its own
+/// network.
+fn near(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host == "localhost"
+        || host == "::1"
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("169.254.")
+        || (host.starts_with("172.")
+            && host
+                .split('.')
+                .nth(1)
+                .and_then(|n| n.parse::<u8>().ok())
+                .is_some_and(|n| (16..32).contains(&n)))
+        || [
+            ".localhost",
+            ".local",
+            ".internal",
+            ".invalid",
+            ".test",
+            ".example",
+        ]
+        .iter()
+        .any(|end| host.ends_with(end))
+        || !host.contains('.')
+}
+
+/// A remark before it is placed: the line as the compiler numbers it, the
+/// characters when they are known, and what is said.
+type Found = (
+    usize,
+    Option<(usize, usize)>,
+    Severity,
+    &'static str,
+    String,
+);
+
+fn lints(f: &ast::File, report: &mut Report) {
+    let srcs: Vec<Option<Src>> = report.sources.iter().map(|s| Src::read(s)).collect();
+    let at = |n: usize| (n / crate::FILE_SPAN, n % crate::FILE_SPAN);
+    let mut out: Vec<Found> = vec![];
+    // A remark at a word of a file.
+    let word_at =
+        |idx: usize, s: &Src, t: &Token| (idx * crate::FILE_SPAN + t.line, Some(s.columns(t)));
+
+    // Declared, and written nowhere else in the program.
+    let everywhere = |name: &str| -> usize {
+        srcs.iter()
+            .flatten()
+            .map(|s| s.uses(last(name), 0, s.toks.len()))
+            .sum()
+    };
+    let mut declared: Vec<(usize, &str, String)> = vec![];
+    for d in &f.fns {
+        match &d.method {
+            // A method a trait asks for is called through the trait.
+            Some(m) if m.by_trait.is_some() => {}
+            Some(m) => declared.push((
+                d.line,
+                &m.name,
+                format!("method `{}` of `{}` is never called", m.name, last(&m.of)),
+            )),
+            None => declared.push((
+                d.line,
+                &d.name,
+                format!("fn `{}` is never called", last(&d.name)),
+            )),
+        }
+    }
+    for d in &f.rules {
+        declared.push((
+            d.line,
+            &d.name,
+            format!("rule `{}` is never asked", last(&d.name)),
+        ));
+    }
+    for d in f.types.iter().filter(|d| d.origin.is_none()) {
+        let what = if d.variants.is_empty() {
+            "type"
+        } else {
+            "enum"
+        };
+        declared.push((
+            d.line,
+            &d.name,
+            format!("{what} `{}` is never used", last(&d.name)),
+        ));
+    }
+    for d in &f.agents {
+        declared.push((
+            d.line,
+            &d.name,
+            format!(
+                "agent `{}` is given no task and handed to nobody",
+                last(&d.name)
+            ),
+        ));
+    }
+    for d in f.workflows.iter().filter(|w| w.from_task) {
+        declared.push((
+            d.line,
+            &d.name,
+            format!("task `{}` is never run", last(&d.name)),
+        ));
+    }
+    for (line, name, message) in declared {
+        // An enum is used through its shapes as much as by its name.
+        let shapes = f
+            .type_decl(name)
+            .map(|t| {
+                t.variants
+                    .iter()
+                    .filter(|v| everywhere(&v.name) > 1)
+                    .count()
+            })
+            .unwrap_or(0);
+        if everywhere(name) <= 1 && shapes == 0 && !last(name).starts_with('_') {
+            out.push((line, None, Severity::Warning, "unused", message));
+        }
+    }
+
+    // An input nothing reads, and a `let` nothing reads.
+    let in_texts = |name: &str| f.texts.iter().any(|t| words(&t.content).any(|w| w == name));
+    let mut inputs = |line: usize,
+                      kinds: &[&str],
+                      name: &str,
+                      what: String,
+                      params: &[ast::Param],
+                      skip: usize| {
+        let (idx, _) = at(line);
+        let Some(Some(s)) = srcs.get(idx) else { return };
+        let Some(item) = s.item(kinds, name) else {
+            return;
+        };
+        for p in params.iter().skip(skip) {
+            if p.name.starts_with('_') || s.uses(&p.name, item.from, item.to) > 1 {
+                continue;
+            }
+            if kinds.contains(&"agent") && in_texts(&p.name) {
+                continue;
+            }
+            let Some(t) = s.toks[item.from..item.to]
+                .iter()
+                .find(|t| matches!(&t.tok, Tok::Ident(n) if n == &p.name))
+            else {
+                continue;
+            };
+            let (n, cols) = word_at(idx, s, t);
+            out.push((
+                n,
+                cols,
+                Severity::Warning,
+                "unused",
+                format!("`{}`, an input of {what}, is never read", p.name),
+            ));
+        }
+    };
+    for w in &f.workflows {
+        let (kinds, what): (&[&str], _) = if w.from_task {
+            (&["task"], format!("task `{}`", last(&w.name)))
+        } else {
+            (&["workflow"], format!("workflow `{}`", last(&w.name)))
+        };
+        // A workflow that hears a signal takes it as its first input,
+        // read or not.
+        let skip = usize::from(!w.body.listens.is_empty());
+        inputs(w.line, kinds, &w.name, what, &w.params, skip);
+    }
+    for d in &f.fns {
+        inputs(
+            d.line,
+            &["fn"],
+            &d.name,
+            format!("fn `{}`", last(&d.name)),
+            &d.params,
+            0,
+        );
+    }
+    for d in &f.rules {
+        inputs(
+            d.line,
+            &["rule"],
+            &d.name,
+            format!("rule `{}`", last(&d.name)),
+            &d.params,
+            0,
+        );
+    }
+    for d in &f.agents {
+        inputs(
+            d.line,
+            &["agent"],
+            &d.name,
+            format!("agent `{}`", last(&d.name)),
+            &d.params,
+            0,
+        );
+    }
+    for (idx, s) in srcs.iter().enumerate() {
+        let Some(s) = s else { continue };
+        for item in &s.items {
+            for i in item.from..item.to.min(s.toks.len()).saturating_sub(2) {
+                let (Tok::Ident(kw), Tok::Ident(name)) = (&s.toks[i].tok, &s.toks[i + 1].tok)
+                else {
+                    continue;
+                };
+                let binds = matches!(&s.toks[i + 2].tok, Tok::Sym("=") | Tok::Sym(":"));
+                if kw != "let" || !binds || s.depth[i] == 0 || name.starts_with('_') {
+                    continue;
+                }
+                if s.uses(name, item.from, item.to) == 1 {
+                    let (n, cols) = word_at(idx, s, &s.toks[i + 1]);
+                    out.push((
+                        n,
+                        cols,
+                        Severity::Warning,
+                        "unused",
+                        format!("`{name}` is given a value and never read"),
+                    ));
+                }
+            }
+        }
+        // What looks like a key, written out.
+        for t in &s.toks {
+            if matches!(&t.tok, Tok::Str(text) if secret(text)) {
+                let (n, cols) = word_at(idx, s, t);
+                out.push((
+                    n,
+                    cols,
+                    Severity::Warning,
+                    "secret",
+                    "this looks like a key written in the program: name the variable that holds it (`key: NAME`) and keep the value in the environment or a `.env`".into(),
+                ));
+            }
+        }
+    }
+
+    // A condition with no name in it is the same every time.
+    fn walk(steps: &[Step], found: &mut Vec<(usize, String)>) {
+        let said = |e: &Ensure, line: usize, found: &mut Vec<(usize, String)>| {
+            if let Ensure::Expr(x, src, _) = e {
+                if constant(x) {
+                    found.push((
+                        line,
+                        format!("`ensure {src}` is always the same: it checks nothing"),
+                    ));
+                }
+            }
+        };
+        for s in steps {
+            match s {
+                Step::If(i) if !i.src.is_empty() && i.src != "match" && constant(&i.cond) => {
+                    found.push((
+                        i.line,
+                        format!(
+                            "`if {}` is always the same: one branch is never played",
+                            i.src
+                        ),
+                    ));
+                }
+                Step::Repeat(r) if constant(&r.until) => {
+                    found.push((
+                        r.line,
+                        format!(
+                            "`until {}` is always the same: the rounds change nothing",
+                            r.src
+                        ),
+                    ));
+                }
+                Step::Ensure(e, line, ..) => said(e, *line, found),
+                Step::Task(t) => {
+                    for e in &t.ensures {
+                        said(e, t.line, found);
+                    }
+                }
+                Step::Workflow(w) => walk(&w.body.steps, found),
+                _ => {}
+            }
+            for block in s.blocks() {
+                walk(block, found);
+            }
+        }
+    }
+    let mut same = vec![];
+    for w in &f.workflows {
+        walk(&w.body.steps, &mut same);
+    }
+    for (line, message) in same {
+        // Only what was written: the engine writes an `if` of its own for
+        // a task that explores, and that one is not the program's.
+        let (idx, row) = at(line);
+        let written = message.split('`').nth(1).unwrap_or("");
+        let there = report
+            .sources
+            .get(idx)
+            .and_then(|t| t.lines().nth(row.saturating_sub(1)))
+            .is_some_and(|text| text.contains(written));
+        if there {
+            out.push((line, None, Severity::Warning, "constant", message));
+        }
+    }
+
+    // A door to the outside: who may come in, and how often.
+    for (w, e) in crate::endpoint::all(f) {
+        if e.open && e.limit.is_none() {
+            out.push((
+                e.line,
+                None,
+                Severity::Warning,
+                "open-door",
+                format!(
+                    "`{}` is open to anyone and has no `limit`: nothing bounds what a caller may have workflow `{}` begin",
+                    e.path,
+                    last(&w.name)
+                ),
+            ));
+        }
+        if e.describe.is_none() {
+            out.push((
+                e.line,
+                None,
+                Severity::Hint,
+                "undescribed",
+                format!(
+                    "`{}` does not say what it does: a caller reads `describe` on its card",
+                    e.path
+                ),
+            ));
+        }
+    }
+    for a in &f.agents {
+        let Some(host) = a
+            .url
+            .as_deref()
+            .and_then(|u| u.strip_prefix("http://"))
+            .map(|rest| rest.split(['/', ':']).next().unwrap_or(""))
+        else {
+            continue;
+        };
+        if a.key.is_some() && !near(host) {
+            out.push((
+                a.line,
+                None,
+                Severity::Warning,
+                "clear-text",
+                format!(
+                    "agent `{}` sends its key to `{host}` over plain http: anyone on the way reads it; use https",
+                    last(&a.name)
+                ),
+            ));
+        }
+    }
+
+    // What no test plays, alone or through a workflow that runs it.
+    let roots: Vec<&ast::Workflow> = f.workflows.iter().filter(|w| !w.from_task).collect();
+    if f.tests.is_empty() {
+        if let Some(w) = roots
+            .iter()
+            .find(|w| last(&w.name) == "main")
+            .or(roots.first())
+        {
+            out.push((
+                w.line,
+                None,
+                Severity::Hint,
+                "untested",
+                "this program has no `test`: nothing plays it before a model is paid for".into(),
+            ));
+        }
+    } else {
+        let names: HashSet<&str> = f.workflows.iter().map(|w| last(&w.name)).collect();
+        let mut played: Vec<String> = f
+            .tests
+            .iter()
+            .map(|t| last(&t.workflow).to_string())
+            .collect();
+        let mut i = 0;
+        while i < played.len() {
+            let name = played[i].clone();
+            for s in srcs.iter().flatten() {
+                for item in s
+                    .items
+                    .iter()
+                    .filter(|it| matches!(it.kind.as_str(), "workflow" | "task") && it.name == name)
+                {
+                    for t in &s.toks[item.from..item.to.min(s.toks.len())] {
+                        if let Tok::Ident(n) = &t.tok {
+                            if names.contains(last(n)) && !played.iter().any(|p| p == last(n)) {
+                                played.push(last(n).to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        for w in roots {
+            if !played.iter().any(|p| p == last(&w.name)) {
+                out.push((
+                    w.line,
+                    None,
+                    Severity::Hint,
+                    "untested",
+                    format!("no test plays workflow `{}`", last(&w.name)),
+                ));
+            }
+        }
+    }
+
+    for (n, cols, severity, code, message) in out {
+        report.push(n, cols, severity, code, message);
+    }
+}

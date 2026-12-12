@@ -8,6 +8,15 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone)]
 struct Inherited<'a> {
     has_agent: bool,
+    /// The agent that performs the tasks that name none: the first a
+    /// workflow above names.
+    agent: Option<&'a str>,
+    /// Every agent the workflows above name, each with what it is given: a
+    /// task or an `escalate to` reaches them by name alone.
+    bound: Vec<&'a str>,
+    /// A task written on its own: its agents are those of whoever runs it,
+    /// and are looked at there.
+    open: bool,
     has_fail: bool,
     can_decide: bool,
     autonomy: Autonomy,
@@ -21,6 +30,14 @@ struct Checker<'a> {
     errs: Vec<String>,
     tools: HashSet<&'a str>,
     types: HashSet<&'a str>,
+    /// Where the checker stands: the agents the workflows around have given
+    /// their inputs, and whether this is a task of its own, whose agents
+    /// are those of whoever runs it. What an agent named alone in an
+    /// expression rests on.
+    around: (Vec<String>, bool),
+    /// The inputs of the workflow being read that are agents, and those
+    /// among them whose own `on fail` its tasks rest on.
+    handed: HashSet<String>,
 }
 
 type Scopes = Vec<HashSet<String>>;
@@ -56,7 +73,7 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 41] = [
+pub const EVENT_KINDS: [&str; 43] = [
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -72,9 +89,11 @@ pub const EVENT_KINDS: [&str; 41] = [
     "run.started",
     "run.done",
     "run.failed",
+    "run.cancelled",
     "workflow.started",
     "workflow.done",
     "workflow.failed",
+    "workflow.cancelled",
     "task.started",
     "task.attempt_failed",
     "task.attempt_interrupted",
@@ -118,6 +137,8 @@ pub fn check(f: &File) -> Vec<String> {
         errs: vec![],
         tools: HashSet::new(),
         types: HashSet::new(),
+        around: (vec![], false),
+        handed: HashSet::new(),
     };
     for e in &f.tools {
         for n in &e.names {
@@ -139,10 +160,7 @@ pub fn check(f: &File) -> Vec<String> {
             );
         }
     }
-    c.agents();
-    c.tests();
-    c.schedules();
-    c.program_policy();
+    // Before the agents: an input of one may be of a declared type.
     for t in &f.types {
         if matches!(
             t.name.as_str(),
@@ -163,6 +181,11 @@ pub fn check(f: &File) -> Vec<String> {
             ));
         }
     }
+    c.agents();
+    c.tests();
+    c.schedules();
+    c.exposes();
+    c.program_policy();
     for t in &f.types {
         // A type that is one of a few texts: each said once, none of them empty.
         let mut said = HashSet::new();
@@ -225,13 +248,37 @@ pub fn check(f: &File) -> Vec<String> {
                     format!("workflow `{}` has two inputs named `{}`", w.name, p.name),
                 );
             }
+            if p.ty == Type::Agent {
+                // Named where it works, it must say one thing.
+                let last = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
+                if f.agents.iter().any(|a| last(&a.name) == p.name) {
+                    c.err(
+                        w.line,
+                        format!(
+                            "`{}`, an input of `{}`, is also the name of an agent: give the input another name",
+                            p.name, w.name
+                        ),
+                    );
+                }
+            }
             // A default is a plain value: it cannot read what does not exist yet.
             if let Some(d) = &p.default {
                 c.names(d, &vec![], &mut vec![], w.line);
             }
         }
+        c.handed = w
+            .params
+            .iter()
+            .filter(|p| p.ty == Type::Agent)
+            .map(|p| p.name.clone())
+            .collect();
         let hears = w.body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)))
-            || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty());
+            || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty())
+            // An agent's own `on fail` says who hears of what it could not do.
+            || w.body.agents.iter().any(|r| f.agent_policy(&r.name).is_some())
+            // So does the `on fail` of an agent it holds and rests on: every
+            // agent that may be has one, or the program is refused for it.
+            || w.body.agents.iter().any(|r| r.handed && w.rests.contains(&r.name));
         // A workflow that hands nothing to an agent and asks nobody is plain
         // computing: whoever started it sees it end, as with any program.
         if !hears && works(&w.body.steps) && !w.from_task {
@@ -244,6 +291,9 @@ pub fn check(f: &File) -> Vec<String> {
         // workflow that runs it: that is checked where it is run.
         let inh = Inherited {
             has_agent: w.from_task,
+            agent: None,
+            bound: vec![],
+            open: w.from_task,
             has_fail: w.from_task,
             can_decide: w.from_task,
             autonomy: Autonomy::Auto,
@@ -365,6 +415,7 @@ impl<'a> Checker<'a> {
             let scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
             self.names(&r.body, &scopes, &mut vec![], r.line);
         }
+        self.fns_and_enums();
         fn asks<'b>(e: &'b Expr, out: &mut Vec<&'b str>) {
             match e {
                 Expr::Rule(n, args) => {
@@ -383,7 +434,7 @@ impl<'a> Checker<'a> {
                         asks(x, out);
                     }
                 }
-                Expr::List(items) => items.iter().for_each(|a| asks(a, out)),
+                Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|a| asks(a, out)),
                 _ => {}
             }
         }
@@ -594,7 +645,7 @@ impl<'a> Checker<'a> {
             .iter()
             .filter(|e| !e.apis.is_empty() || e.header.is_some())
         {
-            if e.url.is_none() {
+            if e.url.is_none() && e.url_var.is_none() {
                 self.err(
                     e.line,
                     format!("api `{}` has no `url`: where its requests go", e.name),
@@ -842,12 +893,55 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                if let Some(p) = w.params.iter().find(|p| p.default.is_none()) {
+                // What the run is given is written with the schedule: plain
+                // values, each for an input the workflow has.
+                for (name, value) in &s.inputs {
+                    match w.params.iter().find(|p| &p.name == name) {
+                        None => {
+                            let known: Vec<&str> =
+                                w.params.iter().map(|p| p.name.as_str()).collect();
+                            self.err(
+                                s.line,
+                                format!(
+                                    "schedule: `{}` has no input `{name}` (it takes: {})",
+                                    w.name,
+                                    known.join(", ")
+                                ),
+                            );
+                        }
+                        Some(p) if p.ty == Type::Agent => {
+                            self.agent_value(
+                                value,
+                                &vec![],
+                                s.line,
+                                &format!("schedule: `{name}`"),
+                            );
+                        }
+                        Some(_) => {
+                            let before = self.errs.len();
+                            self.names(value, &vec![], &mut vec![], s.line);
+                            if self.errs.len() > before {
+                                self.err(
+                                    s.line,
+                                    format!("schedule: `{name}` is given a value written out: nothing exists yet when a run starts on its own"),
+                                );
+                            }
+                        }
+                    }
+                    if s.inputs.iter().filter(|(n, _)| n == name).count() > 1 {
+                        self.err(s.line, format!("schedule: `{name}` is given twice"));
+                    }
+                }
+                if let Some(p) = w
+                    .params
+                    .iter()
+                    .find(|p| p.default.is_none() && !s.inputs.iter().any(|(n, _)| n == &p.name))
+                {
                     self.err(
                         s.line,
                         format!(
-                            "schedule: nobody is there to give `{}` when `{}` starts on its own: give every input a default",
-                            p.name, w.name
+                            "schedule: nobody is there to give `{}` when `{}` starts on its own: write `schedule ... with ({}: value)`, or give every input a default",
+                            p.name, w.name, p.name
                         ),
                     );
                 }
@@ -864,16 +958,223 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// An endpoint is a door to the outside: it says who may come through,
+    /// as whom, and it opens on a workflow that a stranger can start.
+    fn exposes(&mut self) {
+        fn nested<'b>(steps: &'b [Step], out: &mut Vec<&'b Expose>) {
+            for s in steps {
+                if let Step::Workflow(w) = s {
+                    out.extend(&w.body.exposes);
+                    nested(&w.body.steps, out);
+                }
+                for b in s.blocks() {
+                    nested(b, out);
+                }
+            }
+        }
+        let mut seen: Vec<(&str, &str)> = vec![];
+        for w in &self.f.workflows {
+            let mut inner = vec![];
+            nested(&w.body.steps, &mut inner);
+            for e in inner {
+                self.err(
+                    e.line,
+                    "an endpoint begins a run: `expose` goes in a workflow of the file, not in one nested in another".into(),
+                );
+            }
+            for e in &w.body.exposes {
+                let what = format!("expose \"{}\"", e.path);
+                if let Err(m) = crate::endpoint::path_ok(&e.path) {
+                    self.err(e.line, format!("{what}: {m}"));
+                }
+                for (path, other) in &seen {
+                    let (a, b) = (path.trim_end_matches('/'), e.path.trim_end_matches('/'));
+                    if a == b {
+                        self.err(
+                            e.line,
+                            format!("{what}: `{other}` is already exposed there: one path, one workflow"),
+                        );
+                    } else if a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/")) {
+                        self.err(
+                            e.line,
+                            format!("{what}: it and \"{path}\" (`{other}`) are one inside the other: what comes after an endpoint's path is its own (`/runs`, `/socket`)"),
+                        );
+                    }
+                }
+                seen.push((&e.path, &w.name));
+                if !self.f.roles.contains(&e.role) {
+                    let hint = near(&e.role, self.f.roles.iter().map(|r| r.as_str()));
+                    self.err(
+                        e.line,
+                        format!("{what}: role `{}` is not declared{hint}", e.role),
+                    );
+                } else if w
+                    .body
+                    .access
+                    .as_ref()
+                    .is_some_and(|a| !a.run.is_empty() && !a.run.contains(&e.role))
+                {
+                    self.err(
+                        e.line,
+                        format!(
+                            "{what}: `{}` may not run `{}` (see its `access`)",
+                            e.role, w.name
+                        ),
+                    );
+                }
+                if let Some(why) = w.not_startable() {
+                    self.err(e.line, format!("{what}: {why}"));
+                }
+                match (&e.key, e.open) {
+                    (None, false) => self.err(
+                        e.line,
+                        format!("{what}: say who may call it: `key: NAME_OF_A_VARIABLE` (callers present the token that variable holds), or `open: yes` for anyone who can reach the server"),
+                    ),
+                    (Some(_), true) => self.err(
+                        e.line,
+                        format!("{what}: it has a `key` and is `open`: one or the other"),
+                    ),
+                    (Some(k), false) if !k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => self.err(
+                        e.line,
+                        format!("{what}: `key` is the NAME of a variable on the server, in capitals (`SDR_KEY`), never the token itself"),
+                    ),
+                    _ => {}
+                }
+                if let Some((n, per)) = &e.limit {
+                    if *n < 1 {
+                        self.err(e.line, format!("{what}: `limit` is at least 1 request"));
+                    }
+                    if !["second", "minute", "hour", "day"].contains(&per.as_str()) {
+                        self.err(
+                            e.line,
+                            format!("{what}: `limit` is per `second`, `minute`, `hour` or `day`, not per `{per}`"),
+                        );
+                    }
+                }
+                for o in e.origins.iter().filter(|o| *o != "*") {
+                    let rest = o.strip_prefix("https://").or(o.strip_prefix("http://"));
+                    if rest.is_none_or(|r| {
+                        r.is_empty() || r.contains('/') || r.contains(char::is_whitespace)
+                    }) {
+                        self.err(
+                            e.line,
+                            format!("{what}: an origin is where a page comes from, `https://app.example.com`, with no path: \"{o}\" is not one (`origins: any` allows every page)"),
+                        );
+                    }
+                }
+                if let Some(d) = &e.wait {
+                    match crate::expr::duration_ms(d) {
+                        Some(ms) if (1_000..=600_000).contains(&ms) => {}
+                        _ => self.err(
+                            e.line,
+                            format!("{what}: `wait` is between 1s and 10m: a caller that waits holds a connection open"),
+                        ),
+                    }
+                }
+                // A stranger gives values, not the program's own workers.
+                for p in &w.params {
+                    if crate::expr::holds_agent(&p.ty, self.f) && p.default.is_none() {
+                        self.err(
+                            e.line,
+                            format!(
+                                "{what}: `{}` takes `{}`, which holds an agent: a caller from outside does not choose who works, so the input has a default (`{}: {} = ...`)",
+                                w.name,
+                                p.name,
+                                p.name,
+                                crate::expr::type_name(&p.ty)
+                            ),
+                        );
+                    }
+                }
+                if !self.f.context.is_empty() {
+                    self.err(
+                        e.line,
+                        format!(
+                            "{what}: a run begun from outside is given no context, and this program uses `{}`",
+                            self.f.context.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn err(&mut self, line: usize, msg: String) {
         self.errs.push(format!("line {line}: {msg}"));
     }
 
     fn ty(&mut self, t: &Type, line: usize) {
         match t {
-            Type::List(inner) => self.ty(inner, line),
+            Type::Optional(inner) if matches!(**inner, Type::Approval) => self.err(
+                line,
+                "an Approval is a person's yes or no: there is always one".into(),
+            ),
+            Type::List(inner) | Type::Optional(inner) => self.ty(inner, line),
+            Type::Tuple(parts) => {
+                for p in parts {
+                    if crate::expr::holds_agent(p, self.f) {
+                        self.err(
+                            line,
+                            "an agent is not kept in a tuple: give it a field of a type, where it has a name".into(),
+                        );
+                    }
+                    self.ty(p, line);
+                }
+            }
+            // `Page<Lead>`: the type it is made from, and what it is given.
+            Type::Named(n) if self.f.applied.contains_key(n) => {
+                let (base, args) = self.f.applied[n].clone();
+                match self.f.type_decl(&base).filter(|d| d.origin.is_none()) {
+                    None => {
+                        let hint = near(&base, self.types.iter().copied());
+                        self.err(line, format!("type `{base}` is not declared{hint}"))
+                    }
+                    Some(d) if d.params.is_empty() => self.err(
+                        line,
+                        format!("`{base}` takes no type: it is written `{base}`, not `{n}`"),
+                    ),
+                    Some(d) if d.params.len() != args.len() => self.err(
+                        line,
+                        format!(
+                            "`{base}` takes {} type(s) (`{base}<{}>`), and is given {}",
+                            d.params.len(),
+                            d.params.join(", "),
+                            args.len()
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+                for a in &args {
+                    self.ty(a, line);
+                }
+            }
             Type::Named(n) if !self.types.contains(n.as_str()) => {
                 let hint = near(n, self.types.iter().copied());
-                self.err(line, format!("type `{n}` is not declared{hint}"))
+                if self.f.trait_decl(n).is_some() {
+                    self.err(
+                        line,
+                        format!("`{n}` is a trait, not a type: a value is of one type. To take any type that answers to it, write `fn name<T: {n}>(x: T)`"),
+                    )
+                } else {
+                    self.err(line, format!("type `{n}` is not declared{hint}"))
+                }
+            }
+            // A type that takes types is no type until it is given them.
+            Type::Named(n) => {
+                if let Some(d) = self.f.type_decl(n).filter(|d| !d.params.is_empty()) {
+                    self.err(
+                        line,
+                        format!(
+                            "`{n}` takes {} type(s): write which, `{n}<{}>`",
+                            d.params.len(),
+                            d.params
+                                .iter()
+                                .map(|_| "Text")
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    );
+                }
             }
             _ => {}
         }
@@ -919,6 +1220,16 @@ impl<'a> Checker<'a> {
 
     fn bind(&mut self, scopes: &mut Scopes, name: &str, line: usize) {
         self.not_a_global(name, line);
+        // One name, one thing, all through the workflow: what its tasks
+        // rest on is read by that name.
+        if self.handed.contains(name) && !scopes.last().unwrap().contains(name) {
+            self.err(
+                line,
+                format!(
+                    "`{name}` is the agent this workflow is handed: give this value another name"
+                ),
+            );
+        }
         if !scopes.last_mut().unwrap().insert(name.to_string()) {
             self.err(
                 line,
@@ -941,6 +1252,7 @@ impl<'a> Checker<'a> {
             "run.started" => "use `before workflow`",
             "run.done" => "use `on finalize`",
             "run.failed" => "use `on error`",
+            "run.cancelled" | "workflow.cancelled" => "use `on cancel`",
             "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" | "run.spawned"
             | "run.migrated" => "no hook can see it",
             _ => return,
@@ -948,40 +1260,352 @@ impl<'a> Checker<'a> {
         self.err(line, format!("`on event {kind}` would never fire: {hint}"));
     }
 
-    /// A type that contains itself has no finite value to hand an agent.
+    /// A type may hold itself (a tree, a chain) as long as a value of it
+    /// can end: through a field that may be none, a list, or a shape of an
+    /// enum that does not hold it. One that cannot has no value at all.
     fn recursive_types(&mut self) {
-        fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
+        fn ends(t: &Type, done: &HashSet<&str>) -> bool {
             match t {
-                Type::List(inner) => named(inner, out),
-                Type::Named(n) => out.push(n),
-                _ => {}
+                Type::List(_) | Type::Optional(_) => true,
+                Type::Tuple(parts) => parts.iter().all(|p| ends(p, done)),
+                Type::Named(n) => done.contains(n.as_str()),
+                _ => true,
             }
         }
-        fn reaches(f: &File, from: &str, goal: &str, seen: &mut HashSet<String>) -> bool {
-            let Some(decl) = f.type_decl(from) else {
-                return false;
+        // The types a value of which can be written out, found by going
+        // round until no new one is.
+        let mut done: HashSet<&str> = HashSet::new();
+        loop {
+            let before = done.len();
+            for t in &self.f.types {
+                let all = |fields: &[(String, Type)]| fields.iter().all(|(_, ty)| ends(ty, &done));
+                let can = if !t.choices.is_empty() {
+                    true
+                } else if !t.variants.is_empty() {
+                    t.variants.iter().any(|v| all(&v.fields))
+                } else {
+                    all(&t.fields)
+                };
+                if can {
+                    done.insert(&t.name);
+                }
+            }
+            if done.len() == before {
+                break;
+            }
+        }
+        for t in self.f.types.iter().filter(|t| t.origin.is_none()) {
+            if done.contains(t.name.as_str()) {
+                continue;
+            }
+            // Said of the type that holds itself, not of one that only
+            // holds such a type.
+            let own = |ty: &Type| -> bool {
+                fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
+                    match t {
+                        Type::Tuple(parts) => parts.iter().for_each(|p| named(p, out)),
+                        Type::Named(n) => out.push(n),
+                        _ => {}
+                    }
+                }
+                let mut out = vec![];
+                named(ty, &mut out);
+                out.iter()
+                    .any(|n| !done.contains(n) && self.f.type_decl(n).is_some())
             };
-            let mut next = vec![];
-            for (_, ty) in &decl.fields {
-                named(ty, &mut next);
-            }
-            next.iter()
-                .any(|n| *n == goal || (seen.insert(n.to_string()) && reaches(f, n, goal, seen)))
+            let through: Vec<&str> = t
+                .fields
+                .iter()
+                .chain(t.variants.iter().flat_map(|v| v.fields.iter()))
+                .filter(|(_, ty)| own(ty))
+                .map(|(f, _)| f.as_str())
+                .collect();
+            let way = if t.variants.is_empty() {
+                format!(
+                    "let `{}` be none (`?`) or a list",
+                    through
+                        .first()
+                        .copied()
+                        .unwrap_or("the field that holds it")
+                )
+            } else {
+                "give it a shape that does not hold it".to_string()
+            };
+            self.errs.push(format!(
+                "line {}: type `{}` contains itself with no way to end: every value of it would hold another. To hold itself, {way}",
+                t.line, t.name
+            ));
         }
-        for t in &self.f.types {
-            if reaches(self.f, &t.name, &t.name, &mut HashSet::new()) {
-                self.errs.push(format!(
-                    "line {}: type `{}` contains itself",
-                    t.line, t.name
-                ));
+    }
+
+    /// An agent named where it works (`agent:`, `agents:`, `by:`): it
+    /// exists, and it is given what it takes. Named with nothing, it is the
+    /// agent as a workflow above gave it its inputs, or with its defaults.
+    /// One handed to the workflow comes as it was given.
+    fn agent_use(&mut self, r: &AgentRef, scopes: &Scopes, inh: &Inherited<'a>) {
+        if r.handed {
+            self.held(r, scopes, "agent");
+            return;
+        }
+        if self.agent_given(r, scopes) && r.args.is_empty() {
+            self.agent_ready(&r.name, inh, r.line, &format!("`{}`", r.name));
+        }
+    }
+
+    /// A name that is no agent of the program, where an agent works: a
+    /// value that holds one. It exists here, and is named alone: the agent
+    /// comes with what it was given where it was made.
+    fn held(&mut self, r: &AgentRef, scopes: &Scopes, what: &str) {
+        if !scopes.iter().any(|s| s.contains(&r.name)) && self.f.func(&r.name).is_some() {
+            self.err(
+                r.line,
+                format!(
+                    "`{0}` is an `fn`: where an agent works, name the agent or a value that holds one. Give what `{0}` works out a name first (`let who = {0}(...)`), then name `who`",
+                    r.name
+                ),
+            );
+        } else if !scopes.iter().any(|s| s.contains(&r.name)) {
+            let known: Vec<&str> = self
+                .f
+                .agents
+                .iter()
+                .map(|a| a.name.as_str())
+                .chain(scopes.iter().flatten().map(String::as_str))
+                .collect();
+            let hint = near(&r.name, known.into_iter());
+            self.err(r.line, format!("{what} `{}` is not declared{hint}", r.name));
+        } else if !r.args.is_empty() {
+            self.err(
+                r.line,
+                format!(
+                    "`{}` holds an agent, which comes with what it was given: it is named alone",
+                    r.name
+                ),
+            );
+        }
+    }
+
+    /// An agent named alone in an expression has what it needs: a workflow
+    /// around gave it its inputs, or every one of them has a default.
+    fn agent_alone(&mut self, name: &str, line: usize) {
+        let Some(a) = self.f.agent(name) else { return };
+        let (bound, open) = &self.around;
+        if a.required() > 0 && !bound.iter().any(|b| b == name) && !open {
+            self.err(
+                line,
+                format!(
+                    "agent `{name}` takes inputs and nothing here gives them: write `{}`",
+                    a.signature()
+                ),
+            );
+        }
+    }
+
+    /// `senior(company, effort: "high")` in an expression: the agent is
+    /// declared, and given what it takes.
+    fn agent_made(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        given: &[Option<String>],
+        scopes: &Scopes,
+        locals: &mut Vec<String>,
+        line: usize,
+    ) {
+        let Some(a) = self.f.agent(name) else {
+            let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
+            self.err(line, format!("agent `{name}` is not declared{hint}"));
+            return;
+        };
+        for x in args {
+            self.names(x, scopes, locals, line);
+        }
+        if args.is_empty() {
+            self.agent_alone(name, line);
+            return;
+        }
+        match crate::link::in_order(&format!("agent `{name}`"), args, given, &a.params) {
+            Err(errs) => errs.into_iter().for_each(|e| self.err(line, e)),
+            Ok(ordered) if ordered.len() < a.required() || ordered.len() > a.params.len() => self
+                .err(
+                    line,
+                    format!(
+                        "agent `{name}` takes {} input(s), got {}: it is `{}`",
+                        a.params.len(),
+                        ordered.len(),
+                        a.signature()
+                    ),
+                ),
+            Ok(_) => {}
+        }
+    }
+
+    /// The agent exists, and what it is given can be read here and is as
+    /// many values as it takes. Whether it is declared.
+    fn agent_given(&mut self, r: &AgentRef, scopes: &Scopes) -> bool {
+        let Some(a) = self.f.agent(&r.name) else {
+            if self.f.func(&r.name).is_some() {
+                self.err(
+                    r.line,
+                    format!(
+                        "`{0}` is an `fn`: where an agent works, name the agent or a value that holds one. Give what `{0}` works out a name first (`let who = {0}(...)`), then name `who`",
+                        r.name
+                    ),
+                );
+                return false;
+            }
+            let hint = near(&r.name, self.f.agents.iter().map(|a| a.name.as_str()));
+            self.err(r.line, format!("agent `{}` is not declared{hint}", r.name));
+            return false;
+        };
+        for x in &r.args {
+            self.names(x, scopes, &mut vec![], r.line);
+        }
+        if !r.args.is_empty() && (r.args.len() < a.required() || r.args.len() > a.params.len()) {
+            self.err(
+                r.line,
+                format!(
+                    "agent `{}` takes {} input(s), got {}: it is `{}`",
+                    r.name,
+                    a.params.len(),
+                    r.args.len(),
+                    a.signature()
+                ),
+            );
+        }
+        true
+    }
+
+    /// A value that must be an agent, where nothing is running yet (a
+    /// default, a schedule's input, a test's): given plain values, with
+    /// nothing left for someone else to give. That it is an agent is the
+    /// type checker's to say.
+    fn agent_value(&mut self, e: &Expr, scopes: &Scopes, line: usize, what: &str) {
+        let before = self.errs.len();
+        self.names(e, scopes, &mut vec![], line);
+        if self.errs.len() > before {
+            self.err(line, format!("{what} names an agent, given values written out: `senior`, or `senior(\"Nord\")`"));
+        }
+    }
+
+    /// An agent named with nothing in brackets has what it needs: a workflow
+    /// above gave it its inputs, or every one of them has a default.
+    fn agent_ready(&mut self, name: &str, inh: &Inherited<'a>, line: usize, what: &str) {
+        let Some(a) = self.f.agent(name) else {
+            return;
+        };
+        if a.required() > 0 && !inh.bound.contains(&name) && !inh.open {
+            self.err(
+                line,
+                format!(
+                    "{what}: agent `{name}` takes inputs and nothing here gives them: write `{}`, or name it with its inputs on a workflow above (`agents: [...]`)",
+                    a.signature()
+                ),
+            );
+        }
+    }
+
+    /// Whoever a failed task is handed up to has what it needs, where the
+    /// task stands. One written with its values was looked at where it is
+    /// written; one handed to the workflow comes as it was given.
+    fn escalations(&mut self, acts: &[Action], inh: &Inherited<'a>, line: usize) {
+        for act in acts {
+            if let Action::Escalate(r) = act {
+                if !r.handed && r.args.is_empty() {
+                    self.agent_ready(&r.name, inh, line, &format!("`escalate to {}`", r.name));
+                }
             }
         }
     }
 
-    fn agent_ref(&mut self, name: &str, line: usize) {
-        if self.f.agent(name).is_none() {
-            let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
-            self.err(line, format!("agent `{name}` is not declared{hint}"));
+    /// `escalate to senior(company)`: what it gives can be read where the
+    /// policy is written, and is as many values as the agent takes.
+    fn escalation_values(&mut self, acts: &[Action], scopes: &Scopes) {
+        for act in acts {
+            if let Action::Escalate(r) = act {
+                if r.handed && !scopes.iter().any(|s| s.contains(&r.name)) {
+                    let known: Vec<&str> = self.f.agents.iter().map(|a| a.name.as_str()).collect();
+                    self.err(
+                        r.line,
+                        format!(
+                            "`escalate to {}`: no agent of that name (there is: {})",
+                            r.name,
+                            known.join(", ")
+                        ),
+                    );
+                } else if r.handed {
+                    self.held(r, scopes, "agent");
+                } else if !r.args.is_empty() {
+                    self.agent_given(r, scopes);
+                }
+            }
+        }
+    }
+
+    /// What a hook tells people names things that exist. `known` is what
+    /// could be read where the hook is played.
+    fn words(&mut self, acts: &[Action], known: &Scopes, line: usize, reads: &str) {
+        for act in acts {
+            let (what, msg) = match act {
+                Action::Notify(role, msg) => (format!("`notify {role}`"), msg),
+                Action::Ask(role, msg, _) => (format!("`ask {role}`"), msg),
+                _ => continue,
+            };
+            let mut read = vec![];
+            for p in msg {
+                if let Part::Expr(e) = p {
+                    crate::expr::reads(e, &mut vec![], &mut read);
+                }
+            }
+            read.sort();
+            read.dedup();
+            for name in read {
+                if known.iter().any(|s| s.contains(&name)) {
+                    continue;
+                }
+                let hint = near(&name, known.iter().flatten().map(String::as_str));
+                self.err(
+                    line,
+                    format!("{what}: its message reads `{name}`, and nothing by that name exists here{hint}: {reads}"),
+                );
+            }
+        }
+    }
+
+    /// Every name the steps of a workflow give a value to, however deep.
+    fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
+        for s in steps {
+            match s {
+                Step::Task(t) => {
+                    out.insert(t.out_name.clone());
+                }
+                Step::Workflow(w) => {
+                    out.extend(w.out_name.clone());
+                    Self::bound_names(&w.body.steps, out);
+                }
+                Step::Run(r) => {
+                    out.insert(r.out_name.clone());
+                }
+                Step::Ask(a) => {
+                    out.insert(a.out_name.clone());
+                }
+                Step::Call(c) => {
+                    out.insert(c.out_name.clone());
+                }
+                Step::Let(name, ..) => {
+                    out.insert(name.clone());
+                }
+                Step::For(f) => {
+                    out.extend(f.bind.clone());
+                    out.insert(f.var.clone());
+                }
+                Step::If(i) => out.extend(i.bind.clone()),
+                Step::Repeat(r) => out.extend(r.bind.clone()),
+                _ => {}
+            }
+            for b in s.blocks() {
+                Self::bound_names(b, out);
+            }
         }
     }
 
@@ -991,12 +1615,120 @@ impl<'a> Checker<'a> {
             if !seen.insert(&a.name) {
                 self.err(a.line, format!("agent `{}` is declared twice", a.name));
             }
+            // What it is given: each input once, of a type that exists, with
+            // a plain value for a default.
+            let mut inputs = HashSet::new();
+            for p in &a.params {
+                self.ty(&p.ty, a.line);
+                self.not_a_global(&p.name, a.line);
+                if !inputs.insert(&p.name) {
+                    self.err(
+                        a.line,
+                        format!("agent `{}` has two inputs named `{}`", a.name, p.name),
+                    );
+                }
+                if let Some(d) = &p.default {
+                    self.names(d, &vec![], &mut vec![], a.line);
+                }
+            }
+            // Its text reads its inputs and the imported texts: an agent is
+            // declared outside every workflow and sees none of their values.
+            if let Some(parts) = &a.system_parts {
+                let scope: Scopes = vec![a
+                    .params
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .chain(self.f.texts.iter().map(|t| t.name.clone()))
+                    .collect()];
+                let before = self.errs.len();
+                self.parts(parts, &scope, a.line);
+                if self.errs.len() > before {
+                    let inputs = if a.params.is_empty() {
+                        format!("give it an input, `agent {}(name: Text) {{ ... }}`", a.name)
+                    } else {
+                        format!("its inputs are `{}`", a.signature())
+                    };
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: its `system` text reads only what the agent is given: {inputs}; write `\\{{` for a brace that is not a value",
+                            a.name
+                        ),
+                    );
+                }
+            }
+            if let Some((acts, line)) = &a.on_fail {
+                self.policy(acts, *line);
+                // What it tells people, and what it gives whoever it hands
+                // the task up to, reads what the agent itself is given.
+                let scope: Scopes = vec![a
+                    .params
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .chain(self.f.context.iter().cloned())
+                    .chain(self.f.texts.iter().map(|t| t.name.clone()))
+                    .chain(["today".to_string(), "started".to_string()])
+                    .collect()];
+                self.escalation_values(acts, &scope);
+                self.words(
+                    acts,
+                    &scope,
+                    *line,
+                    &format!(
+                        "an agent's `on fail` reads what the agent is given (`{}`)",
+                        a.signature()
+                    ),
+                );
+                if acts
+                    .iter()
+                    .any(|x| matches!(x, Action::Escalate(n) if n.name == a.name))
+                {
+                    self.err(
+                        *line,
+                        format!("agent `{}` escalates to itself: name the agent that takes what it could not do", a.name),
+                    );
+                } else if let Some(ring) = self.escalation_ring(&a.name) {
+                    self.err(
+                        *line,
+                        format!(
+                            "agent `{}` escalates in a ring ({}): the task would never reach a person",
+                            a.name,
+                            ring.join(" -> ")
+                        ),
+                    );
+                }
+            }
+            let gives = |setting: &str| a.given.iter().any(|(k, _)| k == setting);
+            if let Some(t) = &a.timeout {
+                if a.provider != "remote" {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `timeout` is how long a task waits for a `remote` agent's run; a model's turn has its own", a.name),
+                    );
+                } else if !crate::expr::duration_ms(t)
+                    .is_some_and(|ms| (1_000..=86_400_000).contains(&ms))
+                {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `timeout` is between 1s and 24h", a.name),
+                    );
+                }
+            }
+            if a.provider == "local" && gives("model") {
+                self.err(
+                    a.line,
+                    format!(
+                        "agent `{}` is `local`: its model is fetched and served before a run begins, so it is written out, not given by an input",
+                        a.name
+                    ),
+                );
+            }
             match a.provider.as_str() {
-                "anthropic" | "openai" if a.model.is_empty() => {
+                "anthropic" | "openai" if a.model.is_empty() && !gives("model") => {
                     self.err(a.line, format!("agent `{}` needs a `model`", a.name))
                 }
                 "anthropic" | "openai" => {}
-                "http" if a.url.is_none() => self.err(
+                "http" if a.url.is_none() && a.url_var.is_none() && !gives("url") => self.err(
                     a.line,
                     format!("agent `{}` is `http`: it needs a `url`", a.name),
                 ),
@@ -1009,7 +1741,7 @@ impl<'a> Checker<'a> {
                         a.name
                     ),
                 ),
-                "local" if a.url.is_some() => self.err(
+                "local" if a.url.is_some() || a.url_var.is_some() || gives("url") => self.err(
                     a.line,
                     format!(
                         "agent `{}` is `local`: the engine starts its server, so it has no `url` (an `openai` agent does)",
@@ -1017,17 +1749,44 @@ impl<'a> Checker<'a> {
                     ),
                 ),
                 "local" => {}
+                // A workflow another engine exposes: the whole task goes
+                // to it, and it works with what is its own.
+                "remote" => {
+                    if a.url.is_none() && a.url_var.is_none() && !gives("url") {
+                        self.err(
+                            a.line,
+                            format!("agent `{}` is `remote`: it needs the `url` of the endpoint its tasks are handed to", a.name),
+                        );
+                    }
+                    let theirs = [
+                        ("model", !a.model.is_empty() || a.model_ref.is_some() || gives("model")),
+                        ("system", a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some()),
+                        ("thinking", a.thinking.is_some() || gives("thinking")),
+                        ("tool_calls", a.tool_calls.is_some()),
+                        ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
+                        ("serve", a.serve.is_some()),
+                    ];
+                    for (setting, _) in theirs.iter().filter(|(_, set)| *set) {
+                        self.err(
+                            a.line,
+                            format!(
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`",
+                                a.name
+                            ),
+                        );
+                    }
+                }
                 "" => self.err(
                     a.line,
                     format!(
-                        "agent `{}` needs a `provider`: anthropic, openai, local or http",
+                        "agent `{}` needs a `provider`: anthropic, openai, local, http or remote",
                         a.name
                     ),
                 ),
                 other => self.err(
                     a.line,
                     format!(
-                        "agent `{}`: unknown provider `{other}` (anthropic, openai, local or http)",
+                        "agent `{}`: unknown provider `{other}` (anthropic, openai, local, http or remote)",
                         a.name
                     ),
                 ),
@@ -1147,15 +1906,26 @@ impl<'a> Checker<'a> {
                     if let Some(why) = w.not_startable() {
                         self.err(t.line, format!("test \"{}\": {why}", t.name));
                     }
-                    for (arg, _) in &t.args {
-                        if !w.params.iter().any(|p| &p.name == arg) {
-                            self.err(
+                    for (arg, value) in &t.args {
+                        match w.params.iter().find(|p| &p.name == arg) {
+                            None => self.err(
                                 t.line,
                                 format!(
                                     "test \"{}\": `{}` has no input `{arg}`",
                                     t.name, t.workflow
                                 ),
-                            );
+                            ),
+                            // An agent handed to the workflow, as a
+                            // workflow that ran it would hand it.
+                            Some(p) if p.ty == Type::Agent => {
+                                self.agent_value(
+                                    value,
+                                    &vec![],
+                                    t.line,
+                                    &format!("test \"{}\": `{arg}`", t.name),
+                                );
+                            }
+                            Some(_) => {}
                         }
                     }
                 }
@@ -1191,6 +1961,14 @@ impl<'a> Checker<'a> {
                                 t.name
                             ),
                         )
+                    }
+                    TestStep::Cancel(role, _) => {
+                        self.role(role, t.line);
+                        if let Some(w) = self.f.workflow(&t.workflow) {
+                            if let Err(why) = crate::runtime::may_cancel(w, role, &t.role) {
+                                self.err(t.line, format!("test \"{}\": {why}", t.name));
+                            }
+                        }
                     }
                     TestStep::Answer(n, _, _)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
@@ -1272,6 +2050,31 @@ impl<'a> Checker<'a> {
     }
 
     /// A failure policy must end with a human hearing about it.
+    /// The agents a task would go round for ever: each one's own `on fail`
+    /// hands it to the next, and the last hands it back to the first.
+    fn escalation_ring(&self, from: &str) -> Option<Vec<String>> {
+        fn walk(f: &File, at: &str, goal: &str, path: &mut Vec<String>) -> bool {
+            for act in f.agent_policy(at).unwrap_or(&[]) {
+                if let Action::Escalate(next) = act {
+                    if next.name == goal {
+                        path.push(goal.to_string());
+                        return true;
+                    }
+                    if !path.contains(&next.name) {
+                        path.push(next.name.clone());
+                        if walk(f, &next.name, goal, path) {
+                            return true;
+                        }
+                        path.pop();
+                    }
+                }
+            }
+            false
+        }
+        let mut path = vec![from.to_string()];
+        walk(self.f, from, from, &mut path).then_some(path)
+    }
+
     fn policy(&mut self, acts: &[Action], line: usize) {
         let mut heard = false;
         // The order written is the order played: retries, then who is told,
@@ -1280,20 +2083,7 @@ impl<'a> Checker<'a> {
         for a in acts {
             let (this, name) = match a {
                 Action::Retry(_) => (0, "retry"),
-                Action::Escalate(agent) => {
-                    if self.f.agent(agent).is_none() {
-                        let known: Vec<&str> =
-                            self.f.agents.iter().map(|a| a.name.as_str()).collect();
-                        self.err(
-                            line,
-                            format!(
-                                "`escalate to {agent}`: no agent of that name (there is: {})",
-                                known.join(", ")
-                            ),
-                        );
-                    }
-                    (1, "escalate")
-                }
+                Action::Escalate(_) => (1, "escalate"),
                 Action::Notify(..) => (2, "notify"),
                 Action::Ask(..) => (3, "ask"),
                 Action::Abort => (3, "abort"),
@@ -1437,24 +2227,69 @@ impl<'a> Checker<'a> {
         if let Some(s) = &b.system {
             self.parts(s, scopes, w.line);
         }
-        if let Some(a) = &b.agent {
-            self.agent_ref(a, w.line);
-            inh.has_agent = true;
+        // The agents that work here, each given what it takes from what
+        // the workflow can read as it begins.
+        let mut named = HashSet::new();
+        for r in &b.agents {
+            self.agent_use(r, scopes, &inh);
+            if !named.insert(&r.name) {
+                self.err(
+                    r.line,
+                    format!("`{}` names agent `{}` twice", w.name, r.name),
+                );
+            }
         }
+        if let Some(first) = b.agents.first() {
+            inh.has_agent = true;
+            inh.agent = Some(&first.name);
+            inh.bound.extend(b.agents.iter().map(|r| r.name.as_str()));
+        }
+        let around = std::mem::replace(
+            &mut self.around,
+            (inh.bound.iter().map(|n| n.to_string()).collect(), inh.open),
+        );
+        // What a hook of this workflow tells people may name anything the
+        // workflow reads or produces: it is played at every step below, so
+        // what is not there yet shows as `{?}`. A name nothing ever bears
+        // is a slip, and is refused.
+        let mut within = HashSet::new();
+        Self::bound_names(&b.steps, &mut within);
+        let mut known: Scopes = scopes.clone();
+        known.push(within);
+        let reads = format!(
+            "a hook of `{}` reads its inputs and what its steps produce",
+            w.name
+        );
         for h in &b.hooks {
             match h {
                 Hook::OnFail(acts, line) => {
                     self.policy(acts, *line);
+                    self.escalations(acts, &inh, *line);
+                    // Given once, as the workflow begins: from what it
+                    // reads then.
+                    self.escalation_values(acts, scopes);
+                    self.words(acts, &known, *line, &reads);
                     inh.has_fail = true;
                 }
-                Hook::Before(_, acts) => self.observers(acts, "before"),
-                Hook::After(_, acts) => self.observers(acts, "after"),
-                Hook::OnEvent(kind, acts) => {
-                    self.hookable(kind, w.line);
-                    self.observers(acts, "on event")
+                Hook::Before(_, acts)
+                | Hook::After(_, acts)
+                | Hook::OnEvent(_, acts)
+                | Hook::OnError(acts)
+                | Hook::OnCancel(acts)
+                | Hook::OnFinalize(acts) => {
+                    match h {
+                        Hook::Before(..) => self.observers(acts, "before"),
+                        Hook::After(..) => self.observers(acts, "after"),
+                        Hook::OnEvent(kind, _) => {
+                            self.hookable(kind, w.line);
+                            self.observers(acts, "on event")
+                        }
+                        Hook::OnError(_) => self.observers(acts, "on error"),
+                        Hook::OnCancel(_) => self.observers(acts, "on cancel"),
+                        _ => self.observers(acts, "on finalize"),
+                    }
+                    self.words(acts, &known, w.line, &reads);
                 }
-                Hook::OnError(acts) => self.observers(acts, "on error"),
-                Hook::OnFinalize(acts) => self.observers(acts, "on finalize"),
                 Hook::Gate(pattern, cond, _) => {
                     // Read at every tool call below: only what exists here.
                     self.names(cond, scopes, &mut vec![], w.line);
@@ -1527,6 +2362,7 @@ impl<'a> Checker<'a> {
             ),
             _ => {}
         }
+        self.around = around;
     }
 
     fn steps(&mut self, steps: &'a [Step], scopes: &mut Scopes, inh: &Inherited<'a>, in_for: bool) {
@@ -1543,7 +2379,38 @@ impl<'a> Checker<'a> {
             match s {
                 Step::Task(t) => self.task(t, scopes, inh),
                 Step::Workflow(w) => {
-                    scopes.push(HashSet::new());
+                    // What it is given is read where it stands, and is its
+                    // own from there on.
+                    let mut own = HashSet::new();
+                    for p in &w.params {
+                        self.ty(&p.ty, w.line);
+                        self.not_a_global(&p.name, w.line);
+                        if self.handed.contains(&p.name) {
+                            self.err(
+                                w.line,
+                                format!("`{}` is the agent this workflow is handed: give this input of `{}` another name", p.name, w.name),
+                            );
+                        }
+                        if p.ty == Type::Agent && self.f.agent(&p.name).is_some() {
+                            self.err(
+                                w.line,
+                                format!(
+                                    "`{}`, an input of `{}`, is also the name of an agent: give the input another name",
+                                    p.name, w.name
+                                ),
+                            );
+                        }
+                        if let Some(d) = &p.default {
+                            self.names(d, scopes, &mut vec![], w.line);
+                        }
+                        if !own.insert(p.name.clone()) {
+                            self.err(
+                                w.line,
+                                format!("workflow `{}` has two inputs named `{}`", w.name, p.name),
+                            );
+                        }
+                    }
+                    scopes.push(own);
                     self.workflow(w, scopes, inh.clone());
                     scopes.pop();
                     if let Some(n) = &w.out_name {
@@ -1582,7 +2449,43 @@ impl<'a> Checker<'a> {
                                         ),
                                     );
                                 }
-                                if t.on_fail.is_none() && !inh.has_fail {
+                                // Its agent is the one it names, or this
+                                // workflow's: what that agent does on a
+                                // failure is the task's, unless it says.
+                                let performer =
+                                    t.by.as_ref().map(|b| b.name.as_str()).or(inh.agent);
+                                let theirs = performer.and_then(|n| self.f.agent_policy(n));
+                                if let (None, Some(acts)) = (&t.on_fail, theirs) {
+                                    self.escalations(acts, inh, r.line);
+                                }
+                                if let Some(acts) = &t.on_fail {
+                                    self.escalations(acts, inh, r.line);
+                                }
+                                // Named with nothing, an agent that takes
+                                // inputs is the one this workflow names.
+                                if let Some(b) = t.by.as_ref().filter(|b| b.args.is_empty()) {
+                                    self.agent_ready(
+                                        &b.name,
+                                        inh,
+                                        r.line,
+                                        &format!(
+                                            "`run {}`, whose task is `by: {}`",
+                                            r.target, b.name
+                                        ),
+                                    );
+                                }
+                                // An agent it holds as a value: every agent
+                                // that may be is looked at once the whole
+                                // program is read.
+                                let leaned = match &t.by {
+                                    Some(b) => b.handed,
+                                    None => inh.agent.is_some_and(|n| self.f.agent(n).is_none()),
+                                };
+                                if t.on_fail.is_none()
+                                    && theirs.is_none()
+                                    && !inh.has_fail
+                                    && !leaned
+                                {
                                     self.err(
                                         r.line,
                                         format!(
@@ -1629,8 +2532,12 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
-                    for a in &r.args {
-                        self.names(a, scopes, &mut vec![], r.line);
+                    for (i, a) in r.args.iter().enumerate() {
+                        // What goes to an `Agent` input names an agent.
+                        match r.agents.get(i).and_then(|x| x.as_ref()) {
+                            Some(agent) => self.agent_use(agent, scopes, inh),
+                            None => self.names(a, scopes, &mut vec![], r.line),
+                        }
                     }
                     self.bind(scopes, &r.out_name, r.line);
                 }
@@ -1656,6 +2563,12 @@ impl<'a> Checker<'a> {
                             .cloned()
                             .collect();
                         self.observers(&told, "timeout");
+                        self.words(
+                            &told,
+                            scopes,
+                            a.line,
+                            "what a `timeout` tells people reads what the step can read",
+                        );
                         if acts.is_empty() {
                             self.err(a.line, "`timeout` needs what to do then: `then notify ...` or `then abort`".into());
                         }
@@ -1912,16 +2825,66 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        match &t.on_fail {
-            Some(acts) => self.policy(acts, t.line),
-            None if !inh.has_fail => self.err(
+        // What a failed task does: what it says itself, else what its agent
+        // says, else what the workflows around it say, from the inside out.
+        let performer = t.by.as_ref().map(|b| b.name.as_str()).or(inh.agent);
+        // A remote agent is a workflow on another engine: it works with
+        // its own tools, and is asked for a result, not for calls.
+        if let Some(remote) = performer
+            .and_then(|n| self.f.agent(n))
+            .filter(|a| a.provider == "remote")
+        {
+            for (what, names) in [
+                ("tools", &t.tools),
+                ("requires", &t.requires),
+                ("answer", &t.answer_from),
+            ] {
+                if !names.is_empty() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "task `{}` is given to `{}`, a remote agent, which works with its own tools: `{what}: [{}]` cannot be handed over",
+                            t.name,
+                            remote.name,
+                            names.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+        let theirs = performer.and_then(|n| self.f.agent_policy(n));
+        match (&t.on_fail, theirs) {
+            (Some(acts), _) => {
+                self.policy(acts, t.line);
+                self.escalations(acts, inh, t.line);
+                self.escalation_values(acts, scopes);
+                self.words(
+                    acts,
+                    scopes,
+                    t.line,
+                    &format!(
+                        "the `on fail` of task `{}` reads what the task can read",
+                        t.name
+                    ),
+                );
+            }
+            (None, Some(acts)) => self.escalations(acts, inh, t.line),
+            // An agent held as a value: every agent it may be has an
+            // `on fail`, which is looked at once the whole program is read.
+            (None, None)
+                if !inh.has_fail
+                    && match &t.by {
+                        Some(b) => b.handed,
+                        None => inh.agent.is_some_and(|n| self.f.agent(n).is_none()),
+                    } => {}
+            (None, None) if !inh.has_fail => self.err(
                 t.line,
                 format!(
-                    "task `{}` has no `on fail`, here or above: a failure would go unheard",
+                    "task `{}` has no `on fail`, on it, on its agent or above: a failure would go unheard",
                     t.name
                 ),
             ),
-            None => {}
+            (None, None) => {}
         }
         if let Some(a) = t.autonomy {
             if a < inh.autonomy {
@@ -1946,7 +2909,7 @@ impl<'a> Checker<'a> {
             }
         }
         match &t.by {
-            Some(a) => self.agent_ref(a, t.line),
+            Some(a) => self.agent_use(a, scopes, inh),
             None if !inh.has_agent => self.err(
                 t.line,
                 format!(
@@ -2096,10 +3059,380 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// The names of a block: each `let` reads those before it.
+    /// `Outcome::Lost`: a shape said with its enum before it, which that
+    /// enum does not have. What to say of it, when that is the case.
+    fn no_shape(&self, name: &str) -> Option<String> {
+        let (of, shape) = name.rsplit_once("::")?;
+        let t = self.f.type_decl(of)?;
+        let short = of.rsplit("::").next().unwrap_or(of);
+        if t.variants.is_empty() {
+            return Some(format!(
+                "`{short}` is not an enum: it has no shape `{shape}`"
+            ));
+        }
+        let has: Vec<&str> = t.variants.iter().map(|v| v.tag()).collect();
+        Some(format!(
+            "enum `{short}` has no shape `{shape}` (it has: {})",
+            has.join(", ")
+        ))
+    }
+
+    fn block_names(&mut self, b: &Block, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
+        let before = locals.len();
+        for (name, e) in &b.lets {
+            self.names(e, scopes, locals, line);
+            if locals[before..].contains(name) {
+                self.err(
+                    line,
+                    format!("`{name}` is named twice between these braces: a name says one thing"),
+                );
+            }
+            locals.push(name.clone());
+        }
+        self.names(&b.value, scopes, locals, line);
+        locals.truncate(before);
+    }
+
+    /// What a call gives is what the declaration takes: no value too many,
+    /// each name one of its inputs and given once, none left out that has
+    /// no default. `fields`: what is given are the parts of a shape, of
+    /// which one that may be none may be left out.
+    fn call_given(
+        &mut self,
+        what: &str,
+        params: &[Param],
+        args: &[Expr],
+        names: &[Option<String>],
+        fields: bool,
+        line: usize,
+    ) {
+        let takes = || -> String {
+            if params.is_empty() {
+                "nothing".into()
+            } else {
+                params
+                    .iter()
+                    .map(|p| format!("{}: {}", p.name, crate::expr::type_name(&p.ty)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let mut given: Vec<&str> = vec![];
+        for (i, _) in args.iter().enumerate() {
+            match names.get(i).cloned().flatten() {
+                Some(n) => match params.iter().find(|p| p.name == n) {
+                    Some(p) if given.contains(&p.name.as_str()) => {
+                        self.err(line, format!("{what} is given `{n}` twice"))
+                    }
+                    Some(p) => given.push(&p.name),
+                    None => self.err(
+                        line,
+                        format!("{what} takes no `{n}` (it takes {})", takes()),
+                    ),
+                },
+                None => match params.get(i) {
+                    Some(p) => given.push(&p.name),
+                    None => {
+                        self.err(
+                            line,
+                            format!(
+                                "{what} takes {} value(s) ({}), got {}",
+                                params.len(),
+                                takes(),
+                                args.len()
+                            ),
+                        );
+                        return;
+                    }
+                },
+            }
+        }
+        for p in params {
+            let optional = fields && matches!(p.ty, Type::Optional(_));
+            if !given.contains(&p.name.as_str()) && p.default.is_none() && !optional {
+                self.err(
+                    line,
+                    format!("{what} is not given `{}` (it takes {})", p.name, takes()),
+                );
+            }
+        }
+    }
+
+    /// `Sent(to: "ana", at: 3)`, or `Skipped`: a shape, given what it carries.
+    fn shape_given(&mut self, name: &str, args: &[Expr], names: &[Option<String>], line: usize) {
+        let Some((_, shape)) = self.f.variant(name) else {
+            return;
+        };
+        let what = format!("`{}`", shape.tag());
+        self.call_given(&what, &shape.params(), args, names, true, line);
+    }
+
+    /// What an arm takes names shapes that exist, and their parts.
+    fn pattern(&mut self, p: &Pattern, line: usize) {
+        let Pattern::Variant(name, parts) = p else {
+            return;
+        };
+        let Some((decl, shape)) = self.f.variant(name) else {
+            let hint = near(
+                name,
+                self.f
+                    .types
+                    .iter()
+                    .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
+            );
+            self.err(
+                line,
+                format!("`{name}` is not a shape of any enum{hint}. (A name an arm gives to what it takes begins with a small letter.)"),
+            );
+            return;
+        };
+        let carries: Vec<&str> = shape.fields.iter().map(|(f, _)| f.as_str()).collect();
+        let in_order = parts.iter().filter(|(n, _)| n.is_none()).count();
+        if in_order > 0
+            && in_order + parts.iter().filter(|(n, _)| n.is_some()).count() > carries.len()
+            || (in_order > 0 && in_order != carries.len() && parts.iter().all(|(n, _)| n.is_none()))
+        {
+            self.err(
+                line,
+                format!(
+                    "`{}` of {} carries {}: take each in order (`_` for one that does not matter), or by name",
+                    shape.tag(),
+                    decl.name,
+                    if carries.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        carries.join(", ")
+                    }
+                ),
+            );
+        }
+        let mut seen: Vec<&str> = vec![];
+        for (i, (by_name, sub)) in parts.iter().enumerate() {
+            let field = match by_name {
+                Some(n) => {
+                    if !carries.contains(&n.as_str()) {
+                        self.err(
+                            line,
+                            format!(
+                                "`{}` carries no `{n}` (it carries: {})",
+                                shape.tag(),
+                                carries.join(", ")
+                            ),
+                        );
+                    }
+                    Some(n.as_str())
+                }
+                None => carries.get(i).copied(),
+            };
+            if let Some(f) = field {
+                if seen.contains(&f) {
+                    self.err(
+                        line,
+                        format!("this arm takes `{f}` of `{}` twice", shape.tag()),
+                    );
+                }
+                seen.push(f);
+            }
+            self.pattern(sub, line);
+        }
+    }
+
+    /// An `fn` works a value out from what it is given: its inputs and
+    /// their defaults, its `let`s, and nothing from around it. An `enum`
+    /// names its shapes, each once in the program.
+    fn fns_and_enums(&mut self) {
+        let own = |f: &File, name: &str, but: &str| -> Option<&'static str> {
+            if but != "rule" && f.rule(name).is_some() {
+                Some("a rule")
+            } else if but != "agent" && f.agent(name).is_some() {
+                Some("an agent")
+            } else if but != "fn" && f.func(name).is_some() {
+                Some("an `fn`")
+            } else if but != "type" && f.type_decl(name).is_some() {
+                Some("a type")
+            } else if f.workflow(name).is_some() {
+                Some("a workflow")
+            } else {
+                None
+            }
+        };
+        let mut seen = HashSet::new();
+        for d in &self.f.fns {
+            if !seen.insert(&d.name) {
+                self.err(d.line, format!("fn `{}` is declared twice", d.name));
+            }
+            if crate::expr::BUILT_IN.contains(&d.name.as_str()) {
+                self.err(
+                    d.line,
+                    format!(
+                        "`{}` is a function of the language: choose another name",
+                        d.name
+                    ),
+                );
+            }
+            if let Some(what) = own(self.f, &d.name, "fn") {
+                self.err(
+                    d.line,
+                    format!("fn `{}`: {what} has that name already", d.name),
+                );
+            }
+            if self.f.variant(&d.name).is_some() {
+                self.err(
+                    d.line,
+                    format!("fn `{}`: a shape of an enum has that name already", d.name),
+                );
+            }
+            let mut inputs: HashSet<String> = HashSet::new();
+            for p in &d.params {
+                self.ty(&p.ty, d.line);
+                if let Some(x) = &p.default {
+                    self.names(x, &vec![inputs.clone()], &mut vec![], d.line);
+                }
+                if !inputs.insert(p.name.clone()) {
+                    self.err(
+                        d.line,
+                        format!("fn `{}` has two inputs named `{}`", d.name, p.name),
+                    );
+                }
+            }
+            self.ty(&d.out, d.line);
+            if d.method.is_none()
+                && d.name
+                    .rsplit("::")
+                    .next()
+                    .and_then(|n| n.chars().next())
+                    .is_some_and(|c| c.is_uppercase())
+            {
+                self.err(
+                    d.line,
+                    format!(
+                        "fn `{}`: an `fn` begins with a small letter; a capital begins a type or the shape of an enum",
+                        d.name
+                    ),
+                );
+            }
+            for (name, _) in &d.body.lets {
+                if inputs.contains(name) {
+                    self.err(
+                        d.line,
+                        format!(
+                            "`{name}` is an input of fn `{}`: give what the `let` names another name",
+                            d.name
+                        ),
+                    );
+                }
+            }
+            self.block_names(&d.body, &vec![inputs], &mut vec![], d.line);
+        }
+        let mut shapes: HashMap<&str, &str> = HashMap::new();
+        for t in self
+            .f
+            .types
+            .iter()
+            .filter(|t| !t.variants.is_empty() && t.origin.is_none())
+        {
+            for v in &t.variants {
+                let tag = v.tag();
+                if !tag.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    self.err(
+                        v.line,
+                        format!("`{tag}` of enum `{}`: a shape begins with a capital letter, so that an arm can tell it from a name it gives", t.name),
+                    );
+                }
+                match shapes.insert(v.name.as_str(), t.name.as_str()) {
+                    Some(other) if other == t.name => self.err(
+                        v.line,
+                        format!("enum `{}` has two shapes named `{tag}`", t.name),
+                    ),
+                    Some(other) => self.err(
+                        v.line,
+                        format!("`{tag}` is a shape of `{other}` and of `{}`: a shape is named once in a program, since it is written with no enum before it", t.name),
+                    ),
+                    None => {}
+                }
+                if let Some(what) = own(self.f, &v.name, "") {
+                    self.err(
+                        v.line,
+                        format!("`{tag}` of enum `{}`: {what} has that name already", t.name),
+                    );
+                }
+                let mut fields = HashSet::new();
+                for (f, ty) in &v.fields {
+                    if f == "is" {
+                        self.err(
+                            v.line,
+                            format!("`{tag}` cannot carry an `is`: that is where a value says which shape it is"),
+                        );
+                    }
+                    if !fields.insert(f) {
+                        self.err(v.line, format!("`{tag}` carries `{f}` twice"));
+                    }
+                    self.ty(ty, v.line);
+                }
+            }
+        }
+    }
+
     /// Every name an expression reads was produced above it.
     fn names(&mut self, e: &Expr, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         match e {
             Expr::Lit(_) => {}
+            // `none`, where nothing was given that name.
+            Expr::Var(n)
+                if n == "none" && !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) => {}
+            Expr::Var(n)
+                if !locals.contains(n)
+                    && !scopes.iter().any(|s| s.contains(n))
+                    && self.f.variant(n).is_some() =>
+            {
+                self.shape_given(n, &[], &[], line);
+            }
+            Expr::If(cond, then, els) => {
+                self.names(cond, scopes, locals, line);
+                self.block_names(then, scopes, locals, line);
+                self.block_names(els, scopes, locals, line);
+            }
+            Expr::Match(of, arms, _) => {
+                self.names(of, scopes, locals, line);
+                for arm in arms {
+                    let at = if arm.line > 0 { arm.line } else { line };
+                    for p in &arm.pats {
+                        self.pattern(p, at);
+                    }
+                    let before = locals.len();
+                    locals.extend(arm.binds());
+                    if let Some(g) = &arm.guard {
+                        self.names(g, scopes, locals, at);
+                    }
+                    self.block_names(&arm.body, scopes, locals, at);
+                    locals.truncate(before);
+                }
+            }
+            Expr::Agent(AgentRef {
+                name, args, names, ..
+            }) if self.f.func(name).is_some() || self.f.variant(name).is_some() => {
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+                match self.f.func(name) {
+                    Some(d) => {
+                        self.call_given(&format!("`{name}`"), &d.params, args, names, false, line)
+                    }
+                    None => self.shape_given(name, args, names, line),
+                }
+            }
+            Expr::Rule(name, args)
+                if self.f.func(name).is_some() || self.f.variant(name).is_some() =>
+            {
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+                match self.f.func(name) {
+                    Some(d) => {
+                        self.call_given(&format!("`{name}`"), &d.params, args, &[], false, line)
+                    }
+                    None => self.shape_given(name, args, &[], line),
+                }
+            }
             Expr::Var(n) => {
                 if !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) {
                     let known: Vec<&str> = scopes
@@ -2108,11 +3441,18 @@ impl<'a> Checker<'a> {
                         .map(String::as_str)
                         .chain(locals.iter().map(String::as_str))
                         .collect();
-                    let hint = near(n, known.into_iter());
-                    self.err(
-                        line,
-                        format!("`{n}` is read before anything produces it{hint}"),
-                    );
+                    let mut hint = near(n, known.into_iter());
+                    // An agent, as a value, is written with its brackets.
+                    if self.f.agent(n).is_some() {
+                        hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
+                    }
+                    match self.no_shape(n) {
+                        Some(why) => self.err(line, why),
+                        None => self.err(
+                            line,
+                            format!("`{n}` is read before anything produces it{hint}"),
+                        ),
+                    }
                 }
             }
             Expr::Str(parts) => {
@@ -2127,9 +3467,15 @@ impl<'a> Checker<'a> {
                 self.names(l, scopes, locals, line);
                 self.names(r, scopes, locals, line);
             }
-            Expr::List(items) => items
+            Expr::List(items) | Expr::Tuple(items) => items
                 .iter()
                 .for_each(|x| self.names(x, scopes, locals, line)),
+            Expr::Agent(r) => self.agent_made(&r.name, &r.args, &r.names, scopes, locals, line),
+            Expr::Rule(name, args)
+                if self.f.rule(name).is_none() && self.f.agent(name).is_some() =>
+            {
+                self.agent_made(name, args, &[], scopes, locals, line)
+            }
             Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
                 if args.len() != 2 {
                     self.err(
@@ -2143,8 +3489,27 @@ impl<'a> Checker<'a> {
             Expr::Rule(name, args) => {
                 match self.f.rule(name) {
                     None => {
-                        let hint = near(name, self.f.rules.iter().map(|r| r.name.as_str()));
-                        self.err(line, format!("`{name}(...)`: no rule of that name{hint}"));
+                        let hint = near(
+                            name,
+                            self.f
+                                .rules
+                                .iter()
+                                .map(|r| r.name.as_str())
+                                .chain(self.f.fns.iter().map(|d| d.name.as_str()))
+                                .chain(
+                                    self.f
+                                        .types
+                                        .iter()
+                                        .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
+                                ),
+                        );
+                        match self.no_shape(name) {
+                            Some(why) => self.err(line, why),
+                            None => self.err(
+                                line,
+                                format!("`{name}(...)`: no rule, `fn` or shape of an enum has that name{hint}"),
+                            ),
+                        }
                     }
                     Some(r) if r.params.len() != args.len() => self.err(
                         line,
@@ -2224,6 +3589,39 @@ impl<'a> Checker<'a> {
                     "at" => self.err(line, "`.at` takes a number: `.at(1)` is the first".into()),
                     "contains" | "starts_with" | "ends_with" => {
                         self.err(line, format!("`.{method}` takes one value"))
+                    }
+                    // A method of the program: which one, and whether the
+                    // value has it, is for the types to say.
+                    _ if !self.f.methods(method).is_empty()
+                        || self
+                            .f
+                            .traits
+                            .iter()
+                            .any(|t| t.methods.iter().any(|m| &m.name == method)) =>
+                    {
+                        if lambda || args.iter().any(|a| matches!(a, Arg::Lambda(..))) {
+                            self.err(
+                                line,
+                                format!("`.{method}(...)` is a method of the program: it is given values, not `x => ...`"),
+                            );
+                        }
+                    }
+                    _ if self.f.fns.iter().any(|d| d.method.is_some()) => {
+                        let mut has: Vec<&str> = self
+                            .f
+                            .fns
+                            .iter()
+                            .filter_map(|d| d.method.as_ref().map(|m| m.name.as_str()))
+                            .collect();
+                        has.sort();
+                        has.dedup();
+                        self.err(
+                            line,
+                            format!(
+                                "`.{method}(...)` does not exist: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take",
+                                has.join(", ")
+                            ),
+                        )
                     }
                     _ => self.err(
                         line,

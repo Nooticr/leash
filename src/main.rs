@@ -5,6 +5,10 @@ use std::collections::HashMap;
 const USAGE: &str = "spina: a workflow language for agents
 
   spina check  <program>                 what the compiler refuses
+  spina analyze <program> [--json yes] [--deny warnings]
+                                         every error at once, and what is legal but
+                                         probably not meant: each with a code and a place
+  spina lsp                              a language server on stdin and stdout, for an editor
   spina test   <program>                 play the program's `test` blocks
   spina plan   <program> [--workflow NAME]
   spina new    <dir>                     a program to start from
@@ -17,11 +21,17 @@ const USAGE: &str = "spina: a workflow language for agents
                `main`; with no role, the first that may run it.
   spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
+  spina cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
+                                         stop a run: nothing more is done in it, and each
+                                         workflow under way plays its `on cancel`
   spina status <RUN.jsonl>
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
-  spina doctor <program>                 the keys this machine must hold
+  spina doctor <program>                 the keys and addresses this machine must hold
+  spina docker <program> [--name NAME] [--port 7700] [--force yes]
+                                         write a Dockerfile, a .dockerignore and a compose.yaml
+                                         beside the program: its image, served in a container
   spina tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
   spina tools check <program>            has a locked tool changed on its server?
   spina schedule <program>               when each scheduled workflow begins next
@@ -30,15 +40,25 @@ const USAGE: &str = "spina: a workflow language for agents
                                          say from outside that something happened
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
-Keys come from the environment, from a `.env` beside the program (lines of
-NAME=value), or from --env-file FILE, which wins over both.
+Keys and addresses kept in variables come from the environment, from a `.env`
+beside the program (lines of NAME=value), or from --env-file FILE, which wins
+over both.
 
 <program> is a .spina file, or a directory holding a main.spina.
-Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
+Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.";
 
 #[cfg(unix)]
 extern "C" {
     fn signal(signum: i32, handler: usize) -> usize;
+    fn _exit(code: i32) -> !;
+}
+
+/// Ends the engine at once, as the signal meant it to. Nothing is lost: a
+/// run is on record line by line and is picked up where it stood.
+#[cfg(unix)]
+extern "C" fn leave(sig: i32) {
+    // SAFETY: `_exit` is safe to call from a signal handler.
+    unsafe { _exit(128 + sig) }
 }
 
 fn main() {
@@ -49,6 +69,16 @@ fn main() {
     // thread exists or anything is written.
     unsafe {
         signal(13, 0);
+    }
+    // As the first process of a container, a signal with no handler is not
+    // delivered at all: `docker stop` would wait its ten seconds, then kill.
+    // SAFETY: set before any thread exists; the handler only calls `_exit`.
+    #[cfg(unix)]
+    if std::process::id() == 1 {
+        unsafe {
+            signal(15, leave as *const () as usize);
+            signal(2, leave as *const () as usize);
+        }
     }
     std::process::exit(real_main());
 }
@@ -98,6 +128,7 @@ fn real_main() -> i32 {
                 | "run"
                 | "serve"
                 | "doctor"
+                | "docker"
                 | "migrate"
                 | "audit"
                 | "schedule"
@@ -131,17 +162,21 @@ fn real_main() -> i32 {
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
         Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
+        Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
         Some("status") if pos.len() == 2 => cmd_status(&pos[1]),
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
+        Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
+        Some("lsp") if pos.len() == 1 => spina::lsp::serve().map(|_| 0),
         _ => {
             eprintln!("{USAGE}");
             return 1;
@@ -154,6 +189,21 @@ fn real_main() -> i32 {
             1
         }
     }
+}
+
+/// Everything there is to say about a program. 1 when the compiler refuses
+/// it, or when `--deny warnings` was asked and there is one.
+fn cmd_analyze(path: &str, flags: &HashMap<String, String>) -> i32 {
+    let report = spina::analyze::analyze(path);
+    if flags.contains_key("json") {
+        println!("{}", serde_json::to_string_pretty(&report.json()).unwrap());
+    } else {
+        print!("{}", report.text());
+    }
+    let errors = report.count(spina::analyze::Severity::Error);
+    let warnings = report.count(spina::analyze::Severity::Warning);
+    let deny = flags.get("deny").is_some_and(|d| d == "warnings");
+    i32::from(errors > 0 || (deny && warnings > 0))
 }
 
 fn load(path: &str) -> Result<Program, String> {
@@ -426,13 +476,16 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     let program = load(path)?;
     let needs = program.needs();
     if needs.is_empty() {
-        println!("this program names no key");
+        println!("this program names no key and no variable");
     }
     for n in &needs {
         let from = n.from.as_ref().map(|f| format!("set, from {f}"));
         let state = match (n.set, n.required) {
             (true, _) => from.as_deref().unwrap_or("set, from the environment"),
             (false, true) => "MISSING",
+            (false, false) if n.what.starts_with("endpoint ") => {
+                "not set (`spina serve` needs it: its callers present it)"
+            }
             (false, false) => "not set (a local model may not need it)",
         };
         println!("{:<24} {:<26} {state}", n.what, n.var);
@@ -446,6 +499,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             a.url
                 .as_deref()
                 .map(|u| format!(" at {u}"))
+                .or(a.url_var.as_ref().map(|v| format!(" at ${v}")))
                 .unwrap_or_default()
         );
     }
@@ -454,17 +508,84 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             println!("{:<24} the engine's own: {}", e.name, e.names.join(", "));
             continue;
         }
-        println!(
-            "{:<24} {}",
-            e.name,
-            e.url.as_deref().unwrap_or("(no url: usable in tests only)")
-        );
+        let at = match (&e.url, &e.url_var) {
+            (Some(u), _) => u.clone(),
+            (None, Some(v)) => format!("${v}"),
+            (None, None) => "(no url: usable in tests only)".to_string(),
+        };
+        println!("{:<24} {at}", e.name);
     }
     Ok(if program.missing_keys().is_some() {
         1
     } else {
         0
     })
+}
+
+/// `spina docker <program>`: what Docker needs to build an image of the
+/// program and serve it, written beside it.
+fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    // Beside the program: its directory is what the image is built from.
+    let dir = program.root.clone();
+    let port: u16 = match flags.get("port") {
+        Some(p) => p
+            .parse()
+            .map_err(|_| format!("--port {p}: a port is a number from 1 to 65535"))?,
+        None => 7700,
+    };
+    // Named after the program's folder, unless told otherwise.
+    let name = match flags.get("name") {
+        Some(n) => {
+            let clean = spina::container::image_name(n);
+            if &clean != n {
+                return Err(format!(
+                    "--name {n}: an image is named in lower-case letters, digits and `-` (`{clean}`)"
+                ));
+            }
+            clean
+        }
+        None => spina::container::image_name(
+            &program
+                .root
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        ),
+    };
+    let made = spina::container::container(&program, &name, port);
+    // What a person wrote or changed is theirs: nothing is replaced unasked.
+    let force = flags.contains_key("force");
+    let there: Vec<&str> = made
+        .files
+        .iter()
+        .map(|(file, _)| *file)
+        .filter(|file| dir.join(file).exists())
+        .collect();
+    if !there.is_empty() && !force {
+        return Err(format!(
+            "{}: {} already there: nothing was written. `--force yes` replaces them.",
+            dir.display(),
+            there.join(", ")
+        ));
+    }
+    for (file, text) in &made.files {
+        let to = dir.join(file);
+        std::fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
+        println!("wrote {}", to.display());
+    }
+    println!();
+    println!("  docker build -t spina <the spina repository>    the engine's image, once");
+    println!(
+        "  docker compose up --build                       in {}",
+        dir.display()
+    );
+    println!("  then: GET http://127.0.0.1:{port}/workflows");
+    for note in &made.notes {
+        println!();
+        println!("note: {note}");
+    }
+    Ok(0)
 }
 
 fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
@@ -629,13 +750,22 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // Each input is read as what the workflow says it is: `name=42` is the
     // text "42" where a Text is expected, and the number where an Int is.
     for (k, v) in given {
-        let text = wf
-            .params
-            .iter()
-            .find(|p| p.name == k)
-            .is_some_and(|p| matches!(p.ty, spina::ast::Type::Text | spina::ast::Type::Url));
+        let ty = wf.params.iter().find(|p| p.name == k).map(|p| p.ty.solid());
+        let text = matches!(ty, Some(spina::ast::Type::Text | spina::ast::Type::Url));
+        // `outcome=Skipped`: a shape of an enum that carries nothing, by
+        // its name. One that carries something is written as JSON.
+        let shape = match ty {
+            Some(spina::ast::Type::Named(n)) => program
+                .file
+                .type_decl(n)
+                .and_then(|d| d.variants.iter().find(|x| x.tag() == v))
+                .map(|x| serde_json::json!({"is": x.tag()})),
+            _ => None,
+        };
         inputs[k.as_str()] = if text {
             Value::String(v)
+        } else if let Some(shape) = shape {
+            shape
         } else {
             serde_json::from_str(&v).unwrap_or(Value::String(v))
         };
@@ -737,6 +867,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             println!("-- failed: {m}");
             Ok(1)
         }
+        Outcome::Cancelled(who) => {
+            println!("-- {}", who.told());
+            Ok(3)
+        }
     }
 }
 
@@ -823,6 +957,56 @@ fn cmd_answer(
     Ok(0)
 }
 
+/// Stops a run, and the runs it spawned when asked. A run nobody is playing
+/// is wound up here; one that another process plays stops at its next step.
+fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let role = flags
+        .get("as")
+        .ok_or("--as ROLE is required: who is stopping the run?")?;
+    let reason = flags.get("reason").map(String::as_str).unwrap_or("");
+    let program = load(program)?;
+    let mut paths = vec![path.to_string()];
+    if flags.contains_key("spawned") {
+        // Each run it began is a journal beside its own, under its id.
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_default();
+        let mut at = 0;
+        while at < paths.len() {
+            for id in spina::spawned(&paths[at]).unwrap_or_default() {
+                let child = dir
+                    .join(format!("{id}.jsonl"))
+                    .to_string_lossy()
+                    .to_string();
+                if std::path::Path::new(&child).exists() && !paths.contains(&child) {
+                    paths.push(child);
+                }
+            }
+            at += 1;
+        }
+    }
+    let mut code = 0;
+    for (i, p) in paths.iter().enumerate() {
+        let told =
+            spina::cancel(&program, p, role, reason).and_then(|_| spina::wind_up(&program, p));
+        match told {
+            Ok(s) if s["state"] == "cancelled" => println!("cancelled: {p}"),
+            Ok(s) if s["cancelling"] == true => println!(
+                "told to stop: {p} (it is being played elsewhere, and stops before its next step)"
+            ),
+            Ok(s) => println!("{p}: {}", s["state"].as_str().unwrap_or("")),
+            // A run it spawned that has ended is no reason to complain.
+            Err(m) if i > 0 && m.contains("already ended") => println!("{p}: {m}"),
+            Err(m) => {
+                eprintln!("{p}: {m}");
+                code = 1;
+            }
+        }
+    }
+    Ok(code)
+}
+
 fn cmd_status(path: &str) -> Result<i32, String> {
     let s = spina::status(path)?;
     println!(
@@ -834,8 +1018,16 @@ fn cmd_status(path: &str) -> Result<i32, String> {
     if let Some(o) = s["origin"].as_object() {
         println!("begun by: {}", origin_line(o));
     }
-    if let Some(why) = s["reason"].as_str() {
+    if let Some(by) = s["cancelled"]["by"].as_str() {
+        match s["cancelled"]["reason"].as_str().filter(|r| !r.is_empty()) {
+            Some(why) => println!("stopped by: {by} ({why})"),
+            None => println!("stopped by: {by}"),
+        }
+    } else if let Some(why) = s["reason"].as_str() {
         println!("why: {why}");
+    }
+    if s["cancelling"] == true {
+        println!("told to stop: whoever plays it stops before its next step");
     }
     let c = &s["cost"];
     if c.is_object() {
@@ -862,6 +1054,7 @@ fn cmd_status(path: &str) -> Result<i32, String> {
             "failed" => "✗",
             "waiting" => "⏸",
             "retrying" => "↻",
+            "cancelled" => "■",
             _ => "●",
         };
         println!(

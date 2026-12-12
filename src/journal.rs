@@ -539,8 +539,24 @@ impl Journal {
                 Some("run.failed") => {
                     Some(Err(e["data"]["reason"].as_str().unwrap_or("").to_string()))
                 }
+                Some("run.cancelled") => Some(Err(stopped(e).told())),
                 _ => None,
             })
+    }
+
+    /// Who told the run to stop and why, if that is how it ended.
+    pub fn cancelled(&self) -> Option<crate::host::Stopped> {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| {
+                matches!(
+                    e["kind"].as_str(),
+                    Some("run.done" | "run.failed" | "run.cancelled")
+                )
+            })
+            .filter(|e| e["kind"] == "run.cancelled")
+            .map(stopped)
     }
 
     /// The first event written under this address, kind and number, if any.
@@ -679,6 +695,12 @@ impl Journal {
     ) -> Result<(), String> {
         let pending = self.pending();
         let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
+            if let Some(who) = self.cancelled() {
+                return Err(format!(
+                    "nothing is waiting under `{id}`: the run was {}",
+                    who.told()
+                ));
+            }
             let open: Vec<&str> = pending
                 .iter()
                 .filter_map(|e| e["data"]["id"].as_str())
@@ -731,11 +753,12 @@ impl Journal {
     /// The asks nobody has answered yet.
     pub fn pending(&self) -> Vec<Value> {
         // A run that has ended asks nothing more, whatever was open when it did.
-        if self
-            .events
-            .iter()
-            .any(|e| e["kind"] == "run.done" || e["kind"] == "run.failed")
-        {
+        if self.events.iter().any(|e| {
+            matches!(
+                e["kind"].as_str(),
+                Some("run.done" | "run.failed" | "run.cancelled")
+            )
+        }) {
             return vec![];
         }
         self.events
@@ -748,6 +771,14 @@ impl Journal {
             })
             .cloned()
             .collect()
+    }
+}
+
+/// What a `run.cancelled` line says.
+fn stopped(e: &Value) -> crate::host::Stopped {
+    crate::host::Stopped {
+        by: e["data"]["by"].as_str().unwrap_or("").to_string(),
+        reason: e["data"]["reason"].as_str().unwrap_or("").to_string(),
     }
 }
 

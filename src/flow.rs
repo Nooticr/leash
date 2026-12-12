@@ -1,0 +1,446 @@
+//! Where the agents of a program go.
+//!
+//! An agent is a value: named where it is made, handed from one workflow to
+//! another, kept in a list or a record, chosen by a task. A task that says
+//! nothing of failures, in a workflow that says nothing either, rests on
+//! the `on fail` of whoever performs it. When that is a value, this pass
+//! finds every agent the value may be, through the whole program, and each
+//! of them has an `on fail`, or the program is refused.
+//!
+//! Values are given a name once and never change, and no workflow runs
+//! itself, so the question has an exact enough answer without running
+//! anything: a name holds what the expression that made it mentions.
+
+use crate::ast::*;
+use std::collections::{HashMap, HashSet};
+
+/// A name in a workflow of the file: (workflow, name).
+type Node = (String, String);
+
+/// What `return` gives, as a name of its own.
+const RETURN: &str = "<return>";
+
+#[derive(Debug, Clone)]
+enum Origin {
+    /// Another name, whose agents these are too.
+    Var(Node),
+    /// An agent named outright, on this line.
+    Named(String, usize),
+    /// Whichever agent a task, a person or a tool chooses.
+    Chosen(String, usize),
+}
+
+struct Sink {
+    node: Node,
+    /// As written: `desk.worker`.
+    spelled: String,
+    task: String,
+}
+
+#[derive(Default)]
+pub struct Flow {
+    /// What the program is refused for.
+    pub errs: Vec<String>,
+    /// For each workflow, its inputs whose agents must have an `on fail`:
+    /// one that comes from outside is looked at before the run begins.
+    pub leans: HashMap<String, Vec<String>>,
+    /// For each workflow, the names whose agent some task rests on.
+    pub rests: HashMap<String, Vec<String>>,
+}
+
+struct Walk<'f> {
+    f: &'f File,
+    edges: HashMap<Node, Vec<Origin>>,
+    sinks: Vec<Sink>,
+}
+
+/// Where the steps being read stand.
+#[derive(Clone)]
+struct At<'f> {
+    top: &'f str,
+    has_fail: bool,
+    first: Option<&'f AgentRef>,
+    /// The name a `return` gives its value to.
+    ret: String,
+    /// The name a `yield` gives its value to.
+    yields: Option<String>,
+}
+
+impl<'f> Walk<'f> {
+    fn give(&mut self, to: Node, from: Vec<Origin>) {
+        if !from.is_empty() {
+            self.edges.entry(to).or_default().extend(from);
+        }
+    }
+
+    /// Every agent an expression may hold: those it names, and those of
+    /// the names it reads. What an agent is itself given is not it.
+    fn mentions(&self, e: &Expr, top: &str, line: usize, out: &mut Vec<Origin>) {
+        match e {
+            Expr::Lit(_) | Expr::Str(_) => {}
+            Expr::Var(n) => out.push(Origin::Var((top.to_string(), n.clone()))),
+            // What an `fn` gives may be any agent it names, or one it was
+            // given; a shape of an enum holds what it is given.
+            Expr::Agent(AgentRef { name, args, .. }) | Expr::Rule(name, args)
+                if self.f.func(name).is_some() || self.f.variant(name).is_some() =>
+            {
+                args.iter().for_each(|x| self.mentions(x, top, line, out));
+                self.named_in_fn(name, &mut vec![], out);
+            }
+            Expr::If(..) | Expr::Match(..) => {
+                for (x, _) in e.inner() {
+                    self.mentions(x, top, line, out);
+                }
+            }
+            Expr::Agent(r) => out.push(Origin::Named(r.name.clone(), line)),
+            Expr::Rule(name, args) => {
+                if self.f.rule(name).is_none() && self.f.agent(name).is_some() {
+                    out.push(Origin::Named(name.clone(), line));
+                } else {
+                    args.iter().for_each(|x| self.mentions(x, top, line, out));
+                }
+            }
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => self.mentions(o, top, line, out),
+            Expr::Call(o, _, args) => {
+                self.mentions(o, top, line, out);
+                for a in args {
+                    match a {
+                        Arg::Expr(x) | Arg::Lambda(_, x) => self.mentions(x, top, line, out),
+                    }
+                }
+            }
+            Expr::Binary(l, _, r) => {
+                self.mentions(l, top, line, out);
+                self.mentions(r, top, line, out);
+            }
+            Expr::Struct(_, items) => {
+                for it in items {
+                    match it {
+                        StructItem::Spread(x) | StructItem::Field(_, x) => {
+                            self.mentions(x, top, line, out)
+                        }
+                    }
+                }
+            }
+            Expr::List(items) | Expr::Tuple(items) => {
+                items.iter().for_each(|x| self.mentions(x, top, line, out))
+            }
+            Expr::Check(tool, _) => {
+                let answers = self.f.contract(tool).and_then(|c| c.output.as_ref());
+                if answers.is_some_and(|t| crate::expr::holds_agent(t, self.f)) {
+                    out.push(Origin::Chosen(format!("the tool `{tool}`"), line));
+                }
+            }
+        }
+    }
+
+    /// The agents an `fn` names, in itself and in those it calls.
+    fn named_in_fn(&self, name: &str, seen: &mut Vec<String>, out: &mut Vec<Origin>) {
+        let Some(decl) = self.f.func(name) else {
+            return;
+        };
+        if seen.iter().any(|s| s == name) {
+            return;
+        }
+        seen.push(name.to_string());
+        fn walk(w: &Walk, e: &Expr, line: usize, seen: &mut Vec<String>, out: &mut Vec<Origin>) {
+            match e {
+                Expr::Agent(AgentRef { name, .. }) | Expr::Rule(name, _)
+                    if w.f.func(name).is_some() =>
+                {
+                    w.named_in_fn(name, seen, out)
+                }
+                Expr::Agent(r) if w.f.agent(&r.name).is_some() => {
+                    out.push(Origin::Named(r.name.clone(), line))
+                }
+                Expr::Rule(name, _) if w.f.rule(name).is_none() && w.f.agent(name).is_some() => {
+                    out.push(Origin::Named(name.clone(), line))
+                }
+                _ => {}
+            }
+            for (x, _) in e.inner() {
+                walk(w, x, line, seen, out);
+            }
+        }
+        for (_, e) in &decl.body.lets {
+            walk(self, e, decl.line, seen, out);
+        }
+        walk(self, &decl.body.value, decl.line, seen, out);
+        for d in decl.params.iter().filter_map(|p| p.default.as_ref()) {
+            walk(self, d, decl.line, seen, out);
+        }
+    }
+
+    fn from(&self, e: &Expr, top: &str, line: usize) -> Vec<Origin> {
+        let mut out = vec![];
+        self.mentions(e, top, line, &mut out);
+        out
+    }
+
+    /// A task that says nothing of failures, where no workflow around does:
+    /// it rests on whoever performs it, when that is a value.
+    fn rests_on(&mut self, performer: Option<&AgentRef>, at: &At, task: &str) {
+        if let Some(r) = performer.filter(|r| r.handed) {
+            self.sinks.push(Sink {
+                node: (at.top.to_string(), r.name.clone()),
+                spelled: r.spelled(),
+                task: task.to_string(),
+            });
+        }
+    }
+
+    fn body(&mut self, b: &'f Body, mut at: At<'f>) {
+        at.has_fail = at.has_fail || b.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)));
+        at.first = b.agents.first().or(at.first);
+        self.steps(&b.steps, &at);
+    }
+
+    fn steps(&mut self, steps: &'f [Step], at: &At<'f>) {
+        let top = at.top;
+        let node = |name: &str| (top.to_string(), name.to_string());
+        for s in steps {
+            match s {
+                Step::Task(t) => {
+                    if t.on_fail.is_none() && !at.has_fail {
+                        self.rests_on(t.by.as_ref().or(at.first), at, &t.name);
+                    }
+                    if crate::expr::holds_agent(&t.out_type, self.f) {
+                        let chosen = Origin::Chosen(format!("task `{}`", t.name), t.line);
+                        self.give(node(&t.out_name), vec![chosen]);
+                    }
+                }
+                Step::Ask(a) => {
+                    if crate::expr::holds_agent(&a.out_type, self.f) {
+                        let chosen = Origin::Chosen(
+                            format!("the person asked for `{}`", a.out_name),
+                            a.line,
+                        );
+                        self.give(node(&a.out_name), vec![chosen]);
+                    }
+                }
+                Step::Call(c) => {
+                    if crate::expr::holds_agent(&c.out_type, self.f) {
+                        let chosen = Origin::Chosen(format!("the tool `{}`", c.tool), c.line);
+                        self.give(node(&c.out_name), vec![chosen]);
+                    }
+                }
+                Step::Let(name, e, line, _) => {
+                    let from = self.from(e, top, *line);
+                    self.give(node(name), from);
+                }
+                Step::Return(e, line) => {
+                    let from = self.from(e, top, *line);
+                    self.give(node(&at.ret), from);
+                }
+                Step::Yield(e, line) => {
+                    if let Some(to) = &at.yields {
+                        let from = self.from(e, top, *line);
+                        self.give(node(to), from);
+                    }
+                }
+                Step::Emit(em) => {
+                    let from = self.from(&em.value, top, em.line);
+                    for (listener, _) in self.f.listeners(&em.signal) {
+                        if let Some(p) = listener.params.first() {
+                            self.give((listener.name.clone(), p.name.clone()), from.clone());
+                        }
+                    }
+                }
+                Step::Run(r) => {
+                    let Some(target) = self.f.workflow(&r.target) else {
+                        continue;
+                    };
+                    for (p, value) in target.params.iter().zip(&r.args) {
+                        let from = self.from(value, top, r.line);
+                        self.give((target.name.clone(), p.name.clone()), from);
+                    }
+                    if !r.background {
+                        self.give(
+                            node(&r.out_name),
+                            vec![Origin::Var((target.name.clone(), RETURN.to_string()))],
+                        );
+                    }
+                    // A task of its own works under the policy of whoever
+                    // runs it, when there is one; else it rests on its
+                    // agent: the one it names, or the runner's.
+                    if let (true, false, Some(Step::Task(t))) =
+                        (target.from_task, at.has_fail, target.body.steps.first())
+                    {
+                        if t.on_fail.is_none() {
+                            match &t.by {
+                                Some(by) if by.handed => self.sinks.push(Sink {
+                                    node: (target.name.clone(), by.name.clone()),
+                                    spelled: by.spelled(),
+                                    task: t.name.clone(),
+                                }),
+                                Some(_) => {}
+                                None => self.rests_on(at.first, at, &t.name),
+                            }
+                        }
+                    }
+                }
+                Step::Workflow(w) => {
+                    for p in &w.params {
+                        if let Some(d) = &p.default {
+                            let from = self.from(d, top, w.line);
+                            self.give(node(&p.name), from);
+                        }
+                    }
+                    let mut inner = at.clone();
+                    inner.yields = None;
+                    if let Some(out) = &w.out_name {
+                        inner.ret = out.clone();
+                    }
+                    self.body(&w.body, inner);
+                }
+                Step::For(f) => {
+                    let from = self.from(&f.iter, top, f.line);
+                    self.give(node(&f.var), from);
+                    let mut inner = at.clone();
+                    inner.yields = f.bind.clone();
+                    self.steps(&f.steps, &inner);
+                }
+                Step::If(i) => {
+                    let mut inner = at.clone();
+                    inner.yields = i.bind.clone().or(at.yields.clone());
+                    self.steps(&i.then, &inner);
+                    self.steps(&i.els, &inner);
+                }
+                Step::Repeat(r) => {
+                    let mut inner = at.clone();
+                    inner.yields = r.bind.clone();
+                    self.steps(&r.steps, &inner);
+                }
+                Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, at),
+                Step::Ensure(..)
+                | Step::Say(_)
+                | Step::Wait(_)
+                | Step::Fail(..)
+                | Step::Post(_) => {}
+            }
+        }
+    }
+
+    /// Every origin that is not another name, from this name back.
+    fn origins(&self, from: &Node) -> (Vec<Origin>, Vec<Node>) {
+        let mut seen: HashSet<Node> = HashSet::new();
+        let mut todo = vec![from.clone()];
+        let mut found = vec![];
+        while let Some(n) = todo.pop() {
+            if !seen.insert(n.clone()) {
+                continue;
+            }
+            for o in self.edges.get(&n).into_iter().flatten() {
+                match o {
+                    Origin::Var(next) => todo.push(next.clone()),
+                    other => found.push(other.clone()),
+                }
+            }
+        }
+        (found, seen.into_iter().collect())
+    }
+}
+
+pub fn analyze(f: &File) -> Flow {
+    let mut w = Walk {
+        f,
+        edges: HashMap::new(),
+        sinks: vec![],
+    };
+    for wf in &f.workflows {
+        let top = wf.name.as_str();
+        for p in &wf.params {
+            if let Some(d) = &p.default {
+                let from = w.from(d, top, wf.line);
+                w.give((top.to_string(), p.name.clone()), from);
+            }
+        }
+        for s in &wf.body.schedules {
+            for (name, value) in &s.inputs {
+                let from = w.from(value, top, s.line);
+                w.give((top.to_string(), name.clone()), from);
+            }
+        }
+        if let Some(out) = &wf.out_name {
+            w.give(
+                (top.to_string(), RETURN.to_string()),
+                vec![Origin::Var((top.to_string(), out.clone()))],
+            );
+        }
+        w.body(
+            &wf.body,
+            At {
+                top,
+                // A task of its own is looked at where it is run.
+                has_fail: wf.from_task,
+                first: None,
+                ret: RETURN.to_string(),
+                yields: None,
+            },
+        );
+    }
+    for t in &f.tests {
+        for (name, value) in &t.args {
+            let from = w.from(value, &t.workflow, t.line);
+            w.give((t.workflow.clone(), name.clone()), from);
+        }
+    }
+    let mut flow = Flow::default();
+    let policy = |name: &str| f.agent_policy(name).is_some();
+    for sink in &w.sinks {
+        let (top, name) = &sink.node;
+        let rests = flow.rests.entry(top.clone()).or_default();
+        if !rests.contains(name) {
+            rests.push(name.clone());
+        }
+        let rest = format!(
+            "task `{}` of `{top}` rests on the `on fail` of its agent (`{}`): neither it nor a workflow around it has one",
+            sink.task, sink.spelled
+        );
+        let (origins, through) = w.origins(&sink.node);
+        for o in origins {
+            let err = match o {
+                Origin::Named(agent, line) if !policy(&agent) => Some(format!(
+                    "line {line}: {rest}. That agent may be `{agent}`, named here, which has no `on fail`: give `{agent}` one, or the task, or `{top}`"
+                )),
+                Origin::Chosen(who, line) => f.agents.iter().find(|a| a.on_fail.is_none()).map(|a| {
+                    format!(
+                        "line {line}: {rest}. That agent may be whichever {who} chooses, and agent `{}` has no `on fail`: give every agent one, or the task, or `{top}`",
+                        a.name
+                    )
+                }),
+                _ => None,
+            };
+            if let Some(e) = err.filter(|e| !flow.errs.contains(e)) {
+                flow.errs.push(e);
+            }
+        }
+        // An agent that comes in from outside is looked at when it does.
+        for (wf_name, var) in through {
+            let Some(wf) = f.workflow(&wf_name) else {
+                continue;
+            };
+            if wf.params.iter().any(|p| p.name == var) {
+                let leans = flow.leans.entry(wf_name).or_default();
+                if !leans.contains(&var) {
+                    leans.push(var);
+                }
+            }
+        }
+    }
+    flow.errs.sort_by_key(|e| {
+        e.strip_prefix("line ")
+            .and_then(|r| r.split(':').next())
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0)
+    });
+    flow
+}
+
+/// What is said when an agent with no `on fail` comes from outside to a
+/// workflow that rests on it.
+pub fn unheard(workflow: &str, input: &str, agent: &str) -> String {
+    format!(
+        "`{workflow}` leaves what happens on a failure to the agent it is handed as `{input}`, and agent `{agent}` has no `on fail`: give `{agent}` one, or `{workflow}`"
+    )
+}

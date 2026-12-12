@@ -5,6 +5,83 @@
 
 use crate::ast::AgentDecl;
 use serde_json::Value;
+use std::sync::{Arc, Mutex};
+
+/// A run was told to stop: by whom, and what they said of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    pub by: String,
+    pub reason: String,
+}
+
+impl Stopped {
+    /// `cancelled by client: no longer needed`.
+    pub fn told(&self) -> String {
+        let by = if self.by.is_empty() {
+            String::new()
+        } else {
+            format!(" by {}", self.by)
+        };
+        if self.reason.is_empty() {
+            format!("cancelled{by}")
+        } else {
+            format!("cancelled{by}: {}", self.reason)
+        }
+    }
+}
+
+/// Whether the run has been told to stop. The engine asks before each step,
+/// each attempt, each model turn and each tool call; a host that waits long
+/// on something outside (a run it began on another server) asks while it
+/// waits, and lets go of what it waits for.
+#[derive(Clone, Default)]
+pub struct Halt(Option<Arc<dyn Fn() -> Option<Stopped> + Send + Sync>>);
+
+impl Halt {
+    pub fn when(asked: impl Fn() -> Option<Stopped> + Send + Sync + 'static) -> Halt {
+        Halt(Some(Arc::new(asked)))
+    }
+    pub fn asked(&self) -> Option<Stopped> {
+        self.0.as_ref().and_then(|f| f())
+    }
+    /// Either of two: a run stops when whoever embeds it says so, or when
+    /// the word was left beside its journal.
+    pub fn or(self, other: Halt) -> Halt {
+        match (self.0, other.0) {
+            (Some(a), Some(b)) => Halt::when(move || a().or_else(|| b())),
+            (a, b) => Halt(a.or(b)),
+        }
+    }
+}
+
+impl std::fmt::Debug for Halt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Halt({:?})", self.asked())
+    }
+}
+
+/// What whoever embeds the engine holds to stop a run it plays: `stop` from
+/// any thread, and the run ends `cancelled` at its next step.
+#[derive(Clone, Default)]
+pub struct Stopper(Arc<Mutex<Option<Stopped>>>);
+
+impl Stopper {
+    pub fn new() -> Stopper {
+        Stopper::default()
+    }
+    pub fn stop(&self, by: &str, reason: &str) {
+        if let Ok(mut s) = self.0.lock() {
+            s.get_or_insert(Stopped {
+                by: by.to_string(),
+                reason: reason.to_string(),
+            });
+        }
+    }
+    pub fn halt(&self) -> Halt {
+        let held = self.0.clone();
+        Halt::when(move || held.lock().ok().and_then(|s| s.clone()))
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ToolCall {
@@ -62,6 +139,13 @@ pub struct TurnRequest<'c> {
     /// had just failed. A model served locally is then asked with more
     /// variety, so that it does not say the same thing again.
     pub stuck: u32,
+    /// What the agent was given where it was named: its inputs, by name.
+    pub given: &'c Value,
+    /// A name for this turn that is the same when a process that died plays
+    /// it again: whoever is asked twice under it does the work once.
+    pub key: &'c str,
+    /// Whether the run was told to stop while this turn is waited for.
+    pub halt: &'c Halt,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -78,11 +162,13 @@ pub struct Turn {
 #[derive(Debug, Clone)]
 pub struct Call {
     pub handler: String,
-    /// `on error`, `on finalize`, `before`, `after`, `on event task.done`...
+    /// `on error`, `on finalize`, `on cancel`, `before`, `after`,
+    /// `on event task.done`...
     pub hook: String,
     pub addr: String,
     pub path: String,
-    /// `done` or `failed` in `on error` and `on finalize`; `running` elsewhere.
+    /// `done`, `failed` or `cancelled` in `on error`, `on finalize` and
+    /// `on cancel`; `running` elsewhere.
     pub status: String,
     pub reason: Option<String>,
     pub output: Option<Value>,

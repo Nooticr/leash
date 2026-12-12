@@ -11,8 +11,165 @@ pub enum Type {
     Url,
     /// The answer to an `ask` step: approved or rejected by a human.
     Approval,
+    /// An agent as a value: which one, and what it was given. Handed to a
+    /// workflow, kept in a list or a record, chosen by a task or a person,
+    /// and named where an agent works (`agent:`, `by:`, `escalate to`).
+    Agent,
     List(Box<Type>),
+    /// `Text?`: a value of that type, or none.
+    Optional(Box<Type>),
+    /// A declared type by its name. One made from a type that takes types
+    /// (`Page<Lead>`) is a type of its own, named as it is written.
     Named(String),
+    /// `(Int, Text)`: a few values side by side, each of its own type.
+    Tuple(Vec<Type>),
+    /// `T`, inside the declaration that takes it: whatever type it is
+    /// given where the declaration is used.
+    Param(String),
+}
+
+impl Type {
+    /// What `none` is before anything says what it could have been.
+    pub fn nothing() -> Type {
+        Type::Optional(Box::new(Type::Named(String::new())))
+    }
+    /// A part of a type nothing has said yet: the `E` of `Ok(3)`.
+    pub fn hole() -> Type {
+        Type::Named(String::new())
+    }
+    pub fn is_hole(&self) -> bool {
+        matches!(self, Type::Named(n) if n.is_empty())
+    }
+    /// The type with every `T` it mentions put for what it stands for. A
+    /// type made from one that takes types is named again with them
+    /// (`Page<T>` becomes `Page<Lead>`) and put on the list of those made.
+    pub fn with(&self, given: &[(String, Type)], made: &mut Applied) -> Type {
+        match self {
+            Type::Param(p) => given
+                .iter()
+                .find(|(n, _)| n == p)
+                .map(|(_, t)| t.clone())
+                .unwrap_or_else(|| self.clone()),
+            Type::List(i) => Type::List(Box::new(i.with(given, made))),
+            // `T?` where `T` is itself a `Text?`: still one `?`.
+            Type::Optional(i) => match i.with(given, made) {
+                inner @ Type::Optional(_) => inner,
+                inner => Type::Optional(Box::new(inner)),
+            },
+            Type::Tuple(parts) => Type::Tuple(parts.iter().map(|t| t.with(given, made)).collect()),
+            Type::Named(n) => match made.get(n).cloned() {
+                Some((base, args)) => {
+                    let args: Vec<Type> = args.iter().map(|t| t.with(given, made)).collect();
+                    apply(&base, args, made)
+                }
+                None => self.clone(),
+            },
+            other => other.clone(),
+        }
+    }
+    /// Whether a `T` is still somewhere in it.
+    pub fn open(&self, made: &Applied) -> bool {
+        match self {
+            Type::Param(_) => true,
+            Type::List(i) | Type::Optional(i) => i.open(made),
+            Type::Tuple(parts) => parts.iter().any(|t| t.open(made)),
+            Type::Named(n) => made
+                .get(n)
+                .is_some_and(|(_, args)| args.iter().any(|t| t.open(made))),
+            _ => false,
+        }
+    }
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Type::Optional(inner) if matches!(&**inner, Type::Named(n) if n.is_empty()))
+    }
+    /// The type with its `?` taken off, if it has one.
+    pub fn solid(&self) -> &Type {
+        match self {
+            Type::Optional(inner) => inner,
+            other => other,
+        }
+    }
+}
+
+/// The types made from a type that takes types, by the name each is
+/// written under: which type, given what.
+pub type Applied = std::collections::BTreeMap<String, (String, Vec<Type>)>;
+
+/// `Page` given `Lead`: the type `Page<Lead>`, put on the list of those made.
+pub fn apply(base: &str, args: Vec<Type>, made: &mut Applied) -> Type {
+    let name = format!(
+        "{base}<{}>",
+        args.iter()
+            .map(crate::expr::type_name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    made.entry(name.clone())
+        .or_insert_with(|| (base.to_string(), args));
+    Type::Named(name)
+}
+
+/// `{ let half = n / 2  half + 1 }`: names given along the way, then the
+/// value. What an `fn`, a branch of an `if` and an arm of a `match` hold.
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub lets: Vec<(String, Expr)>,
+    pub value: Expr,
+}
+
+/// What an arm of a `match` takes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pattern {
+    /// `_`: anything.
+    Wild,
+    /// `other`: anything, under that name.
+    Bind(String),
+    /// `"billing"`, `3`, `true`, `none`.
+    Lit(Value),
+    /// `Sent(to, at: _)`, `Skipped`: one shape of an `enum`, and what its
+    /// parts must be in turn, in order or by name.
+    Variant(String, Vec<(Option<String>, Pattern)>),
+    /// `(0, name)`: a few values side by side, each taken in turn.
+    Tuple(Vec<Pattern>),
+}
+
+impl Pattern {
+    /// Every name the pattern gives a value to.
+    pub fn binds(&self, out: &mut Vec<String>) {
+        match self {
+            Pattern::Bind(n) => out.push(n.clone()),
+            Pattern::Variant(_, parts) => parts.iter().for_each(|(_, p)| p.binds(out)),
+            Pattern::Tuple(parts) => parts.iter().for_each(|p| p.binds(out)),
+            Pattern::Wild | Pattern::Lit(_) => {}
+        }
+    }
+    /// Takes whatever it is shown.
+    pub fn takes_all(&self) -> bool {
+        match self {
+            Pattern::Wild | Pattern::Bind(_) => true,
+            Pattern::Tuple(parts) => parts.iter().all(Pattern::takes_all),
+            _ => false,
+        }
+    }
+}
+
+/// `"bug" | "question" if urgent => 2`
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pats: Vec<Pattern>,
+    pub guard: Option<Expr>,
+    pub body: Block,
+    pub line: usize,
+}
+
+impl Arm {
+    pub fn binds(&self) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(p) = self.pats.first() {
+            p.binds(&mut out);
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -27,10 +184,24 @@ pub enum Expr {
     Binary(Box<Expr>, &'static str, Box<Expr>),
     Struct(String, Vec<StructItem>),
     List(Vec<Expr>),
+    /// `(lead, 3)`: a few values side by side.
+    Tuple(Vec<Expr>),
     /// `check tool(name: value)`: the runtime itself calls a tool to verify a result.
     Check(String, Vec<(String, Expr)>),
     /// `name(a, b)`: a `rule` of the file, asked about these values.
     Rule(String, Vec<Expr>),
+    /// `senior(company, effort: "high")`: an agent, given a value by name.
+    /// The value it makes is that agent with what it is given. An `fn`
+    /// or a shape of an `enum` given a value by name is read as this too,
+    /// and told apart by its name.
+    Agent(AgentRef),
+    /// `if n > 10 { "many" } else { "few" }`: one value or the other.
+    If(Box<Expr>, Box<Block>, Box<Block>),
+    /// `match kind { "bug" => 2  _ => 1 }`: the value of the first arm
+    /// that takes it. With a number, the engine wrote it for a `match`
+    /// among the steps of a workflow: that many arms, the first ones, are
+    /// already ruled out, and nothing is asked of the rest but their value.
+    Match(Box<Expr>, Vec<Arm>, Option<usize>),
 }
 
 #[derive(Debug, Clone)]
@@ -116,9 +287,11 @@ pub enum Action {
     Log(String),
     Notify(String, Vec<Part>),
     Retry(u32),
-    /// `escalate to senior`: once an agent is out of attempts, the task is
-    /// given to this one, with as many attempts and all that was refused.
-    Escalate(String),
+    /// `escalate to senior`, or `escalate to senior(company, "high")`: once
+    /// an agent is out of attempts, the task is given to this one, with all
+    /// that was refused. If that agent has an `on fail` of its own, it is
+    /// played from there.
+    Escalate(AgentRef),
     Ask(String, Vec<Part>, Vec<Choice>),
     Abort,
     /// Hands control to a Rust closure the host registered under this name.
@@ -139,6 +312,9 @@ pub enum Hook {
     OnEvent(String, Vec<Action>),
     /// The workflow that declares it ended `failed`.
     OnError(Vec<Action>),
+    /// The workflow that declares it was under way when its run was told
+    /// to stop.
+    OnCancel(Vec<Action>),
     /// The workflow that declares it ended, `done` or `failed`. Never while it waits.
     OnFinalize(Vec<Action>),
     /// Pattern over the full tool name, the condition, its source text.
@@ -159,11 +335,328 @@ pub struct Access {
     pub line: usize,
 }
 
+/// `writer`, or `writer(company, "warm")`: an agent, and what it is given.
+/// Written with nothing, it is the agent as a workflow above gave it its
+/// inputs, or else the agent with the defaults it declares.
+#[derive(Clone, Default)]
+pub struct AgentRef {
+    pub name: String,
+    pub args: Vec<Expr>,
+    /// As written, the name each value was given under, if any
+    /// (`writer(tone: "warm")`). Once the program is whole the values are
+    /// in the agent's own order and this is empty.
+    pub names: Vec<Option<String>>,
+    /// The name is not an agent of the program but a value that holds one
+    /// (an input, a `let`, the variable of a loop): the agent is whichever
+    /// that is, with what it was given where it was made.
+    pub handed: bool,
+    /// `by: desk.worker`: the fields read from that value to reach the agent.
+    pub path: Vec<String>,
+    pub line: usize,
+}
+
+impl AgentRef {
+    /// `desk.worker`, as written.
+    pub fn spelled(&self) -> String {
+        let mut s = self.name.clone();
+        for f in &self.path {
+            s.push('.');
+            s.push_str(f);
+        }
+        s
+    }
+}
+
+/// Spelled as what it says, wherever it was written: a program's
+/// fingerprint does not move with its lines.
+impl std::fmt::Debug for AgentRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.path.is_empty() {
+            write!(f, "{:?}", self.spelled())
+        } else if self.args.is_empty() {
+            write!(f, "{:?}", self.name)
+        } else {
+            write!(f, "{:?}{:?}", self.name, self.args)
+        }
+    }
+}
+
+/// The expressions of a text with values written into it.
+pub fn parts_mut<'a>(parts: &'a mut [Part], out: &mut Vec<&'a mut Expr>) {
+    for p in parts {
+        if let Part::Expr(e) = p {
+            out.push(e);
+        }
+    }
+}
+
+/// The expressions of a hook's actions: what they tell people, and what
+/// they give whoever a task is handed up to.
+pub fn actions_mut<'a>(acts: &'a mut [Action], out: &mut Vec<&'a mut Expr>) {
+    for a in acts {
+        match a {
+            Action::Notify(_, msg) | Action::Ask(_, msg, _) => parts_mut(msg, out),
+            Action::Escalate(r) => out.extend(r.args.iter_mut()),
+            _ => {}
+        }
+    }
+}
+
+impl Ensure {
+    pub fn exprs_mut<'a>(&'a mut self, out: &mut Vec<&'a mut Expr>) {
+        match self {
+            Ensure::Expr(e, _, words) => {
+                out.push(e);
+                if let Some(w) = words {
+                    parts_mut(w, out);
+                }
+            }
+            Ensure::Judge(parts, _) => parts_mut(parts, out),
+        }
+    }
+}
+
+impl Body {
+    /// Every expression written in the body itself, its steps aside.
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out = vec![];
+        for r in &mut self.agents {
+            out.extend(r.args.iter_mut());
+        }
+        if let Some(parts) = &mut self.system {
+            parts_mut(parts, &mut out);
+        }
+        for h in &mut self.hooks {
+            match h {
+                Hook::Before(_, acts)
+                | Hook::After(_, acts)
+                | Hook::OnFail(acts, _)
+                | Hook::OnEvent(_, acts)
+                | Hook::OnError(acts)
+                | Hook::OnCancel(acts)
+                | Hook::OnFinalize(acts) => actions_mut(acts, &mut out),
+                Hook::Gate(_, e, _) => out.push(e),
+            }
+        }
+        out
+    }
+}
+
+impl Step {
+    /// Every expression written in the step itself: not those of the steps
+    /// it holds, nor of a workflow nested in it.
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out = vec![];
+        match self {
+            Step::Task(t) => {
+                if let Some(by) = &mut t.by {
+                    out.extend(by.args.iter_mut());
+                }
+                if let Some(parts) = &mut t.system {
+                    parts_mut(parts, &mut out);
+                }
+                parts_mut(&mut t.goal, &mut out);
+                out.extend(t.fixes.iter_mut().map(|(e, _)| e));
+                out.extend(t.example.iter_mut().map(|(e, _)| e));
+                for e in &mut t.ensures {
+                    e.exprs_mut(&mut out);
+                }
+                if let Some(acts) = &mut t.on_fail {
+                    actions_mut(acts, &mut out);
+                }
+            }
+            Step::Workflow(w) => out.extend(w.params.iter_mut().filter_map(|p| p.default.as_mut())),
+            Step::Run(r) => out.extend(r.args.iter_mut()),
+            Step::Ask(a) => {
+                out.extend(a.show.iter_mut());
+                if let Some((_, acts)) = &mut a.timeout {
+                    actions_mut(acts, &mut out);
+                }
+            }
+            Step::For(f) => out.push(&mut f.iter),
+            Step::If(i) => out.push(&mut i.cond),
+            Step::Repeat(r) => out.push(&mut r.until),
+            Step::Ensure(e, ..) => e.exprs_mut(&mut out),
+            Step::Return(e, _) | Step::Yield(e, _) | Step::Let(_, e, _, _) => out.push(e),
+            Step::Call(c) => out.extend(c.args.iter_mut().map(|(_, e)| e)),
+            Step::Say(s) => parts_mut(&mut s.text, &mut out),
+            Step::Fail(parts, _) => parts_mut(parts, &mut out),
+            Step::Emit(e) => out.push(&mut e.value),
+            Step::Post(p) => out.push(&mut p.value),
+            Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
+        }
+        out
+    }
+
+    /// The lists of steps this step holds in its own workflow.
+    pub fn blocks_mut(&mut self) -> Vec<&mut Vec<Step>> {
+        match self {
+            Step::For(f) => vec![&mut f.steps],
+            Step::If(i) => vec![&mut i.then, &mut i.els],
+            Step::Repeat(r) => vec![&mut r.steps],
+            Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
+            _ => vec![],
+        }
+    }
+}
+
+impl Expr {
+    /// The expressions written directly inside this one. A lambda's body
+    /// comes with the name it gives each item.
+    pub fn inner_mut(&mut self) -> Vec<(&mut Expr, Vec<String>)> {
+        fn block<'e>(
+            b: &'e mut Block,
+            mut bound: Vec<String>,
+            out: &mut Vec<(&'e mut Expr, Vec<String>)>,
+        ) {
+            for (name, e) in &mut b.lets {
+                out.push((e, bound.clone()));
+                bound.push(name.clone());
+            }
+            out.push((&mut b.value, bound));
+        }
+        match self {
+            Expr::Lit(_) | Expr::Var(_) => vec![],
+            Expr::Str(parts) => parts
+                .iter_mut()
+                .filter_map(|p| match p {
+                    Part::Expr(e) => Some((e, vec![])),
+                    Part::Lit(_) => None,
+                })
+                .collect(),
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => vec![(o.as_mut(), vec![])],
+            Expr::Call(o, _, args) => {
+                let mut out = vec![(o.as_mut(), vec![])];
+                for a in args {
+                    match a {
+                        Arg::Expr(e) => out.push((e, vec![])),
+                        Arg::Lambda(name, e) => out.push((e, vec![name.clone()])),
+                    }
+                }
+                out
+            }
+            Expr::Binary(l, _, r) => vec![(l.as_mut(), vec![]), (r.as_mut(), vec![])],
+            Expr::Struct(_, items) => items
+                .iter_mut()
+                .map(|it| match it {
+                    StructItem::Spread(e) | StructItem::Field(_, e) => (e, vec![]),
+                })
+                .collect(),
+            Expr::List(items) | Expr::Tuple(items) | Expr::Rule(_, items) => {
+                items.iter_mut().map(|e| (e, vec![])).collect()
+            }
+            Expr::Check(_, args) => args.iter_mut().map(|(_, e)| (e, vec![])).collect(),
+            Expr::Agent(r) => r.args.iter_mut().map(|e| (e, vec![])).collect(),
+            Expr::If(c, a, b) => {
+                let mut out = vec![(c.as_mut(), vec![])];
+                block(a, vec![], &mut out);
+                block(b, vec![], &mut out);
+                out
+            }
+            Expr::Match(of, arms, _) => {
+                let mut out = vec![(of.as_mut(), vec![])];
+                for arm in arms {
+                    let bound = arm.binds();
+                    if let Some(g) = &mut arm.guard {
+                        out.push((g, bound.clone()));
+                    }
+                    block(&mut arm.body, bound, &mut out);
+                }
+                out
+            }
+        }
+    }
+
+    /// The same, to read: each expression written directly inside this
+    /// one, with the names it is given that the one around does not have.
+    pub fn inner(&self) -> Vec<(&Expr, Vec<String>)> {
+        fn block<'e>(b: &'e Block, mut bound: Vec<String>, out: &mut Vec<(&'e Expr, Vec<String>)>) {
+            for (name, e) in &b.lets {
+                out.push((e, bound.clone()));
+                bound.push(name.clone());
+            }
+            out.push((&b.value, bound));
+        }
+        match self {
+            Expr::Lit(_) | Expr::Var(_) => vec![],
+            Expr::Str(parts) => parts
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Expr(e) => Some((e, vec![])),
+                    Part::Lit(_) => None,
+                })
+                .collect(),
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => vec![(o.as_ref(), vec![])],
+            Expr::Call(o, _, args) => {
+                let mut out = vec![(o.as_ref(), vec![])];
+                for a in args {
+                    match a {
+                        Arg::Expr(e) => out.push((e, vec![])),
+                        Arg::Lambda(name, e) => out.push((e, vec![name.clone()])),
+                    }
+                }
+                out
+            }
+            Expr::Binary(l, _, r) => vec![(l.as_ref(), vec![]), (r.as_ref(), vec![])],
+            Expr::Struct(_, items) => items
+                .iter()
+                .map(|it| match it {
+                    StructItem::Spread(e) | StructItem::Field(_, e) => (e, vec![]),
+                })
+                .collect(),
+            Expr::List(items) | Expr::Tuple(items) | Expr::Rule(_, items) => {
+                items.iter().map(|e| (e, vec![])).collect()
+            }
+            Expr::Check(_, args) => args.iter().map(|(_, e)| (e, vec![])).collect(),
+            Expr::Agent(r) => r.args.iter().map(|e| (e, vec![])).collect(),
+            Expr::If(c, a, b) => {
+                let mut out = vec![(c.as_ref(), vec![])];
+                block(a, vec![], &mut out);
+                block(b, vec![], &mut out);
+                out
+            }
+            Expr::Match(of, arms, _) => {
+                let mut out = vec![(of.as_ref(), vec![])];
+                for arm in arms {
+                    let bound = arm.binds();
+                    if let Some(g) = &arm.guard {
+                        out.push((g, bound.clone()));
+                    }
+                    block(&arm.body, bound, &mut out);
+                }
+                out
+            }
+        }
+    }
+
+    /// The agent an expression names, where one is wanted: `senior`, or
+    /// `senior(company, "high")`.
+    pub fn as_agent(&self, line: usize) -> Option<AgentRef> {
+        match self {
+            Expr::Var(name) => Some(AgentRef {
+                name: name.clone(),
+                line,
+                ..Default::default()
+            }),
+            Expr::Rule(name, args) => Some(AgentRef {
+                name: name.clone(),
+                args: args.clone(),
+                line,
+                ..Default::default()
+            }),
+            Expr::Agent(r) => Some(AgentRef { line, ..r.clone() }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Body {
     pub label: Option<String>,
-    /// The agent that performs the tasks below, unless a task names its own.
-    pub agent: Option<String>,
+    /// The agents that work in this workflow, each with what it is given:
+    /// `agent: writer(company)`, or `agents: [small(company), senior]`. The
+    /// first performs the tasks below, unless a task names another (`by:`).
+    pub agents: Vec<AgentRef>,
     /// The system prompt every task below receives, outermost first.
     pub system: Option<Vec<Part>>,
     pub budget: Option<Budget>,
@@ -174,10 +667,48 @@ pub struct Body {
     pub schedules: Vec<Schedule>,
     /// The signals that begin it.
     pub listens: Vec<Listen>,
+    /// Where it is reached from outside: `expose "/sdr" as visitor { ... }`.
+    pub exposes: Vec<Expose>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `expose "/sdr" as visitor { key: SDR_KEY  limit: 60 per minute }`, in a
+/// workflow: the server answers at that path, over HTTP and over a socket,
+/// and each request begins a run of the workflow as that role.
+#[derive(Debug, Clone, Default)]
+pub struct Expose {
+    /// `/sdr`: where the endpoint lives on the server.
+    pub path: String,
+    /// The role a caller acts as: what it may run, and which questions of
+    /// the run are its to answer.
+    pub role: String,
+    /// What it does, in a sentence, for whoever reads its card.
+    pub describe: Option<String>,
+    /// The NAME of a variable on the server that holds the token callers
+    /// present. Never the token.
+    pub key: Option<String>,
+    /// `open: yes`: anyone who can reach the server may call it.
+    pub open: bool,
+    /// `limit: 60 per minute`: requests one caller may make, and in what
+    /// time (`minute`, `hour` or `day`).
+    pub limit: Option<(i64, String)>,
+    /// `origins: ["https://app.example.com"]`: the pages a browser may call
+    /// it from. `*` is any page.
+    pub origins: Vec<String>,
+    /// `wait: 30s`: how long a caller that asks to wait is kept waiting.
+    pub wait: Option<String>,
+    pub line: usize,
+}
+
+impl Expose {
+    /// The endpoint's name: its path without the first stroke, `sdr`, or
+    /// `sales_sdr` for `/sales/sdr`.
+    pub fn name(&self) -> String {
+        self.path.trim_matches('/').replace(['/', '-'], "_")
+    }
 }
 
 /// `signal signup_spike: Spike`: something that happened, with what is known
@@ -327,6 +858,10 @@ pub struct Schedule {
     /// Whether a new run may begin while the last one this schedule began
     /// has not ended. By default it may not: the moment is skipped.
     pub overlap: bool,
+    /// `with (segment: "SMEs", n: 5)`: what the run it begins is given,
+    /// and those words as written.
+    pub inputs: Vec<(String, Expr)>,
+    pub inputs_src: String,
     pub line: usize,
 }
 
@@ -352,7 +887,12 @@ impl Schedule {
             .as_ref()
             .map(|z| format!(" zone \"{z}\""))
             .unwrap_or_default();
-        format!("{when}{zone} as {}", self.role)
+        let with = if self.inputs.is_empty() {
+            String::new()
+        } else {
+            format!(" with {}", self.inputs_src)
+        };
+        format!("{when}{zone} as {}{with}", self.role)
     }
 }
 
@@ -380,6 +920,18 @@ pub struct Workflow {
     /// Written as a `task` of its own (`task welcome(name: Text) -> note:
     /// Text { ... }`): its agent and failure policy come from where it is run.
     pub from_task: bool,
+    /// For such a task: the agent it names with `by:` has an `on fail` of
+    /// its own. Set once the whole program is read.
+    pub by_has_policy: bool,
+    /// Its inputs that hold agents whose own `on fail` some task rests on,
+    /// here or in a workflow the value goes on to: a task they perform says
+    /// nothing of failures, and neither does any workflow around it. An
+    /// agent that comes in from outside under one of these names has an
+    /// `on fail`. Set once the whole program is read.
+    pub leans: Vec<String>,
+    /// The names of this workflow, inputs or not, whose agent some task of
+    /// it rests on in that way.
+    pub rests: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -388,8 +940,8 @@ pub struct Task {
     pub out_name: String,
     pub out_type: Type,
     pub label: Option<String>,
-    /// `by: name`: the agent for this task.
-    pub by: Option<String>,
+    /// `by: name`, or `by: name(value)`: the agent for this task.
+    pub by: Option<AgentRef>,
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
     pub tools: Vec<String>,
@@ -430,6 +982,14 @@ pub struct Task {
 pub struct Run {
     pub target: String,
     pub args: Vec<Expr>,
+    /// As written, the name each value was given under, if any
+    /// (`run welcome(company: c)`). Once the program is whole the values
+    /// are in the order of the workflow's inputs and this is empty.
+    pub names: Vec<Option<String>>,
+    /// For each value, the agent it names outright (`senior`,
+    /// `senior(company)`) when the input it goes to is an `Agent`. Filled
+    /// once the program is whole.
+    pub agents: Vec<Option<AgentRef>>,
     pub out_name: String,
     pub line: usize,
     pub num: usize,
@@ -553,11 +1113,140 @@ impl Step {
 #[derive(Debug, Clone)]
 pub struct TypeDecl {
     pub name: String,
+    /// `type Page<T> { ... }`: the types it takes, by the name each has
+    /// inside it. Such a declaration is no type yet: `Page<Lead>` is.
+    pub params: Vec<String>,
+    /// For a type made from one that takes types: which, given what.
+    pub origin: Option<(String, Vec<Type>)>,
     pub fields: Vec<(String, Type)>,
     /// `type Kind = "bug" | "question"`: the type is one of these texts and
     /// has no fields. Empty for a record.
     pub choices: Vec<String>,
+    /// `enum Outcome { Sent(to: Text)  Skipped }`: the type is one of these
+    /// shapes, each with what it carries. Empty for anything else.
+    pub variants: Vec<Variant>,
     pub line: usize,
+}
+
+/// One shape of an `enum`, and what a value of that shape carries.
+#[derive(Debug, Clone)]
+pub struct Variant {
+    pub name: String,
+    pub fields: Vec<(String, Type)>,
+    pub line: usize,
+}
+
+impl Variant {
+    /// What a value says it is, in `"is"`: the name as written, without
+    /// the path of the module that declares it.
+    pub fn tag(&self) -> &str {
+        self.name.rsplit("::").next().unwrap_or(&self.name)
+    }
+}
+
+/// `fn total(count: Int, price: Int = 7) -> Int { count * price }`: a
+/// value worked out from what it is given and nothing else.
+#[derive(Debug, Clone)]
+pub struct FnDecl {
+    pub name: String,
+    /// `fn first<T>(...)`, `fn show<T: Describe>(...)`: the types it takes,
+    /// and what each must be able to do.
+    pub generics: Vec<TypeParam>,
+    /// For a method (`impl Lead { fn label(self) ... }`): the type it is
+    /// of, the name it is called by, and the trait it answers to if any.
+    pub method: Option<Method>,
+    pub params: Vec<Param>,
+    pub out: Type,
+    pub body: Block,
+    pub line: usize,
+}
+
+/// `T`, or `T: Describe + Ranked`: a type a declaration takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeParam {
+    pub name: String,
+    pub bounds: Vec<String>,
+}
+
+/// What makes an `fn` a method: `lead.label()` calls the `label` of `Lead`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Method {
+    /// The type it is declared for, without what that type is given.
+    pub of: String,
+    pub name: String,
+    pub by_trait: Option<String>,
+}
+
+/// `trait Describe { fn describe(self) -> Text }`: what a type must be
+/// able to do to be called one. A method written out in full is the one a
+/// type that says nothing of it gets.
+#[derive(Debug, Clone)]
+pub struct TraitDecl {
+    pub name: String,
+    pub methods: Vec<FnDecl>,
+    /// Which of them are only said, not written out.
+    pub required: Vec<String>,
+    pub line: usize,
+}
+
+/// `impl Describe for Lead { ... }`, `impl Lead { ... }`.
+#[derive(Debug, Clone)]
+pub struct ImplDecl {
+    /// The declared type the methods are looked up under.
+    pub of: String,
+    /// The type as the `impl` writes it: what `self` is.
+    pub target: Type,
+    pub generics: Vec<TypeParam>,
+    pub by_trait: Option<String>,
+    /// The methods it writes, by the name each is called by.
+    pub methods: Vec<String>,
+    pub line: usize,
+}
+
+/// The name an `fn` that is a method goes by: `Lead.label`.
+pub fn method_name(of: &str, name: &str) -> String {
+    format!("{of}.{name}")
+}
+
+/// `.label#7`: a method called on a value whose type says which `label`
+/// it is, written this way until the types are worked out. The number
+/// tells one such call from another.
+pub fn site(name: &str) -> Option<(&str, usize)> {
+    let (called, n) = name.rsplit_once('#')?;
+    Some((called, n.parse().ok()?))
+}
+
+/// Each value a call gives, with the input it is for: in order, then by
+/// name. What fits nowhere is left out: the checker says so.
+pub fn paired<'a>(
+    params: &'a [Param],
+    args: &'a [Expr],
+    names: &[Option<String>],
+) -> Vec<(&'a Param, &'a Expr)> {
+    args.iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            let p = match names.get(i).cloned().flatten() {
+                Some(n) => params.iter().find(|p| p.name == n),
+                None => params.get(i),
+            };
+            p.map(|p| (p, a))
+        })
+        .collect()
+}
+
+impl Variant {
+    /// What it carries, as the inputs of a call.
+    pub fn params(&self) -> Vec<Param> {
+        self.fields
+            .iter()
+            .map(|(name, ty)| Param {
+                name: name.clone(),
+                ty: ty.clone(),
+                default: None,
+            })
+            .collect()
+    }
 }
 
 /// `import "other.spina"` brings in declarations; `import "voice.md" as
@@ -581,8 +1270,30 @@ pub struct TextFile {
 #[derive(Debug, Clone, Default)]
 pub struct AgentDecl {
     pub name: String,
-    /// `anthropic`, `openai` (any compatible endpoint) or `http` (any agent
-    /// behind a URL that speaks Spina's turn contract).
+    /// `agent writer(company: Text, tone: Text = "warm")`: what the agent is
+    /// given by the workflow or the task that names it. Read in its `system`
+    /// text, in what its `on fail` tells people, and by the settings below
+    /// that are written as the name of an input.
+    pub params: Vec<Param>,
+    /// `system: "You write for {company}"`: the text, when values are
+    /// written into it. `system` then holds it once the agent has been given
+    /// its inputs.
+    pub system_parts: Option<Vec<Part>>,
+    /// The settings given by an input (`model: model`), as (setting, input):
+    /// `model`, `url`, `thinking`, `max_tokens` or `max_turns`.
+    pub given: Vec<(String, String)>,
+    /// `url: MODEL_URL`: the NAME of a variable that holds the address, as
+    /// for a key: what changes from one machine to the next (a laptop, a
+    /// container) stays out of the file.
+    pub url_var: Option<String>,
+    /// `on fail { retry 2  notify owner "..."  abort }`: what happens when a
+    /// task this agent performs is out of attempts, unless the task says so
+    /// itself. With the line it is written on.
+    pub on_fail: Option<(Vec<Action>, usize)>,
+    /// `anthropic`, `openai` (any compatible endpoint), `local` (a model the
+    /// engine serves), `http` (any agent behind a URL that speaks Spina's
+    /// turn contract) or `remote` (a workflow another engine exposes: the
+    /// whole task is handed to it).
     pub provider: String,
     pub model: String,
     pub url: Option<String>,
@@ -611,6 +1322,9 @@ pub struct AgentDecl {
     pub model_ref: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
+    /// For a `remote` agent: how long a task waits for the run it began on
+    /// the other side, as written (`10m`). Ten minutes if unset.
+    pub timeout: Option<String>,
     pub line: usize,
 }
 
@@ -619,6 +1333,8 @@ pub struct AgentDecl {
 pub struct Endpoint {
     pub name: String,
     pub url: Option<String>,
+    /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
+    pub url_var: Option<String>,
     pub key: Option<String>,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
@@ -674,7 +1390,7 @@ pub struct ScriptAttempt {
 
 #[derive(Debug, Clone)]
 pub enum Expectation {
-    /// `done`, `failed` or `waiting`.
+    /// `done`, `failed`, `waiting`, `cancelled` or `refused`.
     Outcome(String),
     Expr(Expr, String),
     Called(String),
@@ -694,6 +1410,9 @@ pub enum TestStep {
     Answer(String, String, Option<Expr>),
     /// `later 49h`: when nobody answers, this much time goes by.
     Later(String),
+    /// `cancel as owner "no longer needed"`: while the run waits, this role
+    /// tells it to stop.
+    Cancel(String, String),
     Expect(Expectation, usize),
 }
 
@@ -729,7 +1448,12 @@ pub struct File {
     pub roles: Vec<String>,
     pub context: Vec<String>,
     pub types: Vec<TypeDecl>,
+    /// The types made from a type that takes types, as they are written.
+    pub applied: Applied,
+    pub traits: Vec<TraitDecl>,
+    pub impls: Vec<ImplDecl>,
     pub rules: Vec<RuleDecl>,
+    pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
     pub signals: Vec<SignalDecl>,
     pub team: Option<Team>,
@@ -781,8 +1505,65 @@ impl File {
     pub fn type_decl(&self, name: &str) -> Option<&TypeDecl> {
         self.types.iter().find(|t| t.name == name)
     }
+    pub fn func(&self, name: &str) -> Option<&FnDecl> {
+        self.fns.iter().find(|x| x.name == name)
+    }
+    pub fn trait_decl(&self, name: &str) -> Option<&TraitDecl> {
+        self.traits.iter().find(|t| t.name == name)
+    }
+    /// The methods of this name, whatever type each is of.
+    pub fn methods(&self, name: &str) -> Vec<&FnDecl> {
+        self.fns
+            .iter()
+            .filter(|x| x.method.as_ref().is_some_and(|m| m.name == name))
+            .collect()
+    }
+    /// The type a method is looked up under: the declared type a value's
+    /// type was made from, or the type's own name.
+    pub fn method_key(&self, t: &Type) -> Option<String> {
+        match t {
+            Type::Named(n) if n.is_empty() => None,
+            Type::Named(n) => Some(match self.applied.get(n) {
+                Some((base, _)) => base.clone(),
+                None => n.clone(),
+            }),
+            Type::Text | Type::Int | Type::Bool | Type::Url => Some(crate::expr::type_name(t)),
+            _ => None,
+        }
+    }
+    /// Whether a type answers to a trait: some `impl Trait for Type`.
+    pub fn answers(&self, of: &str, by_trait: &str) -> bool {
+        self.impls
+            .iter()
+            .any(|i| i.of == of && i.by_trait.as_deref() == Some(by_trait))
+    }
+    /// The `enum` that has a shape of this name, and the shape.
+    pub fn variant(&self, name: &str) -> Option<(&TypeDecl, &Variant)> {
+        self.types
+            .iter()
+            .find_map(|t| t.variants.iter().find(|v| v.name == name).map(|v| (t, v)))
+            // `Outcome::Sent`: the shape said with its enum before it.
+            .or_else(|| {
+                let (of, shape) = name.rsplit_once("::")?;
+                let t = self.types.iter().find(|t| t.name == of)?;
+                t.variants.iter().find(|v| v.tag() == shape).map(|v| (t, v))
+            })
+    }
+    /// The shape a value of an `enum` says it is.
+    pub fn variant_of<'f>(&'f self, decl: &'f TypeDecl, v: &Value) -> Option<&'f Variant> {
+        let tag = v.get("is")?.as_str()?;
+        decl.variants.iter().find(|x| x.tag() == tag)
+    }
     pub fn agent(&self, name: &str) -> Option<&AgentDecl> {
         self.agents.iter().find(|a| a.name == name)
+    }
+    /// What a failed task does when it says nothing itself and its agent
+    /// does: the agent's own `on fail`.
+    pub fn agent_policy(&self, name: &str) -> Option<&[Action]> {
+        self.agent(name)?
+            .on_fail
+            .as_ref()
+            .map(|(acts, _)| acts.as_slice())
     }
     /// `search_people` -> `linkedin.search_people`.
     /// What the program says of a tool, by its short or full name: an api's
@@ -828,12 +1609,35 @@ impl Workflow {
         let Some(Step::Task(t)) = self.body.steps.first() else {
             return None;
         };
-        if t.by.is_some() && t.on_fail.is_some() {
+        if t.by.is_some() && (t.on_fail.is_some() || self.by_has_policy) {
             return None;
         }
         Some(format!(
             "`{}` is a task written on its own: a workflow runs it (`run {}(...) -> x`) and gives it its agent and failure policy; to start it by itself, give it `by:` and `on fail`",
             self.name, self.name
         ))
+    }
+}
+
+impl AgentDecl {
+    /// The inputs a reference must give: those with no default.
+    pub fn required(&self) -> usize {
+        self.params.iter().filter(|p| p.default.is_none()).count()
+    }
+    /// `writer(company: Text, tone: Text = "warm")`, for an error.
+    pub fn signature(&self) -> String {
+        let inputs: Vec<String> = self
+            .params
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}: {}{}",
+                    p.name,
+                    crate::expr::type_name(&p.ty),
+                    if p.default.is_some() { " = ..." } else { "" }
+                )
+            })
+            .collect();
+        format!("{}({})", self.name, inputs.join(", "))
     }
 }

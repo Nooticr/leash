@@ -19,7 +19,8 @@ pub const FILE: &str = "tools.lock";
 /// The lock beside a program, if it has one.
 pub fn read(root: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
     let path = root.join(FILE);
-    let text = match std::fs::read_to_string(&path) {
+    // (Through what an editor holds: a rename is tried on the lock too.)
+    let text = match crate::read_source(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),

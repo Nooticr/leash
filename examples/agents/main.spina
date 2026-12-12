@@ -1,0 +1,185 @@
+// Several agents in one workflow. Each is given what it needs by whoever
+// names it, each says itself what happens when its work fails, and an
+// agent is a value: handed to another workflow, kept in a list.
+//
+//   spina test   examples/agents       # the whole loop, with no model
+//   spina doctor examples/agents       # the key and the address it needs
+//   spina run    examples/agents message="I was charged twice"
+//   spina run    examples/agents checker=billing_desk
+
+use roles { owner, lead }
+
+type Kind = "billing" | "bug" | "question"
+
+// The small model does the everyday work. `company` and `tone` are its
+// inputs, as a workflow has inputs: they are read in its `system` text.
+// Its address is not in the program: `MODEL_URL` is the NAME of a variable
+// of the machine, so the same program runs on a laptop and in a container.
+agent junior(company: Text, tone: Text = "plain") {
+  provider:   openai
+  url:        MODEL_URL
+  model:      "qwen2.5:1.5b"
+  tool_calls: json
+  system:     "You answer the customers of {company}. Your tone is {tone}."
+
+  // What it could not do goes up to `senior`, given what `senior` takes
+  // from what `junior` itself was given. From there `senior`'s own
+  // `on fail` is played. These words are heard only when the task stops
+  // before it can go up: a person's no to a call, a shut gate.
+  on fail {
+    retry 1
+    escalate to senior(company, effort: "high")
+    notify lead "A reply for {company} was stopped"
+    abort
+  }
+}
+
+// The large one. `effort` sets how hard it thinks: an input can be a
+// setting (model, url, thinking, max_tokens, max_turns), not only text.
+agent senior(company: Text, effort: Text = "medium") {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  thinking: effort
+  system:   "You answer the customers of {company}, with care: the first answer was not good enough."
+  on fail {
+    retry 1
+    notify lead "A reply for {company} got past both agents"
+    abort
+  }
+}
+
+// One agent, as many characters as it is given.
+agent expert(kind: Kind) {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You know everything about one kind of request: {kind}."
+  on fail { retry 1  notify lead "No advice on a {kind} request"  abort }
+}
+
+// An agent that is given nothing can be named from outside the program:
+// `spina run examples/agents checker=billing_desk`.
+agent billing_desk {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You check what is said about payments and refunds."
+  on fail { retry 1  notify lead "The billing desk gave no verdict"  abort }
+}
+
+// A workflow that works with whichever agent it is handed. `checker` is
+// an input like another; its type says it is an agent.
+workflow review(text: Text, checker: Agent) -> Text {
+  agent: checker
+  // It says nothing of failures itself: it rests on the `on fail` of the
+  // agent it is handed. The compiler then wants every agent handed to it
+  // to have one, and looks at each place that hands one over.
+
+  verdict: Text = task check {
+    goal: "Is this reply correct and kind? Answer yes or no, then one reason. {text}"
+    ensure verdict.lower.starts_with("yes")   else "the reply is not good enough yet"
+  }
+
+  ensure verdict.exists
+  return verdict
+}
+
+workflow main(
+  message: Text  = "I was charged twice for my order.",
+  company: Text  = "Atelier Nord",
+  tone:    Text  = "warm",
+  checker: Agent = senior("Atelier Nord")
+) -> Text {
+  // The first one named does every task that names nobody. Values go in
+  // the order the agent declares them, or by name.
+  agents: [junior(company, tone: tone), expert("question")]
+  on fail { notify owner "The desk of {company} stopped on: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal: "What is this message about? {message}"
+    ensure kind.exists
+  }
+
+  // `by:` names another, and may give it something of its own: here, what
+  // the task before found.
+  advice: Text = task advise {
+    by:   expert(kind)
+    goal: "In one sentence, what does a {kind} request need? {message}"
+    ensure advice.words <= 40   else "one sentence"
+  }
+
+  // By `junior`: on its second refusal the task goes up to `senior`, as
+  // `junior` says. The checks are the same for both.
+  reply: Text = task answer {
+    goal: "Answer this message, following the advice. Message: {message} Advice: {advice}"
+    ensure reply.contains(company)   else "the reply is signed {company}"
+    ensure reply.words <= 60         else "at most sixty words"
+  }
+
+  // The agent this workflow was handed goes on to the one it runs.
+  run review(text: reply, checker: checker) -> verdict
+
+  // A workflow written inside another is given what it works on where it
+  // stands. Agents go in a list like any value: `billing_desk` is that
+  // agent as a value, `checker` the one this workflow was handed.
+  workflow second_look(
+    text:    Text        = reply,
+    readers: List<Agent> = [checker, billing_desk]
+  ) -> notes: List<Text> {
+    on fail { retry 1  notify owner "A reader gave no note on the reply"  abort }
+    notes = for reader in readers {
+      note: Text = task read {
+        by:   reader
+        goal: "One remark on this reply, in a sentence: {text}"
+        ensure note.words <= 30   else "one sentence"
+      }
+      yield "{reader}: {note}"
+    }
+    ensure notes.len == readers.len
+  }
+
+  ensure verdict.exists
+  return reply
+}
+
+test "the small agent does it all" {
+  run main() as owner
+  task sort   returns "billing"
+  task advise returns "Say which of the two payments goes back, and when."
+  task answer returns "One of the two payments is refunded today. Atelier Nord"
+  task check  returns "Yes: it says what happens and when."
+  task read   returns "Clear and kind."
+  expect done
+  expect result == "One of the two payments is refunded today. Atelier Nord"
+}
+
+test "what the small agent could not write goes up, and nobody is woken" {
+  run main() as owner
+  task sort   returns "billing"
+  task advise returns "Say which payment goes back."
+  task answer returns "We will look into it."
+    then returns "We refund you."
+    then returns "One payment is refunded today. Atelier Nord"
+  task check  returns "Yes: clear."
+  task read   returns "Clear."
+  expect done
+  expect event task.attempt_failed in answer
+}
+
+test "past both agents, the lead is told and the run fails" {
+  run main(company: "Forge Sud") as owner
+  task sort   returns "bug"
+  task advise returns "Ask for the version."
+  task answer returns "a" then returns "b" then returns "c" then returns "d"
+  expect failed
+  expect event notify.sent in answer
+}
+
+test "the check is made by whoever the test hands over" {
+  run main(checker: billing_desk) as owner
+  task sort   returns "billing"
+  task advise returns "Say which payment goes back."
+  task answer returns "One payment is refunded today. Atelier Nord"
+  task check  returns "No: it does not say when." then returns "Yes."
+  task read   returns "It says when."
+  expect done
+  expect event task.done in read
+}

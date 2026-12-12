@@ -29,6 +29,25 @@ struct Typer<'a> {
     /// bound to one is marked in its own scope (`mixed_key`), so that it
     /// goes with the name: shadowed, rebound or out of scope, it is gone.
     mixed: HashMap<usize, String>,
+    /// What `one_type` just saw of two kinds of choice, for the `if` or the
+    /// `match` it was asked by.
+    one_mix: Option<String>,
+    /// The still values a question was asked of, each with the names it
+    /// reads: what is carried along when one of those names is asked about.
+    asked: std::collections::BTreeMap<String, Vec<String>>,
+    /// The types the `fn` being read takes, and what each must be able to do.
+    bounds: Vec<TypeParam>,
+    /// Which `fn` each numbered call is a call of, and the `fn`s written
+    /// out for the types they are used with.
+    settled: crate::generic::Settled,
+    /// The last number a call was given.
+    next: usize,
+    /// `fn`s written out for a type, not read yet.
+    queue: Vec<FnDecl>,
+    written_out: std::collections::HashSet<String>,
+    /// A value a question settled is read once more as written, to say
+    /// which `fn` its method calls are calls of.
+    again: bool,
 }
 
 /// The key, beside a name in its scope, that says the name holds two kinds
@@ -57,6 +76,19 @@ fn spelled(e: &Expr) -> Option<String> {
 fn written(e: &Expr) -> Option<Vec<String>> {
     match e {
         Expr::List(items) if !items.is_empty() => items.iter().map(spelled).collect(),
+        // Every branch a text written out: the value is one of them.
+        Expr::If(_, a, b) => {
+            let mut all = written(&a.value)?;
+            all.extend(written(&b.value)?);
+            Some(all)
+        }
+        Expr::Match(_, arms, None) => {
+            let mut all = vec![];
+            for arm in arms {
+                all.extend(written(&arm.body.value)?);
+            }
+            Some(all)
+        }
         other => spelled(other).map(|s| vec![s]),
     }
 }
@@ -67,6 +99,176 @@ thread_local! {
     static CHOICES: std::cell::RefCell<HashMap<String, Vec<String>>> = Default::default();
 }
 
+/// A field the compiler read: the line of the step it is read in, its
+/// name, and the type it was read of when that is a type by name.
+#[derive(Debug, Clone)]
+pub struct Read {
+    pub line: usize,
+    pub name: String,
+    pub of: Option<String>,
+    pub what: Told,
+    /// The type of a name, as the compiler holds it.
+    pub ty: Option<Type>,
+}
+
+/// What a `Read` tells of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Told {
+    /// A field read: `of` is the type it is read of.
+    Field,
+    /// A method called: `of` is whose it is, `trait Summary` or `type Lead`.
+    Method,
+    /// A name a workflow binds: `line` is the workflow's, `of` its type.
+    Name,
+}
+
+thread_local! {
+    /// For an editor: each field read, kept while someone asks for them.
+    static READS: std::cell::RefCell<Option<Vec<Read>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, and gives with its answer every field the compiler read on
+/// the way.
+pub(crate) fn reading<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
+    READS.with(|r| *r.borrow_mut() = Some(vec![]));
+    let out = f();
+    (
+        out,
+        READS.with(|r| r.borrow_mut().take()).unwrap_or_default(),
+    )
+}
+
+fn recording() -> bool {
+    READS.with(|r| r.borrow().is_some())
+}
+
+fn note_read(of: &Ty, name: &str, line: usize) {
+    READS.with(|r| {
+        if let Some(kept) = r.borrow_mut().as_mut() {
+            kept.push(Read {
+                line,
+                name: name.to_string(),
+                of: match of {
+                    Some(Type::Named(n)) if !n.is_empty() => Some(n.clone()),
+                    _ => None,
+                },
+                what: Told::Field,
+                ty: None,
+            });
+        }
+    });
+}
+
+/// A method called on a line: whose it is.
+fn note_call(name: &str, whose: String, line: usize) {
+    READS.with(|r| {
+        if let Some(kept) = r.borrow_mut().as_mut() {
+            kept.push(Read {
+                line,
+                name: name.to_string(),
+                of: Some(whose),
+                what: Told::Method,
+                ty: None,
+            });
+        }
+    });
+}
+
+thread_local! {
+    /// The workflow being read, by its line: whose names `bind` gives.
+    static ITEM: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// The types made from a type that takes types: those the program
+    /// writes, and those worked out along the way (`Ok(3)` is a
+    /// `Result<Int, _>`).
+    static MADE: std::cell::RefCell<Applied> = Default::default();
+}
+
+/// Which declared type a type was made from, and given what.
+fn origin(name: &str) -> Option<(String, Vec<Type>)> {
+    MADE.with(|m| m.borrow().get(name).cloned())
+}
+
+/// `Page` given `Lead`: the type `Page<Lead>`.
+fn applied(base: &str, args: Vec<Type>) -> Type {
+    MADE.with(|m| apply(base, args, &mut m.borrow_mut()))
+}
+
+/// A type with each `T` put for what it stands for.
+fn put(t: &Type, given: &[(String, Type)]) -> Type {
+    MADE.with(|m| t.with(given, &mut m.borrow_mut()))
+}
+
+/// Whether a `T` is still somewhere in a type.
+fn open(t: &Type) -> bool {
+    MADE.with(|m| t.open(&m.borrow()))
+}
+
+/// The type methods are looked up under: the declared type a value's type
+/// was made from, or the type's own name.
+/// Whether a method call, or a call of an `fn` written out for each type,
+/// stands somewhere in this expression.
+fn holds_site(e: &Expr) -> bool {
+    matches!(e, Expr::Agent(r) if site(&r.name).is_some())
+        || e.inner().iter().any(|(x, _)| holds_site(x))
+}
+
+fn key_of(t: &Type) -> Option<String> {
+    match t {
+        Type::Named(n) if n.is_empty() => None,
+        Type::Named(n) => Some(origin(n).map(|(base, _)| base).unwrap_or_else(|| n.clone())),
+        Type::Text | Type::Int | Type::Bool | Type::Url => Some(type_name(t)),
+        _ => None,
+    }
+}
+
+/// What the types a declaration takes (`open`) must be for a value of type
+/// `got` to go where `want` is written. Two values that say otherwise of
+/// one of them are a `clash`.
+fn unify(
+    want: &Type,
+    got: &Type,
+    open: &[String],
+    found: &mut Vec<(String, Type)>,
+    clash: &mut Vec<(String, Type, Type)>,
+) {
+    if got.is_hole() || got.is_nothing() {
+        return;
+    }
+    match (want, got) {
+        (Type::Param(p), _) if open.contains(p) => {
+            match found.iter().find(|(n, _)| n == p).map(|(_, t)| t.clone()) {
+                Some(had) => {
+                    if !compatible(got, &had) && !compatible(&had, got) {
+                        clash.push((p.clone(), had, got.clone()));
+                    }
+                }
+                None => found.push((p.clone(), got.clone())),
+            }
+        }
+        (Type::Optional(w), Type::Optional(g)) => unify(w, g, open, found, clash),
+        (Type::Optional(w), g) => unify(w, g, open, found, clash),
+        (Type::List(w), Type::List(g)) => unify(w, g, open, found, clash),
+        (Type::Tuple(ws), Type::Tuple(gs)) if ws.len() == gs.len() => {
+            for (w, g) in ws.iter().zip(gs) {
+                unify(w, g, open, found, clash);
+            }
+        }
+        (Type::Named(w), Type::Named(g)) if w != g => {
+            if let (Some((bw, aw)), Some((bg, ag))) = (origin(w), origin(g)) {
+                if bw == bg && aw.len() == ag.len() {
+                    for (w, g) in aw.iter().zip(&ag) {
+                        unify(w, g, open, found, clash);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn choices_of(t: &Type) -> Option<Vec<String>> {
     match t {
         Type::Named(n) => CHOICES.with(|c| c.borrow().get(n).cloned()),
@@ -75,6 +277,14 @@ fn choices_of(t: &Type) -> Option<Vec<String>> {
 }
 
 pub fn check(f: &File) -> Vec<String> {
+    settle(f, 0).0
+}
+
+/// The types of a whole program, and what they settle of its calls: which
+/// `fn` each method call is a call of, and the `fn`s written out for the
+/// types they are used with. `next` is the last number a call was given.
+pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
+    MADE.with(|m| *m.borrow_mut() = f.applied.clone());
     CHOICES.with(|c| {
         *c.borrow_mut() = f
             .types
@@ -90,6 +300,14 @@ pub fn check(f: &File) -> Vec<String> {
         yield_mix: vec![],
         lit: None,
         mixed: HashMap::new(),
+        one_mix: None,
+        asked: Default::default(),
+        bounds: vec![],
+        settled: Default::default(),
+        next,
+        queue: vec![],
+        written_out: Default::default(),
+        again: false,
     };
     for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
         if let Hook::Gate(_, cond, src) = h {
@@ -130,7 +348,58 @@ pub fn check(f: &File) -> Vec<String> {
         let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
         t.boolean(&got, r.line, &format!("the rule `{}`", r.name));
     }
+    // An `fn` gives a value of the type it says, from inputs of the types
+    // it says.
+    for d in &f.fns {
+        t.func(d);
+    }
+    // An agent reads what it is given and the imported texts, nothing else.
+    for a in &f.agents {
+        let mut scope: HashMap<String, Ty> = f
+            .texts
+            .iter()
+            .map(|x| (x.name.clone(), Some(Type::Text)))
+            .collect();
+        let mut scopes: Scopes = vec![scope.clone()];
+        for p in &a.params {
+            if let Some(d) = &p.default {
+                t.member(d, &Some(p.ty.clone()), a.line);
+                let got = t.expr(d, &scopes, &mut vec![], a.line);
+                t.fits(
+                    &got,
+                    &p.ty,
+                    a.line,
+                    &format!(
+                        "the default of `{}`, an input of agent `{}`,",
+                        p.name, a.name
+                    ),
+                );
+            }
+            scope.insert(p.name.clone(), Some(p.ty.clone()));
+        }
+        scopes = vec![scope];
+        if let Some(parts) = &a.system_parts {
+            t.parts(parts, &scopes, a.line);
+        }
+        for (setting, input) in &a.given {
+            let want = match setting.as_str() {
+                "max_tokens" | "max_turns" => Type::Int,
+                _ => Type::Text,
+            };
+            let got = Typer::lookup(&scopes, &[], input);
+            t.fits(
+                &got,
+                &want,
+                a.line,
+                &format!("`{input}`, which gives agent `{}` its `{setting}`,", a.name),
+            );
+        }
+        if let Some((acts, line)) = &a.on_fail {
+            t.actions(acts, &scopes, *line);
+        }
+    }
     for w in &f.workflows {
+        ITEM.with(|i| i.set(if recording() { w.line } else { 0 }));
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
         globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
@@ -142,6 +411,22 @@ pub fn check(f: &File) -> Vec<String> {
                 .map(|m| (m.name.clone(), Some(m.ty.clone())))
         }));
         let mut scopes: Scopes = vec![globals, HashMap::new()];
+        // What a schedule gives the run it begins is of the inputs' types.
+        for s in &w.body.schedules {
+            for (name, value) in &s.inputs {
+                let Some(p) = w.params.iter().find(|p| &p.name == name) else {
+                    continue;
+                };
+                t.member(value, &Some(p.ty.clone()), s.line);
+                let got = t.expr(value, &scopes, &mut vec![], s.line);
+                t.fits(
+                    &got,
+                    &p.ty,
+                    s.line,
+                    &format!("`{name}`, given by the schedule of `{}`,", w.name),
+                );
+            }
+        }
         for p in &w.params {
             if let Some(d) = &p.default {
                 t.member(d, &Some(p.ty.clone()), w.line);
@@ -152,7 +437,66 @@ pub fn check(f: &File) -> Vec<String> {
         }
         t.workflow(w, &mut scopes);
     }
-    t.errs
+    ITEM.with(|i| i.set(0));
+    // A test's values are read where a method is called in them, to say
+    // which `fn` it is a call of. What they name (`result`, a step) is the
+    // run's, known when it is played.
+    for test in &f.tests {
+        let out = f.workflow(&test.workflow).map(|w| w.out_type.clone());
+        let scopes: Scopes = vec![[("result".to_string(), out)].into_iter().collect()];
+        let read = |e: &Expr, line: usize, t: &mut Typer| {
+            if holds_site(e) {
+                t.expr(e, &scopes, &mut vec![], line);
+            } else if recording() {
+                // For an editor, which asks what each field is read of.
+                let said = t.errs.len();
+                t.expr(e, &scopes, &mut vec![], line);
+                t.errs.truncate(said);
+            }
+        };
+        for (_, e) in &test.args {
+            read(e, test.line, &mut t);
+        }
+        for s in &test.steps {
+            match s {
+                TestStep::Given(_, e) | TestStep::Tool(_, e) | TestStep::Answer(_, _, Some(e)) => {
+                    read(e, test.line, &mut t)
+                }
+                TestStep::Task(_, attempts) => {
+                    for a in attempts {
+                        for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
+                            read(e, test.line, &mut t);
+                        }
+                        if let Some(e) = &a.returns {
+                            read(e, test.line, &mut t);
+                        }
+                    }
+                }
+                TestStep::Expect(Expectation::Expr(e, _), line) => read(e, *line, &mut t),
+                _ => {}
+            }
+        }
+    }
+    // The `fn`s written out for a type are read like any other: what they
+    // call is settled in turn.
+    while let Some(d) = t.queue.pop() {
+        t.func(&d);
+        t.settled.fns.push(d);
+        if t.settled.fns.len() > 500 {
+            let (at, name) = t
+                .settled
+                .fns
+                .last()
+                .map(|d| (d.line, d.name.split('<').next().unwrap_or("").to_string()))
+                .unwrap_or_default();
+            t.err(
+                at,
+                format!("`{name}` is used with a larger type each time it calls itself, without end: an `fn` that asks something of a type is written out once for each type it is used with"),
+            );
+            break;
+        }
+    }
+    (t.errs, t.settled)
 }
 
 fn plain(t: &Type) -> &Type {
@@ -168,24 +512,512 @@ fn plain(t: &Type) -> &Type {
 
 /// Can a value of this type stand where that one is expected?
 fn compatible(a: &Type, b: &Type) -> bool {
+    // What nothing has said yet stands anywhere.
+    if a.is_hole() || b.is_hole() {
+        return true;
+    }
     match (plain(a), plain(b)) {
+        (Type::Tuple(x), Type::Tuple(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| compatible(x, y))
+        }
+        // `Result<Int, _>` where a `Result<Int, Text>` is expected: the
+        // same type, given types that fit.
+        (Type::Named(x), Type::Named(y)) if x != y => match (origin(x), origin(y)) {
+            (Some((bx, ax)), Some((by, ay))) => {
+                bx == by
+                    && ax.len() == ay.len()
+                    && ax.iter().zip(&ay).all(|(x, y)| compatible(x, y))
+            }
+            _ => false,
+        },
         // An address is a text, and a text may turn out to be an address.
         (Type::Text | Type::Url, Type::Text | Type::Url) => true,
         (Type::List(x), Type::List(y)) => compatible(x, y),
+        // `none` stands for any optional, and a value where it may be none.
+        (Type::Optional(x), Type::Optional(y)) => {
+            a.is_nothing() || b.is_nothing() || compatible(x, y)
+        }
+        (x, Type::Optional(y)) => compatible(x, y),
         (x, y) => x == y,
     }
 }
 
 fn article(t: &Type) -> String {
+    if t.is_nothing() {
+        return "none".into();
+    }
     let n = type_name(t);
-    if n.starts_with(['A', 'I', 'U']) {
+    if n.starts_with(['A', 'E', 'I', 'O', 'U']) {
         format!("an {n}")
     } else {
         format!("a {n}")
     }
 }
 
-impl Typer<'_> {
+impl<'a> Typer<'a> {
+    /// A declared type by its name: one the program declares, or one made
+    /// from a type that takes types, whether the program writes it or not.
+    fn decl(&self, name: &str) -> Option<std::borrow::Cow<'a, TypeDecl>> {
+        if let Some(d) = self.f.type_decl(name) {
+            return Some(std::borrow::Cow::Borrowed(d));
+        }
+        let (base, args) = origin(name)?;
+        let b = self.f.type_decl(&base)?;
+        if b.params.len() != args.len() {
+            return None;
+        }
+        Some(std::borrow::Cow::Owned(MADE.with(|m| {
+            crate::generic::made(b, name, &args, &mut m.borrow_mut())
+        })))
+    }
+
+    /// The shapes of an enum, when the type is one.
+    fn shapes(&self, t: &Type) -> Option<std::borrow::Cow<'a, TypeDecl>> {
+        match t {
+            Type::Named(n) => self.decl(n).filter(|d| !d.variants.is_empty()),
+            _ => None,
+        }
+    }
+
+    /// One `fn`: it gives a value of the type it says, from inputs of the
+    /// types it says.
+    fn func(&mut self, d: &FnDecl) {
+        self.bounds = d.generics.clone();
+        let mut scope: HashMap<String, Ty> = HashMap::new();
+        for p in &d.params {
+            if let Some(x) = &p.default {
+                self.member(x, &Some(p.ty.clone()), d.line);
+                let got = self.expr(x, &vec![scope.clone()], &mut vec![], d.line);
+                self.fits(
+                    &got,
+                    &p.ty,
+                    d.line,
+                    &format!("the default of `{}`, an input of fn `{}`,", p.name, d.name),
+                );
+            }
+            scope.insert(p.name.clone(), Some(p.ty.clone()));
+        }
+        let scopes: Scopes = vec![scope];
+        let got = self.block(&d.body, &scopes, &mut vec![], d.line);
+        self.lit = written(&d.body.value);
+        self.member(&d.body.value, &Some(d.out.clone()), d.line);
+        self.fits(&got, &d.out, d.line, &format!("what fn `{}` gives", d.name));
+        self.bounds.clear();
+    }
+
+    /// A call: each value held to the input it is for, once the types the
+    /// declaration takes (`open`) are worked out from the values. Gives
+    /// what the call gives, and what each of those types was found to be.
+    #[allow(clippy::too_many_arguments)]
+    fn given(
+        &mut self,
+        params: &[Param],
+        out: &Type,
+        open: &[String],
+        what: &str,
+        args: &[Expr],
+        names: &[Option<String>],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> (Ty, Vec<(String, Type)>) {
+        let pairs = paired(params, args, names);
+        let input = |a: &Expr| {
+            pairs
+                .iter()
+                .find(|(_, x)| std::ptr::eq(*x, a))
+                .map(|(p, _)| *p)
+        };
+        let mut got: Vec<Ty> = vec![];
+        for a in args {
+            got.push(self.expr(a, scopes, locals, line));
+        }
+        let (mut found, mut clash) = (vec![], vec![]);
+        if !open.is_empty() {
+            for (a, g) in args.iter().zip(&got) {
+                if let (Some(p), Some(g)) = (input(a), g) {
+                    unify(&p.ty, g, open, &mut found, &mut clash);
+                }
+            }
+            for (p, one, other) in clash {
+                self.err(
+                    line,
+                    format!(
+                        "{what} takes one type as `{p}`: it is given {} in one place and {} in another",
+                        article(&one),
+                        article(&other)
+                    ),
+                );
+            }
+        }
+        let all: Vec<(String, Type)> = open
+            .iter()
+            .map(|p| {
+                let t = found.iter().find(|(n, _)| n == p).map(|(_, t)| t.clone());
+                (p.clone(), t.unwrap_or_else(Type::hole))
+            })
+            .collect();
+        for (a, g) in args.iter().zip(&got) {
+            if let Some(p) = input(a) {
+                let want = if open.is_empty() {
+                    p.ty.clone()
+                } else {
+                    put(&p.ty, &all)
+                };
+                // A type nothing here settles holds whatever it is given.
+                if want.is_hole() {
+                    continue;
+                }
+                self.lit = written(a);
+                self.member(a, &Some(want.clone()), line);
+                self.fits(g, &want, line, &format!("`{}`, given to {what},", p.name));
+            }
+        }
+        let gives = if open.is_empty() {
+            out.clone()
+        } else {
+            put(out, &all)
+        };
+        (Some(gives).filter(|t| !t.is_hole()), all)
+    }
+
+    /// A numbered call: a method called on a value, settled by the type
+    /// of the value, or an `fn` written out for each type it is used with.
+    #[allow(clippy::too_many_arguments)]
+    fn site_call(
+        &mut self,
+        called: &str,
+        n: usize,
+        args: &[Expr],
+        names: &[Option<String>],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let Some(m) = called.strip_prefix('.') else {
+            let d = self.f.func(called)?;
+            let open: Vec<String> = d.generics.iter().map(|g| g.name.clone()).collect();
+            let what = format!("`{called}`");
+            let (gives, found) = self.given(
+                &d.params, &d.out, &open, &what, args, names, scopes, locals, line,
+            );
+            self.target(n, d, &found, line);
+            return gives;
+        };
+        let of = args
+            .first()
+            .and_then(|a| self.expr(a, scopes, locals, line));
+        let rest = |me: &mut Self, locals: &mut Vec<(String, Ty)>| {
+            for a in args.iter().skip(1) {
+                me.expr(a, scopes, locals, line);
+            }
+        };
+        let Some(t) = of.filter(|t| !t.is_hole()) else {
+            // Said only where nothing else is wrong: a value whose type an
+            // earlier mistake hid is not a second mistake.
+            if self.errs.is_empty() {
+                self.err(
+                    line,
+                    format!(
+                        "nothing says what type `.{m}(...)` is asked of, so which `{m}` is meant cannot be told: name the value with its type first (`let x: Type = ...`)"
+                    ),
+                );
+            }
+            rest(self, locals);
+            return None;
+        };
+        if matches!(t, Type::Optional(_)) {
+            self.err(
+                line,
+                format!(
+                    "`.{m}(...)` is asked of {}, which may be none: ask it with `?.{m}(...)`, say what stands for none with `??`, or `match` it",
+                    article(&t)
+                ),
+            );
+            rest(self, locals);
+            return None;
+        }
+        let what = format!("`.{m}`");
+        // Of a type that is taken: only what the `fn` says it can do.
+        if let Type::Param(p) = &t {
+            let can: Vec<String> = self
+                .bounds
+                .iter()
+                .find(|g| &g.name == p)
+                .map(|g| g.bounds.clone())
+                .unwrap_or_default();
+            let by: Vec<&String> = can
+                .iter()
+                .filter(|b| {
+                    self.f
+                        .trait_decl(b)
+                        .is_some_and(|t| t.methods.iter().any(|x| x.name == m))
+                })
+                .collect();
+            if by.len() > 1 {
+                self.err(
+                    line,
+                    format!(
+                        "`{}` and `{}` both say a `.{m}(...)`, and one type cannot answer to both: a type has one method of a name",
+                        by[0], by[1]
+                    ),
+                );
+            }
+            let said = can
+                .iter()
+                .find_map(|b| self.f.trait_decl(b)?.methods.iter().find(|x| x.name == m));
+            let Some(said) = said else {
+                let by: Vec<&str> = self
+                    .f
+                    .traits
+                    .iter()
+                    .filter(|x| x.methods.iter().any(|y| y.name == m))
+                    .map(|x| x.name.as_str())
+                    .collect();
+                let hint = match by.first() {
+                    Some(b) => format!(": say that it must be one (`<{p}: {b}>`)"),
+                    None => String::new(),
+                };
+                self.err(
+                    line,
+                    format!("`{p}` could be any type, and nothing says it has a `.{m}(...)`{hint}"),
+                );
+                rest(self, locals);
+                return None;
+            };
+            if let Some(b) = can.iter().find(|b| {
+                self.f
+                    .trait_decl(b)
+                    .is_some_and(|t| t.methods.iter().any(|x| x.name == m))
+            }) {
+                note_call(m, format!("trait {b}"), line);
+            }
+            let me = [("Self".to_string(), t.clone())];
+            let params: Vec<Param> = said
+                .params
+                .iter()
+                .map(|x| Param {
+                    name: x.name.clone(),
+                    ty: put(&x.ty, &me),
+                    default: x.default.clone(),
+                })
+                .collect();
+            let out = put(&said.out, &me);
+            self.counted(&what, &params, args, line);
+            return self
+                .given(&params, &out, &[], &what, args, names, scopes, locals, line)
+                .0;
+        }
+        let found = key_of(&t).and_then(|k| self.f.func(&method_name(&k, m)));
+        let Some(d) = found else {
+            let has: Vec<String> = self
+                .f
+                .methods(m)
+                .iter()
+                .filter_map(|x| x.method.as_ref().map(|y| y.of.clone()))
+                .collect();
+            let hint = if has.is_empty() {
+                String::new()
+            } else {
+                format!(" (it is a method of {})", has.join(", "))
+            };
+            self.err(line, format!("{} has no method `{m}`{hint}", article(&t)));
+            rest(self, locals);
+            return None;
+        };
+        if let Some(method) = &d.method {
+            let whose = match &method.by_trait {
+                Some(t) => format!("trait {t}"),
+                None => format!("type {}", method.of),
+            };
+            note_call(m, whose, line);
+        }
+        let open: Vec<String> = d.generics.iter().map(|g| g.name.clone()).collect();
+        self.counted(&what, &d.params, args, line);
+        let (gives, found) = self.given(
+            &d.params, &d.out, &open, &what, args, names, scopes, locals, line,
+        );
+        self.target(n, d, &found, line);
+        gives
+    }
+
+    /// `let (a, b) = ...`: what is taken apart is a tuple of as many
+    /// parts as there are names. (The parts are then read of the value,
+    /// kept under the name `(a, b)`.)
+    fn apart(&mut self, name: &str, t: Ty, line: usize) -> Ty {
+        if !name.starts_with('(') {
+            return t;
+        }
+        let names = name.split(',').count();
+        match t {
+            Some(Type::Tuple(parts)) if parts.len() == names => Some(Type::Tuple(parts)),
+            Some(Type::Tuple(parts)) => {
+                self.err(
+                    line,
+                    format!(
+                        "`let {name}` takes {names} parts, and {} has {}",
+                        article(&Type::Tuple(parts.clone())),
+                        parts.len()
+                    ),
+                );
+                None
+            }
+            Some(t) if t.is_hole() => None,
+            Some(Type::Optional(inner)) if matches!(*inner, Type::Tuple(_)) => {
+                self.err(
+                    line,
+                    format!(
+                        "`let {name}` takes a tuple apart, and this one may be none: say what stands for none with `??`, or `match` it"
+                    ),
+                );
+                None
+            }
+            Some(t) => {
+                self.err(
+                    line,
+                    format!(
+                        "`let {name}` takes a tuple apart, and this is {}",
+                        article(&t)
+                    ),
+                );
+                None
+            }
+            None => None,
+        }
+    }
+
+    /// A method is given what it takes after `self`: no value too many,
+    /// none left out that has no default.
+    fn counted(&mut self, what: &str, params: &[Param], args: &[Expr], line: usize) {
+        let takes = || -> String {
+            let ins: Vec<String> = params
+                .iter()
+                .skip(1)
+                .map(|p| format!("{}: {}", p.name, type_name(&p.ty)))
+                .collect();
+            if ins.is_empty() {
+                "nothing".into()
+            } else {
+                ins.join(", ")
+            }
+        };
+        if args.len() > params.len() {
+            self.err(
+                line,
+                format!(
+                    "{what} takes {} value(s) ({}), got {}",
+                    params.len().saturating_sub(1),
+                    takes(),
+                    args.len().saturating_sub(1)
+                ),
+            );
+            return;
+        }
+        for p in params.iter().skip(args.len().max(1)) {
+            if p.default.is_none() {
+                self.err(
+                    line,
+                    format!("{what} is not given `{}` (it takes {})", p.name, takes()),
+                );
+            }
+        }
+    }
+
+    /// The `fn` a numbered call is a call of. One that asks something of a
+    /// type it takes is written out for the types it is given here, each
+    /// of which must answer.
+    fn target(&mut self, n: usize, d: &FnDecl, found: &[(String, Type)], line: usize) {
+        if !crate::generic::asks(d) {
+            self.settled.calls.insert(n, d.name.clone());
+            return;
+        }
+        let shown = d
+            .method
+            .as_ref()
+            .map(|m| m.name.as_str())
+            .unwrap_or(&d.name);
+        let mut ok = true;
+        for g in &d.generics {
+            let t = found
+                .iter()
+                .find(|(p, _)| p == &g.name)
+                .map(|(_, t)| t.clone());
+            let t = t.unwrap_or_else(Type::hole);
+            for b in &g.bounds {
+                match &t {
+                    Type::Param(p) => {
+                        let can = self
+                            .bounds
+                            .iter()
+                            .any(|x| &x.name == p && x.bounds.contains(b));
+                        if !can {
+                            ok = false;
+                            self.err(
+                                line,
+                                format!(
+                                    "`{shown}` needs a {b}, and `{p}` could be any type: say that it must be one (`<{p}: {b}>`)"
+                                ),
+                            );
+                        }
+                    }
+                    t if t.is_hole() => {
+                        ok = false;
+                        self.err(
+                            line,
+                            format!(
+                                "nothing here says which type `{}` is, and `{shown}` needs it to be a {b}",
+                                g.name
+                            ),
+                        );
+                    }
+                    t => {
+                        let answers = key_of(t).is_some_and(|k| self.f.answers(&k, b));
+                        if !answers {
+                            ok = false;
+                            self.err(
+                                line,
+                                format!(
+                                    "`{shown}` needs a {b}, and {} is not one: there is no `impl {b} for {}`",
+                                    article(t),
+                                    key_of(t).unwrap_or_else(|| type_name(t))
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Inside an `fn` that takes the type itself: settled where that
+        // one is written out.
+        if !ok || found.iter().any(|(_, t)| open(t)) {
+            return;
+        }
+        let types: Vec<String> = found.iter().map(|(_, t)| type_name(t)).collect();
+        let name = format!("{}<{}>", d.name, types.join(", "));
+        self.settled.calls.insert(n, name.clone());
+        if self.written_out.insert(name.clone()) {
+            let mut inst = d.clone();
+            inst.name = name;
+            inst.generics = vec![];
+            for p in &mut inst.params {
+                p.ty = put(&p.ty, found);
+            }
+            inst.out = put(&inst.out, found);
+            // Its own calls are numbered afresh: each is settled for this type.
+            let mut next = self.next;
+            crate::generic::fn_exprs(&mut inst, &mut |e| {
+                if let Expr::Agent(r) = e {
+                    if let Some((called, _)) = site(&r.name) {
+                        next += 1;
+                        r.name = format!("{called}#{next}");
+                    }
+                }
+            });
+            self.next = next;
+            self.queue.push(inst);
+        }
+    }
+
     fn err(&mut self, line: usize, msg: String) {
         let e = format!("line {line}: {msg}");
         if !self.errs.contains(&e) {
@@ -195,12 +1027,51 @@ impl Typer<'_> {
 
     fn fits(&mut self, got: &Ty, want: &Type, line: usize, what: &str) {
         if let Some(g) = got {
+            match (g, want) {
+                // Into what may be none goes none, or a value held to the
+                // type it would be.
+                (_, Type::Optional(_)) if g.is_nothing() => return,
+                (Type::Optional(inner), Type::Optional(w)) => {
+                    return self.fits(&Some((**inner).clone()), w, line, what)
+                }
+                (_, Type::Optional(w)) => return self.fits(got, w, line, what),
+                (Type::Optional(_), _) if g.is_nothing() => {
+                    return self.err(
+                        line,
+                        format!(
+                            "{what} is none, where {} is expected: only a type written with `?` may be none",
+                            article(want)
+                        ),
+                    )
+                }
+                (Type::Optional(inner), _) if compatible(inner, want) => {
+                    return self.err(
+                        line,
+                        format!(
+                            "{what} may be none (it is {}), where {} is expected: say what stands for none with `??`, or `match` it",
+                            article(g),
+                            article(want)
+                        ),
+                    )
+                }
+                _ => {}
+            }
             // Where one of a few texts is wanted (or a list of them), only
             // that very type fits, or a text written out that is one of its
             // choices. Any other text could be anything.
+            // Through what may be none too: a `List<Kind?>`.
             let (mut inner_g, mut inner_w) = (g, want);
-            while let (Type::List(a), Type::List(b)) = (inner_g, inner_w) {
-                (inner_g, inner_w) = (a, b);
+            loop {
+                match (inner_g, inner_w) {
+                    (Type::List(a), Type::List(b)) => (inner_g, inner_w) = (a, b),
+                    (_, Type::Optional(b)) if !inner_g.is_nothing() => {
+                        inner_w = b;
+                        if let Type::Optional(a) = inner_g {
+                            inner_g = a;
+                        }
+                    }
+                    _ => break,
+                }
             }
             if let Some(choices) = choices_of(inner_w) {
                 if inner_g == inner_w {
@@ -266,8 +1137,15 @@ impl Typer<'_> {
             return Some(why.clone());
         }
         match e {
-            // A lambda's own parameter hides any name of the scopes.
-            Expr::Var(n) if locals.iter().any(|(l, _)| l == n) => None,
+            // A lambda's own parameter, or a name of a block, hides any
+            // name of the scopes: a block's name carries its own mark.
+            Expr::Var(n) if locals.iter().any(|(l, _)| l == n) => {
+                let at = locals.iter().rposition(|(l, _)| l == n)?;
+                match locals.get(at + 1) {
+                    Some((k, Some(Type::Named(why)))) if *k == mixed_key(n) => Some(why.clone()),
+                    _ => None,
+                }
+            }
             Expr::Var(n) => {
                 // The scope that binds the name says whether it is mixed.
                 let scope = scopes.iter().rev().find(|s| s.contains_key(n))?;
@@ -281,6 +1159,12 @@ impl Typer<'_> {
                 .mixed_in(l, scopes, locals)
                 .or_else(|| self.mixed_in(r, scopes, locals)),
             Expr::List(items) => items.iter().find_map(|i| self.mixed_in(i, scopes, locals)),
+            Expr::If(_, a, b) => self
+                .mixed_in(&a.value, scopes, locals)
+                .or_else(|| self.mixed_in(&b.value, scopes, locals)),
+            Expr::Match(_, arms, _) => arms
+                .iter()
+                .find_map(|arm| self.mixed_in(&arm.body.value, scopes, locals)),
             _ => None,
         }
     }
@@ -296,9 +1180,11 @@ impl Typer<'_> {
         locals: &[(String, Ty)],
         line: usize,
     ) {
+        // `List<Kind?>`, `Kind?`: what may be none is held like what is not.
+        let want = want.solid();
         let mut base = want;
         while let Type::List(i) = base {
-            base = i;
+            base = i.solid();
         }
         if choices_of(base).is_none() {
             return;
@@ -345,6 +1231,7 @@ impl Typer<'_> {
         let (Some(s), Some(t)) = (&written, want) else {
             return;
         };
+        let t = t.solid();
         if let Some(choices) = choices_of(t) {
             if !choices.contains(s) {
                 self.err(
@@ -370,6 +1257,235 @@ impl Typer<'_> {
         }
     }
 
+    /// The names a condition shows not to be none, when it holds (`when`)
+    /// or when it does not: `note != none`, `a != none && b != none`,
+    /// `!(note == none)`. Each with the type it then has. A field of a
+    /// name counts too (`lead.note != none`), under the path it is read by.
+    fn known(
+        &mut self,
+        cond: &Expr,
+        when: bool,
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+    ) -> Vec<(String, Ty)> {
+        let bound = |n: &str| {
+            locals.iter().any(|(l, _)| l == n) || scopes.iter().any(|sc| sc.contains_key(n))
+        };
+        let none = |x: &Expr| match x {
+            Expr::Lit(serde_json::Value::Null) => true,
+            Expr::Var(n) => n == "none" && !bound(n),
+            _ => false,
+        };
+        match cond {
+            Expr::Binary(l, op, r) if (*op == "!=") == when && matches!(*op, "!=" | "==") => {
+                let asked = if none(r) {
+                    l
+                } else if none(l) {
+                    r
+                } else {
+                    return vec![];
+                };
+                let Some((names, key)) = self.path(asked) else {
+                    return vec![];
+                };
+                // A name nothing bears is said elsewhere; a shape of an
+                // `enum` written by its name is no name of a value.
+                if names
+                    .iter()
+                    .any(|n| !bound(n) && n != "none" && self.f.variant(n).is_none())
+                {
+                    return vec![];
+                }
+                // What it is before the question, worked out in silence:
+                // whatever is wrong with it has been said already.
+                let said = self.errs.len();
+                let was = self.expr(asked, scopes, &mut locals.to_vec(), 0);
+                self.errs.truncate(said);
+                let Some(Type::Optional(inner)) = was else {
+                    return vec![];
+                };
+                let mut all = vec![(key.clone(), Some(*inner))];
+                if matches!(asked.as_ref(), Expr::Var(_)) {
+                    // The name is the same one, now known to be there:
+                    // what was learnt of the values that read it comes
+                    // along, and is not hidden behind it.
+                    for (k, reads) in &self.asked {
+                        if reads.contains(&key) {
+                            if let Some(t) = Self::settled(scopes, locals, reads, k) {
+                                all.push((k.clone(), t));
+                            }
+                        }
+                    }
+                } else {
+                    self.asked.insert(key, names);
+                }
+                all
+            }
+            Expr::Binary(l, op, r) if (*op == "&&" && when) || (*op == "||" && !when) => {
+                let mut all = self.known(l, when, scopes, locals);
+                // The right side is asked knowing what the left one
+                // settled: `lead != none && lead.note != none`.
+                let mut with = locals.to_vec();
+                with.extend(all.iter().cloned());
+                all.extend(self.known(r, when, scopes, &with));
+                // What was learnt of a name goes first: what was learnt of
+                // a value that reads it (`pick(x)`, `x.note`) is looked for
+                // before it, and is not taken for forgotten.
+                all.sort_by_key(|(key, _)| key.contains(['.', '(']));
+                all
+            }
+            Expr::Not(x) => self.known(x, !when, scopes, locals),
+            _ => vec![],
+        }
+    }
+
+    /// A value that is the same each time it is read, as the names it
+    /// reads and the words it is remembered under: a name, a field of such
+    /// a value (`lead.note`), what a method gives of one
+    /// (`leads.at(1).note`), what an `fn` gives of some (`pick(x)`). A
+    /// question asked of it holds for as long as those names are the same.
+    /// Not a tool call (`check`), which may answer otherwise the next time.
+    fn path(&self, e: &Expr) -> Option<(Vec<String>, String)> {
+        let mut names = vec![];
+        let key = self.still(e, &mut names, &mut vec![])?;
+        // A value written out in full is not a question to remember.
+        if !matches!(
+            e,
+            Expr::Var(_) | Expr::Field(..) | Expr::Call(..) | Expr::Rule(..) | Expr::Agent(_)
+        ) {
+            return None;
+        }
+        names.sort();
+        names.dedup();
+        Some((names, key))
+    }
+
+    /// The words a still value is remembered under, with the names it
+    /// reads; `own` are the names its own `x => ...` give, which are no
+    /// names of the program around it.
+    fn still(&self, e: &Expr, names: &mut Vec<String>, own: &mut Vec<String>) -> Option<String> {
+        let all = |xs: &[Expr], names: &mut Vec<String>, own: &mut Vec<String>| {
+            xs.iter()
+                .map(|x| self.still(x, names, own))
+                .collect::<Option<Vec<String>>>()
+        };
+        Some(match e {
+            Expr::Lit(v) => v.to_string(),
+            Expr::Str(parts) => {
+                let mut out = String::from("\"");
+                for p in parts {
+                    match p {
+                        Part::Lit(t) => out.push_str(&t.replace('{', "{{")),
+                        Part::Expr(x) => {
+                            out.push('{');
+                            out.push_str(&self.still(x, names, own)?);
+                            out.push('}');
+                        }
+                    }
+                }
+                out + "\""
+            }
+            Expr::Var(n) => {
+                if !own.contains(n) {
+                    names.push(n.clone());
+                }
+                n.clone()
+            }
+            Expr::Field(o, name) => format!("{}.{name}", self.still(o, names, own)?),
+            Expr::Call(o, method, args) => {
+                let of = self.still(o, names, own)?;
+                let mut given = vec![];
+                for a in args {
+                    given.push(match a {
+                        Arg::Expr(x) => self.still(x, names, own)?,
+                        Arg::Lambda(p, body) => {
+                            own.push(p.clone());
+                            let b = self.still(body, names, own);
+                            own.pop();
+                            format!("{p} => {}", b?)
+                        }
+                    });
+                }
+                format!("{of}.{method}({})", given.join(", "))
+            }
+            Expr::Rule(name, args) if self.f.func(name).is_some() => {
+                format!("{name}({})", all(args, names, own)?.join(", "))
+            }
+            // A method, or an `fn` written out for each type: the same
+            // value for the same values.
+            Expr::Agent(AgentRef { name, args, .. }) if site(name).is_some() => {
+                let called = site(name).map(|(c, _)| c).unwrap_or(name);
+                format!("{called}({})", all(args, names, own)?.join(", "))
+            }
+            Expr::Agent(AgentRef {
+                name,
+                args,
+                names: given,
+                handed: false,
+                path,
+                ..
+            }) if self.f.func(name).is_some() && path.is_empty() => {
+                let values = all(args, names, own)?;
+                let said: Vec<String> = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| match given.get(i).cloned().flatten() {
+                        Some(n) => format!("{n}: {v}"),
+                        None => v.clone(),
+                    })
+                    .collect();
+                format!("{name}({})", said.join(", "))
+            }
+            Expr::Not(x) => format!("!({})", self.still(x, names, own)?),
+            Expr::Neg(x) => format!("-({})", self.still(x, names, own)?),
+            Expr::Binary(l, op, r) => format!(
+                "({} {op} {})",
+                self.still(l, names, own)?,
+                self.still(r, names, own)?
+            ),
+            Expr::List(items) => format!("[{}]", all(items, names, own)?.join(", ")),
+            _ => return None,
+        })
+    }
+
+    /// What a question settled about a still value, if the names it reads
+    /// are still the ones the question was asked of: a name given again
+    /// nearer hides what was learnt of the one further out.
+    fn settled(
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+        names: &[String],
+        key: &str,
+    ) -> Option<Ty> {
+        for (n, t) in locals.iter().rev() {
+            if n == key {
+                return Some(t.clone());
+            }
+            if names.contains(n) {
+                return None;
+            }
+        }
+        for sc in scopes.iter().rev() {
+            if let Some(t) = sc.get(key) {
+                return Some(t.clone());
+            }
+            if names.iter().any(|n| sc.contains_key(n)) {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Whether these steps never reach what follows them: they end on a
+    /// `return` or a `fail`, or on an `if` whose two branches do.
+    fn leaves(steps: &[Step]) -> bool {
+        match steps.last() {
+            Some(Step::Return(..)) | Some(Step::Fail(..)) => true,
+            Some(Step::If(i)) => Self::leaves(&i.then) && Self::leaves(&i.els),
+            _ => false,
+        }
+    }
+
     fn lookup(scopes: &Scopes, locals: &[(String, Ty)], name: &str) -> Ty {
         if let Some((_, t)) = locals.iter().rev().find(|(n, _)| n == name) {
             return t.clone();
@@ -391,9 +1507,84 @@ impl Typer<'_> {
     }
 
     fn field(&mut self, of: &Ty, name: &str, line: usize) -> Ty {
+        note_read(of, name, line);
         let Some(t) = of else { return None };
+        if t.is_hole() {
+            return None;
+        }
+        // `pair.0`: a part of a tuple, by its place.
+        if let Type::Tuple(parts) = t {
+            return match name.parse::<usize>().ok().and_then(|i| parts.get(i)) {
+                Some(part) if part.is_hole() => None,
+                Some(part) => Some(part.clone()),
+                None if name == "exists" => Some(Type::Bool),
+                None => {
+                    self.err(
+                        line,
+                        format!(
+                            "{} has no `.{name}`: its parts are read by their place, `.0` to `.{}`, or taken apart with `let (a, b) = ...`",
+                            article(t),
+                            parts.len() - 1
+                        ),
+                    );
+                    None
+                }
+            };
+        }
+        if name.chars().all(|c| c.is_ascii_digit()) {
+            self.err(
+                line,
+                format!(
+                    "`.{name}` reads a part of a tuple, and this is {}",
+                    article(t)
+                ),
+            );
+            return None;
+        }
+        if let Type::Optional(_) = t {
+            if name == "exists" {
+                return Some(Type::Bool);
+            }
+            self.err(
+                line,
+                format!(
+                    "`.{name}` is read of {}, which may be none: read it with `?.{name}`, say what stands for none with `??`, or `match` it",
+                    article(t)
+                ),
+            );
+            return None;
+        }
+        if let Type::Param(p) = t {
+            if name == "exists" {
+                return Some(Type::Bool);
+            }
+            self.err(
+                line,
+                format!("`{p}` could be any type: `.{name}` is not read of it"),
+            );
+            return None;
+        }
+        if let Some(decl) = self.shapes(t) {
+            return match name {
+                "exists" => Some(Type::Bool),
+                // Which shape it is, by name.
+                "is" => Some(Type::Text),
+                _ => {
+                    let shapes: Vec<&str> = decl.variants.iter().map(|v| v.tag()).collect();
+                    self.err(
+                        line,
+                        format!(
+                            "{} is one of several shapes ({}): `match` it to read `{name}`",
+                            article(t),
+                            shapes.join(", ")
+                        ),
+                    );
+                    None
+                }
+            };
+        }
         if let Type::Named(n) = t {
-            if let Some(decl) = self.f.type_decl(n).filter(|d| d.choices.is_empty()) {
+            if let Some(decl) = self.decl(n).filter(|d| d.choices.is_empty()) {
                 if let Some((_, ty)) = decl.fields.iter().find(|(f, _)| f == name) {
                     return Some(ty.clone());
                 }
@@ -447,11 +1638,30 @@ impl Typer<'_> {
         locals: &mut Vec<(String, Ty)>,
         line: usize,
     ) -> Ty {
+        // `leads.at(1).note`, `pick(x)`, after `... != none` was asked of
+        // it: what it is has been worked out, and said, where it was asked.
+        let again = std::mem::take(&mut self.again);
+        if matches!(e, Expr::Call(..) | Expr::Rule(..) | Expr::Agent(_)) && !again {
+            if let Some((names, key)) = self.path(e) {
+                if let Some(t) = Self::settled(scopes, locals, &names, &key) {
+                    // Which `fn` a method call in it is a call of is still
+                    // to be said: read as written, for that alone.
+                    if holds_site(e) {
+                        let said = self.errs.len();
+                        self.again = true;
+                        self.expr(e, scopes, locals, line);
+                        self.errs.truncate(said);
+                    }
+                    return t;
+                }
+            }
+        }
         match e {
             Expr::Lit(v) => match v {
                 serde_json::Value::Bool(_) => Some(Type::Bool),
                 serde_json::Value::Number(_) => Some(Type::Int),
                 serde_json::Value::String(_) => Some(Type::Text),
+                serde_json::Value::Null => Some(Type::nothing()),
                 _ => None,
             },
             Expr::Str(parts) => {
@@ -462,8 +1672,70 @@ impl Typer<'_> {
                 }
                 Some(Type::Text)
             }
-            Expr::Var(n) => Self::lookup(scopes, locals, n),
+            Expr::Var(n) => {
+                let bound = locals.iter().any(|(l, _)| l == n)
+                    || scopes.iter().any(|sc| sc.contains_key(n));
+                match self.f.variant(n) {
+                    _ if !bound && n == "none" => Some(Type::nothing()),
+                    Some((decl, _)) if !bound && !decl.params.is_empty() => Some(applied(
+                        &decl.name,
+                        decl.params.iter().map(|_| Type::hole()).collect(),
+                    )),
+                    Some((decl, _)) if !bound => Some(Type::Named(decl.name.clone())),
+                    _ => Self::lookup(scopes, locals, n),
+                }
+            }
+            Expr::If(cond, then, els) => {
+                let c = self.expr(cond, scopes, locals, line);
+                self.boolean(&c, line, "the condition of the `if`");
+                // `if note != none { ... }`: in there, `note` is there.
+                let before = locals.len();
+                let there = self.known(cond, true, scopes, locals);
+                locals.extend(there);
+                let a = self.block(then, scopes, locals, line);
+                locals.truncate(before);
+                let there = self.known(cond, false, scopes, locals);
+                locals.extend(there);
+                let b = self.block(els, scopes, locals, line);
+                locals.truncate(before);
+                let t = self.one_type(vec![a, b], line, "the two branches of the `if`");
+                self.mark_mixed(e);
+                t
+            }
+            Expr::Match(of, arms, ruled) => {
+                let t = self.matched(of, arms, *ruled, scopes, locals, line);
+                self.mark_mixed(e);
+                t
+            }
+            Expr::Agent(AgentRef {
+                name, args, names, ..
+            }) if site(name).is_some() => {
+                let (called, n) = site(name).unwrap_or((name, 0));
+                self.site_call(called, n, args, names, scopes, locals, line)
+            }
+            Expr::Agent(AgentRef {
+                name, args, names, ..
+            }) if self.f.func(name).is_some() || self.f.variant(name).is_some() => {
+                self.called(name, args, names, scopes, locals, line)
+            }
+            Expr::Rule(name, args)
+                if self.f.func(name).is_some() || self.f.variant(name).is_some() =>
+            {
+                self.called(name, args, &[], scopes, locals, line)
+            }
             Expr::Field(o, name) => {
+                // `lead.note`, after `lead.note != none` was asked.
+                if let Some((names, key)) = self.path(e) {
+                    if let Some(t) = Self::settled(scopes, locals, &names, &key) {
+                        if holds_site(o) || recording() {
+                            let said = self.errs.len();
+                            let of = self.expr(o, scopes, locals, line);
+                            self.errs.truncate(said);
+                            note_read(&of, name, line);
+                        }
+                        return t;
+                    }
+                }
                 let of = self.expr(o, scopes, locals, line);
                 self.field(&of, name, line)
             }
@@ -476,6 +1748,16 @@ impl Typer<'_> {
                 let t = self.expr(x, scopes, locals, line);
                 self.fits(&t, &Type::Int, line, "what follows `-`");
                 Some(Type::Int)
+            }
+            Expr::Tuple(items) => {
+                let parts: Vec<Type> = items
+                    .iter()
+                    .map(|i| {
+                        self.expr(i, scopes, locals, line)
+                            .unwrap_or_else(Type::hole)
+                    })
+                    .collect();
+                Some(Type::Tuple(parts))
             }
             Expr::List(items) => {
                 let types: Vec<Ty> = items
@@ -542,6 +1824,12 @@ impl Typer<'_> {
                 }
                 None
             }
+            Expr::Agent(r) => self.agent_made(&r.name, &r.args, &r.names, scopes, locals, line),
+            Expr::Rule(name, args)
+                if self.f.rule(name).is_none() && self.f.agent(name).is_some() =>
+            {
+                self.agent_made(name, args, &[], scopes, locals, line)
+            }
             Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
                 for a in args {
                     let got = self.expr(a, scopes, locals, line);
@@ -574,13 +1862,68 @@ impl Typer<'_> {
                 Some(Type::Bool)
             }
             Expr::Struct(name, items) => {
-                let decl = self.f.type_decl(name);
+                // `Page { items: [lead] }`: which `Page` it is, from what
+                // its fields are given.
+                let (holder, shown);
+                let (decl, name): (Option<&TypeDecl>, &String) = match self.f.type_decl(name) {
+                    Some(d) if !d.params.is_empty() => {
+                        let (mut found, mut clash) = (vec![], vec![]);
+                        for it in items {
+                            let StructItem::Field(fname, x) = it else {
+                                continue;
+                            };
+                            let Some((_, want)) = d.fields.iter().find(|(f, _)| f == fname) else {
+                                continue;
+                            };
+                            let said = self.errs.len();
+                            let got = self.expr(x, scopes, locals, line);
+                            self.errs.truncate(said);
+                            if let Some(g) = got {
+                                unify(want, &g, &d.params, &mut found, &mut clash);
+                            }
+                        }
+                        for (p, one, other) in clash {
+                            self.err(
+                                line,
+                                format!(
+                                    "{name} takes one type as `{p}`: it is given {} in one field and {} in another",
+                                    article(&one),
+                                    article(&other)
+                                ),
+                            );
+                        }
+                        let args: Vec<Type> = d
+                            .params
+                            .iter()
+                            .map(|p| {
+                                let t = found.iter().find(|(n, _)| n == p).map(|(_, t)| t.clone());
+                                t.unwrap_or_else(Type::hole)
+                            })
+                            .collect();
+                        shown = type_name(&applied(&d.name, args));
+                        holder = self.decl(&shown);
+                        (holder.as_deref(), &shown)
+                    }
+                    other => (other, name),
+                };
+                if let Some(d) = decl.filter(|d| !d.variants.is_empty()) {
+                    let shapes: Vec<&str> = d.variants.iter().map(|v| v.tag()).collect();
+                    self.err(
+                        line,
+                        format!(
+                            "`{name}` is an enum: a value of it is one of its shapes ({}), written `{}(...)`",
+                            shapes.join(", "),
+                            shapes.first().copied().unwrap_or("Shape")
+                        ),
+                    );
+                    return Some(Type::Named(name.clone()));
+                }
                 let mut given: Vec<String> = vec![];
                 let mut open = false;
                 for it in items {
                     match it {
                         StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
-                            Some(Type::Named(n)) => match self.f.type_decl(&n) {
+                            Some(Type::Named(n)) => match self.decl(&n) {
                                 Some(src) => {
                                     // What a spread brings must fit where it
                                     // lands, unless a field written out
@@ -617,6 +1960,13 @@ impl Typer<'_> {
                                 match d.fields.iter().find(|(f, _)| f == fname) {
                                     Some((_, want)) => {
                                         self.member(x, &Some(want.clone()), line);
+                                        // A list no one type was found for
+                                        // (`["zzz", none]`): what is written
+                                        // out in it is held all the same.
+                                        if got.is_none() {
+                                            let own: Vec<(String, Ty)> = locals.clone();
+                                            self.written_in(x, want, scopes, &own, line);
+                                        }
                                         self.fits(&got, want, line, &format!("`{fname}` of {name}"))
                                     }
                                     None => {
@@ -637,9 +1987,11 @@ impl Typer<'_> {
                 }
                 let d = decl?;
                 if !open {
+                    // What may be none may be left out.
                     let missing: Vec<&str> = d
                         .fields
                         .iter()
+                        .filter(|(_, ty)| !matches!(ty, Type::Optional(_)))
                         .map(|(f, _)| f.as_str())
                         .filter(|f| !given.iter().any(|g| g == f))
                         .collect();
@@ -653,11 +2005,89 @@ impl Typer<'_> {
                 Some(Type::Named(name.clone()))
             }
             Expr::Binary(l, op, r) => {
-                let (a, b) = (
-                    self.expr(l, scopes, locals, line),
-                    self.expr(r, scopes, locals, line),
-                );
+                let a = self.expr(l, scopes, locals, line);
+                // `note != none && note.len > 2`: the right side is only
+                // worked out when the left one let it be, and knows what
+                // the left one asked.
+                let before = locals.len();
+                if matches!(*op, "&&" | "||") {
+                    let there = self.known(l, *op == "&&", scopes, locals);
+                    locals.extend(there);
+                }
+                let b = self.expr(r, scopes, locals, line);
+                locals.truncate(before);
+                // `none` itself, where the program gave that name to nothing.
+                let none_written = |x: &Expr| match x {
+                    Expr::Lit(serde_json::Value::Null) => true,
+                    Expr::Var(n) => {
+                        n == "none"
+                            && !locals.iter().any(|(l, _)| l == n)
+                            && !scopes.iter().any(|sc| sc.contains_key(n))
+                    }
+                    _ => false,
+                };
                 match *op {
+                    "??" => match &a {
+                        Some(t) if t.is_nothing() => b,
+                        Some(Type::Optional(inner)) => {
+                            self.member(r, &Some((**inner).clone()), line);
+                            match &b {
+                                Some(Type::Optional(_)) => {
+                                    let want = Type::Optional(inner.clone());
+                                    self.fits(&b, &want, line, "what stands for none, after `??`,");
+                                    a.clone()
+                                }
+                                _ => {
+                                    self.fits(&b, inner, line, "what stands for none, after `??`,");
+                                    Some((**inner).clone())
+                                }
+                            }
+                        }
+                        Some(t) => {
+                            self.err(
+                                    line,
+                                    format!(
+                                        "the left of `??` is {}, which is never none: `??` has nothing to stand in for",
+                                        article(t)
+                                    ),
+                                );
+                            a.clone()
+                        }
+                        None => b,
+                    },
+                    "==" | "!=" if none_written(l) || none_written(r) => {
+                        let other = if none_written(l) { &b } else { &a };
+                        if let Some(t) = other {
+                            if !matches!(t, Type::Optional(_)) {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`{op} none` is asked of {}, which is never none: only a type written with `?` may be",
+                                        article(t)
+                                    ),
+                                );
+                            }
+                        }
+                        Some(Type::Bool)
+                    }
+                    "==" | "!="
+                        if matches!(&a, Some(Type::Optional(_)))
+                            || matches!(&b, Some(Type::Optional(_))) =>
+                    {
+                        let maybe = if matches!(&a, Some(Type::Optional(_))) {
+                            &a
+                        } else {
+                            &b
+                        };
+                        self.err(
+                            line,
+                            format!(
+                                "`{op}` compares {}, which may be none: ask `{op} none`, or say what stands for none with `??`, before comparing it with a value",
+                                maybe.as_ref().map(article).unwrap_or_default()
+                            ),
+                        );
+                        Some(Type::Bool)
+                    }
                     "&&" | "||" => {
                         self.boolean(&a, line, &format!("the left of `{op}`"));
                         self.boolean(&b, line, &format!("the right of `{op}`"));
@@ -694,6 +2124,8 @@ impl Typer<'_> {
                                 );
                             }
                         }
+                        // Two agents are the same when they are the same
+                        // agent, given the same things.
                         if let (Some(x), Some(y)) = (&a, &b) {
                             if !compatible(x, y) {
                                 self.err(
@@ -712,6 +2144,23 @@ impl Typer<'_> {
                         self.fits(&a, &Type::Int, line, &format!("the left of `{op}`"));
                         self.fits(&b, &Type::Int, line, &format!("the right of `{op}`"));
                         Some(Type::Bool)
+                    }
+                    "+" if matches!(&a, Some(Type::Optional(_)))
+                        || matches!(&b, Some(Type::Optional(_))) =>
+                    {
+                        let (maybe, side) = if matches!(&a, Some(Type::Optional(_))) {
+                            (&a, "left")
+                        } else {
+                            (&b, "right")
+                        };
+                        self.err(
+                            line,
+                            format!(
+                                "the {side} of `+` may be none (it is {}): say what stands for none with `??`, or `match` it",
+                                maybe.as_ref().map(article).unwrap_or_default()
+                            ),
+                        );
+                        None
                     }
                     "+" => match (&a, &b) {
                         (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
@@ -756,6 +2205,34 @@ impl Typer<'_> {
                 // One of a few texts has a text's methods; `.or` gives back
                 // one of the few when what stands in for it is one.
                 let whole = self.expr(o, scopes, locals, line);
+                if let Some(Type::Optional(inner)) = &whole {
+                    if let ("or", [Arg::Expr(x)]) = (method.as_str(), args.as_slice()) {
+                        let other = self.expr(x, scopes, locals, line);
+                        self.member(x, &Some((**inner).clone()), line);
+                        self.fits(&other, inner, line, "what `.or` gives instead");
+                        return Some((**inner).clone());
+                    }
+                    self.err(
+                        line,
+                        format!(
+                            "`.{method}(...)` is asked of {}, which may be none: ask it with `?.{method}(...)`, say what stands for none with `??`, or `match` it",
+                            article(&Type::Optional(inner.clone()))
+                        ),
+                    );
+                    for a in args {
+                        match a {
+                            Arg::Expr(x) => {
+                                self.expr(x, scopes, locals, line);
+                            }
+                            Arg::Lambda(p, body) => {
+                                locals.push((p.clone(), None));
+                                self.expr(body, scopes, locals, line);
+                                locals.pop();
+                            }
+                        }
+                    }
+                    return None;
+                }
                 if let (Some(t), "or", [Arg::Expr(x)]) = (&whole, method.as_str(), args.as_slice())
                 {
                     if choices_of(t).is_some() {
@@ -973,10 +2450,646 @@ impl Typer<'_> {
     }
 
     /// The words a hook says to people, held to the types like any other text.
+    /// The type of a block: its names, each from those before, then its
+    /// last line.
+    fn block(
+        &mut self,
+        b: &Block,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let before = locals.len();
+        for (name, e) in &b.lets {
+            let t = self.expr(e, scopes, locals, line);
+            let t = self.apart(name, t, line);
+            let two = self.mixed_in(e, scopes, locals);
+            locals.push((name.clone(), t));
+            if let Some(why) = two {
+                locals.push((mixed_key(name), Some(Type::Named(why))));
+            }
+        }
+        let t = self.expr(&b.value, scopes, locals, line);
+        // What the block gives is what its last value is: its mark too.
+        if let Some(why) = self.mixed_in(&b.value, scopes, locals) {
+            self.mixed.insert(&b.value as *const Expr as usize, why);
+        }
+        locals.truncate(before);
+        t
+    }
+
+    /// An `if` or a `match` whose ways give two kinds of choice keeps the
+    /// mark of it, as a list does.
+    fn mark_mixed(&mut self, e: &Expr) {
+        if let Some(why) = self.one_mix.take() {
+            self.mixed.insert(e as *const Expr as usize, why);
+        }
+    }
+
+    /// The one type several values have, when one or the other is given:
+    /// optional as soon as one of them may be none.
+    fn one_type(&mut self, types: Vec<Ty>, line: usize, what: &str) -> Ty {
+        let known: Vec<Type> = types.iter().cloned().collect::<Option<Vec<_>>>()?;
+        let maybe = known.iter().any(|t| matches!(t, Type::Optional(_)));
+        let solid: Vec<Type> = known
+            .iter()
+            .filter(|t| !t.is_nothing())
+            .map(|t| t.solid().clone())
+            .collect();
+        let Some(first) = solid.first().cloned() else {
+            return Some(Type::nothing());
+        };
+        if let Some(other) = solid
+            .iter()
+            .find(|t| !compatible(t, &first) && !compatible(&first, t))
+        {
+            self.err(
+                line,
+                format!(
+                    "{what} give {} and {}: a value has one type",
+                    article(&first),
+                    article(other)
+                ),
+            );
+            return None;
+        }
+        // A Kind one way and a Tone the other: a text, and never either.
+        self.one_mix = solid
+            .iter()
+            .find(|t| two_kinds_deep(t, &first))
+            .map(|other| format!("{what} give {} and {}", article(&first), article(other)));
+        let same = solid.iter().all(|t| *t == first);
+        let one = if same { first } else { plain(&first).clone() };
+        Some(if maybe {
+            Type::Optional(Box::new(one))
+        } else {
+            one
+        })
+    }
+
+    /// `total(3, price: 9)` or `Sent(to: "ana")`: what an `fn` gives, or
+    /// the enum a shape is of, each value held to the input it is for.
+    fn called(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        names: &[Option<String>],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let (params, out, what, open) = match (self.f.func(name), self.f.variant(name)) {
+            (Some(d), _) => (
+                d.params.clone(),
+                d.out.clone(),
+                format!("`{name}`"),
+                d.generics.iter().map(|g| g.name.clone()).collect(),
+            ),
+            // A shape of an enum that takes types: which enum it makes is
+            // worked out from what the shape is given.
+            (None, Some((decl, shape))) => (
+                shape.params(),
+                if decl.params.is_empty() {
+                    Type::Named(decl.name.clone())
+                } else {
+                    applied(
+                        &decl.name,
+                        decl.params.iter().map(|p| Type::Param(p.clone())).collect(),
+                    )
+                },
+                format!("`{}`", shape.tag()),
+                decl.params.clone(),
+            ),
+            (None, None) => return None,
+        };
+        self.given(
+            &params, &out, &open, &what, args, names, scopes, locals, line,
+        )
+        .0
+    }
+
+    /// What a pattern must be shown, and the names it gives, each with its
+    /// type.
+    fn pattern(&mut self, p: &Pattern, of: &Ty, line: usize, binds: &mut Vec<(String, Ty)>) {
+        match p {
+            Pattern::Wild => {}
+            Pattern::Bind(n) => binds.push((n.clone(), of.clone())),
+            Pattern::Tuple(parts) => {
+                let types = match of.as_ref().map(Type::solid) {
+                    Some(Type::Tuple(types)) if types.len() == parts.len() => Some(types.clone()),
+                    Some(t) if t.is_hole() => None,
+                    Some(t) => {
+                        self.err(
+                            line,
+                            format!(
+                                "this arm takes a tuple of {} parts, and what is matched is {}",
+                                parts.len(),
+                                article(t)
+                            ),
+                        );
+                        None
+                    }
+                    None => None,
+                };
+                for (i, sub) in parts.iter().enumerate() {
+                    let part = types
+                        .as_ref()
+                        .map(|t| t[i].clone())
+                        .filter(|t| !t.is_hole());
+                    self.pattern(sub, &part, line, binds);
+                }
+            }
+            Pattern::Lit(v) => {
+                let Some(t) = of else { return };
+                let solid = t.solid();
+                let shown = match v {
+                    serde_json::Value::String(s) => format!("{s:?}"),
+                    serde_json::Value::Null => "none".into(),
+                    other => other.to_string(),
+                };
+                match v {
+                    serde_json::Value::Null => {
+                        if !matches!(t, Type::Optional(_)) {
+                            self.err(
+                                line,
+                                format!(
+                                    "this arm takes `none`, and what is matched is {}, which is never none",
+                                    article(t)
+                                ),
+                            );
+                        }
+                    }
+                    serde_json::Value::String(s) => {
+                        if let Some(choices) = choices_of(solid) {
+                            if !choices.contains(s) {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "{s:?} is not a {}: it is one of {}",
+                                        type_name(solid),
+                                        crate::expr::one_of(&choices)
+                                    ),
+                                );
+                            }
+                        } else if !matches!(plain(solid), Type::Text | Type::Url) {
+                            self.err(
+                                line,
+                                format!(
+                                    "this arm takes the text {shown}, and what is matched is {}",
+                                    article(t)
+                                ),
+                            );
+                        }
+                    }
+                    serde_json::Value::Bool(_) => {
+                        if *plain(solid) != Type::Bool {
+                            self.err(
+                                line,
+                                format!(
+                                    "this arm takes `{shown}`, and what is matched is {}",
+                                    article(t)
+                                ),
+                            );
+                        }
+                    }
+                    _ => {
+                        if *solid != Type::Int {
+                            self.err(
+                                line,
+                                format!(
+                                    "this arm takes the number {shown}, and what is matched is {}",
+                                    article(t)
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            Pattern::Variant(name, parts) => {
+                let Some((decl, shape)) = self.f.variant(name) else {
+                    // The checker has said that no enum has this shape.
+                    for (_, sub) in parts {
+                        self.pattern(sub, &None, line, binds);
+                    }
+                    return;
+                };
+                // Of an enum that takes types: the shape as the type that
+                // is matched has it.
+                let inst = match of.as_ref().map(Type::solid) {
+                    Some(Type::Named(n)) if origin(n).is_some_and(|(b, _)| b == decl.name) => {
+                        self.decl(n)
+                    }
+                    _ => None,
+                };
+                let lone: Variant;
+                let shape = match &inst {
+                    Some(d) => d
+                        .variants
+                        .iter()
+                        .find(|v| v.tag() == shape.tag())
+                        .unwrap_or(shape),
+                    None if !decl.params.is_empty() => {
+                        let none: Vec<(String, Type)> = decl
+                            .params
+                            .iter()
+                            .map(|p| (p.clone(), Type::hole()))
+                            .collect();
+                        lone = Variant {
+                            name: shape.name.clone(),
+                            fields: shape
+                                .fields
+                                .iter()
+                                .map(|(f, t)| (f.clone(), put(t, &none)))
+                                .collect(),
+                            line: shape.line,
+                        };
+                        &lone
+                    }
+                    None => shape,
+                };
+                if let Some(t) = of {
+                    if inst.is_none()
+                        && !t.solid().is_hole()
+                        && *t.solid() != Type::Named(decl.name.clone())
+                    {
+                        self.err(
+                            line,
+                            format!(
+                                "`{}` is a shape of {}, and what is matched is {}",
+                                shape.tag(),
+                                decl.name,
+                                article(t)
+                            ),
+                        );
+                    }
+                }
+                for (i, (by_name, sub)) in parts.iter().enumerate() {
+                    let field = match by_name {
+                        Some(n) => shape.fields.iter().find(|(f, _)| f == n),
+                        None => shape.fields.get(i),
+                    };
+                    let part = field.map(|(_, t)| t.clone()).filter(|t| !t.is_hole());
+                    self.pattern(sub, &part, line, binds);
+                }
+            }
+        }
+    }
+
+    /// A `match`: every arm is shown what it can take, the arms take every
+    /// value between them, none is written where it can never be reached,
+    /// and they give one type.
+    fn matched(
+        &mut self,
+        of: &Expr,
+        arms: &[Arm],
+        ruled: Option<usize>,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let whole = self.expr(of, scopes, locals, line);
+        let skip = ruled.unwrap_or(0);
+        // `lead?.company`, written by the parser as a `match` on the lead.
+        let chained = matches!(arms, [_, Arm { pats, .. }]
+            if matches!(pats.as_slice(), [Pattern::Bind(n)] if n == crate::parser::MAYBE));
+        if chained {
+            if let Some(t) = whole.as_ref().filter(|t| !matches!(t, Type::Optional(_))) {
+                self.err(
+                    line,
+                    format!(
+                        "`?.` is asked of {}, which is never none: a plain `.` reads it",
+                        article(t)
+                    ),
+                );
+                locals.push((crate::parser::MAYBE.into(), whole.clone()));
+                let got = self.block(&arms[1].body, scopes, locals, line);
+                locals.pop();
+                return got;
+            }
+        }
+        // What is left of the value by the time an arm is reached: once an
+        // arm has taken `none`, the ones after it are shown a value.
+        let mut left = whole.clone();
+        let mut all_taken = false;
+        let mut lits: Vec<serde_json::Value> = vec![];
+        let mut shapes: Vec<String> = vec![];
+        let mut gives: Vec<Ty> = vec![];
+        let takes_whole = |p: &Pattern| match p {
+            Pattern::Variant(_, parts) => parts.iter().all(|(_, sub)| sub.takes_all()),
+            _ => false,
+        };
+        // A shape by the name it was declared under, however it is said
+        // here: `Sent`, or `Outcome::Sent`.
+        let program = self.f;
+        let shape_name = |n: &String| {
+            program
+                .variant(n)
+                .map(|(_, v)| v.name.clone())
+                .unwrap_or_else(|| n.clone())
+        };
+        for (i, arm) in arms.iter().enumerate() {
+            let at = if arm.line > 0 { arm.line } else { line };
+            let said = i >= skip;
+            let before_errs = self.errs.len();
+            if said && ruled.is_none() {
+                let spent = |p: &Pattern| match p {
+                    Pattern::Lit(v) => lits.contains(v),
+                    Pattern::Variant(n, _) => shapes.contains(&shape_name(n)),
+                    _ => false,
+                };
+                if all_taken {
+                    self.err(
+                        at,
+                        "this arm is never reached: an arm above it takes everything".into(),
+                    );
+                } else if arm.pats.iter().all(spent) {
+                    self.err(
+                        at,
+                        "this arm is never reached: what it takes is taken by an arm above it"
+                            .into(),
+                    );
+                }
+            }
+            let mut binds = vec![];
+            for (k, p) in arm.pats.iter().enumerate() {
+                let mut names = vec![];
+                self.pattern(p, &left, at, &mut names);
+                if k == 0 {
+                    binds = names;
+                }
+            }
+            if !said {
+                // An arm already ruled out: said of where it was written.
+                self.errs.truncate(before_errs);
+            }
+            let before = locals.len();
+            locals.extend(binds);
+            if let Some(g) = &arm.guard {
+                let c = self.expr(g, scopes, locals, at);
+                if said {
+                    self.boolean(&c, at, "the `if` of the arm");
+                }
+            }
+            if said {
+                gives.push(self.block(&arm.body, scopes, locals, at));
+            }
+            locals.truncate(before);
+            if arm.guard.is_none() {
+                for p in &arm.pats {
+                    match p {
+                        Pattern::Wild | Pattern::Bind(_) => all_taken = true,
+                        Pattern::Lit(serde_json::Value::Null) => {
+                            lits.push(serde_json::Value::Null);
+                            if let Some(Type::Optional(inner)) = &left {
+                                left = Some((**inner).clone());
+                            }
+                        }
+                        Pattern::Lit(v) => lits.push(v.clone()),
+                        Pattern::Variant(n, _) if takes_whole(p) => shapes.push(shape_name(n)),
+                        Pattern::Tuple(_) if p.takes_all() => all_taken = true,
+                        Pattern::Variant(..) | Pattern::Tuple(_) => {}
+                    }
+                }
+            }
+        }
+        if ruled.is_none() && !all_taken {
+            let mut missing: Vec<String> = vec![];
+            match &whole {
+                None => {
+                    missing.push("whatever is left (its type is not known before the run)".into())
+                }
+                Some(t) => {
+                    if matches!(t, Type::Optional(_))
+                        && !t.is_nothing()
+                        && !lits.contains(&serde_json::Value::Null)
+                    {
+                        missing.push("`none`".into());
+                    }
+                    let solid = t.solid();
+                    if let Some(choices) = choices_of(solid) {
+                        for c in choices {
+                            if !lits.contains(&serde_json::Value::String(c.clone())) {
+                                missing.push(format!("{c:?}"));
+                            }
+                        }
+                    } else if let Some(decl) = self.shapes(solid) {
+                        for v in &decl.variants {
+                            if !shapes.contains(&v.name) {
+                                missing.push(format!("`{}`", v.tag()));
+                            }
+                        }
+                    } else if *plain(solid) == Type::Bool {
+                        for b in [true, false] {
+                            if !lits.contains(&serde_json::Value::Bool(b)) {
+                                missing.push(format!("`{b}`"));
+                            }
+                        }
+                    } else if !t.is_nothing() {
+                        missing.push(format!("every other {}", type_name(solid)));
+                    }
+                }
+            }
+            // Arms that take a value apart (a tuple, a shape and what it
+            // carries) are held together: what one leaves, another may take.
+            let apart = |p: &Pattern| match p {
+                Pattern::Tuple(_) => true,
+                Pattern::Variant(_, parts) => parts.iter().any(|(_, sub)| !sub.takes_all()),
+                _ => false,
+            };
+            if !missing.is_empty()
+                && whole.is_some()
+                && arms.iter().any(|a| a.pats.iter().any(apart))
+            {
+                let rows: Vec<Vec<Pattern>> = arms
+                    .iter()
+                    .filter(|a| a.guard.is_none())
+                    .flat_map(|a| a.pats.iter().map(|p| vec![p.clone()]))
+                    .collect();
+                missing = match self.untaken(&rows, std::slice::from_ref(&whole)) {
+                    Some(w) => vec![format!("`{}`", w.join(", "))],
+                    None => vec![],
+                };
+            }
+            if !missing.is_empty() {
+                let about = match &whole {
+                    Some(t) => format!(" on {}", article(t)),
+                    None => String::new(),
+                };
+                self.err(
+                    line,
+                    format!(
+                        "this `match`{about} leaves out {}: give each an arm, or end with `_ => ...` for the rest",
+                        missing.join(", ")
+                    ),
+                );
+            }
+        }
+        if chained {
+            // The field, or none.
+            return match gives.get(1).cloned().flatten() {
+                Some(t) if matches!(t, Type::Optional(_)) => Some(t),
+                Some(t) => Some(Type::Optional(Box::new(t))),
+                None => None,
+            };
+        }
+        self.one_type(gives, line, "the arms of the `match`")
+    }
+
+    /// A value none of these rows takes, written as an arm would write
+    /// it, or nothing when every value is taken. A row is what one arm
+    /// takes, part by part; `types` is what each part is.
+    fn untaken(&self, rows: &[Vec<Pattern>], types: &[Ty]) -> Option<Vec<String>> {
+        let Some(first) = types.first() else {
+            return rows.is_empty().then(Vec::new);
+        };
+        let open = |p: &Pattern| matches!(p, Pattern::Wild | Pattern::Bind(_));
+        let rest_of = |r: &Vec<Pattern>| r[1..].to_vec();
+        // The rows that take this part whatever it is, without it.
+        let whatever = |rows: &[Vec<Pattern>]| -> Vec<Vec<Pattern>> {
+            rows.iter().filter(|r| open(&r[0])).map(rest_of).collect()
+        };
+        let any = |this: &Self, shown: &str| -> Option<Vec<String>> {
+            let mut w = this.untaken(&whatever(rows), &types[1..])?;
+            w.insert(0, shown.to_string());
+            Some(w)
+        };
+        // No row says anything of this part: nothing to split on.
+        if rows.iter().all(|r| open(&r[0])) {
+            return any(self, "_");
+        }
+        let Some(t) = first else {
+            return any(self, "_");
+        };
+        // What may be none: `none`, then what it is when it is there.
+        if let Type::Optional(inner) = t {
+            if !t.is_nothing() {
+                let null = serde_json::Value::Null;
+                let none: Vec<Vec<Pattern>> = rows
+                    .iter()
+                    .filter(|r| open(&r[0]) || matches!(&r[0], Pattern::Lit(v) if *v == null))
+                    .map(rest_of)
+                    .collect();
+                if let Some(mut w) = self.untaken(&none, &types[1..]) {
+                    w.insert(0, "none".into());
+                    return Some(w);
+                }
+                let there: Vec<Vec<Pattern>> = rows
+                    .iter()
+                    .filter(|r| !matches!(&r[0], Pattern::Lit(v) if *v == null))
+                    .cloned()
+                    .collect();
+                let mut inner_types = types.to_vec();
+                inner_types[0] = Some((**inner).clone());
+                return self.untaken(&there, &inner_types);
+            }
+        }
+        // A tuple: its parts, side by side.
+        if let Type::Tuple(parts) = t {
+            let split: Vec<Vec<Pattern>> = rows
+                .iter()
+                .filter_map(|r| {
+                    let mut row = match &r[0] {
+                        Pattern::Tuple(ps) if ps.len() == parts.len() => ps.clone(),
+                        p if open(p) => vec![Pattern::Wild; parts.len()],
+                        _ => return None,
+                    };
+                    row.extend(rest_of(r));
+                    Some(row)
+                })
+                .collect();
+            let mut all: Vec<Ty> = parts.iter().cloned().map(Some).collect();
+            all.extend(types[1..].iter().cloned());
+            let mut w = self.untaken(&split, &all)?;
+            let rest = w.split_off(parts.len());
+            let mut out = vec![format!("({})", w.join(", "))];
+            out.extend(rest);
+            return Some(out);
+        }
+        // One of a few written values: each in turn.
+        let few: Option<Vec<serde_json::Value>> = if let Some(choices) = choices_of(t) {
+            Some(choices.into_iter().map(serde_json::Value::String).collect())
+        } else if *plain(t) == Type::Bool {
+            Some(vec![true.into(), false.into()])
+        } else {
+            None
+        };
+        if let Some(values) = few {
+            for v in values {
+                let split: Vec<Vec<Pattern>> = rows
+                    .iter()
+                    .filter(|r| open(&r[0]) || matches!(&r[0], Pattern::Lit(x) if *x == v))
+                    .map(rest_of)
+                    .collect();
+                if let Some(mut w) = self.untaken(&split, &types[1..]) {
+                    let shown = match &v {
+                        serde_json::Value::String(s) => format!("{s:?}"),
+                        other => other.to_string(),
+                    };
+                    w.insert(0, shown);
+                    return Some(w);
+                }
+            }
+            return None;
+        }
+        // An enum: each shape, and what it carries.
+        if let Some(decl) = self.shapes(t).filter(|d| !d.variants.is_empty()) {
+            for v in &decl.variants {
+                let n = v.fields.len();
+                let split: Vec<Vec<Pattern>> = rows
+                    .iter()
+                    .filter_map(|r| {
+                        let mut row = match &r[0] {
+                            Pattern::Variant(name, parts) => {
+                                let said = self.f.variant(name).map(|(_, x)| x.name.clone());
+                                if said.as_deref().unwrap_or(name) != v.name {
+                                    return None;
+                                }
+                                let mut row = vec![Pattern::Wild; n];
+                                for (i, (by, p)) in parts.iter().enumerate() {
+                                    let at = match by {
+                                        Some(f) => v.fields.iter().position(|(x, _)| x == f),
+                                        None => Some(i),
+                                    };
+                                    if let Some(slot) = at.and_then(|at| row.get_mut(at)) {
+                                        *slot = p.clone();
+                                    }
+                                }
+                                row
+                            }
+                            p if open(p) => vec![Pattern::Wild; n],
+                            _ => return None,
+                        };
+                        row.extend(rest_of(r));
+                        Some(row)
+                    })
+                    .collect();
+                let mut all: Vec<Ty> = v.fields.iter().map(|(_, t)| Some(t.clone())).collect();
+                all.extend(types[1..].iter().cloned());
+                if let Some(mut w) = self.untaken(&split, &all) {
+                    let rest = w.split_off(n);
+                    let shown = if n == 0 {
+                        v.tag().to_string()
+                    } else {
+                        format!("{}({})", v.tag(), w.join(", "))
+                    };
+                    let mut out = vec![shown];
+                    out.extend(rest);
+                    return Some(out);
+                }
+            }
+            return None;
+        }
+        // Any number, any text: only an arm that takes whatever it is.
+        any(self, &format!("another {}", type_name(t)))
+    }
+
     fn actions(&mut self, acts: &[Action], scopes: &Scopes, line: usize) {
         for a in acts {
             if let Action::Notify(_, msg) | Action::Ask(_, msg, _) = a {
                 self.parts(msg, scopes, line);
+            }
+            if let Action::Escalate(r) = a {
+                self.agent_ref(r, scopes);
             }
         }
     }
@@ -991,7 +3104,83 @@ impl Typer<'_> {
         }
     }
 
+    /// `senior(company, effort: "high")` as a value: what it is given is of
+    /// the types the agent takes.
+    fn agent_made(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        names: &[Option<String>],
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let agent = self.f.agent(name)?;
+        let ordered =
+            crate::link::in_order("", args, names, &agent.params).unwrap_or_else(|_| args.to_vec());
+        for (x, p) in ordered.iter().zip(&agent.params) {
+            let got = self.expr(x, scopes, locals, line);
+            self.member(x, &Some(p.ty.clone()), line);
+            self.fits(
+                &got,
+                &p.ty,
+                line,
+                &format!("`{}`, given to agent `{name}`,", p.name),
+            );
+        }
+        Some(Type::Agent)
+    }
+
+    /// What an agent is given, where it is named, is of the types it takes.
+    /// A value named there holds an agent.
+    fn agent_ref(&mut self, r: &AgentRef, scopes: &Scopes) {
+        if r.handed {
+            let mut of = Self::lookup(scopes, &[], &r.name);
+            for f in &r.path {
+                of = self.field(&of, f, r.line);
+            }
+            if let Some(t) = of.filter(|t| *t != Type::Agent) {
+                self.err(
+                    r.line,
+                    format!(
+                        "`{}` is {}: where an agent works, an agent is named, or a value that holds one",
+                        r.spelled(),
+                        article(&t)
+                    ),
+                );
+            }
+            return;
+        }
+        // One name, one thing: a value that holds an agent is not named
+        // like an agent of the program.
+        if Self::lookup(scopes, &[], &r.name) == Some(Type::Agent) {
+            self.err(
+                r.line,
+                format!(
+                    "`{}` is an agent of the program and, here, a value that holds one: give the value another name",
+                    r.name
+                ),
+            );
+        }
+        let agent = self.f.agent(&r.name);
+        for (i, x) in r.args.iter().enumerate() {
+            let got = self.expr(x, scopes, &mut vec![], r.line);
+            if let Some(p) = agent.and_then(|a| a.params.get(i)) {
+                self.member(x, &Some(p.ty.clone()), r.line);
+                self.fits(
+                    &got,
+                    &p.ty,
+                    r.line,
+                    &format!("`{}`, given to agent `{}`,", p.name, r.name),
+                );
+            }
+        }
+    }
+
     fn workflow(&mut self, w: &Workflow, scopes: &mut Scopes) {
+        for r in &w.body.agents {
+            self.agent_ref(r, scopes);
+        }
         if let Some(s) = &w.body.system {
             self.parts(s, scopes, w.line);
         }
@@ -1004,9 +3193,10 @@ impl Typer<'_> {
                 Hook::Before(_, acts) | Hook::After(_, acts) | Hook::OnEvent(_, acts) => {
                     self.actions(acts, scopes, w.line)
                 }
-                Hook::OnError(acts) | Hook::OnFinalize(acts) | Hook::OnFail(acts, _) => {
-                    self.actions(acts, scopes, w.line)
-                }
+                Hook::OnError(acts)
+                | Hook::OnCancel(acts)
+                | Hook::OnFinalize(acts)
+                | Hook::OnFail(acts, _) => self.actions(acts, scopes, w.line),
             }
         }
         self.steps(&w.body.steps, scopes, &w.out_type, &w.name);
@@ -1041,6 +3231,9 @@ impl Typer<'_> {
         for s in steps {
             match s {
                 Step::Task(t) => {
+                    if let Some(by) = &t.by {
+                        self.agent_ref(by, scopes);
+                    }
                     self.parts(&t.goal, scopes, t.line);
                     if let Some(sys) = &t.system {
                         self.parts(sys, scopes, t.line);
@@ -1083,7 +3276,21 @@ impl Typer<'_> {
                     bind(scopes, &t.out_name, Some(t.out_type.clone()), None);
                 }
                 Step::Workflow(w) => {
-                    scopes.push(HashMap::new());
+                    let mut own = HashMap::new();
+                    for p in &w.params {
+                        if let Some(d) = &p.default {
+                            self.member(d, &Some(p.ty.clone()), w.line);
+                            let got = self.expr(d, scopes, &mut vec![], w.line);
+                            self.fits(
+                                &got,
+                                &p.ty,
+                                w.line,
+                                &format!("`{}`, an input of `{}`,", p.name, w.name),
+                            );
+                        }
+                        own.insert(p.name.clone(), Some(p.ty.clone()));
+                    }
+                    scopes.push(own);
                     self.workflow(w, scopes);
                     scopes.pop();
                     if let Some(n) = &w.out_name {
@@ -1093,6 +3300,12 @@ impl Typer<'_> {
                 Step::Run(r) => {
                     let target = self.f.workflow(&r.target);
                     for (i, a) in r.args.iter().enumerate() {
+                        // What goes to an `Agent` input names an agent,
+                        // given what that agent takes.
+                        if let Some(agent) = r.agents.get(i).and_then(|x| x.as_ref()) {
+                            self.agent_ref(agent, scopes);
+                            continue;
+                        }
                         let got = self.expr(a, scopes, &mut vec![], r.line);
                         if let Some(p) = target.and_then(|t| t.params.get(i)) {
                             self.member(a, &Some(p.ty.clone()), r.line);
@@ -1156,16 +3369,35 @@ impl Typer<'_> {
                     self.boolean(&cond, i.line, &format!("`if {}`", i.src));
                     self.yields.push(vec![]);
                     self.yield_mix.push(None);
-                    for branch in [&i.then, &i.els] {
-                        scopes.push(HashMap::new());
+                    for (branch, when) in [(&i.then, true), (&i.els, false)] {
+                        // `if note != none { ... }`: in there, `note` is there.
+                        let known = self.known(&i.cond, when, scopes, &[]);
+                        scopes.push(known.into_iter().collect());
                         self.steps(branch, scopes, out, wf);
                         scopes.pop();
+                    }
+                    // `if note == none { fail "..." }`: past it, `note` is
+                    // there, since the run does not go on without it.
+                    for (branch, when) in [(&i.then, false), (&i.els, true)] {
+                        if Self::leaves(branch) {
+                            let known = self.known(&i.cond, when, scopes, &[]);
+                            if let Some(here) = scopes.last_mut() {
+                                here.extend(known);
+                            }
+                        }
                     }
                     let types = self.yields.pop().unwrap_or_default();
                     let mut mixed_bind = self.yield_mix.pop().flatten();
                     // Both branches must hand out the same kind of thing.
                     let known: Vec<&Type> = types.iter().flatten().collect();
                     if let Some(first) = known.first() {
+                        // An `if` the engine wrote for a `match` is
+                        // spoken of as what was written.
+                        let what = if matches!(i.cond, Expr::Match(_, _, Some(_))) {
+                            "one arm of this `match`"
+                        } else {
+                            "one branch of this `if`"
+                        };
                         if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
                             let name = i.bind.as_deref().unwrap_or("this `if`");
                             mixed_bind = Some(format!(
@@ -1177,7 +3409,7 @@ impl Typer<'_> {
                             self.err(
                                 i.line,
                                 format!(
-                                    "one branch of this `if` yields {}, another {}",
+                                    "{what} yields {}, another {}",
                                     article(first),
                                     article(other)
                                 ),
@@ -1205,6 +3437,7 @@ impl Typer<'_> {
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
                 Step::Let(name, e, line, ty) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
+                    let got = self.apart(name, got, *line);
                     if let Some(t) = ty {
                         // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
                         // in it is held now, whatever stands beside it.
@@ -1222,9 +3455,19 @@ impl Typer<'_> {
                         Some(t) => {
                             if let Some(g) = &got {
                                 // Through lists: `List<Kind>` from a list.
+                                // And through what may be none: `Kind?`.
                                 let (mut ig, mut it) = (g, t);
-                                while let (Type::List(x), Type::List(y)) = (ig, it) {
-                                    (ig, it) = (x, y);
+                                loop {
+                                    match (ig, it) {
+                                        (Type::List(x), Type::List(y)) => (ig, it) = (x, y),
+                                        (_, Type::Optional(y)) if !ig.is_nothing() => {
+                                            it = y;
+                                            if let Type::Optional(x) = ig {
+                                                ig = x;
+                                            }
+                                        }
+                                        _ => break,
+                                    }
                                 }
                                 let to_few = choices_of(it).is_some();
                                 // Written out, or one of a few already: held
@@ -1325,7 +3568,17 @@ impl Typer<'_> {
                     }
                     scopes.last_mut().unwrap().extend(produced);
                 }
-                Step::Ensure(en, line, _, _) => self.ensure(en, scopes, *line),
+                Step::Ensure(en, line, _, _) => {
+                    self.ensure(en, scopes, *line);
+                    // `ensure note != none`: the run does not go past it
+                    // otherwise, so past it `note` is there.
+                    if let Ensure::Expr(e, _, _) = en {
+                        let known = self.known(e, true, scopes, &[]);
+                        if let Some(here) = scopes.last_mut() {
+                            here.extend(known);
+                        }
+                    }
+                }
                 Step::Return(e, line) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
                     self.member(e, &Some(out.clone()), *line);
@@ -1377,6 +3630,20 @@ fn as_text(t: &Type) -> Option<Type> {
 /// choice, kept beside it (under a key no program can spell) so the refusal
 /// that comes later can still name the two kinds.
 fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
+    let item = ITEM.with(|i| i.get());
+    if item > 0 {
+        READS.with(|r| {
+            if let Some(kept) = r.borrow_mut().as_mut() {
+                kept.push(Read {
+                    line: item,
+                    name: name.to_string(),
+                    of: ty.as_ref().filter(|t| !t.is_hole()).map(type_name),
+                    what: Told::Name,
+                    ty: ty.clone().filter(|t| !t.is_hole()),
+                });
+            }
+        });
+    }
     let scope = scopes.last_mut().unwrap();
     scope.insert(name.to_string(), ty);
     if let Some(why) = mixed {

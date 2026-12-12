@@ -5,21 +5,30 @@
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
 
+pub mod analyze;
 pub mod ast;
 pub mod audit;
 pub mod board;
 pub mod builtin;
 pub mod check;
+pub mod container;
+pub mod endpoint;
 pub mod expr;
 pub mod files;
+pub mod flow;
 pub mod format;
+pub mod generic;
 pub mod host;
 pub mod hub;
 pub mod journal;
 pub mod lexer;
+pub mod link;
 pub mod live;
+pub mod lsp;
 pub mod machine;
 pub mod migrate;
+pub mod names;
+pub mod offers;
 pub mod parser;
 pub mod plan;
 pub mod runtime;
@@ -42,7 +51,7 @@ use std::path::{Path, PathBuf};
 
 /// Lines of the n-th file of a program are numbered from n million, so one
 /// number says both which file and which line.
-const FILE_SPAN: usize = 1_000_000;
+pub(crate) const FILE_SPAN: usize = 1_000_000;
 
 /// A parsed and checked program. Holding one means the compiler's rules
 /// passed: every task has its `ensure`, every failure reaches a human.
@@ -74,6 +83,498 @@ fn locate(err: &str, files: &[String]) -> String {
     }
 }
 
+/// Everything the compiler refuses a whole program for, each pass on a
+/// program the one before found nothing to say about.
+pub fn verify(file: &mut ast::File) -> Vec<String> {
+    // Types that take types, and the methods of each type, are in place
+    // before anything reads them.
+    let mut errs = generic::prepare(file);
+    // What a value is given to is settled before anything is checked.
+    if errs.is_empty() {
+        errs = link::link(file);
+    }
+    if errs.is_empty() {
+        errs = check::check(file);
+    }
+    // Types are worked out on a program whose names all resolve. They say
+    // which `fn` each method call is a call of: after them, none is left
+    // as a method.
+    if errs.is_empty() {
+        let next = generic::number(file);
+        {
+            let (said, settled) = types::settle(file, next);
+            errs = said;
+            if errs.is_empty() {
+                generic::settle(file, settled);
+                link::lean(file);
+            }
+        }
+    }
+    // Where its agents go is followed in a program whose values all have
+    // their types.
+    if errs.is_empty() {
+        errs = flow::analyze(file).errs;
+    }
+    errs
+}
+
+/// The files of a program read and put together, before anything is checked.
+pub(crate) struct Merged {
+    pub file: ast::File,
+    /// The files it was read from, the entry first.
+    pub files: Vec<String>,
+    /// Their texts, in the same order.
+    pub sources: Vec<String>,
+    pub text_sources: Vec<String>,
+    pub root: PathBuf,
+}
+
+/// Texts that stand for files not saved yet: an editor's open documents.
+static OVERLAY: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Says what a file holds for as long as it is open in an editor: the
+/// loader reads this in place of the disk. `None` forgets it.
+pub fn overlay(path: &Path, text: Option<String>) {
+    let key = path.canonicalize().unwrap_or(path.to_path_buf());
+    let mut all = OVERLAY.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(p, _)| p != &key);
+    if let Some(text) = text {
+        all.push((key, text));
+    }
+}
+
+pub(crate) fn read_source(p: &Path) -> std::io::Result<String> {
+    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    let held = OVERLAY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(o, _)| o == &key)
+        .map(|(_, t)| t.clone());
+    match held {
+        Some(t) => Ok(t),
+        None => std::fs::read_to_string(p),
+    }
+}
+
+thread_local! {
+    /// Whether the last `merge` stopped on a file that could not be read as
+    /// Spina at all, rather than on what the files say of each other.
+    static SYNTAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    /// For an editor: what each name of each file stands for, kept by the
+    /// `merge` that runs while someone asks for it.
+    static TRACE: std::cell::RefCell<Option<Vec<Vec<parser::Stretch>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, and gives with its answer what the last program it read says
+/// of each name: one list for each file, in the order of the files.
+pub(crate) fn traced<T>(f: impl FnOnce() -> T) -> (T, Vec<Vec<parser::Stretch>>) {
+    TRACE.with(|t| *t.borrow_mut() = Some(vec![]));
+    let out = f();
+    (
+        out,
+        TRACE.with(|t| t.borrow_mut().take()).unwrap_or_default(),
+    )
+}
+
+/// The text an editor holds for a file, when it holds one.
+pub(crate) fn overlaid(p: &Path) -> Option<String> {
+    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    OVERLAY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(o, _)| o == &key)
+        .map(|(_, t)| t.clone())
+}
+
+pub(crate) fn stopped_on_syntax() -> bool {
+    SYNTAX.with(|s| s.get())
+}
+
+pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
+    SYNTAX.with(|s| s.set(false));
+    let entry = if Path::new(path).is_dir() {
+        Path::new(path).join("main.spina")
+    } else {
+        PathBuf::from(path)
+    };
+    // From the entry's full path: `main.spina` alone has the empty path
+    // for its folder, which names no folder at all.
+    let root = entry
+        .canonicalize()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|d| d.join(&entry))
+                .and_then(|e| e.parent().map(Path::to_path_buf))
+        })
+        .unwrap_or_default();
+    // First the files and the names they declare: the entry, what it
+    // imports, and every `.spina` under the program's directory (a
+    // folder with a `main.spina` of its own is another program).
+    // `workflows/email.spina` is the module `workflows::email`.
+    let mut order: Vec<(PathBuf, String, String)> = vec![];
+    let mut seen: Vec<PathBuf> = vec![];
+    let mut declared: std::collections::HashSet<String> = Default::default();
+    let mut found_files: Vec<String> = vec![];
+    let mut public: std::collections::HashSet<String> = Default::default();
+    // Each tool of a set that is not public: its name, its module, its set.
+    let mut private_tools: Vec<(String, String, String)> = vec![];
+    let mut queue = vec![(entry.clone(), String::new())];
+    let mut walked = false;
+    loop {
+        let Some((p, from)) = queue.pop() else {
+            if walked {
+                break;
+            }
+            walked = true;
+            let mut found = vec![];
+            spina_files(&root, &mut found);
+            found.sort();
+            for p in found.into_iter().rev() {
+                queue.push((p, String::new()));
+            }
+            continue;
+        };
+        let canon = p.canonicalize().unwrap_or(p.clone());
+        if seen.contains(&canon) {
+            continue;
+        }
+        seen.push(canon.clone());
+        let shown = p.to_string_lossy().to_string();
+        let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
+        let module = module_of(&root, &canon);
+        found_files.push(shown.clone());
+        let f = parser::parse_file_at(&src, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
+            SYNTAX.with(|s| s.set(true));
+            vec![locate(&e, &found_files)]
+        })?;
+        let full = |name: &str| {
+            if module.is_empty() {
+                name.to_string()
+            } else {
+                format!("{module}::{name}")
+            }
+        };
+        // In a module, a name says one thing: its `public` is then the
+        // declaration's, not the name's.
+        let list = parser::declared_list(&f);
+        if !module.is_empty() {
+            let mut sorted = list.clone();
+            sorted.sort();
+            if let Some(w) = sorted.windows(2).find(|w| w[0] == w[1]) {
+                return Err(vec![format!(
+                    "{shown}: two declarations are named `{}` in `{module}`: in a module, a name says one thing",
+                    w[0]
+                )]);
+            }
+            // A set of tools that is not public keeps its tools too.
+            for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
+                if !f.public.contains(&e.name) {
+                    for t in &e.names {
+                        private_tools.push((t.clone(), module.clone(), full(&e.name)));
+                    }
+                }
+            }
+        }
+        for n in list {
+            if f.public.contains(&n) {
+                public.insert(full(&n));
+            }
+            declared.insert(full(&n));
+        }
+        for import in f.imports.iter().rev() {
+            let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
+            let at = format!("{shown}:{}", import.line % FILE_SPAN);
+            // A program is its directory: it does not reach outside it.
+            let inside = target.canonicalize().is_ok_and(|t| t.starts_with(&root));
+            if target.exists() && !inside {
+                return Err(vec![format!(
+                    "{at}: import \"{}\" is outside the program's directory",
+                    import.path
+                )]);
+            }
+            if import.alias.is_none() && import.path.ends_with(".spina") {
+                queue.push((target, format!("{at}: import: ")));
+            }
+        }
+        order.push((p, src, module));
+    }
+
+    let mut files: Vec<String> = vec![];
+    let mut merged = ast::File::default();
+    let mut sources: Vec<String> = vec![];
+    let mut text_sources: Vec<String> = vec![];
+    let tracing = TRACE.with(|t| {
+        let mut t = t.borrow_mut();
+        if let Some(kept) = t.as_mut() {
+            kept.clear();
+        }
+        t.is_some()
+    });
+    for (p, src, module) in order {
+        let shown = p.to_string_lossy().to_string();
+        let idx = files.len();
+        files.push(shown.clone());
+        // A name is looked for in the file's own module, then in each
+        // folder above it, up to the program's top: a file deeper down
+        // reads what is declared higher up, and reaches deeper with a
+        // path (`workflows::email::Example`).
+        let parts: Vec<&str> = if module.is_empty() {
+            vec![]
+        } else {
+            module.split("::").collect()
+        };
+        // What is not `public` is seen by its own module and those below
+        // it only: reached from elsewhere, it is named in an error.
+        let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
+        if tracing {
+            let plain = |name: &str, _: usize| -> Option<String> {
+                (0..=parts.len()).rev().find_map(|k| {
+                    let cand = if k == 0 {
+                        name.to_string()
+                    } else {
+                        format!("{}::{name}", parts[..k].join("::"))
+                    };
+                    declared.contains(&cand).then_some(cand)
+                })
+            };
+            let seen = parser::mentions(&src, &plain);
+            TRACE.with(|t| {
+                if let Some(kept) = t.borrow_mut().as_mut() {
+                    kept.push(seen);
+                }
+            });
+        }
+        let resolve = |name: &str, line: usize| -> Option<String> {
+            (0..=parts.len()).rev().find_map(|k| {
+                let cand = if k == 0 {
+                    name.to_string()
+                } else {
+                    format!("{}::{name}", parts[..k].join("::"))
+                };
+                if !declared.contains(&cand) {
+                    return None;
+                }
+                let home = cand.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
+                let below =
+                    home.is_empty() || module == home || module.starts_with(&format!("{home}::"));
+                if !below && !public.contains(&cand) {
+                    hidden.borrow_mut().push((line, cand.clone()));
+                }
+                Some(cand)
+            })
+        };
+        let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
+            SYNTAX.with(|s| s.set(true));
+            vec![locate(&e, &files)]
+        })?;
+        let mut hidden = hidden.into_inner();
+        hidden.sort();
+        hidden.dedup();
+        let here = if module.is_empty() {
+            "the program's top".to_string()
+        } else {
+            format!("`{module}`")
+        };
+        if let Some((line, name)) = hidden.first() {
+            let (home, _) = name.rsplit_once("::").unwrap_or(("", name));
+            return Err(vec![format!(
+                "{shown}:{line}: `{name}` is private to `{home}`: write `public` before its declaration to use it from {here}"
+            )]);
+        }
+        // The tools of a set that is not public, named from outside its
+        // module: the same refusal.
+        let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
+        // Only where a tool is named: after `call` and `check`, in a
+        // test's `calls` and `tool ... returns`, and in a list of tools
+        // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
+        // [...]`). An input or a field that shares its name is not it.
+        let toks = crate::lexer::lex(&src).unwrap_or_default();
+        let mut in_list = false;
+        for (i, t) in toks.iter().enumerate() {
+            let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
+                Some(lexer::Tok::Ident(w)) => Some(w.as_str()),
+                _ => None,
+            };
+            let is = |j: usize, s: &str| matches!(toks.get(j).map(|t| &t.tok), Some(lexer::Tok::Sym(x)) if *x == s);
+            if is(i, "[") {
+                in_list = i >= 2
+                    && is(i - 1, ":")
+                    && matches!(word(i - 2), Some("tools" | "requires" | "use" | "answer"));
+            } else if is(i, "]") {
+                in_list = false;
+            }
+            // A check written inside a string (`"{check page(...)}"`) is
+            // a check all the same. Only what is between braces is code,
+            // and it is read as code (comments and all); the words around
+            // it are words, whatever they say.
+            if let lexer::Tok::Str(text) = &t.tok {
+                for code in interpolations(text) {
+                    let inner = crate::lexer::lex(&code).unwrap_or_default();
+                    for w in inner.windows(2) {
+                        let (lexer::Tok::Ident(kw), lexer::Tok::Ident(name)) =
+                            (&w[0].tok, &w[1].tok)
+                        else {
+                            continue;
+                        };
+                        if kw != "check" {
+                            continue;
+                        }
+                        if let Some((_, home, set)) = private_tools
+                            .iter()
+                            .find(|(tool, home, _)| tool == name && !below(home))
+                        {
+                            return Err(vec![format!(
+                                "{shown}:{}: the tool `{name}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
+                                t.line
+                            )]);
+                        }
+                    }
+                }
+            }
+            // A test's `calls page(...)` and `tool page returns ...` stand
+            // in for the tool and reach nothing: a test may name any.
+            let named_as_tool = in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
+            if !named_as_tool {
+                continue;
+            }
+            if let lexer::Tok::Ident(n) = &t.tok {
+                if let Some((_, home, set)) = private_tools
+                    .iter()
+                    .find(|(tool, home, _)| tool == n && !below(home))
+                {
+                    return Err(vec![format!(
+                        "{shown}:{}: the tool `{n}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
+                        t.line
+                    )]);
+                }
+            }
+        }
+        for import in &f.imports {
+            let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
+            let at = format!("{shown}:{}", import.line % FILE_SPAN);
+            match &import.alias {
+                // A text file: its words, under a name.
+                Some(name) => {
+                    if import.path.ends_with(".spina") {
+                        return Err(vec![format!(
+                            "{at}: `as {name}` is for text files; an .spina file is imported whole"
+                        )]);
+                    }
+                    let content = std::fs::read_to_string(&target)
+                        .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+                    text_sources.push(content.clone());
+                    merged.texts.push(ast::TextFile {
+                        name: name.clone(),
+                        content: content.trim_end().to_string(),
+                        line: import.line,
+                    });
+                }
+                None if !import.path.ends_with(".spina") => {
+                    return Err(vec![format!(
+                        "{at}: a text file is imported under a name: import \"{}\" as some_name",
+                        import.path
+                    )]);
+                }
+                None => {}
+            }
+        }
+        sources.push(src.clone());
+        merged.models.extend(f.models);
+        merged.agents.extend(f.agents);
+        merged.tools.extend(f.tools);
+        merged.handler_sets.extend(f.handler_sets);
+        merged.handlers.extend(f.handlers);
+        merged.roles.extend(f.roles);
+        merged.context.extend(f.context);
+        merged.types.extend(f.types);
+        merged.applied.extend(f.applied);
+        merged.traits.extend(f.traits);
+        merged.impls.extend(f.impls);
+        merged.rules.extend(f.rules);
+        merged.fns.extend(f.fns);
+        merged.policy.extend(f.policy);
+        merged.signals.extend(f.signals);
+        if f.team.is_some() {
+            if merged.team.is_some() {
+                return Err(vec![
+                    "a program has one `team`: two of its files declare one".to_string(),
+                ]);
+            }
+            merged.team = f.team;
+        }
+        merged.policy_gates.extend(f.policy_gates);
+        merged.policy_gate_lines.extend(f.policy_gate_lines);
+        merged.workflows.extend(f.workflows);
+        merged.tests.extend(f.tests);
+    }
+    // Each file may ask for some of the engine's own tools: one set.
+    let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
+    if own.len() > 1 {
+        let asked: Vec<String> = own.iter().flat_map(|e| e.names.clone()).collect();
+        merged.tools.retain(|e| !e.builtin);
+        merged
+            .tools
+            .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
+    }
+    merged.roles.sort();
+    merged.roles.dedup();
+    merged.context.sort();
+    merged.context.dedup();
+    // `model: qwen`: the model named at the top of a file, once.
+    let mut unknown = vec![];
+    for (i, m) in merged.models.iter().enumerate() {
+        if merged.models[..i].iter().any(|o| o.name == m.name) {
+            unknown.push(locate(
+                &format!("line {}: the model `{}` is named twice", m.line, m.name),
+                &files,
+            ));
+        }
+    }
+    for a in &mut merged.agents {
+        if let Some(name) = &a.model_ref {
+            match merged.models.iter().find(|m| &m.name == name) {
+                Some(m) => {
+                    a.model = m.file.clone();
+                    a.source = Some((m.repo.clone(), m.file.clone()));
+                }
+                None => unknown.push(locate(
+                    &format!(
+                        "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`",
+                        a.line, a.name
+                    ),
+                    &files,
+                )),
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(unknown);
+    }
+    merged.locking = locking;
+    // From here on `public` is the program's: every name opened to it,
+    // by its full path.
+    merged.public = public.into_iter().collect();
+    merged.public.sort();
+    merged.root = Some(root.clone());
+    merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
+    Ok(Merged {
+        file: merged,
+        files,
+        sources,
+        text_sources,
+        root,
+    })
+}
+
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
@@ -84,11 +585,7 @@ impl Program {
                 i.line
             )]);
         }
-        let mut errs = check::check(&file);
-        // Types are worked out on a program whose names all resolve.
-        if errs.is_empty() {
-            errs = types::check(&file);
-        }
+        let errs = verify(&mut file);
         if !errs.is_empty() {
             return Err(errs);
         }
@@ -113,348 +610,14 @@ impl Program {
     }
 
     fn load_with(path: &str, locking: bool) -> Result<Program, Vec<String>> {
-        let entry = if Path::new(path).is_dir() {
-            Path::new(path).join("main.spina")
-        } else {
-            PathBuf::from(path)
-        };
-        // From the entry's full path: `main.spina` alone has the empty path
-        // for its folder, which names no folder at all.
-        let root = entry
-            .canonicalize()
-            .ok()
-            .and_then(|e| e.parent().map(Path::to_path_buf))
-            .or_else(|| {
-                std::env::current_dir()
-                    .ok()
-                    .map(|d| d.join(&entry))
-                    .and_then(|e| e.parent().map(Path::to_path_buf))
-            })
-            .unwrap_or_default();
-        // First the files and the names they declare: the entry, what it
-        // imports, and every `.spina` under the program's directory (a
-        // folder with a `main.spina` of its own is another program).
-        // `workflows/email.spina` is the module `workflows::email`.
-        let mut order: Vec<(PathBuf, String, String)> = vec![];
-        let mut seen: Vec<PathBuf> = vec![];
-        let mut declared: std::collections::HashSet<String> = Default::default();
-        let mut found_files: Vec<String> = vec![];
-        let mut public: std::collections::HashSet<String> = Default::default();
-        // Each tool of a set that is not public: its name, its module, its set.
-        let mut private_tools: Vec<(String, String, String)> = vec![];
-        let mut queue = vec![(entry.clone(), String::new())];
-        let mut walked = false;
-        loop {
-            let Some((p, from)) = queue.pop() else {
-                if walked {
-                    break;
-                }
-                walked = true;
-                let mut found = vec![];
-                spina_files(&root, &mut found);
-                found.sort();
-                for p in found.into_iter().rev() {
-                    queue.push((p, String::new()));
-                }
-                continue;
-            };
-            let canon = p.canonicalize().unwrap_or(p.clone());
-            if seen.contains(&canon) {
-                continue;
-            }
-            seen.push(canon.clone());
-            let shown = p.to_string_lossy().to_string();
-            let src =
-                std::fs::read_to_string(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
-            let module = module_of(&root, &canon);
-            found_files.push(shown.clone());
-            let f = parser::parse_file_at(&src, (found_files.len() - 1) * FILE_SPAN)
-                .map_err(|e| vec![locate(&e, &found_files)])?;
-            let full = |name: &str| {
-                if module.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{module}::{name}")
-                }
-            };
-            // In a module, a name says one thing: its `public` is then the
-            // declaration's, not the name's.
-            let list = parser::declared_list(&f);
-            if !module.is_empty() {
-                let mut sorted = list.clone();
-                sorted.sort();
-                if let Some(w) = sorted.windows(2).find(|w| w[0] == w[1]) {
-                    return Err(vec![format!(
-                        "{shown}: two declarations are named `{}` in `{module}`: in a module, a name says one thing",
-                        w[0]
-                    )]);
-                }
-                // A set of tools that is not public keeps its tools too.
-                for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
-                    if !f.public.contains(&e.name) {
-                        for t in &e.names {
-                            private_tools.push((t.clone(), module.clone(), full(&e.name)));
-                        }
-                    }
-                }
-            }
-            for n in list {
-                if f.public.contains(&n) {
-                    public.insert(full(&n));
-                }
-                declared.insert(full(&n));
-            }
-            for import in f.imports.iter().rev() {
-                let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
-                let at = format!("{shown}:{}", import.line % FILE_SPAN);
-                // A program is its directory: it does not reach outside it.
-                let inside = target.canonicalize().is_ok_and(|t| t.starts_with(&root));
-                if target.exists() && !inside {
-                    return Err(vec![format!(
-                        "{at}: import \"{}\" is outside the program's directory",
-                        import.path
-                    )]);
-                }
-                if import.alias.is_none() && import.path.ends_with(".spina") {
-                    queue.push((target, format!("{at}: import: ")));
-                }
-            }
-            order.push((p, src, module));
-        }
-
-        let mut files: Vec<String> = vec![];
-        let mut merged = ast::File::default();
-        let mut sources: Vec<String> = vec![];
-        let mut text_sources: Vec<String> = vec![];
-        for (p, src, module) in order {
-            let shown = p.to_string_lossy().to_string();
-            let idx = files.len();
-            files.push(shown.clone());
-            // A name is looked for in the file's own module, then in each
-            // folder above it, up to the program's top: a file deeper down
-            // reads what is declared higher up, and reaches deeper with a
-            // path (`workflows::email::Example`).
-            let parts: Vec<&str> = if module.is_empty() {
-                vec![]
-            } else {
-                module.split("::").collect()
-            };
-            // What is not `public` is seen by its own module and those below
-            // it only: reached from elsewhere, it is named in an error.
-            let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
-            let resolve = |name: &str, line: usize| -> Option<String> {
-                (0..=parts.len()).rev().find_map(|k| {
-                    let cand = if k == 0 {
-                        name.to_string()
-                    } else {
-                        format!("{}::{name}", parts[..k].join("::"))
-                    };
-                    if !declared.contains(&cand) {
-                        return None;
-                    }
-                    let home = cand.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
-                    let below = home.is_empty()
-                        || module == home
-                        || module.starts_with(&format!("{home}::"));
-                    if !below && !public.contains(&cand) {
-                        hidden.borrow_mut().push((line, cand.clone()));
-                    }
-                    Some(cand)
-                })
-            };
-            let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve))
-                .map_err(|e| vec![locate(&e, &files)])?;
-            let mut hidden = hidden.into_inner();
-            hidden.sort();
-            hidden.dedup();
-            let here = if module.is_empty() {
-                "the program's top".to_string()
-            } else {
-                format!("`{module}`")
-            };
-            if let Some((line, name)) = hidden.first() {
-                let (home, _) = name.rsplit_once("::").unwrap_or(("", name));
-                return Err(vec![format!(
-                    "{shown}:{line}: `{name}` is private to `{home}`: write `public` before its declaration to use it from {here}"
-                )]);
-            }
-            // The tools of a set that is not public, named from outside its
-            // module: the same refusal.
-            let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
-            // Only where a tool is named: after `call` and `check`, in a
-            // test's `calls` and `tool ... returns`, and in a list of tools
-            // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
-            // [...]`). An input or a field that shares its name is not it.
-            let toks = crate::lexer::lex(&src).unwrap_or_default();
-            let mut in_list = false;
-            for (i, t) in toks.iter().enumerate() {
-                let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
-                    Some(lexer::Tok::Ident(w)) => Some(w.as_str()),
-                    _ => None,
-                };
-                let is = |j: usize, s: &str| matches!(toks.get(j).map(|t| &t.tok), Some(lexer::Tok::Sym(x)) if *x == s);
-                if is(i, "[") {
-                    in_list = i >= 2
-                        && is(i - 1, ":")
-                        && matches!(word(i - 2), Some("tools" | "requires" | "use" | "answer"));
-                } else if is(i, "]") {
-                    in_list = false;
-                }
-                // A check written inside a string (`"{check page(...)}"`) is
-                // a check all the same. Only what is between braces is code,
-                // and it is read as code (comments and all); the words around
-                // it are words, whatever they say.
-                if let lexer::Tok::Str(text) = &t.tok {
-                    for code in interpolations(text) {
-                        let inner = crate::lexer::lex(&code).unwrap_or_default();
-                        for w in inner.windows(2) {
-                            let (lexer::Tok::Ident(kw), lexer::Tok::Ident(name)) =
-                                (&w[0].tok, &w[1].tok)
-                            else {
-                                continue;
-                            };
-                            if kw != "check" {
-                                continue;
-                            }
-                            if let Some((_, home, set)) = private_tools
-                                .iter()
-                                .find(|(tool, home, _)| tool == name && !below(home))
-                            {
-                                return Err(vec![format!(
-                                    "{shown}:{}: the tool `{name}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
-                                    t.line
-                                )]);
-                            }
-                        }
-                    }
-                }
-                // A test's `calls page(...)` and `tool page returns ...` stand
-                // in for the tool and reach nothing: a test may name any.
-                let named_as_tool =
-                    in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
-                if !named_as_tool {
-                    continue;
-                }
-                if let lexer::Tok::Ident(n) = &t.tok {
-                    if let Some((_, home, set)) = private_tools
-                        .iter()
-                        .find(|(tool, home, _)| tool == n && !below(home))
-                    {
-                        return Err(vec![format!(
-                            "{shown}:{}: the tool `{n}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
-                            t.line
-                        )]);
-                    }
-                }
-            }
-            for import in &f.imports {
-                let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
-                let at = format!("{shown}:{}", import.line % FILE_SPAN);
-                match &import.alias {
-                    // A text file: its words, under a name.
-                    Some(name) => {
-                        if import.path.ends_with(".spina") {
-                            return Err(vec![format!("{at}: `as {name}` is for text files; an .spina file is imported whole")]);
-                        }
-                        let content = std::fs::read_to_string(&target).map_err(|e| {
-                            vec![format!("{at}: import: {}: {e}", target.display())]
-                        })?;
-                        text_sources.push(content.clone());
-                        merged.texts.push(ast::TextFile {
-                            name: name.clone(),
-                            content: content.trim_end().to_string(),
-                            line: import.line,
-                        });
-                    }
-                    None if !import.path.ends_with(".spina") => {
-                        return Err(vec![format!(
-                            "{at}: a text file is imported under a name: import \"{}\" as some_name",
-                            import.path
-                        )]);
-                    }
-                    None => {}
-                }
-            }
-            sources.push(src.clone());
-            merged.models.extend(f.models);
-            merged.agents.extend(f.agents);
-            merged.tools.extend(f.tools);
-            merged.handler_sets.extend(f.handler_sets);
-            merged.handlers.extend(f.handlers);
-            merged.roles.extend(f.roles);
-            merged.context.extend(f.context);
-            merged.types.extend(f.types);
-            merged.rules.extend(f.rules);
-            merged.policy.extend(f.policy);
-            merged.signals.extend(f.signals);
-            if f.team.is_some() {
-                if merged.team.is_some() {
-                    return Err(vec![
-                        "a program has one `team`: two of its files declare one".to_string(),
-                    ]);
-                }
-                merged.team = f.team;
-            }
-            merged.policy_gates.extend(f.policy_gates);
-            merged.policy_gate_lines.extend(f.policy_gate_lines);
-            merged.workflows.extend(f.workflows);
-            merged.tests.extend(f.tests);
-        }
-        // Each file may ask for some of the engine's own tools: one set.
-        let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
-        if own.len() > 1 {
-            let asked: Vec<String> = own.iter().flat_map(|e| e.names.clone()).collect();
-            merged.tools.retain(|e| !e.builtin);
-            merged
-                .tools
-                .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
-        }
-        merged.roles.sort();
-        merged.roles.dedup();
-        merged.context.sort();
-        merged.context.dedup();
-        // `model: qwen`: the model named at the top of a file, once.
-        let mut unknown = vec![];
-        for (i, m) in merged.models.iter().enumerate() {
-            if merged.models[..i].iter().any(|o| o.name == m.name) {
-                unknown.push(locate(
-                    &format!("line {}: the model `{}` is named twice", m.line, m.name),
-                    &files,
-                ));
-            }
-        }
-        for a in &mut merged.agents {
-            if let Some(name) = &a.model_ref {
-                match merged.models.iter().find(|m| &m.name == name) {
-                    Some(m) => {
-                        a.model = m.file.clone();
-                        a.source = Some((m.repo.clone(), m.file.clone()));
-                    }
-                    None => unknown.push(locate(
-                        &format!(
-                            "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`",
-                            a.line, a.name
-                        ),
-                        &files,
-                    )),
-                }
-            }
-        }
-        if !unknown.is_empty() {
-            return Err(unknown);
-        }
-        merged.locking = locking;
-        // From here on `public` is the program's: every name opened to it,
-        // by its full path.
-        merged.public = public.into_iter().collect();
-        merged.public.sort();
-        merged.root = Some(root.clone());
-        merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
-        let mut errs = check::check(&merged);
-        // Types are worked out on a program whose names all resolve.
-        if errs.is_empty() {
-            errs = types::check(&merged);
-        }
+        let Merged {
+            file: mut merged,
+            files,
+            sources,
+            text_sources,
+            root,
+        } = merge(path, locking)?;
+        let errs = verify(&mut merged);
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());
         }
@@ -582,6 +745,7 @@ pub struct Engine<'a> {
     spawner: Option<runtime::Spawner<'a>>,
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
     origin: Value,
+    halt: host::Halt,
 }
 
 impl<'a> Engine<'a> {
@@ -595,7 +759,16 @@ impl<'a> Engine<'a> {
             spawner: None,
             board: None,
             origin: Value::Null,
+            halt: Default::default(),
         }
+    }
+
+    /// The run ends `cancelled` at its next step once `stopper.stop(..)` is
+    /// called, from any thread. A run with a journal on disk is also
+    /// stopped by `spina::cancel`, from any process.
+    pub fn stopper(mut self, stopper: &host::Stopper) -> Self {
+        self.halt = self.halt.or(stopper.halt());
+        self
     }
 
     /// With real models and tools, as the file declares them.
@@ -661,7 +834,17 @@ impl<'a> Engine<'a> {
         }
         // Asked before anything is played; told through the run's own record
         // once there is one, so that a run nobody watches does not vanish.
-        let refused = self.host.preflight().err();
+        // A run told to stop is only wound up: nothing outside is reached,
+        // so nothing outside is asked about first.
+        let told = self
+            .journal
+            .as_deref()
+            .is_some_and(|p| stop_word(p).is_some());
+        let refused = if told {
+            None
+        } else {
+            self.host.preflight().err()
+        };
         let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();
@@ -723,7 +906,22 @@ impl<'a> Engine<'a> {
         }
         rt.origin = self.origin;
         rt.refused = refused.clone();
+        // Told to stop by whoever embeds the engine, or by a word left
+        // beside the journal (`cancel`), from this process or another.
+        let word = self.journal.clone();
+        let halt = match &word {
+            Some(path) => {
+                let path = path.clone();
+                self.halt.or(host::Halt::when(move || stop_word(&path)))
+            }
+            None => self.halt,
+        };
+        rt.halt_on(halt);
         let outcome = rt.launch(wf, inputs, context, role);
+        // The word has been heard, or came too late: either way it is spent.
+        if let (Some(path), false) = (&word, matches!(outcome, Outcome::Waiting)) {
+            let _ = std::fs::remove_file(stop_path(path));
+        }
         // A run that was under way is left as it stands; whoever asked for
         // it to be picked up is told why it was not.
         if let (Some(why), Outcome::Waiting) = (&refused, &outcome) {
@@ -765,6 +963,161 @@ pub fn answer(
     out
 }
 
+/// Where the word to stop a run is left: beside its journal.
+fn stop_path(journal: &str) -> String {
+    format!("{journal}.stop")
+}
+
+/// The word left for a run, if one was: who, and why.
+fn stop_word(journal: &str) -> Option<host::Stopped> {
+    let text = std::fs::read_to_string(stop_path(journal)).ok()?;
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Some(host::Stopped {
+        by: v["by"].as_str().unwrap_or("").to_string(),
+        reason: v["reason"].as_str().unwrap_or("").to_string(),
+    })
+}
+
+/// Tells a run to stop: `role` says so, and why. The word is left beside the
+/// journal; whoever plays the run, in this process or another, sees it
+/// before its next step, model turn or tool call, plays the `on cancel` of
+/// every workflow that was under way, and writes `run.cancelled`. A run
+/// nobody is playing (it waits on a person) is wound up the next time it is
+/// played: the server does so at once, and so does `spina cancel`.
+///
+/// Who may: whoever began the run, whoever may run its workflow, whoever
+/// decides in it. Telling a run that is already cancelled, or already told,
+/// changes nothing and is no error; one that ended `done` or `failed` did
+/// end, and that is an error. Returns the run's status, with `cancelling`
+/// set while the word has not been heard yet.
+pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
+    // One at a time with whoever answers a question of this run.
+    let _turn = journal::take_turn(journal)?;
+    let j = Journal::existing(journal)?;
+    if let Some(first) = j.events.first() {
+        if first["kind"] != "run.started" {
+            return Err(format!("{journal}: not the journal of a run"));
+        }
+        let wf = program.workflow(first["data"]["workflow"].as_str())?;
+        runtime::may_cancel(wf, role, first["data"]["by"].as_str().unwrap_or(""))?;
+        if j.cancelled().is_some() {
+            drop(j);
+            return status(journal);
+        }
+        match j.ended() {
+            Some(Ok(_)) => return Err("the run has already ended: done".into()),
+            Some(Err(why)) => return Err(format!("the run has already ended: failed ({why})")),
+            None => {}
+        }
+    }
+    drop(j);
+    // The first word stands: a second one does not rewrite who and why.
+    let said = serde_json::json!({
+        "by": role, "reason": reason,
+        "at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    });
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(stop_path(journal))
+    {
+        Ok(mut f) => {
+            use std::io::Write;
+            f.write_all(said.to_string().as_bytes())
+                .map_err(|e| format!("cannot leave the word to stop the run: {e}"))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("cannot leave the word to stop the run: {e}")),
+    }
+    status(journal)
+}
+
+/// Whether a run was told to stop and has not been wound up yet.
+pub fn cancelling(journal: &str) -> bool {
+    stop_word(journal).is_some()
+}
+
+/// Winds up a run that was told to stop and that nobody is playing (it
+/// waited on a person, or its player died): the plan is walked once, nothing
+/// new is done, each workflow that was under way plays its `on cancel`, and
+/// `run.cancelled` is written. A run another process is playing is left to
+/// it, and waited for a little. Returns the run's status.
+///
+/// A run begun on an earlier version of the program cannot be walked on
+/// this one: it is marked `cancelled` all the same, and its hooks, which
+/// only that version could play, are not played.
+pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
+    let now = status(journal)?;
+    if now["cancelling"] != true {
+        return Ok(now);
+    }
+    let first = Journal::existing(journal)?
+        .events
+        .first()
+        .map(|e| e["data"].clone());
+    let Some(first) = first else {
+        // Accepted and never begun: there is nothing to wind up but the word.
+        return Ok(now);
+    };
+    let none = serde_json::json!({});
+    let played = Engine::live(program).journal(journal).run(
+        first["workflow"].as_str(),
+        &none,
+        &none,
+        first["by"].as_str().unwrap_or(""),
+    );
+    match played {
+        Ok(_) => status(journal),
+        Err(m) if m.contains("being played by another process") => {
+            // Its player hears the word before its next step.
+            for _ in 0..100 {
+                if status(journal)?["cancelling"] != true {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            status(journal)
+        }
+        Err(m) if m.contains("this run is on plan") => {
+            let _turn = journal::take_turn(journal)?;
+            let mut j = Journal::existing(journal)?;
+            if j.ended().is_none() {
+                let who = stop_word(journal).unwrap_or(host::Stopped {
+                    by: String::new(),
+                    reason: String::new(),
+                });
+                let name = first["workflow"].as_str().unwrap_or("");
+                j.emit(
+                    "1",
+                    name,
+                    "run.cancelled",
+                    0,
+                    serde_json::json!({"by": who.by, "reason": who.reason, "hooks": "not played: the program has changed since the run began"}),
+                );
+            }
+            drop(j);
+            let _ = std::fs::remove_file(stop_path(journal));
+            status(journal)
+        }
+        Err(m) => Err(m),
+    }
+}
+
+/// The runs a run began with `spawn`, by their ids: each is a run of its
+/// own, with a journal of its own beside this one, and is stopped on its own
+/// unless whoever stops this one asks for them too.
+pub fn spawned(journal: &str) -> Result<Vec<String>, String> {
+    Ok(Journal::existing(journal)?
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "run.spawned")
+        .filter_map(|e| e["data"]["child"].as_str().map(String::from))
+        .collect())
+}
+
 /// Where a run stands, from its journal alone: its state, every step reached
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
@@ -784,6 +1137,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     // Held back by the host (a locked tool that changed) and not picked up
     // since: anything the run does afterwards means it is no longer held.
     let mut held = Value::Null;
+    let mut cancelled = Value::Null;
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
@@ -803,6 +1157,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
                 reason = ev["data"]["reason"].clone();
                 continue;
             }
+            "run.cancelled" => {
+                run = "cancelled";
+                reason = ev["data"]["reason"].clone();
+                cancelled = json!({"by": ev["data"]["by"], "reason": ev["data"]["reason"]});
+                continue;
+            }
+            "workflow.cancelled" => "cancelled",
             "workflow.started" | "task.started" | "ask.answered" => "running",
             "task.attempt_failed" => "retrying",
             "workflow.done" | "task.done" | "ask.done" => "done",
@@ -822,13 +1183,21 @@ pub fn status(journal: &str) -> Result<Value, String> {
     if run == "running" && !pending.is_empty() {
         run = "waiting";
     }
-    if !held.is_null() && run != "done" && run != "failed" {
+    if !held.is_null() && run != "done" && run != "failed" && run != "cancelled" {
         run = "held";
         reason = held;
     }
+    // Told to stop, and whoever plays it has not got there yet.
+    let ended = matches!(run, "done" | "failed" | "cancelled");
+    let cancelling = !ended && stop_word(journal).is_some();
+    // Nothing of a run that was stopped is still under way or waiting.
+    let rests = |s: &'static str| match s {
+        "running" | "waiting" | "retrying" if run == "cancelled" => "cancelled",
+        s => s,
+    };
     let steps: Vec<Value> = order
         .iter()
-        .map(|a| json!({"addr": a, "path": state[a].1, "state": state[a].0}))
+        .map(|a| json!({"addr": a, "path": state[a].1, "state": rests(state[a].0)}))
         .collect();
     // What the run has cost so far, counted from its own record.
     let sum = |kind: &str, field: &str| -> u64 {
@@ -879,6 +1248,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
         "pending": pending, "output": output, "reason": reason,
+        "cancelled": cancelled, "cancelling": cancelling,
     }))
 }
 
@@ -1015,10 +1385,13 @@ impl Program {
                 _ => None,
             };
             // A model on this very machine may well ask for no key at all.
-            let local = a
-                .url
-                .as_deref()
-                .is_some_and(|u| u.contains("://127.0.0.1") || u.contains("://localhost"));
+            // Where it is may be a variable's to say: until that is set,
+            // only the address is known to be missing.
+            let here = |u: &str| u.contains("://127.0.0.1") || u.contains("://localhost");
+            let local = match &a.url_var {
+                Some(var) => std::env::var(var).map_or(true, |u| u.is_empty() || here(&u)),
+                None => a.url.as_deref().is_some_and(here),
+            };
             if let Some(var) = a.key.as_deref().or(default) {
                 out.push(Need {
                     what: format!("agent {}", a.name),
@@ -1026,6 +1399,16 @@ impl Program {
                     set: has(var),
                     from: from(var),
                     required: a.key.is_some() || !local,
+                });
+            }
+            // An address kept in a variable: where the agent is, here.
+            if let Some(var) = &a.url_var {
+                out.push(Need {
+                    what: format!("agent {} (its address)", a.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
                 });
             }
         }
@@ -1043,6 +1426,28 @@ impl Program {
                         required: true,
                     });
                 }
+                if let Some(var) = &e.url_var {
+                    out.push(Need {
+                        what: format!("{kind} {} (its address)", e.name),
+                        var: var.clone(),
+                        set: has(var),
+                        from: from(var),
+                        required: true,
+                    });
+                }
+            }
+        }
+        // What an endpoint's callers present: the server reads it as it
+        // begins, and nothing else needs it.
+        for (_, e) in endpoint::all(&self.file) {
+            if let Some(var) = &e.key {
+                out.push(Need {
+                    what: format!("endpoint {}", e.path),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
             }
         }
         out
@@ -1057,7 +1462,7 @@ impl Program {
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
         (!missing.is_empty()).then(|| {
-            format!("this machine is missing {} key(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
+            format!("this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
         })
     }
 }
@@ -1109,6 +1514,7 @@ pub fn team_status(
             file: &program.file,
             globals: &globals,
             scopes: &[],
+            agents: &[],
         };
         met = !team.targets.is_empty();
         for (e, src, _) in &team.targets {

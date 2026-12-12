@@ -57,7 +57,8 @@ workflow fails where nobody is watching (begun by a schedule, a `spawn`, a
 signal, the server), the role it was started as is told.
 
 An input given as `name=value` is read as what the workflow declares it to
-be: `name=42` is the text "42" for a `Text`, the number for an `Int`.
+be: `name=42` is the text "42" for a `Text`, the number for an `Int`, and
+`checker=senior` is the agent of that name for an `Agent` (§2).
 
 Five steps need no agent:
 
@@ -88,8 +89,9 @@ is its own, even where its module declares the same name. In a module a name
 says one thing: two declarations of one name there are refused.
 
 **`public` and `private`.** What a module declares (`workflow`, `task`, `agent`,
-`type`, `rule`, `tools`, `api`, `signal`, a model's `let`) is seen by that
-module and the modules below it. `public` before the declaration lets any
+`type`, `enum`, `rule`, `fn`, `trait`, `tools`, `api`, `signal`, a model's
+`let`) is seen by that module and the modules below it. A method is not
+declared by a module: it goes wherever its type goes (§5). `public` before the declaration lets any
 module reach it by its path; `private` says the default aloud. Reaching a
 private name from elsewhere is refused, with the file, the line, the name, its
 module and the word to add. A set of tools that is not public keeps its tools:
@@ -105,7 +107,13 @@ private rule polite(t: Text) = t.words >= 1
 
 ```
 let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
-agent here { provider: local  model: model }      // the model named above
+
+agent here(company: Text) {                        // what it is given
+  provider: local
+  model:    model                                  // the model named above
+  system:   "You write for {company}."
+  on fail { retry 2  notify owner "The note for {company} did not get there"  abort }
+}
 
 task welcome(name: Text, company: Text) -> note: Text {
   goal: "Write one friendly sentence to {name}, who just joined {company}"
@@ -113,8 +121,7 @@ task welcome(name: Text, company: Text) -> note: Text {
 }
 
 main(name: Text = "Ana", company: Text = "Atelier Nord") {
-  agent: here
-  on fail { retry 2  notify owner "The note did not get there"  abort }
+  agent: here(company)                             // the workflow hands it over
   run welcome(name, company) -> note
   ensure note.exists
   return note
@@ -125,11 +132,12 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
   agent's `model:`, once in the whole program. No other value is named at the
   top: values live inside workflows.
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
-  name, `run welcome(name, company) -> note`, from any workflow. Its agent and
-  its failure policy are those of the workflow that runs it, unless it says
-  `by:` and `on fail` itself; the compiler checks each place it is run. Without
-  both, it is not the first workflow of a run: not from the command line, a
-  test or a `spawn`.
+  name, `run welcome(name, company) -> note`, from any workflow. Its agent is
+  the one of the workflow that runs it, unless it says `by:` itself; its
+  failure policy is its own `on fail`, else its agent's, else that workflow's.
+  The compiler checks each place it is run. Without an agent and a policy of
+  its own, it is not the first workflow of a run: not from the command line,
+  a test or a `spawn`.
 - `main(inputs) -> Type { ... }` is `workflow main`, which `spina run` plays.
   Without `->` it hands back a `Text`; without inputs, `main { ... }`.
 
@@ -175,7 +183,7 @@ An agent is described entirely in the language.
 
 ```
 agent writer {
-  provider:   anthropic              // anthropic | openai | http
+  provider:   anthropic              // anthropic | openai | local | http | remote
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
                                      // (a token budget on Claude models before 4.6)
@@ -189,16 +197,319 @@ agent writer {
 }
 ```
 
-Any agent plugs in through one of three doors:
+Any agent plugs in through one of these doors:
 
 | `provider` | What it is |
 |---|---|
 | `anthropic` | Claude's Messages API |
 | `openai` | any endpoint that speaks that protocol (most models do) |
 | `http` | any agent behind a URL: it receives one turn as JSON and answers `{"text", "calls"}` |
+| `local` | a model fetched once and served on this machine (below) |
+| `remote` | a workflow another Spina server exposes: the whole task is handed to it (below) |
 
 A workflow names its agent (`agent: writer`), which holds for everything it
 contains; a task may name another (`by: researcher`).
+
+### What an agent is given
+
+An agent takes inputs, written as a workflow's are, and the workflow or the
+task that names it hands them over, in order or by name:
+
+```
+agent writer(company: Text, tone: Text = "plain", effort: Text = "medium") {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  thinking: effort                                 // an input as a setting
+  system:   "You write for {company}. Your tone is {tone}."
+  on fail { retry 2  notify owner "Nothing written for {company}"  abort }
+}
+
+workflow main(company: Text, tone: Text = "warm") -> Text {
+  agent: writer(company, tone)                     // `effort` keeps its default
+  // or: agent: writer(company, effort: "high")    // `tone` keeps its own
+  …
+}
+```
+
+- An input is read in the `system` text, as `{company}`, and may be the whole
+  of one of five settings: `model`, `url`, `thinking`, `max_tokens`,
+  `max_turns` (the last two take an `Int`). Nothing else is: the provider,
+  the key's name and the price are the program's, not a run's. A value that
+  is not a setting (`thinking: "enormous"`) fails the workflow where the
+  agent is named, before any model is asked.
+- The `system` text reads the agent's inputs and imported texts, and nothing
+  else: an agent does not see into the workflows that use it. A brace that
+  is not a name is written `\{`.
+- What is handed over is worked out where it is written: in the workflow for
+  `agent:` and `agents:`, in the task for `by:`, so a task can hand its
+  agent what the task before it found (`by: expert(kind)`).
+- A name without parentheses (`by: writer`) is the agent as an enclosing
+  workflow bound it; if none did, the agent with its defaults. An agent with
+  an input that has no default, named bare where nothing binds it, is
+  refused by the compiler.
+- Values are given in the order the agent declares its inputs, or by name
+  (`writer(effort: "high", company: company)`), or the first ones in order
+  and the rest by name. An input passed over keeps its default; one with
+  no default must be given. The types are checked as a workflow's are.
+
+### Several agents
+
+A workflow names as many agents as it needs, once, each with what it is
+given. The first does every task that names nobody; the others are reached by
+name, from a task's `by:` or an `escalate to`, in this workflow and in those
+it contains.
+
+```
+workflow main(company: Text) -> Text {
+  agents: [junior(company), senior(company, "high"), expert("billing")]
+
+  draft: Text = task write { goal: "…"  ensure … }              // by junior
+  note:  Text = task check { by: senior  goal: "…"  ensure … }  // as bound above
+  …
+}
+```
+
+`agent: junior(company)` is the same list with one name in it. A workflow
+says `agent:` or `agents:` once; naming one agent twice is refused.
+
+### An agent's own `on fail`
+
+An agent may say itself what happens when its work fails, with the same
+steps in the same order as a workflow's `on fail` (§7). It holds for every
+task the agent is given, wherever that task is. What it tells people, and
+what it gives whoever it hands the task up to, reads the agent's own inputs
+(and the context, the imported texts, `today`): an agent sees nothing else
+of the workflows that use it.
+
+```
+agent junior(company: Text) {
+  …
+  on fail {
+    retry 1
+    escalate to senior(company, effort: "high")   // given from junior's inputs
+    notify lead "A reply for {company} was stopped"
+    abort
+  }
+}
+
+agent senior(company: Text, effort: Text = "medium") {
+  …
+  on fail { retry 2  notify lead "A reply for {company} got past both"  abort }
+}
+```
+
+For one task, the policy played is the first of: the task's own `on fail`;
+its agent's; the `on fail` of the workflows around it, the nearest first. A
+task that finds none is refused by the compiler.
+
+**The climb.** When the task goes up to another agent, the same rule is
+asked again for that agent: if it has an `on fail` of its own, and the task
+wrote none itself, that policy is played from there. Its `retry` says how
+many attempts the task has with it, its `escalate to` say where the task
+goes next, its `notify` and its `ask` say who hears. What the policy before
+it still had to say is over. An agent that says nothing of failures goes on
+under the policy that brought the task to it. Above, `junior` tries twice,
+`senior` three times, and it is `senior`'s words the lead reads; `junior`'s
+are read only when the task stops before it can go up (a person's no to a
+call, a shut gate). A task's own `on fail` holds all the way up, whoever
+the task reaches. Agents whose policies would hand a task round in a ring
+are refused.
+
+`escalate to senior` names the agent as a workflow around the task bound
+it, or with its defaults; `escalate to senior(company, "high")` gives it
+its inputs there. Those values are read from where the policy is written:
+an agent's inputs in an agent's `on fail`, what the workflow reads as it
+begins in a workflow's, what the task can read in a task's.
+
+### An agent handed to a workflow
+
+A workflow run by another names its own agents. To work with one its
+caller chooses, it takes it as an input, of type `Agent`:
+
+```
+workflow review(text: Text, checker: Agent) -> Text {
+  agent: checker                        // also: agents: [...], by:, escalate to
+  verdict: Text = task check { goal: "Is this good? {text}"  ensure … }
+  ensure verdict.exists
+  return verdict
+}
+
+workflow main(company: Text, checker: Agent = senior("Atelier Nord")) -> Text {
+  agents: [junior(company), senior(company)]
+  …
+  run review(reply, senior(company, effort: "high")) -> first   // given here
+  run review(reply, junior) -> second                           // as bound above
+  run review(text: reply, checker: checker) -> third            // handed on
+  …
+}
+```
+
+- The agent comes with what it was given where it was handed over: in the
+  workflow that receives it, it is named alone.
+- From outside (the command line, the server) the input is the agent's
+  name, `checker=billing_desk`, for an agent that needs nothing more than
+  its defaults, or the name and what it is given:
+  `checker={"agent": "senior", "given": {"company": "Sud"}}`. It is checked
+  against the agent before the run begins. A test and a schedule write it
+  as a workflow does: `run main(checker: senior("Sud"))`,
+  `schedule … with (checker: senior("Sud"))`.
+
+**Resting on its `on fail`.** `review` above says nothing of failures, on
+its task or on itself: it leaves them to the agent it is handed, as a
+workflow may leave them to an agent it names. The compiler then follows
+that agent back through the whole program, to every place it may have been
+named, and each agent found there has an `on fail`.
+
+- `run review(reply, senior(...))`: `senior` has one, or the program is
+  refused at the line that names it, with the ways out (give `senior` one,
+  or the task, or `review`).
+- An agent is followed wherever a value goes: a `let`, a list or a record
+  and what is read out of it, the variable of a loop, what a block yields,
+  what a workflow returns, what a `run` or a nested workflow is given, a
+  default, what a schedule or a test gives, what a signal carries to the
+  workflows it begins. The answer is every agent the value *may* be: a list
+  of two agents, one of which says nothing of failures, is refused wherever
+  one of its items performs a task that rests on it.
+- An agent a task, a person or a tool chooses may be any agent of the
+  program: a task that rests on it asks every agent for an `on fail`. Give
+  the task one, or its workflow, to let anyone be chosen.
+- An agent that comes from outside is looked at before the run begins,
+  with its type, wherever it is in the value it comes in.
+- A workflow with an `on fail` of its own, or whose tasks have one, rests
+  on nothing: it takes any agent.
+
+### An agent is a value
+
+`Agent` is a type like another. A list holds agents, a record has one for a
+field, a workflow returns one, a `let` names one, a task or a person
+chooses one:
+
+```
+type Desk { topic: Text, worker: Agent }
+
+workflow panel(text: Text, judges: List<Agent>) -> List<Text> {
+  on fail { retry 1  notify owner "A judge gave no verdict"  abort }
+  verdicts = for judge in judges {
+    task rate -> v: Text { by: judge  goal: "Rate this: {text}"  ensure v.exists }
+    yield "{judge}: {v}"                     // an agent reads as its name
+  }
+  ensure verdicts.len == judges.len
+  return verdicts
+}
+
+workflow main(company: Text) -> Text {
+  agents: [junior(company), senior(company, "high")]
+  …
+  let desk = Desk { topic: "billing", worker: senior }
+  run panel(draft, [junior, senior(company), billing_desk]) -> verdicts
+  task open -> first: Text { by: desk.worker  … }
+
+  who: Agent = task route { goal: "Who should take this? {message}"  ensure who.exists }
+  task close -> last: Text { by: who  … }
+  …
+}
+```
+
+- **Written as a value**, an agent is its name and what it is given:
+  `senior(company)`, `senior(company, effort: "high")`. Its name alone,
+  `senior` or `senior()`, is the agent as a workflow around gave it its
+  inputs, or else with its defaults: `let who = senior`,
+  `[junior, senior]`. A name that some value of the workflow bears is that
+  value, never the agent.
+- **Named where an agent works** (`agent:`, `agents:`, `by:`,
+  `escalate to`), a value is named alone, by its name or its path
+  (`desk.worker`, `judges.first`): it comes with what it was given where
+  it was made. A value that holds an agent is not named like an agent of
+  the program.
+- **Read as text**, it is its name: `"{judge}"`.
+- **Compared**, two agents are the same when they are the same agent given
+  the same things, however each was written: `who == senior(company)`,
+  `judges.contains(junior)`. A default left out and a default spelt out are
+  the same thing given.
+- **Chosen by a task**, it is one of the program's agents, with what it
+  takes: the model is shown the names of those that need nothing more than
+  their defaults, and, for each agent that takes inputs, the agent and its
+  inputs (`{"agent": "senior", "given": {"company": "Sud"}}`). What it
+  hands in is held to that: a name that is no agent, an input the agent
+  does not have, a value of the wrong type or an agent left without what
+  it needs is a result of the wrong type. An `ask` lets a person choose
+  the same way.
+- **It goes wherever a value goes.** A rule is asked about one
+  (`rule ours(a: Agent) = a == senior`), a signal carries one, a tool held
+  to a contract takes or answers one (as the JSON above), and an agent is
+  given another: `agent lead(helper: Agent = senior) { … on fail {
+  escalate to helper … } }` hands what it could not do to whichever agent
+  it was given.
+
+### An address the machine holds
+
+`url:` takes the address, or the NAME of a variable that holds it, in
+capitals, as `key:` does:
+
+```
+agent small { provider: openai  url: MODEL_URL  model: "qwen2.5:1.5b" }
+```
+
+The same program then runs against `127.0.0.1` on a laptop and against
+another host in a container, with nothing rewritten. `spina doctor` lists
+the variable; `run` and `serve` refuse to start without it. The same holds
+for the `url:` of `tools`, `api` and `handlers` (§3).
+
+### A remote agent: a task handed to another program
+
+An agent need not be a model this engine speaks to. `provider: remote`
+names a workflow another Spina server exposes (§12): the task is handed to
+it whole, done there with that program's own model, tools, checks and
+people, and what it answers comes back as the task's result.
+
+```
+agent sdr(seller: Text) {
+  provider: remote
+  url:      SDR_URL          // the endpoint: an address, or the NAME of a variable
+  key:      SDR_KEY          // the NAME of the variable that holds its token
+  timeout:  5m               // how long a task waits for the run (10m if unsaid)
+  on fail { retry 1  escalate to writer(seller)  notify owner "No message"  abort }
+}
+
+out: Outreach = task reach {
+  by:   sdr("Atelier Nord")
+  goal: "Qualify {company} and draft the first message to it."
+  ensure out.message.contains(company)
+}
+```
+
+- **What goes over.** The agent's inputs are the inputs of the workflow on
+  the other side, by name: `seller` here is `seller` there. If that
+  workflow has an input named `goal`, the task's goal goes in it, with what
+  the task's last attempt was refused for. An input the endpoint does not
+  take, or one it needs and is not given, fails the attempt and says which.
+- **What comes back.** The run's result is the task's result. It is held to
+  the task's type and its `ensure`s here, exactly as a model's would be: a
+  remote agent is trusted no more than a local one. What the other side
+  spent in tokens is counted on the task.
+- **When it fails.** A run that fails there, an address that does not
+  answer, a token it refuses, a result the checks refuse: each is a failed
+  attempt, and the `on fail` of the agent, the task or the workflow is
+  played. `escalate to` goes from a remote agent to a local one and back.
+- **When it stops waiting.** The run it began is not left to go on unheard.
+  If the task's `timeout` passes, if this run is told to stop (§11) while
+  the task waits, or if the run there asks its caller a question (a task
+  cannot answer), the other side is told to stop that run, with the reason,
+  where its card says it can be (`calls.cancel`). A time-out is a failed
+  attempt; a stop of this run is not: nothing is tried again. A run stopped
+  on the other side by its own people fails the attempt and says by whom.
+- **Once, however often it is asked.** Each attempt carries a name worked
+  out from the run, the task and the attempt (`Idempotency-Key`). An engine
+  that died while it waited asks again when it resumes and finds the run it
+  had begun, not a second one.
+- **What a remote agent is not given.** `model`, `system`, `thinking`,
+  `max_tokens` and `tool_calls` are the other program's to say, and the
+  compiler refuses them here. So are `tools:`, `requires:` and `answer:` on
+  a task done by an agent known to be remote: it works with its own tools.
+
+In every other way it is an agent: named in `agents:`, given to `by:`,
+handed to a workflow, kept in a list, escalated to, priced (`price:`).
+`spina doctor` lists its address and its key.
 
 ### Local and small models
 
@@ -279,6 +590,11 @@ use context { quota }                 // values given when a run starts
 
 A `call` to an `api` tool is checked before anything runs: every input the
 tool declares, of its type, and nothing else.
+
+A `url:` is the address, or the NAME of a variable of the machine that holds
+it (`url: CRM_URL`), for a server that is not at the same place on every
+machine: a container, a staging copy. It is listed by `spina doctor` and
+needed by `run` and `serve`, as a key is.
 
 A tool of an `api` is one HTTP request, and a tool like any other: an agent is
 offered it in a task's `tools:`, the engine uses it in a `check` or a `call`,
@@ -538,8 +854,30 @@ task research -> fact: Fact {
 | Kind of workflow | Written | What it reads |
 |---|---|---|
 | root | `workflow name(params) -> Type { … }` | its parameters |
-| nested | `workflow name -> output: Type { … }` inside another | what its parent reads |
+| nested | `workflow name(inputs) -> output: Type { … }` inside another | what its parent reads, and what it is given |
 | reused | `run name(args) -> output` | its arguments only |
+
+What a `run`, a `start` or a `spawn` gives is written in the order of the
+workflow's inputs, or by name, or the first ones in order and the rest by
+name: `run welcome(name, company: "Atelier Nord")`. An input passed over
+keeps its default.
+
+A workflow written inside another is played where it stands, so nobody
+hands it anything: an input of its own says its value there, read from what
+its parent can read as the workflow begins, and held to its type.
+
+```
+workflow polish(text: Text = draft, limit: Int = 80, by_whom: Agent = senior(company)) -> out: Text {
+  agent: by_whom
+  after workflow { notify owner "Polished to {limit} words" }
+  out: Text = task tidy { goal: "Bring this under {limit} words: {text}"  ensure out.words <= limit }
+  ensure out.exists
+}
+```
+
+The names are the nested workflow's own: its tasks, its hooks and its
+agents read them, and the workflow around does not. Moved to the top of the
+file, it is a workflow that a `run` gives the same inputs.
 
 **What an agent is given to read.** The values its task mentions: the names in
 its `goal`, its own `system` text and its `ensure`s. `reads:` adds others. It
@@ -548,8 +886,10 @@ is not handed everything that happens to exist around it.
 **System prompt.** A task receives, in this order: its agent's, those of the
 workflows around it (outermost first), its own.
 
-Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, and those declared
-with `type Name { field: Type }` or `type Name = "one" | "other"`.
+Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, `Agent` (§2),
+those declared with `type Name { field: Type }` or
+`type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
+`?` when the value may not be there (§5).
 
 ```
 type Kind   = "billing" | "bug" | "question"
@@ -774,8 +1114,8 @@ is played).
 (a text that spells no number, an empty list): follow them with `.or(…)`
 where that can happen. `today` and `started` are the language's own names.
 
-A text written inside `{…}` cannot itself hold a quoted text: give the value a
-name with `let` first.
+A value written inside `{…}` may hold a text of its own, as long as it stays
+on its line: `"note: {note ?? "none given"}"`.
 
 ### Rules: a condition with a name
 
@@ -802,6 +1142,340 @@ cannot ask itself. Its values are typed, and its result is true or false; the
 compiler checks both where it is declared and where it is asked. An agent held
 to a rule is told what the rule means, before it starts and in every refusal:
 a name alone would tell it nothing.
+
+### A value with a name: `fn`
+
+```
+fn price(kind: Kind, count: Int = 1) -> Int {
+  let each = match kind {
+    "billing" => 10
+    "bug" | "question" => 5
+  }
+  each * count
+}
+
+fn fact(n: Int) -> Int = if n <= 1 { 1 } else { n * fact(n - 1) }
+```
+
+A `rule` answers yes or no; an `fn` gives a value of any type. It is written
+once at the level of the file and called wherever a value goes: a `let`, a
+goal, an `ensure`, another `fn`. Between its braces: `let`s, each read by
+those after it, then the value on the last line. `= value` is the short form
+of a body that is one line.
+
+- **It is pure.** It reads what it is given and nothing else: no value of the
+  workflow that calls it, no tool, no model, no person. The same inputs give
+  the same value, so a run played again from its journal gets the same
+  answers without anything being recorded for them.
+- **It is typed at both ends.** What it takes and what it gives are checked
+  where it is declared and where it is called. Inputs are given in order or
+  by name (`price(kind, count: 3)`), and one with a default may be left out.
+- **It may call itself**, and two may call each other. A call that goes 48
+  deep without giving a value fails the run there and says which `fn`: one
+  that calls itself must get nearer its end each time. The depth is the same
+  wherever the run is played.
+- **It may give an agent** (`-> Agent`): the compiler follows every agent it
+  could give, through the `fn`s it calls, and asks of each what it asks of an
+  agent named in the open (§2). Where an agent works (`by:`, `agent:`), give
+  the result a name first: `let who = pick(kind)`, then `by: who`.
+- Its name begins with a small letter, and is not the name of anything else
+  in the program.
+
+### One of several shapes: `enum`
+
+```
+enum Outcome {
+  Sent(to: Text, at: Int)
+  Bounced(reason: Text, retry: Bool?)
+  Skipped
+}
+
+let out = Sent(to: "ana", at: 12)     // or Sent("ana", 12); Skipped alone
+```
+
+A `type` written with `=` is one of a few words. An `enum` is one of a few
+shapes, and each shape carries its own parts. A value of it is written as the
+shape's name, with its parts in order or by name; the name begins with a
+capital and is said once in the whole program, so that no enum need be
+written before it. It may be: `Outcome::Sent(…)` is the same value and the
+same pattern, for whoever reads better with the enum in sight.
+
+What a shape carries is read through a `match`, never with a `.`: nothing
+says a `Bounced` has a `to`. `.is` alone is always there: the shape's name, as
+a text.
+
+Outside the program (an input given as JSON, what a model hands in, an
+endpoint's description, the journal) a value of an enum is a record whose
+`is` names its shape: `{"is": "Sent", "to": "ana", "at": 12}`. A shape the
+enum does not have, a part missing or of the wrong type, is refused like any
+value of the wrong type; an agent is shown the shapes as what it may hand in.
+On the command line, a shape that carries nothing is its name
+(`spina run . o=Skipped`).
+
+An enum may take types (`enum Result<T, E>`) and may hold itself (`enum
+Tree`): both are below.
+
+### A value that may not be there: `T?`
+
+```
+type Lead { company: Text, note: Text? }
+
+let lead  = Lead { company: "Nord" }      // note is none
+let size  = lead.note?.len ?? 0           // read it if it is there; else 0
+let shown = lead.note ?? "nothing said"
+```
+
+A type followed by `?` is that type, or `none`. Everywhere else a value is
+always there, and the compiler holds the line between the two:
+
+- a field or a shape's part that may be none may be left out when the value
+  is built; an input that may be none still says what it is when nothing is
+  given (`note: Text? = none`);
+- what may be none is not read as if it were there: `.len`, `+`, `>`, a
+  comparison with a value, or handing it where the plain type is wanted, are
+  each refused, with the three ways out;
+- **`??`** gives what stands for none: `note ?? "-"`;
+- **`?.`** reads a field or a method if the value is there, and gives none if
+  it is not: `note?.upper` is a `Text?`;
+- **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
+  inside `if note != none { … }`, in the `else` of `if note == none`, after
+  an `if note == none { fail "…" }` or an `ensure note != none`, to the
+  right of `note != none &&` and of `note == none ||`, and through `!`,
+  `note` is a plain `Text`. The same holds for a field asked about
+  (`lead.note != none`) and for anything that is the same each time it is
+  read: what a method gives (`leads.at(1).note != none`), what an `fn`
+  gives (`pick(leads, i) != none`), a field of either. It is known by the
+  way it is written, and for as long as the names it reads (`leads`, `i`)
+  are the same ones: written with another value (`pick(leads, i + 1)`), or
+  after one of those names was given again, it is asked again. What a
+  tool answers (`check …`) is not: it may answer otherwise the next time;
+- a `match` takes it apart: `none => …` and a name for the rest.
+
+`none` shows as `none` in a text. A value that came back with no value at all
+where one was promised (`.first` of an empty list) is still what `.or(…)` is
+for.
+
+### `if` and `match` give a value
+
+```
+let tone = if total > 10 { "formal" } else { "warm" }
+
+let label = match out {
+  Sent(to, at) if at > 10 => "late to {to}"
+  Sent(to, _)             => "to {to}"
+  Bounced(reason: why)    => "bounced: {why}"
+  Skipped                 => "skipped"
+}
+```
+
+Wherever a value goes, an `if` gives one of two and a `match` one of several.
+An `if` that gives a value has an `else`, and both sides are of one type; so
+are the arms of a `match`. A branch may begin with `let`s of its own.
+
+An arm is a pattern, `=>`, and the value. A pattern is:
+
+| Pattern | Takes |
+|---|---|
+| `"bug"`, `3`, `-1`, `true`, `none` | that value |
+| `Sent(to, at)` | that shape; its parts in order, each a pattern again |
+| `Sent(to: who)` | that shape; the parts named, the others left alone |
+| `(0, name)` | a tuple; each part a pattern again |
+| `name` | anything, and calls it `name` in the arm |
+| `_` | anything, and names nothing |
+| `a \| b` | what either takes; both give the same names |
+
+`if condition` after a pattern lets the arm pass its turn. The first arm
+that takes the value is the one played.
+
+**Every value has an arm, and every arm can be reached.** The compiler knows
+the choices of a type written with `=`, the shapes of an enum, the two values
+of a Bool, and that a `T?` may be none: a `match` that leaves one out is
+refused and told which, and so is an arm that an earlier one already covers.
+Of a number or a free text there is no end to the values: the last arm takes
+the rest (`_ => …`). An arm with an `if` does not count as covering anything.
+
+Arms that take a value apart are held together. Of a `(Bool, Bool)`, `(true,
+_)`, `(false, true)` and `(false, false)` leave nothing out; without the
+last, the refusal names what is left: `(false, false)`. The same goes for
+what a shape carries (`Node(Leaf(_), Leaf(_))` and `Node(Node(_, _), _)`
+leave out `Node(Leaf(_), Node(_, _))`).
+
+Arms are written one to a line. On one line they are parted with `,`: after
+an arm that ends on a name, `(` would otherwise read as that name being
+called.
+
+### Several values side by side: a tuple
+
+```
+fn best(leads: List<Lead>) -> (Lead, Int) = (leads.first, leads.first.size * 2)
+
+let (lead, score) = best(leads)        // each part under a name; `_` for one not read
+let pair = (lead, score)
+let who  = pair.0                      // a part by its place, from 0
+
+for (lead, score) in ranked { … }
+let lines = ranked.map((lead, score) => "{lead.name}: {score}")
+```
+
+`(Lead, Int)` is a lead and a number, in that order: two values or more,
+each of its own type, with no name to declare. It is for what an `fn` or a
+task gives when it gives more than one thing; what is kept and passed around
+is better a `type`, whose parts have names.
+
+- A part is read by its place (`.0`, `.1`), or the tuple is taken apart: by
+  `let (a, b) = …`, by `for (a, b) in …`, by a lambda (`(a, b) => …`), by an
+  arm of a `match` (`(0, name) => …`).
+- Taking apart gives as many names as there are parts: one too many or too
+  few is refused, and so is a tuple that may be none (`(Lead, Int)?`) until
+  `??` or a `match` has settled it.
+- Outside the program a tuple is a list of exactly that many values, each of
+  its type: `[{"name": "Nord", …}, 12]`. What a model hands in, an input
+  and an endpoint's description say so.
+- An agent is not kept in a tuple: give it a field of a `type`, where it has
+  a name the compiler can follow.
+
+### A type that takes a type: `Page<T>`
+
+```
+type Page<T> { items: List<T>, next: Text? }
+enum Result<T, E> { Ok(value: T)  Err(error: E) }
+
+fn first<T>(xs: List<T>) -> T? = if xs.len > 0 { xs.first } else { none }
+fn half(n: Int) -> Result<Int, Text> = if n % 2 == 0 { Ok(n / 2) } else { Err("odd") }
+
+let page = Page { items: leads }                 // a Page<Lead>
+page: Page<Lead> = task gather { … }             // what the agent hands in is one
+```
+
+A `type`, an `enum` and an `fn` may take types, named between `<` and `>`
+after their own name. `Page<T>` is not a type yet; `Page<Lead>` is one, with
+a `Lead` wherever `Page` wrote `T`, and it is checked, shown to an agent and
+described by an endpoint like a type written out by hand.
+
+- **Which types** is worked out from the values: `Page { items: leads }` is a
+  `Page<Lead>`, `first(leads)` gives a `Lead?`, `Ok(3)` is a `Result<Int, _>`
+  whose other type is settled by where it goes. Where a type is written (an
+  input, a field, what an `fn` gives, a `let x: …`), it is written whole:
+  `Page` alone is refused, and so is `Page<Lead, Int>`.
+- **One name, one type.** `fn same<T>(a: T, b: T)` given a number and a text
+  is refused: `T` is one type in one call.
+- **An `fn` knows nothing of a type it takes**: `x.name`, `x + 1` are refused
+  of a `T`, which could be anything. It may hold it, pass it on, put it in a
+  list or a tuple, give it back. To ask more of it, say so with a trait
+  (below).
+- The name a type is taken under is not the name of a type or a trait of
+  the program.
+
+### Methods: `impl`
+
+```
+impl Lead {
+  fn label(self) -> Text = "{self.name} ({self.size})"
+  fn bigger(self, than: Int = 3) -> Bool = self.size > than
+}
+
+impl<T> Page<T> {
+  fn head(self) -> T? = self.items.first
+}
+
+let shown = lead.label()
+let big   = leads.filter(l => l.bigger(10))
+let first = page.head()?.label() ?? "nobody"
+```
+
+A method is an `fn` that belongs to a type: written in an `impl` of that
+type, it takes the value it is called on first, under the name `self`, and
+is called with a `.` after the value. It is an `fn` in everything else: pure,
+typed at both ends, free to call itself. `Self` is the type of the `impl`.
+
+- **Which method** is settled by the type of the value, before the run:
+  `lead.label()` is the `label` of `Lead`, and of a number it is refused. A
+  type has one method of a name; a method may share its name with a field
+  (`lead.name` reads, `lead.name()` calls) or with an `fn`.
+- **What may be none is not asked**: `page.head().label()` is refused like
+  any read of what may be none; `?.label()` asks if it is there.
+- **Its values go in order**, after the value it is called on; one with a
+  default may be left out. It is not given `x => …`: that is for the
+  language's own methods, whose names (`map`, `filter`, `count`, `at`, …) a
+  program's method does not take.
+- **An `impl` is for** a type or an enum of the program, or for `Text`,
+  `Int`, `Bool` or `Url`. Of a type that takes types it is for every one of
+  them: `impl<T> Page<T>`, not `impl Page<Lead>`. Several `impl`s of one
+  type add up.
+- A method goes wherever its type goes: it is neither `public` nor
+  `private`, and it is not a name of its module.
+- A value whose type nothing says (a context value) is given a type first:
+  `let who: Lead = user`, then `who.label()`.
+
+### What several types can do: `trait`
+
+```
+trait Describe {
+  fn describe(self) -> Text                        // each type writes its own
+  fn loud(self) -> Text = self.describe().upper    // written once, for all
+}
+
+impl Describe for Lead { fn describe(self) -> Text = self.label() }
+impl Describe for Int  { fn describe(self) -> Text = "number {self}" }
+impl<T> Describe for Page<T> { fn describe(self) -> Text = "{self.items.len} items" }
+
+fn show<T: Describe>(x: T) -> Text = "<{x.describe()}>"
+
+show(lead)      // <Nord (40)>
+show(7)         // <number 7>
+```
+
+A trait names methods. A type answers to it with `impl Trait for Type`,
+which writes each method the trait only names, with the same inputs and the
+same result; the ones the trait writes out are the type's too, unless it
+writes its own. An `fn` that takes a type may then ask for it: `<T:
+Describe>` takes any type that answers, and inside, `x.describe()` and
+`x.loud()` are allowed, and nothing else is. Several are asked with `+`:
+`<T: Describe + Rank>`.
+
+- **Held where it is called.** `show(true)` is refused: there is no `impl
+  Describe for Bool`. An `fn` that passes its own `T` on to `show` says `<T:
+  Describe>` itself.
+- **Settled before the run.** For each type `show` is used with, the compiler
+  writes it out with that type's methods in place. Nothing is looked up
+  while a run is played, and a run played again from its journal calls the
+  same ones.
+- **A trait is not a type.** `fn f(x: Describe)` and `List<Describe>` are
+  refused: a value is of one type, and a list holds one. What may be one of
+  several things is an `enum`.
+- `Self` in a trait is the type that answers: `fn same(self, other: Self) ->
+  Bool` takes another of the same type.
+- A trait takes no type of its own and says at least one method; a type
+  answers to it once. Two traits that say a method of the same name cannot
+  both be answered by one type.
+
+### A type that holds itself
+
+```
+enum Tree { Leaf(value: Int)  Node(left: Tree, right: Tree) }
+type Folder { name: Text, inside: List<Folder> }
+type Link { value: Int, next: Link? }
+enum Chain<T> { End  Link(head: T, tail: Chain<T>) }
+
+fn total(t: Tree) -> Int {
+  match t {
+    Leaf(v)    => v
+    Node(l, r) => total(l) + total(r)
+  }
+}
+```
+
+A type may hold a value of its own type, directly or through another, as
+long as a value of it can end somewhere: through another shape of the enum
+(`Leaf`), a part that may be none, or a list, which may be empty. `type A {
+a: A }` is refused: every value of it would hold another.
+
+It is walked by an `fn` or a method that calls itself, which stops 48 calls
+deep (above). What an agent hands in and what comes from outside is held to
+the type however deep it goes. The description given to a model and by an
+endpoint writes the type out two levels down and then says in words that the
+same form goes on: a model is told the shape, and its answer is checked
+whole.
 
 ## 6. Order, loops and branches
 
@@ -849,13 +1523,33 @@ parallel {
   value and written to the journal (`branch.taken`); the other is not owed.
   What a branch produces stays inside it and comes out through `yield`.
   `else if` chains another choice, made only when the one before said no.
+- **`match`**: the same, one branch for each arm, and the patterns of §5.
+
+  ```
+  verdict = match report.outcome {
+    Sent(to, at) => {
+      task thank -> t: Text { goal: "Thank {to}"  ensure t.exists }
+      yield "thanked {t}"
+    }
+    Bounced(reason, _) => { yield "bounced: {reason}" }
+    Skipped            => { yield "nothing" }
+  }
+  ```
+
+  Each arm holds steps between braces: every arm is in the plan, the one
+  played is on record (`branch.taken`, with the arm as it was written), and a
+  run that stopped inside an arm goes on from there. Every value must have
+  an arm, as for a `match` that gives a value, and the last arm has no `if`:
+  it takes what the others left. `x = if … { … }` and `x = match … { … }`
+  are the step when a branch holds a `yield`, and the value otherwise.
 - **`repeat up to N until …`**: at most N rounds. The condition is read at the
   end of each round. If it still does not hold after the N-th, the workflow
   fails. Each round's tasks are told the condition, that their result must make
   it hold, the round number, and what every earlier round produced with what
   the condition measured on it (`draft.words is 5`).
 
-There is no `while` and no recursion: the plan stays finite.
+There is no `while`, and a workflow does not run itself: the plan stays
+finite. An `fn` may call itself, since it adds nothing to the plan (§5).
 
 ### Not waiting: `start`, `await` and `spawn`
 
@@ -895,6 +1589,7 @@ workflow digest(topic: Text = "the week") -> Text {
   schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner   // weekdays at nine
   schedule every 6h as owner                                 // 00:00, 06:00, 12:00, 18:00
   schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner // once
+  schedule every 1d as owner with (topic: "yesterday")       // what the run is given
   …
 }
 ```
@@ -905,9 +1600,11 @@ workflow digest(topic: Text = "the week") -> Text {
   happens once. `zone` is an IANA time zone, UTC if unset; an hour the clocks
   skip does not happen, one they repeat happens once.
 - A schedule belongs to a workflow of the file and starts a whole run as the
-  role it names. Nobody is there to give it anything, so the compiler wants a
-  default for every input, a role that may run the workflow, and a program
-  that reads no context.
+  role it names. Nobody is there to give it anything: `with (name: value)`
+  says what the run is given, in values written out, and the compiler wants
+  every input either given there or with a default, a role that may run the
+  workflow, and a program that reads no context. Two schedules of one
+  workflow can give it different things.
 - `spina serve` is what begins them, from the moment it starts: what was due
   while it was down is not made up for. The run's id is made from the workflow
   and the moment, so a server started again begins that moment once.
@@ -925,7 +1622,8 @@ on event task.done { call on_task_done }               // listens to the feed
 on fail { retry 2 then ask owner "…" { retry | provide | abort } }
 gate tool_call linkedin.* { require quota.week < 400 } // blocks
 on error    { notify owner "Failed" call alert_ops }   // this workflow ends failed
-on finalize { call archive_run }                       // this workflow ends, done or failed
+on finalize { call archive_run }                       // this workflow ends, done, failed or stopped
+on cancel   { log stopped  call release_seat }         // this workflow is stopped before its end
 ```
 
 `on fail` is written in the order it is played: `retry` (one), then any
@@ -943,9 +1641,15 @@ on fail {
 
 (`then` between the steps is optional: one line, or one step a line.)
 
+`on fail` is written in a workflow, in a task, or in an agent (§2). A task
+plays the nearest: its own, else its agent's, else the workflow's around it.
+
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
-goes to the named agent, which has as many, and is given everything that was
-refused so far. Several can be written, each the next one up. It is how a
+goes to the named agent, and is given everything that was refused so far.
+That agent has as many attempts, unless it has an `on fail` of its own,
+which is then played from there (§2, the climb). It may be given its inputs
+where it is named: `escalate to senior(company, "high")`. Several can be
+written, each the next one up. It is how a
 small model does what it can and a larger one takes what it could not: the
 checks are the same for both, and a person hears only when the last has
 failed. A person's no to a call, or a shut gate, ends the task without going
@@ -955,10 +1659,26 @@ up: another agent would not get past them.
 begin or end around it (`before workflow`, `on finalize` and `on error` are for
 that), nor what hooks themselves do.
 
+**What a hook's message reads.** A hook of a workflow is played at every
+step below it, so its message may name anything the workflow reads or
+produces: its inputs, the context, what any of its steps gives a name to.
+What is not there yet when the message is written shows as `{?}`. A name
+that nothing in the workflow bears is refused, with the closest one. A
+task's own `on fail` reads what the task can read; an agent's reads what
+the agent is given; what a `timeout` tells people reads what its step can.
+
 `before`, `after`, `on event`, `on fail` and `gate` hold for everything the
 workflow contains. `on error` and `on finalize` hold only for the workflow that
 declares them, and do not fire while it waits for a person. `on error` observes
 the failure; it does not turn it into a success.
+
+`on cancel` is played when the run is told to stop (§11) while the
+workflow is under way: once, for each such workflow, the innermost first.
+It tidies up and tells; it does not go on with the work, so it holds only
+`log`, `notify` and `call`. `on finalize` is played after it, with the
+status `cancelled`; `on error` is not: a run that was stopped did not fail.
+`on event` does not listen to `run.cancelled` or `workflow.cancelled`:
+`on cancel` is the hook for that.
 
 `call name` sends a POST to the `handlers` block that declares the name, with
 the hook, the step, the status, the reason, the output and the visible values.
@@ -1178,8 +1898,9 @@ test "a note that is too long goes up to the owner" {
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
   later 49h                                         // time goes by, if nobody answers
+  cancel as owner "wrong customer"                  // the run is told to stop, where it waits
 
-  expect done                                       // done | failed | waiting | refused
+  expect done                                       // done | failed | waiting | cancelled | refused
   expect result.len == 1
   expect called archive_run
   expect event tool.denied in research
@@ -1209,12 +1930,36 @@ test "a spike begins the campaign, from where the team stands" {
   an event that does not exist;
 - it fails if a task ran without the test saying what it does, or if one of its
   answers was never asked for;
-- a refused launch (role, inputs, context) is `refused`, not `failed`.
+- a refused launch (role, inputs, context) is `refused`, not `failed`;
+- `cancel as` is played like `later`, when the run waits on a person and the
+  test has no answer left to give; a run that ended first fails the test,
+  and a role that may not stop the workflow is refused at compile time.
 
 ## 10. What the compiler refuses
 
 - a task or a workflow with no `ensure`; a task resting on `judge` alone;
-- a task with no agent, or with no failure policy, on it or above it;
+- a task with no agent, or with no failure policy on it, on its agent or
+  above it;
+- an agent given too many values, too few, or one of the wrong type; one
+  named bare that takes an input nothing gives; a workflow that names its
+  agents twice, or one agent twice; an agent whose `system` text reads
+  anything but its inputs and imported texts; an input used for a setting
+  that takes none (`key: secret`); an agent whose `on fail` escalates to
+  itself, or agents whose policies hand a task round in a ring;
+- a value given by a name the workflow or the agent does not have, given
+  twice, or in order after one given by name; an input with no default
+  passed over;
+- a value that holds an agent and is then given values, or is named like
+  an agent of the program; anything but an agent where one works;
+- a task that rests on the `on fail` of its agent, when that agent is a
+  value that may be an agent with none: one named anywhere the value comes
+  from, or, when a task, a person or a tool chooses it, any agent of the
+  program;
+- an input of a nested workflow that does not say its value;
+- a `notify` or an `ask` whose message reads a name nothing bears where it
+  is played;
+- a schedule that gives an input the workflow does not have, or a value
+  that is not written out;
 - an `on fail` that neither tells nor asks anyone;
 - an agent, tool, role, type, handler or imported text that is not declared;
 - a name read before it is produced;
@@ -1256,7 +2001,57 @@ test "a spike begins the campaign, from where the team stands" {
   a contract on a handler, two inputs of one name; `use tools` naming a tool
   the engine does not bring;
   a `call` that does not give a tool what its contract takes;
-- under `tools verified only`, a tool with no contract, no test or no lock.
+- under `tools verified only`, a tool with no contract, no test or no lock;
+- an `expose` that is not in a workflow of the file, whose path is not
+  plain words under `/`, is one of the server's own, ends in `runs` or
+  `socket`, or lies inside another's; one with no role, a role that is not
+  declared or may not run the workflow; one that is neither `open` nor has
+  a `key`, or both; a `key` that is not the name of a variable; a `limit`
+  below one or per anything but a second, minute, hour or day; an origin
+  that is not `scheme://host`; a `wait` outside 1s to 10m; on a workflow
+  that needs a context, or one whose input holds an agent and has no
+  default;
+- a `remote` agent with no `url`, or given `model`, `system`, `thinking`,
+  `max_tokens` or `tool_calls`; a `timeout` on an agent that is not
+  remote, or outside 1s to 24h; `tools`, `requires` or `answer` on a task
+  done by a remote agent;
+- an `fn` that reads anything but its inputs, gives another type than it
+  says, names one thing twice between its braces, begins with a capital, or
+  is named like something else; one called with the wrong number or type
+  of values, or named where an agent works;
+- an `enum` with no shape, a shape said twice or said by two enums, one
+  that begins with a small letter, carries one part twice or a part named
+  `is`, or is named like a type, a rule or an `fn`; a shape given the wrong
+  parts; a part read with a `.`; an enum built like a record;
+- what may be none read as if it were there (`.len`, `+`, a comparison with
+  a value, the plain type wanted); `??`, `?.` or `== none` asked of what is
+  never none; `T??`; `Approval?`;
+- an `if` that gives a value and has no `else`, or two sides of different
+  types; a condition that is not true or false;
+- a `match` that leaves a value with no arm, an arm no value can reach, a
+  pattern that is not of the type matched, a shape that is not of any enum
+  or taken with the wrong parts, a `|` whose sides give different names,
+  arms of different types; as a step, a last arm with an `if`;
+- a tuple of fewer than two values, a part read past its end or of what is
+  not a tuple, one taken apart into the wrong number of names or while it
+  may be none, an agent kept in one;
+- a type that takes types written without them, with too many or too few,
+  or given a larger one of itself without end; a type taken under the name
+  of a type or a trait of the program, or twice; anything read of a type an
+  `fn` takes that not every type has; one name given two types in one call;
+- a method that does not take `self` first, is named like one of the
+  language's own or like another method of its type, is asked of a type
+  that has none of that name, of what may be none, or of a value whose type
+  nothing says; one given too many values, too few, one of the wrong type,
+  a value by name or `x => …`; an `impl` of a type that is not declared, of
+  a list or a tuple, or of one `Page<Lead>` rather than every `Page<T>`;
+- a trait declared twice, with no method, with one said twice, or taking a
+  type; an `impl` of a trait that leaves out a method the trait only names,
+  writes one otherwise than the trait says it, adds one the trait does not
+  have, or answers twice; a trait written where a type goes; an `fn` used
+  with a type that does not answer to what it asks, or that passes on a
+  type of which it asked nothing;
+- a type that holds itself with no way for a value to end.
 
 Errors show the line and, for a misspelt name, the closest one.
 
@@ -1314,6 +2109,60 @@ piece, so a reader never sees half of one. Answers to a run's questions are
 taken one at a time: of two people answering the same question at once, one
 is recorded and the other is told it is no longer open. Without it, a run killed right after a `spawn` began its child a second
 time, on a journal the first was still writing.
+
+### Stopping a run
+
+A run is told to stop from outside whoever plays it:
+
+```
+spina cancel my-program/ runs/r1.jsonl --as owner --reason "wrong customer"
+POST /runs/{id}/cancel          {as, reason, spawned}     the owner's server (§12)
+POST /sdr/runs/{id}/cancel      {reason}                  the caller that began it (§12)
+```
+
+The word is a small file beside the journal (`run.jsonl.stop`: who, why,
+when), so it reaches the run whoever plays it: this process, the server,
+another machine on the same disk. The first word stands; a second changes
+nothing.
+
+- **Who may.** Whoever began the run, a role that may run the workflow
+  (`access.run`) or one that decides in it (`access.decide`); any role
+  where the workflow says neither. Anyone else is refused and told who may.
+- **What stops.** Nothing new begins: no task, no attempt, no turn of a
+  model, no tool call, no question to a person, no `emit`, no `spawn`. A
+  `wait` is let go of at once, as is a task that waits on a remote agent.
+  What is already under way on the outside (a model answering, a tool
+  called) is let to finish, because a call that left cannot be unmade; what
+  it gives is put on record and nothing follows it. A model that hands in a
+  good result as the word comes has its task kept `done`.
+- **What does not happen.** A stopped task is not a failed one: nothing is
+  tried again, no `on fail` is played, nobody is asked what to do and
+  nobody is told an agent failed.
+- **What is played.** Every workflow under way plays its `on cancel`, then
+  its `on finalize`, once each, the innermost first, whether it was
+  working, waiting on a person or beside a branch that was. The journal
+  ends with `workflow.cancelled` for each and one `run.cancelled`, with who
+  and why.
+- **What it is afterwards.** `cancelled`: not `done`, not `failed`. No
+  question is open in it, an answer to one is refused, and it is not played
+  again: `spina run` on its journal says who stopped it and exits with `3`.
+  It is not undone. A run that had already ended is not stopped either: the
+  one who asks is told how it ended.
+- **While it is being stopped.** If another process plays the run, it stops
+  before its next step, within half a second when it waits, after the turn
+  or the call it is in the middle of otherwise. Until then the run's status
+  says `cancelling`. If nobody plays it (it waited on a person), whoever
+  told it to stop winds it up there and then.
+- **The runs it began.** A run begun with `spawn` or by a signal is a run
+  of its own and goes on, unless it is asked for: `--spawned yes`, or
+  `"spawned": true`, stops those the run began, and those they began.
+- **The program changed since.** A run whose program has changed cannot
+  play its hooks; it is still stopped, and its record says the hooks were
+  not played.
+
+An application that embeds the engine gives it a `Stopper` and calls
+`stop(by, reason)`; a host that waits long on something of its own reads
+`halt` on the turn it is given.
 
 ### The plan and the journal
 
@@ -1379,6 +2228,8 @@ POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
 POST /runs/{id}/answers         {ask, answer, value, as}
+POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
+DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 ```
 
 Runs are the journals in the `--runs` directory. On start the server resumes
@@ -1387,15 +2238,171 @@ context, wrong type, a role without the right) is refused at once, before a run
 exists. If `SPINA_TOKEN` is set every call must carry it. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
 
+These routes are for the application that owns the program: whoever may
+call them says which role it acts as, and sees every step. They are not a
+door for strangers. That door is written in the program.
+
+### A workflow reached from outside: `expose`
+
+```
+workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
+  expose "/sdr" as client {
+    describe: "Qualifies one company and drafts the first message to it"
+    key:      SDR_KEY                        // or  open: yes
+    limit:    30 per hour                    // runs one caller may begin
+    origins:  ["https://app.example.com"]    // pages that may call; or  any
+    wait:     20s                            // how long a call may be held
+  }
+  access { run: [owner, client]  decide: [owner] }
+  …
+}
+```
+
+`expose` puts one workflow, with its agents, tasks, tools and checks behind
+it, at a path of the server. It says the two things a door must say: **as
+whom** a caller acts (a role of the program, which must be allowed to run
+the workflow: a caller is never anything else, whatever it sends), and
+**who may call** (`key:` names the variable of the server that holds the
+token callers present; `open: yes` lets anyone in who can reach the
+address). There is no default for either: a door nobody decided on is not
+opened. `spina serve` refuses to start while a key's variable is unset.
+
+What a caller can do is the same for every exposed workflow of every Spina
+program, so that one client, or one `remote` agent (§2), speaks to all of
+them. That contract is named `spina.endpoint/1`:
+
+```
+GET  /.well-known/spina.json     the endpoints this server has, each shown to who it would let in
+GET  /sdr                        the card: what it takes, what it answers, how to call it
+GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
+POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
+GET  /sdr/runs/{id}              the run, as its caller sees it             ?wait=20
+GET  /sdr/runs/{id}/events       the same as it happens (server-sent events)
+POST /sdr/runs/{id}/answers      {"ask", "answer", "value"}  what the run asked its caller
+POST /sdr/runs/{id}/cancel       {"reason"}  stops the run                  ?wait=20
+DELETE /sdr/runs/{id}            the same
+GET  /sdr/socket                 all of it on one WebSocket
+```
+
+**The card** gives `contract`, `name`, `describe`, `plan`, `auth` (`bearer`
+or `none`), `input` and `output` as JSON Schemas worked out from the
+workflow's inputs and its result's type, `limit`, `wait_ms` and the calls
+above. An input that holds an `Agent` is not on it: a stranger gives
+values, not the program's workers, so such an input must have a default.
+
+**A run, as its caller sees it:**
+
+```
+{ "id": "e3f9a1c2b-…", "state": "running" | "waiting" | "done" | "failed" | "cancelled",
+  "result": …,                       // when done: of the type the card gives
+  "error":  "…",                     // when failed
+  "cancelled":  { "by", "reason" },  // when stopped
+  "cancelling": true,                // told to stop, and not there yet
+  "asks":   [{ "ask", "message", "choices", "context" }],   // open questions put to the caller's role
+  "said":   ["Reading about the company", …],               // the workflow's own `say`
+  "usage":  { "model_turns", "input_tokens", "output_tokens" } }
+```
+
+Nothing else leaves: not the steps, not the prompts, not what tools
+answered, not questions put to other roles, not other runs. The steps and
+the journal stay with the owner's routes.
+
+**Beginning a run.** `POST` with `{"inputs": {…}}`, held to the workflow's
+inputs as any launch is: a missing one, an unknown one or one of the wrong
+type is a `400` that says which, before a run exists. The answer is `201`
+with the run and a `Location`. A call that must not begin two runs sends
+`Idempotency-Key: <its own name for the request>`: asked again under the
+same key, the endpoint answers `200` with the run it had begun; under the
+same key with other inputs, `409`.
+
+**Waiting.** `?wait=N` (seconds), or `Prefer: wait=N`, holds a `POST` or a
+`GET` of a run until it is done, failed or asks its caller something, at
+most the endpoint's `wait` (30s if unsaid). A client with no patience for
+events polls with it.
+
+**Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
+name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;
+`Last-Event-ID` takes the feed up from where a reader lost it. The feed
+ends when the run does.
+
+**Answering.** When the workflow asks its caller's role (`ask client -> …`),
+the run is `waiting` and the question is in `asks`. The caller answers with
+`{"ask": <its id>, "answer": <one of its choices>, "value": …}`. It can
+answer only what was put to its role, on its own runs.
+
+**Stopping.** The caller that holds a run's id may stop it (§11), as the
+endpoint's role: `POST …/cancel` with an optional `{"reason": "…"}`, or
+`DELETE` of the run. The answer is the run: `200` when it is `cancelled`,
+`202` with `"cancelling": true` when whoever plays it has yet to get there
+(`?wait=N` holds the call until it has). Asked twice, it is the same
+answer. A run that had ended is a `409` that shows the run as it ended. A
+stopped run stays what its key names: asked again under the same
+`Idempotency-Key`, the endpoint answers with it, stopped. The runs it began
+on its own are not the caller's to stop.
+
+**The socket** carries the same over one line, as JSON text messages:
+
+```
+->  {"type": "auth", "token": "…"}                 first, where the endpoint has a key
+<-  {"type": "ready"}
+->  {"type": "start", "inputs": {…}, "key": "…"}   key: as Idempotency-Key
+<-  {"type": "started", "run": "…", "new": true}
+<-  {"type": "said" | "step" | "ask" | "answered" | "waiting" | "done" | "failed" | "cancelled", "run": "…", "n": 3, …}
+->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve"}
+->  {"type": "cancel", "run": "…", "reason": "…"}   <-  {"type": "cancelling", "run": "…"}, then its events to `cancelled`
+->  {"type": "watch", "run": "…", "after": 3}      follow a run begun earlier
+->  {"type": "ping"}                               <-  {"type": "pong"}
+<-  {"type": "error", "message": "…"}
+```
+
+A client that can set headers sends `Authorization: Bearer …` with the
+handshake and needs no `auth` message. A browser cannot, hence the first
+message; it is never put in the address, where it would be logged.
+
+**What holds the door.**
+
+- *Runs are their endpoint's.* A run's id is long, made with a secret of
+  the server, and answers only under the path that began it: no id is
+  guessed, and one endpoint does not show another's runs. Who holds the id
+  holds the run, so an `open` endpoint's callers keep theirs to themselves.
+- *The token* is compared in constant time. A wrong or missing one is a
+  `401`; on the socket, an `error` and the line is closed. `SPINA_TOKEN`,
+  the owner's, opens every endpoint too.
+- *The limit* counts the runs one caller begins (asking again under a known
+  key is free), and answers `429` with `Retry-After`. A caller is the
+  address it comes from, or the one a proxy on this machine says it comes
+  from (`X-Forwarded-For`, its last entry).
+- *Pages.* With `origins`, a browser page of a listed origin may call
+  (CORS), and a socket opened by a page of another is refused. With none,
+  no page may: a call that names an origin not on the list is refused
+  whatever it is. A call that says no `Origin` is not a page's.
+- *Size and time.* A body over 1 MiB is refused, as are over-long headers;
+  a caller that stops sending is dropped after thirty seconds.
+- *The owner's routes.* Once a program exposes anything, `/runs`,
+  `/workflows`, `/signals` and the rest answer only with `SPINA_TOKEN`, or,
+  when none is set, only to a program of this machine: a call from another
+  address, one a proxy says it passed on, one a browser page sent, or one
+  made under a name that is not this machine's is refused. A proxy that
+  says nothing of what it passes on cannot be told from a local program:
+  behind one, set `SPINA_TOKEN`, or forward the endpoints' paths only.
+- *No context.* A run begun from outside has none: a workflow that needs
+  one (`use context`) cannot be exposed. What a caller may set is an input.
+
+The server speaks plain HTTP. To the internet, it stands behind a proxy
+that holds the certificate.
+
 ## 13. The tools around the language
 
 | Command | What it does |
 |---|---|
 | `spina check` | what the compiler refuses, with the line and the closest name |
+| `spina analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
+| `spina lsp` | the analyzer as a language server, for an editor |
 | `spina test` | plays the program's tests |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
-| `spina doctor` | the keys the machine must hold, where each comes from, which are missing |
+| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
+| `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `spina migrate` | carries a waiting run over to a changed program |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
@@ -1403,6 +2410,7 @@ the one the calling application announces: it is the one that knows its users.
 | `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
 | `spina emit <signal>` | says from outside that something happened |
 | `spina tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
+| `spina docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:
@@ -1412,17 +2420,283 @@ come, in order of authority, from:
 3. the `.env` file beside the program (lines of `NAME=value`), loaded on its
    own and not to be committed.
 
-`editors/vscode/` colours `.spina` files.
+### The analyzer
+
+`spina check` is the compiler's word: it stops at the first of its passes
+that has something to say, since each works on a program the one before
+accepted. `spina analyze` is for whoever is writing: it makes every pass it
+still can, says all of it at once, and on a program the compiler accepts it
+goes on to what is legal and probably not meant.
+
+```
+error[types]: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+  --> main.spina:8:15
+     8 |   let n = note.len
+       |               ^^^^
+
+warning[unused]: fn `never` is never called
+  --> main.spina:17:4
+    17 | fn never(n: Int) -> Int = n
+       |    ^^^^^
+
+1 error(s), 1 warning(s), 0 hint(s)
+```
+
+Each remark has a severity, a code, and a place: the file, the line, and the
+characters of the line it is about.
+
+| Severity | Code | What it found |
+|---|---|---|
+| error | `syntax` | a file that cannot be read as Spina |
+| error | `load` | files that do not fit together: an import that is not there, a name kept private |
+| error | `rules` | a rule of the language broken (§10) |
+| error | `types` | a value that is not of the type its place wants |
+| error | `flow` | an agent that could fail with nobody told |
+| warning | `unused` | an `fn`, a method, a rule, a type, an agent or a task nothing names; an input or a `let` nothing reads |
+| warning | `constant` | an `if`, an `ensure` or an `until` with no name in it: always the same |
+| warning | `secret` | what looks like a key, written in the program |
+| warning | `open-door` | an endpoint that is `open` and has no `limit` |
+| warning | `clear-text` | an agent whose key goes over plain `http` to another network |
+| hint | `undescribed` | an endpoint with no `describe` |
+| hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
+
+A name that begins with `_` is never said to be unused. An error's code is
+the pass that spoke; when one pass refuses a program, the later ones are
+still made where they can be, and the warnings wait for a program with no
+error.
+
+`--json yes` prints the same as one JSON document, for a tool:
+
+```json
+{ "program": "desk", "files": ["desk/main.spina"],
+  "summary": { "errors": 0, "warnings": 1, "hints": 0 },
+  "diagnostics": [
+    { "file": "desk/main.spina", "line": 17, "column": 4, "end_column": 9,
+      "severity": "warning", "code": "unused", "message": "fn `never` is never called" } ] }
+```
+
+Lines and columns count from 1; a column is a character, and `end_column`
+is the first one past the remark. The command ends with 1 when there is an
+error, and with `--deny warnings` when there is a warning: the form for a
+build that should not pass with either.
+
+### In an editor
+
+`spina lsp` is the analyzer as a language server: it speaks the Language
+Server Protocol on its standard input and output, so any editor that speaks
+it shows the same remarks under the same characters, as the text is typed
+and before it is saved.
+
+| The editor asks | It is answered |
+|---|---|
+| (a file is opened, changed, saved, closed) | the remarks on every file of the program it belongs to |
+| hover | what the name declares: `fn price(kind: Kind, count: Int = …) -> Int` |
+| go to definition | where, in whichever file of the program: a declaration, or where an input, a `let`, a method or a field is given its name |
+| find references | every place the name is written, in every file of the program |
+| rename | the changes that write another name in all those places, or why the name keeps the one it has |
+| document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
+| formatting | the file as `spina fmt` lays it out |
+| completion | what fits the place: what the value before a `.` has, the words that begin a line there, the names in reach |
+
+The program a file belongs to is the nearest folder above it with a
+`main.spina`, or the file alone. The whole text is sent at each change and
+the whole program is read again: programs are small.
+
+**A name is found the way the compiler finds it**, not by its letters. The
+pass that gives every name of a module its full path says which
+declaration each one stands for, and which names an item binds for itself;
+the places of a name are those the compiler takes for the same thing. So
+`title` the field, `title` the `let` and the word "title" in a prompt are
+three things, and a rename of one leaves the other two.
+
+| What is renamed | Where it is followed |
+|---|---|
+| a workflow, task, agent, type, enum, shape, `fn`, rule, trait, signal, model or set of tools | every file, said by its name or by a path (`report::parts::Section`), in code and in the `{...}` of a text |
+| an input | its header, its body, and every caller that gives it by name (`checked(outline, least: 2)`, a test's `run main(topic: ...)`) |
+| a `let`, a result (`-> outline: Section`, `run ... -> head`), what a `for`, an arm or `x => ...` names | its own item only; the same name in another workflow, another method or a function written inside a text is another name |
+| a method | where it is said and where it is called, for its own type: a trait's method in the trait and in every `impl` of it, a type's own in its `impl`. Another type's method of the same name is another method |
+| a field | its type's declaration, where a value of the type is built, and each `.field` read of that type: as the compiler typed it, or, where a text or a test reads it of a name the workflow binds (`"{lead.company}"`), by that name's type |
+| a part of a shape (`Sent(to: Text)`) | the enum, and where the shape is built with the part named |
+| a step (`task draft`, a workflow inside a workflow, what an `ask` gives: `ask owner -> ok`) | where it is written, and where a test says it by its name: `task draft returns`, `judge draft`, `answer ok with approve`, `expect event ... in draft` |
+| a metric of the team | `metric`, `target`, `post`, a `gate`'s `require`, every bare read in a workflow, and a test's `expect` |
+| a set of tools served elsewhere | as any declaration, and in `tools.lock`, where it stands before each of its tools (`"web.fetch_page"`) |
+
+`Lead { name }` gives a field the value of the same name: renaming the
+value writes `Lead { name: full_name }`, renaming the field `Lead {
+full_name: name }`.
+
+A test says things of a run that the compiler does not hold it to, and a
+rename follows them too. The values a test hands in without the name of
+their type (`task draft returns { title: "Why", parts: [] }`, `run
+main(sources: [{ name: "IEA" }])`) are read as the task's result or the
+workflow's input is typed, keys and all. A value of the run read by its name
+(`task merge returns contacts`) is the input or the `let` of the workflow
+that holds the task. A shape said as a text is renamed with its shape
+(`{ is: "Answer", ... }`, `verdict.is == "Answer"`).
+
+A step has one name for the workflow, for its tests and for the journal.
+What an `ask` gives is a name of the workflow and the step's name at once,
+and both follow. Two steps may have one name in two workflows: where no
+test says the name, each is renamed alone; where one does, the test means
+both and the rename is refused. A set of tools is renamed with the lock
+written as it would be, so the program is tried against the tools a person
+looked at, under their new name; a tool's own name is the one its server
+gives it, and stays.
+
+**A rename is tried before it is given.** The program is read again with
+the new name written in, and what the compiler would refuse is not offered:
+the editor is told why, with the compiler's own words, and nothing changes.
+A rename is also refused, with the reason, when:
+
+- the program has errors (a name is changed once the program reads whole);
+- the new name is a word of the language, begins with a capital where the
+  old one did not (or the reverse), or is already said where the old one is
+  written: one would be taken for the other;
+- one step reads the field of two types and one of the two values is not a
+  name the workflow binds (`"{ana.name} {sources.first.name}"`): name it
+  with `let` first;
+- a value with no type named, given to nothing that says its type, has a key
+  of the field's name (`let loose = { name: "x" }`);
+- a text is the shape's name where nothing says it is the shape, or a test
+  reads the name of a run and nothing says of which workflow;
+- a test says a step by a name two steps have, or the new name is already
+  a step's, a metric's, or a name of the workflow where the metric is read;
+- it is a tool (one served elsewhere has the name its server gives it);
+- it is `main`, a word of the language, the language's own method
+  (`.map`), or the folder or file in a path (those are renamed by renaming
+  the folder or the file).
+
+**What is offered depends on the place.** The place is read from the text
+before it, as the lexer would read it; what the program declares is read
+from the program as it is, or, while a half-typed line keeps it from being
+put together, as it last could be.
+
+| The place | What is offered |
+|---|---|
+| after a `.` | what the value has: the fields and methods of its type and the language's own for it (`len`, `first`, `map` of a list; `upper`, `contains` of a text). The type is the compiler's, for a name the item binds and the fields read of it (`lead.fact?.`), for `self`, and in a test for a name of the run. A value that may be none has `exists` and `or`; read with `?.`, what it would have. Where the type cannot be told (the result of a call), every field and method there is |
+| after a set of tools and a `.` (`approve tool_call social.`) | its tools |
+| after `agent:`, `by:`, `escalate to` | the agents |
+| after `run`, `spawn`, `start` | the workflows and tasks |
+| after `emit`, `post` | the signals, the metrics |
+| after `notify`, `ask`, `as`, `by`, and in the lists of `access` | the roles |
+| in `tools: [...]`, after `call`, and after `tool` in a test | the tools |
+| in a test, after `task`, `judge`, `answer`, `in` | the steps, by the names a test says them by |
+| where a type is written (an input, a field, after `->`, inside `<...>`) | the language's types and the program's |
+| at the beginning of a line | the words that begin a line there: declarations at the top of a file, steps in a workflow, what a task, an agent, a test, the team or a policy takes |
+| where a value is written | the names bound above in the item, nearest first and each with its type; the metrics; the `fn`s, rules, types, shapes and agents |
+| in a text outside its `{...}`, in a comment, where a type or an enum gives its own names | nothing |
+
+`editors/vscode/` colours `.spina` files and starts the server for them; its
+README has the three lines that do the same in Neovim and in Helix.
+
+### In a container
+
+The repository's `Dockerfile` builds the engine's image, the `spina` command
+and nothing else: `docker build -t spina .`. A program gets an image of its
+own on top of it. `spina docker my-program/` writes three files beside
+`main.spina`, and refuses to replace any that is there unless `--force yes`:
+
+- **`Dockerfile`**: the program is copied in, then `spina check` and `spina
+  test` are played, so an image of a program the compiler refuses, or whose
+  tests fail, is not built. It serves the program (`spina serve /app --host
+  0.0.0.0 --runs /runs`); `docker run … <image> run /app name=value` plays
+  one run and no server.
+- **`.dockerignore`**: `.env`, journals and `.git` stay out of the image.
+- **`compose.yaml`**: the port, the variables the program names (keys and
+  addresses, passed through from the shell or a `.env`, never built in), a
+  volume for the runs, and a fixed `hostname`.
+
+What the files rest on:
+
+- **Runs live in a volume**, `/runs`. A container that replaces another
+  resumes the runs that were in progress and keeps the questions people have
+  yet to answer.
+- **A run is held by the machine that plays it**, by its name. A container
+  given a new name each time would wait out the old one's hold on its runs;
+  the fixed `hostname` lets the new one take them over at once.
+- **Keys and addresses are the container's**, given when it starts. What a
+  program reaches on `127.0.0.1` is not there in a container: write such an
+  address as a variable (`url: MODEL_URL`). `spina docker` says which
+  addresses of the program are in that case.
+- **The engine stops when asked**, as the first process of a container or
+  under `--init`.
+- **The server listens beyond the container**: set `SPINA_TOKEN`.
+- An agent with `provider: local` needs `llama-server` in the image and a
+  place to keep its model (`/models`, a volume): the engine's image holds
+  neither, and `spina docker` says so when the program has one. Programs a
+  `tools … { allow }` set lists must be installed in the image too.
 
 ## 14. What this version does not do yet
 
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
 - **Server.** No TLS: put it behind a proxy.
+- **An endpoint** has one token, not one per caller, and its limit is per
+  address: behind a proxy that hides addresses, per proxy. Nothing removes
+  an exposed run but the owner: a caller stops its run, it does not erase
+  it. A caller that waits is held by a thread of the server each.
+- **Stopping a run** does not interrupt what has already left: a model's
+  turn or a tool call under way is let to finish (up to its own time
+  limit) before the run stops. The runs it began are stopped only when
+  asked for, and not from an endpoint. A stopped run is not begun again.
+- **A remote agent** does one turn: the whole task goes over, and nothing
+  of this program's tools. A run on the other side that asks its caller
+  something fails the attempt, for a task cannot answer. The run on the
+  other side is told to stop when the task stops waiting; if that word does
+  not get through (the address is down, or it is an older server with no
+  `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
+  nothing is called.
 - **Money** is limited per run by the policy; a workflow's own `budget` is still
   in credits and time.
+- **The analyzer** finds what is unused by the names written in the
+  program: two things of one name in two modules hide each other's
+  silence. It does not say that a `_` arm would take a shape added later,
+  nor that an arm's name is never read.
+- **The language server** cannot see a shape's name inside a longer text
+  (`"it was {verdict.is}"` compared with `"it was Answer"`): a rename of
+  the shape leaves that text as it is, and no check will say so. It follows
+  a field read off a name the workflow binds, not off any value: `.name`
+  read of two types in one step, one of them the result of a call, is
+  refused until the value is named. A field that a spread brings into
+  another type (`Contact { ...lead, email: e }`) is two fields of one name,
+  and is refused: rename both types' field by hand. A tool is not renamed:
+  one served elsewhere has the name its server gives it, and one an `api`
+  declares is refused with the reason. Completions
+  know the type of a name, not of every value: after a call or `x => x.`
+  they offer every field and method. A run begun under the old names is
+  resumed under them: rename between runs.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
+- **Borrowed from Rust, and what was left there.** A trait is not a type:
+  there is no `dyn`, no list of things that only share a trait; what may be
+  one of several things is an `enum`. A trait takes no type, inherits from
+  no other, and holds methods only: nothing without `self` (`Lead::new`),
+  no constant. An `impl` of a type that takes types is for all of them and
+  asks nothing of what they are given (`impl<T: Describe> Page<T>` is
+  refused): an `fn` that takes the page says what it needs. There is no
+  `impl` for a list, a tuple or what may be none. A program's method does
+  not take the name of one of the language's own, takes its values in
+  order, and is not given `x => …`: a function is not a value. The types a
+  type is given are never written where a value is built (`Page<Lead> { …
+  }`): they come from the values, or from the type the value is held to
+  (`let p: Page<Lead> = …`); a type nothing settles (`none_of()`) holds
+  whatever it is given. An `fn` that asks something of a type is written
+  out once for each type it is used with, 500 at most, and types are given
+  types 24 deep at most. A value at the level of the file is an `fn` that
+  takes nothing. An `fn` is not named directly where an agent works; give
+  what it gives a name first.
+- **A tuple** holds two values or more, and no agent. In an arm, a part that
+  may be none is not known to be there because an arm above took `none`:
+  read it with `?.` or name the rest with a `match` of its own.
+- **A type that holds itself** is described to a model two levels down, then
+  in words; an `fn` that walks it stops 48 calls deep.
+- **What may be none** is known to be there by the way the question was
+  written: `pick(leads, 1 + 1)` is not known from a question asked of
+  `pick(leads, 2)`. Two values that may both be none are not
+  compared with each other before one is settled. What `.first`, `.last`,
+  `.int`, `.sum` and `.at` give when there is nothing is not a `T?`: it is
+  met with `.or(…)`, not `??`.
+- **A value inside a text** holds a text of its own only on one line.
 - **Schedules** are begun by `spina serve` only, and what was due while it was
   down is not made up for. Their time limits are looked at when a run is
   looked at: by the server every half minute, by the command line when a run
@@ -1445,3 +2719,10 @@ come, in order of authority, from:
   in an `ensure`.
 - **In a test**, a workflow begun by a `spawn` or a signal is put on record and
   not played.
+- **Where an agent goes** is followed by name, not by position: of a list
+  of agents, any item may be any of them, and of a record, any field. A
+  task that rests on `desk.worker` asks an `on fail` of every agent `desk`
+  holds.
+- **A hook's message** is checked for names that exist nowhere in its
+  workflow, not for whether each is there yet when the hook is played: a
+  name produced further down shows as `{?}` until then.

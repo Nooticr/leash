@@ -21,8 +21,18 @@ choose the next step, drop one, or declare itself done.
 let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
 
 // 2. The agent that runs it. The engine starts the model's server, and
-//    stops it when the run is over.
-agent here { provider: local  model: model }
+//    stops it when the run is over. An agent takes inputs, as a workflow
+//    does, and says itself what happens when its work fails.
+agent here(company: Text) {
+  provider: local
+  model: model
+  system: "You write for {company}: short, warm, and never more than asked."
+  on fail {
+    retry 2
+    notify owner "The note for {company} did not get there"
+    abort
+  }
+}
 
 // 3. A tool and a task. The task says what "done" means; the engine refuses
 //    anything else and asks again.
@@ -38,14 +48,9 @@ task welcome(name: Text, company: Text) -> note: Text {
   ensure note.lower.contains("welcome")    else "it welcomes them"
 }
 
-// 4. What `spina run` plays.
+// 4. What `spina run` plays. It hands the agent what the agent asks for.
 main(name: Text = "Ana", company: Text = "Atelier Nord") {
-  agent: here
-  on fail {
-    retry 2
-    notify owner "The note did not get there"
-    abort
-  }
+  agent: here(company)
 
   run welcome(name, company) -> note
   ensure note.exists
@@ -54,7 +59,8 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 ```
 
 Four parts, in the order you read them: the model, the agent that runs it, a
-tool and a task, and `main`, which `spina run` plays. The engine downloads the
+tool and a task, and `main`, which `spina run` plays and which hands the
+agent its `company`. The engine downloads the
 model once, starts it on this machine, and asks it for the note. If the note
 runs to 60 words, the engine refuses it, tells the model what it measured, and
 the model tries again. After two more refusals the owner is told. Nothing ends
@@ -68,6 +74,7 @@ in silence.
 - [The language at a glance](#the-language-at-a-glance)
 - [A program over folders](#a-program-over-folders)
 - [Running for real](#running-for-real)
+- [In a container](#in-a-container)
 - [How far it has been pushed](#how-far-it-has-been-pushed)
 - [What it does not do yet](#what-it-does-not-do-yet)
 - [In this repository](#in-this-repository)
@@ -140,6 +147,15 @@ spina audit examples/welcome run.jsonl         # was the whole plan played?
 The journal is the run. Kill the process at any point and the same command
 resumes it: steps already played are not played again.
 
+A run that should not go on is told to stop, whoever plays it:
+
+```bash
+spina cancel examples/welcome run.jsonl --as owner --reason "wrong customer"
+```
+
+Nothing new begins in it, every workflow under way plays its `on cancel`,
+and it ends `cancelled`, which is neither `done` nor `failed` (SPEC §11).
+
 ## What the language promises
 
 1. **The order is fixed before anything runs.** A program compiles to a plan in
@@ -198,6 +214,65 @@ api crm {
 type Contact { id: Int, name: Text, company: Text }
 ```
 
+**What an agent is given** (SPEC §2). An agent takes inputs, as a workflow
+does: the workflow that names it hands them over, in order or by name, and
+a task may hand its own. A workflow names as many agents as it needs; the
+first does every task that names nobody. Each agent can carry its own
+`on fail`, which a task plays unless it wrote one itself, and which takes
+over when a task climbs to that agent by `escalate to`. An agent is also a
+value, of type `Agent`: handed to a workflow by the one that runs it, kept
+in a list or a record, chosen by a task. A workflow that says nothing of
+failures rests on the `on fail` of the agent it is handed, and the compiler
+checks every place that hands it one. An address can be the name of a
+variable of the machine. These lines are from
+[`examples/agents`](examples/agents/main.spina):
+
+```
+agent junior(company: Text, tone: Text = "plain") {
+  provider:   openai
+  url:        MODEL_URL              // the NAME of a variable, as a key is
+  model:      "qwen2.5:1.5b"
+  tool_calls: json
+  system:     "You answer the customers of {company}. Your tone is {tone}."
+  on fail {
+    retry 1
+    escalate to senior(company, effort: "high")   // senior's own `on fail` from there
+    notify lead "A reply for {company} was stopped"
+    abort
+  }
+}
+
+agent expert(kind: Kind) { … }
+
+workflow review(text: Text, checker: Agent) -> Text {   // works with the agent it is handed,
+  agent: checker                                        // and rests on its `on fail`
+  …
+}
+
+workflow main(message: Text, company: Text, tone: Text = "warm",
+              checker: Agent = senior("Atelier Nord")) -> Text {
+  agents: [junior(company, tone: tone), expert("question")]
+
+  kind: Kind = task sort { … }                       // by junior, the first
+  advice: Text = task advise { by: expert(kind) … }  // given what `sort` found
+  run review(text: reply, checker: checker) -> verdict
+
+  // Written inside another, a workflow says what it is given where it stands.
+  workflow second_look(text: Text = reply, readers: List<Agent> = [checker, billing_desk])
+      -> notes: List<Text> {
+    notes = for reader in readers {
+      note: Text = task read { by: reader  goal: "One remark on this reply: {text}"  … }
+      yield "{reader}: {note}"                       // an agent reads as its name
+    }
+    …
+  }
+  …
+}
+```
+
+`spina run examples/agents checker=billing_desk` hands `main` another agent
+by its name.
+
 **Tasks and what "done" means** (SPEC §4, §5). A task gets a goal, the tools it
 may use and its checks. A condition used in several places is named once with
 `rule`. A task can be left open: several candidates, one kept.
@@ -220,6 +295,74 @@ task draft -> line: Text {
   ensure line.contains(first)
 }
 ```
+
+**Values with a shape** (SPEC §5, [`examples/triage`](examples/triage/main.spina)).
+Four things borrowed from Rust, for the part of a program that works values
+out instead of asking a model:
+
+```
+enum Verdict {                              // one of several shapes
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)         // `?`: may not be there
+  Escalate(to: Text, why: Text)
+}
+
+fn hours(kind: Kind, urgent: Bool = false) -> Int {   // a value with a name
+  let usual = match kind { "billing" => 4  "bug" => 8  "question" => 24 }
+  if urgent { usual / 2 } else { usual }
+}
+
+outcome = match sorted.verdict {            // each arm is in the plan
+  Answer(reply)                   => { yield "replied: {reply}" }
+  Refund(amount, _) if amount > 50 => {
+    ask owner -> go: Approval { label: "Grant this refund?"  show: amount }
+    yield "refund granted"
+  }
+  Refund(amount, order)           => { yield "refund on {order ?? "no order"}" }
+  Escalate(to, why)               => { yield "handed to {to}" }
+}
+```
+
+An `fn` is pure and typed at both ends, and may call itself. An `enum`
+travels as JSON (`{"is": "Refund", "amount": 20}`): a model is shown its
+shapes and held to them. `if` and `match` give a value wherever one goes. The
+compiler refuses a `match` that leaves a value with no arm, an arm nothing
+reaches, and what may be none read as if it were there; `??`, `?.` and
+`!= none` are the ways through.
+
+**Types that take types, methods and traits** (SPEC §5,
+[`examples/outline`](examples/outline/main.spina)). The rest of what is
+borrowed, for programs whose values have more to them:
+
+```
+type Section { title: Text, parts: List<Section> }   // a type that holds itself
+type Page<T> { items: List<T>, more: Int }           // a type that takes a type
+
+trait Summary {                                      // what several types can do
+  fn line(self) -> Text
+  fn bullet(self) -> Text = "- {self.line()}"        // written once, for all
+}
+
+impl Section {                                       // methods: called with a `.`
+  fn size(self) -> Int = 1 + self.parts.map(p => p.size()).sum
+}
+impl Summary for Section { fn line(self) -> Text = "{self.title} ({self.size() - 1} below)" }
+impl Summary for Source  { fn line(self) -> Text = "{self.name}, {self.year}" }
+
+fn listed<T: Summary>(items: List<T>) -> Text = items.map(i => i.bullet()).join("\n")
+fn widest(parts: List<Section>) -> (Text, Int) { … }  // a tuple: two values at once
+
+let (title, size) = widest(outline.parts)
+```
+
+Which method a call means, and which type an `fn` like `listed` is used
+with, is settled by the compiler: by the time a run is played there are only
+plain values and plain `fn`s, so a run played again from its journal does the
+same. A model asked for a `Section` is shown the shape and held to it however
+deep its answer goes; a `Page<Lead>` and a `(Lead, Int)` are described to a
+model and by an endpoint like any type written out by hand. A `match` on a
+tuple or on what a shape carries is refused when it leaves something out, and
+told what: `(false, false)`.
 
 **Steps that need no model** (SPEC §6). `call` uses a tool directly, with no
 model turn spent. `let`, `if`/`else if`, `for`, `repeat up to N until`,
@@ -331,11 +474,13 @@ beside another step, or as a run of its own.
 
 ```
 schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+schedule every 1d as owner with (topic: "yesterday")   // what the run is given
 
 start note_for(email) -> job      // goes on beside what follows
 post signups += count
 await job -> note
 spawn celebrate(Spike { day: day, signups: count }) -> child   // a run of its own
+run welcome(name, company: "Atelier Nord") -> note             // values in order, or by name
 ```
 
 **Teams** (SPEC §8, [`examples/company`](examples/company/main.spina)). Several
@@ -413,6 +558,7 @@ missing.
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
 | `spina run [program] [workflow] [name=value…]` | plays a workflow; `--journal` keeps the run so it can resume, `--background yes` returns at once |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
+| `spina cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `spina status <journal>` | where a run stands, who is awaited, what it cost |
 | `spina audit <program> <journal>` | whether the whole plan was played |
 | `spina serve <program>` | the HTTP server, which also fires schedules |
@@ -421,9 +567,12 @@ missing.
 | `spina emit <program> <signal> --as <role>` | a signal from outside |
 | `spina migrate <program> <journal>` | carries a run over to a changed program, when that is safe |
 | `spina fmt <program>` | one layout for every program |
-| `spina doctor <program>` | the keys this machine must hold |
+| `spina analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
+| `spina lsp` | the same, as a language server for an editor |
+| `spina doctor <program>` | the keys and addresses this machine must hold |
 | `spina tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
 | `spina tools check <program>` | whether a locked tool has changed on its server |
+| `spina docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 **The server** (SPEC §12). An application starts runs, follows them and answers
 their questions over HTTP. Set `SPINA_TOKEN` to require a token.
@@ -448,13 +597,147 @@ curl -X POST localhost:7700/runs/r…/answers \
 several files, Markdown prompts, seven tests. It points its tools at local
 addresses (`127.0.0.1:7801`, `:7802`); replace them with your own.
 
+**Open to the outside** (SPEC §12). The routes above are the owner's. A door
+for others is written in the program, on the workflow it opens:
+
+```
+workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
+  expose "/sdr" as client {
+    key:     SDR_KEY                        // or  open: yes
+    limit:   30 per hour
+    origins: ["https://app.example.com"]
+  }
+  access { run: [owner, client]  decide: [owner] }
+  …
+}
+```
+
+The agent behind `main`, with its tools, tasks and checks, now answers at
+`/sdr`, and every caller acts as `client`, whatever it sends. Every exposed
+workflow of every Spina program is called the same way (the contract is
+named `spina.endpoint/1`), over REST or one WebSocket:
+
+```bash
+SDR_KEY=s3cret spina serve examples/sdr --port 7700
+
+curl localhost:7700/.well-known/spina.json           # what this server exposes
+curl -H "Authorization: Bearer s3cret" localhost:7700/sdr               # what /sdr takes and answers
+curl -H "Authorization: Bearer s3cret" localhost:7700/sdr/openapi.json  # the same, as OpenAPI 3.1
+
+curl -X POST "localhost:7700/sdr?wait=20" -H "Authorization: Bearer s3cret" \
+  -H "Idempotency-Key: order-118" \
+  -d '{"inputs": {"goal": "Forge Sud, they make bikes"}}'
+# -> 201 {"id": "e…", "state": "running" | "waiting" | "done" | "failed" | "cancelled",
+#         "result": …, "asks": […], "said": […], "usage": {…}}
+
+curl    -H "Authorization: Bearer s3cret" "localhost:7700/sdr/runs/e…?wait=20"   # held until it moves
+curl -N -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…/events      # as it happens
+curl -X POST -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…/answers \
+  -d '{"ask": "1.2", "answer": "approve"}'           # what the run asked its caller
+curl -X DELETE -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…      # the caller stops its run
+# ws://localhost:7700/sdr/socket carries all of it: auth, start, events, answer, cancel
+```
+
+A caller sees its run's state, result, the workflow's own `say`, and the
+questions put to its role. It never sees the steps, the prompts or another
+caller's run. The inputs are checked before a run exists; the same
+`Idempotency-Key` never begins two runs; the limit answers `429`.
+
+**A remote agent** (SPEC §2) is the other side of that door: an agent of
+this program that is a workflow exposed by another.
+
+```
+agent sdr(seller: Text) {
+  provider: remote
+  url:      SDR_URL       // http://…/sdr
+  key:      SDR_KEY
+  on fail { retry 1  escalate to writer(seller)  notify owner "No message"  abort }
+}
+
+out: Outreach = task reach {
+  by:   sdr("Atelier Nord")     // or a local agent: who does a task is a value
+  goal: "Qualify {company} and draft the first message to it."
+  ensure out.message.contains(company)
+}
+```
+
+The task goes over whole, is done there, and its answer is held to this
+task's type and `ensure`s like a local model's. A failure there is a failed
+attempt here, and the `on fail` is played. A task that stops waiting (its
+`timeout`, or this run told to stop) tells the other side to stop the run
+it began there.
+[`examples/sdr`](examples/sdr/) and [`examples/handoff`](examples/handoff/)
+are the two sides.
+
 **From Rust.** Spina is also a crate: `Program::load`, `Program::test`,
 `Engine`, `spina::answer`, `spina::status`. In a `build.rs`,
 `spina::build_check("flows")` makes `cargo build` fail when a program is
 refused or one of its tests fails.
 
-**In the editor.** [`editors/vscode`](editors/vscode/) colours `.spina` files
-and gives them their icon.
+**The analyzer** (SPEC §13). `spina check` is the compiler's verdict and stops
+at its first pass that objects. `spina analyze` is for writing: every error
+the passes can still find, each with a code, the line and the characters it
+is about; then, on a program that compiles, what is probably a slip.
+
+```
+warning[unused]: `extra`, an input of fn `twice`, is never read
+  --> main.spina:16:18
+    16 | fn twice(n: Int, extra: Int = 0) -> Int = n * 2
+       |                  ^^^^^
+
+warning[open-door]: `/desk` is open to anyone and has no `limit`: nothing bounds what a caller may have workflow `main` begin
+  --> main.spina:20:11
+    20 |   expose "/desk" as visitor { open: yes }
+       |           ^^^^^
+```
+
+It finds what is declared and never used, inputs and `let`s nothing reads,
+conditions that are always the same, a key pasted into the program or sent
+over plain http, an open endpoint with no limit, and workflows no test
+plays. `--json yes` gives the same to a tool, and `--deny warnings` fails a
+build on them.
+
+**In the editor.** `spina lsp` is the analyzer as a language server: the
+remarks appear as the text is typed, with hover, go to definition, find
+references, rename, an outline, formatting and completion. A name is found
+the way the compiler finds it, so renaming the field `title` leaves the
+`let` and the word of the same letters alone, and follows the field into
+the other files, the `{...}` of a prompt and the values a test hands in. A
+step is renamed with what tests say of it, a metric where it is posted and
+read, a set of tools in `tools.lock` too. A rename is tried first: the
+program is read again under the new name, and one the compiler would refuse
+is not offered. What is offered while typing fits the place: after
+`lead.`, the fields and methods of a `Lead`; after `agent:`, the agents;
+at the beginning of a line of a test, the words a test begins with.
+[`editors/vscode`](editors/vscode/)
+colours `.spina` files, gives them their icon and starts the server; its
+README says how to do the same in Neovim and Helix.
+
+## In a container
+
+The engine is one image, a program is another on top of it (SPEC §13).
+
+```bash
+docker build -t spina .                    # the engine, once, from this repository
+docker run --rm -v "$PWD/examples/hello:/app" spina run /app name=Ana
+
+spina docker my-program/                   # writes Dockerfile, .dockerignore, compose.yaml
+cd my-program && docker compose up --build # serves it on :7700, runs kept in a volume
+```
+
+The program's image is not built if the compiler refuses the program or one
+of its tests fails: both are played during the build, with no model and no
+network. Keys and addresses are given to the container when it starts and
+never copied into the image; `.env` stays out of it. Runs live in a volume,
+so a container that replaces another resumes what was in progress and keeps
+the questions people have yet to answer. Two things to know:
+
+- What a program reaches on `127.0.0.1` is not there inside a container.
+  Write the address as a variable (`url: MODEL_URL`) and give it to the
+  container; `spina docker` names the addresses that are in that case.
+- Set `SPINA_TOKEN`: the server listens beyond the container.
+
+One run and no server: `docker run --rm -e ANTHROPIC_API_KEY my-program run /app name=Ana`.
 
 ## How far it has been pushed
 
@@ -502,14 +785,25 @@ SPEC §14 has the full list.
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
+| [`examples/triage`](examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
+| [`examples/outline`](examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
+| [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
+| [`examples/sdr`](examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |
+| [`examples/handoff`](examples/handoff/) | a task handed to a remote agent, with a local one behind it |
 | [`examples/project`](examples/project/) | a program over folders: workflows, tasks and tools as modules |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
 | [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |
 | `src/plan.rs`, `src/runtime.rs`, `src/journal.rs`, `src/audit.rs` | the plan, the engine, the journal, the proof |
 | `src/live.rs` | real models, MCP servers, HTTP APIs |
+| `Dockerfile`, `src/container.rs` | the engine's image, and what `spina docker` writes for a program |
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
+| `src/endpoint.rs` | what an exposed workflow answers: the card, OpenAPI, the socket's frames |
+| `src/flow.rs` | where each agent value goes, and whether its failure would be heard |
+| `src/analyze.rs`, `src/lsp.rs` | the analyzer, and the language server that speaks for it |
+| `src/names.rs` | where a name is written, and the changes that give it another (find references, rename) |
+| `src/offers.rs` | what could be written at a place (completion) |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
