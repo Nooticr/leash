@@ -12,9 +12,12 @@ pub fn cache() -> PathBuf {
     if let Some(d) = std::env::var_os("SPINA_MODELS") {
         return PathBuf::from(d);
     }
+    // Without a home, the system's temporary folder: never a folder named
+    // after wherever the program happens to be started.
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
-        .unwrap_or_default();
+        .filter(|h| h.is_absolute())
+        .unwrap_or_else(|| std::env::temp_dir().join("spina"));
     home.join(".cache").join("spina").join("models")
 }
 
@@ -65,8 +68,9 @@ fn agent(url: &str) -> ureq::Agent {
 
 fn get(url: &str) -> Result<ureq::Response, String> {
     let mut req = agent(url).get(url);
+    // The token goes to the hub over https only, never to a plain address.
     if let Ok(token) = std::env::var("HF_TOKEN") {
-        if !token.is_empty() {
+        if !token.is_empty() && url.starts_with("https://") {
             req = req.set("authorization", &format!("Bearer {token}"));
         }
     }
@@ -134,7 +138,44 @@ pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
 
 /// The model on this machine, downloaded the first time it is asked for.
 /// Answers its path.
+/// A file already in the cache that the pattern names, without asking the
+/// hub: a model fetched once is used offline after that.
+fn cached(repo: &str, pattern: &str) -> Option<String> {
+    let dir = cache().join(repo);
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut stack = vec![dir.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).ok()?.flatten() {
+            let p = e.path();
+            let Ok(t) = e.file_type() else { continue };
+            if t.is_dir() {
+                stack.push(p);
+            } else if t.is_file() && !p.to_string_lossy().contains(".part") {
+                let rel = p.strip_prefix(&dir).ok()?.to_string_lossy().to_string();
+                if matches(pattern, &rel) && e.metadata().is_ok_and(|m| m.len() > 0) {
+                    found.push(p);
+                }
+            }
+        }
+    }
+    let gguf: Vec<&PathBuf> = found
+        .iter()
+        .filter(|p| p.extension().is_some_and(|x| x == "gguf"))
+        .collect();
+    match (gguf.len(), found.len()) {
+        (1, _) => Some(gguf[0].to_string_lossy().to_string()),
+        (0, 1) => Some(found[0].to_string_lossy().to_string()),
+        _ => None,
+    }
+}
+
 pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
+    if repo.split('/').any(|p| p == ".." || p.is_empty()) || repo.starts_with('/') {
+        return Err(format!("`{repo}` is not a repository's name"));
+    }
+    if let Some(path) = cached(repo, pattern) {
+        return Ok(path);
+    }
     let file = pick(repo, pattern)?;
     if file.split('/').any(|p| p == ".." || p.is_empty()) {
         return Err(format!("`{file}` is not a file name"));
@@ -145,12 +186,38 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
     }
     std::fs::create_dir_all(path.parent().unwrap())
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    let part = path.with_extension("part");
+    // A name of this download's own: two runs fetching the same model at
+    // once each write their own copy, and the second rename is harmless.
+    let mut part = path.clone().into_os_string();
+    part.push(format!(
+        ".part-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let part = PathBuf::from(part);
     let r = get(&format!("{}/{repo}/resolve/main/{file}", base()))?;
+    let expected: Option<u64> = r.header("content-length").and_then(|v| v.parse().ok());
     let mut reader = r.into_reader();
-    let mut out = std::fs::File::create(&part).map_err(|e| format!("{}: {e}", part.display()))?;
-    std::io::copy(&mut reader, &mut out).map_err(|e| format!("downloading `{file}`: {e}"))?;
+    let mut out = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part)
+        .map_err(|e| format!("{}: {e}", part.display()))?;
+    let got = std::io::copy(&mut reader, &mut out).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("downloading `{file}`: {e}")
+    })?;
     out.flush().map_err(|e| e.to_string())?;
+    if expected.is_some_and(|n| n != got) || got == 0 {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "downloading `{file}`: {got} bytes came, {} were announced",
+            expected.map(|n| n.to_string()).unwrap_or("more".into())
+        ));
+    }
     // Only a whole file takes the name: a download cut halfway is fetched
     // again, not mistaken for the model.
     std::fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;

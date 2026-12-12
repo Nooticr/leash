@@ -145,7 +145,8 @@ impl Host for Guard<'_> {
         let own = if self.inner.answers_for(full) {
             None
         } else {
-            crate::builtin::call_reading(full, args, &Value::Null, self.root)
+            let writes = self.inner.writes_files();
+            crate::builtin::call_reading(full, args, &Value::Null, self.root, writes)
         };
         let r = match own {
             Some(own) => own,
@@ -1284,6 +1285,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             &args,
                             &Value::Null,
                             self.file.root.as_deref(),
+                            self.host.writes_files(),
                         )
                     };
                     let result = match own {
@@ -3041,6 +3043,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &call.args,
                         &inputs,
                         self.file.root.as_deref(),
+                        self.host.writes_files(),
                     )
                 };
                 let answered = match own {

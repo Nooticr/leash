@@ -121,6 +121,10 @@ impl Host for TestHost<'_> {
         open_spec(full)
     }
 
+    fn writes_files(&self) -> bool {
+        false
+    }
+
     fn answers_for(&self, full: &str) -> bool {
         let short = full.rsplit('.').next().unwrap_or(full);
         self.test

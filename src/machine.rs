@@ -6,8 +6,9 @@
 //! an argument is an argument: `"; rm -rf ~"` is a file name `grep` will not
 //! find, not a second command. Only the programs listed can be run, in the
 //! directory the set names, and an argument that reaches outside it (an
-//! absolute path, a `..`) is refused before anything starts. That is a guard
-//! against mistakes, not a sandbox: a program listed can do whatever its own
+//! absolute path, a `..`, even attached to an option as in `-C..` or
+//! `--out=/x`) is refused before anything starts. That is a guard against
+//! mistakes, not a sandbox: a program listed can do whatever its own
 //! options let it do, so list only those you would let an agent use, and put
 //! a person's yes on the ones that change things (`owner approves cli.git`).
 
@@ -31,13 +32,21 @@ pub fn arguments(args: &Value) -> Result<Vec<String>, String> {
         let Some(a) = a.as_str() else {
             return Err(format!("{a} is not a text: every argument is one"));
         };
-        let outside = a.starts_with('/')
-            || a.starts_with('~')
-            || a.starts_with('\\')
-            || a.contains("=/")
-            || a.contains("=~")
+        // Every place a path can start in an argument: the argument itself,
+        // after `=`, `:` or `@`, and after a one-letter option (`-C..`,
+        // `-o/x`).
+        let mut starts: Vec<&str> = vec![a];
+        for sep in ['=', ':', '@'] {
+            starts.extend(a.match_indices(sep).map(|(i, _)| &a[i + 1..]));
+        }
+        if a.starts_with('-') && !a.starts_with("--") && a.len() > 2 {
+            starts.push(&a[2..]);
+        }
+        let outside = a.contains("..")
             || a.contains('\0')
-            || a.split(['/', '\\', '=']).any(|part| part == "..");
+            || starts
+                .iter()
+                .any(|s| s.starts_with('/') || s.starts_with('~') || s.starts_with('\\'));
         if outside {
             return Err(format!(
                 "`{a}` reaches outside the directory these programs run in: use paths inside it, without `..`"
@@ -48,10 +57,29 @@ pub fn arguments(args: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Reads at most `MOST` characters' worth, and lets the rest go by.
+fn capped(mut from: impl Read) -> (Vec<u8>, bool) {
+    let mut kept = vec![];
+    let _ = (&mut from).take((MOST * 4) as u64).read_to_end(&mut kept);
+    let more = std::io::copy(&mut from, &mut std::io::sink()).unwrap_or(0) > 0;
+    (kept, more)
+}
+
+/// Everything the program started, stopped: it and whatever it left behind.
+fn stop_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    unsafe {
+        // The child leads a group of its own: the whole group goes.
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Runs one program, waits for it at most `limit`, and answers what it
-/// printed. A program that ends with an error and says so on its error
-/// output has failed; one that ends with an error and says nothing (`grep`
-/// that finds nothing) has answered.
+/// printed. Ending with code 1 and nothing on its error output is an answer
+/// (`grep` that finds nothing); any other error, or a death by a signal, is
+/// a failure.
 pub fn run(
     dir: &Path,
     program: &str,
@@ -67,6 +95,11 @@ pub fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     // What a program needs to find others and speak; nothing else of the
     // engine's own environment, its keys least of all.
     for name in ["PATH", "HOME", "LANG", "TERM", "TMPDIR"] {
@@ -78,36 +111,30 @@ pub fn run(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("`{program}` could not be started: {e}"))?;
-    let mut out = child.stdout.take().unwrap();
-    let mut err = child.stderr.take().unwrap();
-    let read_out = std::thread::spawn(move || {
-        let mut b = vec![];
-        let _ = out.read_to_end(&mut b);
-        b
-    });
-    let read_err = std::thread::spawn(move || {
-        let mut b = vec![];
-        let _ = err.read_to_end(&mut b);
-        b
-    });
+    let out = child.stdout.take().unwrap();
+    let err = child.stderr.take().unwrap();
+    let read_out = std::thread::spawn(move || capped(out));
+    let read_err = std::thread::spawn(move || capped(err));
     let began = Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
         }
         if began.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop_group(&mut child);
             return Err(format!(
-                "`{program}` did not finish within {}s and was stopped",
+                "`{program}` did not finish within {}s and was stopped, with all it had started",
                 limit.as_secs()
             ));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    let text = |b: Vec<u8>| {
+    // What it left running in the background is part of the call: it goes
+    // with it, and the output pipes close.
+    stop_group(&mut child);
+    let text = |(b, more): (Vec<u8>, bool)| {
         let t = String::from_utf8_lossy(&b).to_string();
-        if t.chars().count() > MOST {
+        if more || t.chars().count() > MOST {
             let kept: String = t.chars().take(MOST).collect();
             format!("{kept}\n… (cut: more than {MOST} characters)")
         } else {
@@ -118,7 +145,7 @@ pub fn run(
         text(read_out.join().unwrap_or_default()),
         text(read_err.join().unwrap_or_default()),
     );
-    if status.success() || stderr.trim().is_empty() {
+    if status.success() || (status.code() == Some(1) && stderr.trim().is_empty()) {
         return Ok(json!(stdout));
     }
     let tail: String = {
@@ -126,10 +153,15 @@ pub fn run(
         all[all.len().saturating_sub(2000)..].iter().collect()
     };
     Err(format!(
-        "`{program}` ended with {}: {tail}",
+        "`{program}` ended with {}{}",
         match status.code() {
             Some(c) => format!("code {c}"),
             None => "a signal".to_string(),
+        },
+        if tail.is_empty() {
+            String::new()
+        } else {
+            format!(": {tail}")
         }
     ))
 }

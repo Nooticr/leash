@@ -17,29 +17,39 @@ checks written beside it pass. The agent does the work inside a step. It cannot
 choose the next step, drop one, or declare itself done.
 
 ```
-workflow welcome(name: Text, company: Text) -> Text {
-  agent: writer
+// A small open model, fetched once from Hugging Face and run on this machine.
+// No account, no key.
+agent here { provider: local  model: huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m") }
+
+use roles { owner }
+
+workflow main(name: Text = "Ana", company: Text = "Atelier Nord") -> Text {
+  agent: here
   on fail {
     retry 2
-    ask owner "The note is not getting there" { retry | provide | abort }
+    notify owner "The note did not get there"
+    abort
   }
+
+  let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+  say "Model ready: {model}"
 
   note: Text = task draft {
-    goal: "A two-sentence welcome note for {name}, who just joined {company}"
+    goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
     ensure note.contains(name)   else "the note names the person"   // "done" is the engine's
-    ensure note.words <= 40      else "at most forty words"         // verdict, not the agent's
+    ensure note.words <= 30      else "at most thirty words"        // verdict, not the agent's
+    ensure note.lower.contains("welcome")   else "it welcomes them"
   }
-
-  ask owner -> ok: Approval { label: "Send this note?" show: note }
 
   ensure note.exists
   return note
 }
 ```
 
-If the note runs to 60 words, the engine refuses it, tells the agent what it
-measured, and the agent tries again. After two more refusals a person is asked.
-Nothing ends in silence.
+The engine downloads the model once, starts it on this machine, and asks it
+for the note. If the note runs to 60 words, the engine refuses it, tells the
+model what it measured, and the model tries again. After two more refusals
+the owner is told. Nothing ends in silence.
 
 ## Contents
 
@@ -65,6 +75,16 @@ spina run name=Ana              # with an input
 cd ..
 ```
 
+The program at the top of this page is [`examples/start`](examples/start/main.spina).
+Its test plays the whole loop with scripted answers, so it needs no model and
+no network; to run it for real, install [llama.cpp](https://github.com/ggml-org/llama.cpp)
+(it provides `llama-server`, which the engine starts):
+
+```bash
+spina test examples/start       # 1 test, 0 failed
+spina run  examples/start       # downloads ~0.5 GB once, then writes the note
+```
+
 A workflow that asks nothing of an agent needs no agent, no key and no
 network. [`examples/hello`](examples/hello/main.spina) computes and prints with
 `let`, `say`, `if`, `for` and lists only:
@@ -75,9 +95,9 @@ spina run examples/hello times=3
 
 ## A first agent
 
-[`examples/welcome`](examples/welcome/main.spina) is the workflow at the top of
-this page, with its agent and one test. The test is written in Spina and plays
-the whole loop with scripted answers in place of the model:
+[`examples/welcome`](examples/welcome/main.spina) is the same note with a hosted
+model and a person's yes before it is sent. Its test is written in Spina and
+plays the whole loop with scripted answers in place of the model:
 
 ```
 test "a note that is too long is refused, then accepted" {
@@ -426,8 +446,9 @@ SPEC §14 has the full list.
 | Path | What is there |
 |---|---|
 | [`SPEC.md`](SPEC.md) | the language reference |
+| [`examples/start`](examples/start/) | a first agent: a model from Hugging Face, run on this machine |
 | [`examples/hello`](examples/hello/) | computing and printing, no agent |
-| [`examples/welcome`](examples/welcome/) | a first agent, with its test |
+| [`examples/welcome`](examples/welcome/) | the same note with a hosted model and a person's yes |
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |

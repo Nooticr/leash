@@ -122,3 +122,21 @@ fn the_machine_example_passes_its_own_test() {
     }
     assert!(!std::path::Path::new("examples/machine/notes").exists());
 }
+
+/// The program at the top of the README: its test needs no model and no
+/// network.
+#[test]
+fn the_start_example_passes_its_own_test() {
+    let program =
+        spina::Program::load("examples/start").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 1);
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}

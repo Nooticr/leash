@@ -827,10 +827,12 @@ impl<'s> Parser<'s> {
             line: self.line(),
             ..Default::default()
         };
+        let mut served = false;
         e.name = self.ident()?;
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             if self.is_kw("tool") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                served = true;
                 let line = self.line();
                 self.bump();
                 let t = self.tool_contract(line, false)?;
@@ -845,7 +847,10 @@ impl<'s> Parser<'s> {
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
-                "url" => e.url = Some(self.string()?),
+                "url" => {
+                    served = true;
+                    e.url = Some(self.string()?)
+                }
                 // Programs of this machine: each one a tool.
                 "allow" => {
                     e.cli = true;
@@ -867,9 +872,19 @@ impl<'s> Parser<'s> {
                         });
                     }
                 }
-                "root" => e.root = Some(self.string()?),
+                "root" => {
+                    let r = self.string()?;
+                    if r.starts_with('/') || r.starts_with('~') || r.split(['/', '\\']).any(|p| p == "..") {
+                        return Err(format!(
+                            "line {}: `root` is a folder inside the program's directory, without `..`",
+                            self.line()
+                        ));
+                    }
+                    e.root = Some(r)
+                }
                 "key" => e.key = Some(self.ident()?),
                 "use" => {
+                    served = true;
                     for n in self.ident_list()? {
                         if !e.names.contains(&n) {
                             e.names.push(n);
@@ -897,6 +912,14 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
+        // Programs of the machine are a set of their own: mixed with a
+        // server's tools, a name of the server's would run as a program.
+        if e.cli && served {
+            return Err(format!(
+                "line {}: `tools {}` lists programs with `allow`: a set of programs has no `url`, `use` or `tool` of its own",
+                e.line, e.name
+            ));
+        }
         Ok(e)
     }
 

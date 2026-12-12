@@ -8664,7 +8664,8 @@ fn the_bounds_of_a_number_and_the_size_of_a_list_are_part_of_the_shape() {
 fn calc_reads_the_numbers_a_task_can_see_by_their_names() {
     let reads = json!({"order": {"id": "A-103", "quantity": 12, "unit_cents": 899}, "rate": "2.5"});
     let calc = |e: &str| {
-        spina::builtin::call_reading("spina.calc", &json!({"expression": e}), &reads, None).unwrap()
+        spina::builtin::call_reading("spina.calc", &json!({"expression": e}), &reads, None, true)
+            .unwrap()
     };
     assert_eq!(
         calc("order.quantity * order.unit_cents"),
@@ -9452,18 +9453,60 @@ workflow main() -> Text {
             &json!({"path": path}),
             &Value::Null,
             Some(root),
+            true,
         )
         .unwrap();
         assert!(answer.is_err(), "{path}: {answer:?}");
     }
-    let written = spina::builtin::call_reading(
-        "spina.write_file",
-        &json!({"path": "away/x", "text": "x"}),
-        &Value::Null,
-        Some(root),
-    )
-    .unwrap();
-    assert!(written.is_err(), "{written:?}");
+    let write = |path: &str, writes: bool| {
+        spina::builtin::call_reading(
+            "spina.write_file",
+            &json!({"path": path, "text": "x"}),
+            &Value::Null,
+            Some(root),
+            writes,
+        )
+        .unwrap()
+    };
+    assert!(write("away/x", true).is_err());
+    // A link to a folder outside, written through into a folder not made yet.
+    let outside = scratch("files-outside");
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("data")).unwrap();
+    assert!(write("data/new/x.txt", true).is_err());
+    assert!(
+        std::fs::read_dir(&outside).unwrap().next().is_none(),
+        "nothing was made outside the program's directory"
+    );
+    // What an agent never writes: the program, its lock, its keys, its
+    // journals, git's folder, or a folder in place of a file.
+    for path in [
+        "main.spina",
+        "tools.lock",
+        ".env",
+        "run.jsonl",
+        ".git/config",
+        "sub/.git/hooks/pre-commit",
+        ".",
+        "out",
+    ] {
+        assert!(write(path, true).is_err(), "{path} was written");
+    }
+    assert!(root.join("main.spina").is_file() && !root.join(".env").exists());
+    // A test writes nothing it did not say.
+    let in_test = write("out/new.md", false);
+    assert!(in_test.unwrap_err().contains("a test writes no file"));
+    assert!(!root.join("out/new.md").exists());
+    // No temporary file is left beside a file written.
+    assert!(write("out/again.md", true).is_ok());
+    let left: Vec<String> = std::fs::read_dir(root.join("out"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|n| n.contains("spina-part"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
@@ -9515,6 +9558,41 @@ workflow main(word: Text = "hello; ls /") -> Text {
     assert!(run("ls", json!(["no-such-file"]))
         .unwrap_err()
         .contains("ended with"));
+    // A path glued to a short option, or after `=`, `:` or `@`.
+    for args in [
+        json!(["-C.."]),
+        json!(["-o/x"]),
+        json!(["--file=../x"]),
+        json!(["user@/etc"]),
+        json!(["a:~/x"]),
+    ] {
+        assert!(run("ls", args.clone()).is_err(), "{args}");
+    }
+    // A program that leaves children holding its output still ends on
+    // time, and they with it.
+    let began = std::time::Instant::now();
+    assert!(run("sh", json!(["-c", "sleep 30 & sleep 30"]))
+        .unwrap_err()
+        .contains("did not finish"));
+    assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    // Killed by a signal is not an answer.
+    assert!(run("sh", json!(["-c", "kill -9 $$"])).is_err());
+    // A set of programs holds programs only, and its folder stays inside.
+    refused(
+        &std::fs::read_to_string(root.join("main.spina"))
+            .unwrap()
+            .replace(
+                "allow: [echo, sleep, ls]",
+                "allow: [echo, sleep, ls] use: [echo]",
+            ),
+        "a set of programs",
+    );
+    refused(
+        &std::fs::read_to_string(root.join("main.spina"))
+            .unwrap()
+            .replace("root: \".\"", "root: \"../elsewhere\""),
+        "root",
+    );
     // Only what the program lists is a tool.
     refused(
         &std::fs::read_to_string(root.join("main.spina"))

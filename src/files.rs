@@ -20,6 +20,22 @@ pub const NAMES: [&str; 6] = [
     "file_exists",
 ];
 
+/// Files an agent does not write: the program itself, its lock, its keys,
+/// its journals, and git's own folder (whose hooks and settings run commands).
+fn kept(rel: &Path) -> bool {
+    let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    rel.components()
+        .any(|c| matches!(c, Component::Normal(n) if n == ".git"))
+        || matches!(name, "tools.lock" | ".env")
+        || name.ends_with(".spina")
+        || name.ends_with(".jsonl")
+        || name.ends_with(".playing")
+        || name.contains(".spina-part")
+}
+
+/// What a file may weigh to be read whole.
+const MOST_BYTES: u64 = 10_000_000;
+
 /// What is read or listed at most: an agent reads it all.
 const MOST_TEXT: usize = 200_000;
 const MOST_ITEMS: usize = 2_000;
@@ -47,6 +63,19 @@ fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     let root = root
         .canonicalize()
         .map_err(|e| format!("the program's directory: {e}"))?;
+    // No link on the way, whether it leads out or not: a path is read the
+    // way it is written, so what is checked is what is used.
+    let mut at = root.clone();
+    for part in rel.components() {
+        if let Component::Normal(name) = part {
+            at.push(name);
+            if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(format!(
+                    "`{given}` goes through a link: the file tools follow none"
+                ));
+            }
+        }
+    }
     let full = root.join(rel);
     // Through links: what exists must really be inside; what does not yet
     // exist is judged by the folder it would be in.
@@ -100,7 +129,12 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The answer of a file tool, or None for a tool that is not one.
-pub fn call(name: &str, args: &Value, root: Option<&Path>) -> Option<Result<Value, String>> {
+pub fn call(
+    name: &str,
+    args: &Value,
+    root: Option<&Path>,
+    writes: bool,
+) -> Option<Result<Value, String>> {
     if !NAMES.contains(&name) {
         return None;
     }
@@ -113,6 +147,17 @@ pub fn call(name: &str, args: &Value, root: Option<&Path>) -> Option<Result<Valu
     Some((|| match name {
         "read_file" => {
             let p = inside(root, &text("path"))?;
+            let meta = std::fs::metadata(&p).map_err(|e| format!("`{}`: {e}", text("path")))?;
+            if !meta.is_file() {
+                return Err(format!("`{}` is not a file", text("path")));
+            }
+            if meta.len() > MOST_BYTES {
+                return Err(format!(
+                    "`{}` is {} bytes: more than a file tool reads ({MOST_BYTES})",
+                    text("path"),
+                    meta.len()
+                ));
+            }
             let bytes = std::fs::read(&p).map_err(|e| format!("`{}`: {e}", text("path")))?;
             let t = String::from_utf8(bytes)
                 .map_err(|_| format!("`{}` is not a text file", text("path")))?;
@@ -124,15 +169,43 @@ pub fn call(name: &str, args: &Value, root: Option<&Path>) -> Option<Result<Valu
             }))
         }
         "write_file" => {
-            let p = inside(root, &text("path"))?;
+            if !writes {
+                return Err(
+                    "a test writes no file: say what `write_file` answers (`tool write_file returns \"...\"`)"
+                        .into(),
+                );
+            }
+            let given = text("path");
+            if kept(Path::new(&given)) {
+                return Err(format!(
+                    "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
+                ));
+            }
+            let p = inside(root, &given)?;
+            if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
+                return Err(format!("`{given}` is a folder: give a file's path"));
+            }
             if let Some(dir) = p.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("`{}`: {e}", text("path")))?;
+                std::fs::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
             }
             let body = text("text");
-            // Whole or not at all: written beside it, then put in its place.
-            let part = p.with_extension("spina-part");
-            std::fs::write(&part, &body).map_err(|e| format!("`{}`: {e}", text("path")))?;
-            std::fs::rename(&part, &p).map_err(|e| format!("`{}`: {e}", text("path")))?;
+            // Whole or not at all: written beside it, under a name of its
+            // own, then put in its place.
+            let mut part = p.clone().into_os_string();
+            part.push(format!(
+                ".spina-part-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            ));
+            let part = PathBuf::from(part);
+            std::fs::write(&part, &body).map_err(|e| format!("`{given}`: {e}"))?;
+            std::fs::rename(&part, &p).map_err(|e| {
+                let _ = std::fs::remove_file(&part);
+                format!("`{given}`: {e}")
+            })?;
             Ok(json!(format!(
                 "wrote {} ({} characters)",
                 text("path"),
@@ -183,6 +256,14 @@ pub fn call(name: &str, args: &Value, root: Option<&Path>) -> Option<Result<Valu
             }
             let mut lines = vec![];
             'files: for f in &files {
+                // Text files of a reasonable size; a model's weights are not
+                // searched.
+                if std::fs::metadata(f)
+                    .map(|m| !m.is_file() || m.len() > MOST_BYTES)
+                    .unwrap_or(true)
+                {
+                    continue;
+                }
                 let Ok(body) = std::fs::read_to_string(f) else {
                     continue;
                 };

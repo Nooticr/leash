@@ -348,10 +348,13 @@ use tools { read_file, write_file, list_files, find_files, grep, file_exists }
 | `file_exists` | `path` | true or false |
 
 Every path is given from the program's directory, and stays inside it: an
-absolute path, a `..`, or a link that leads out is refused before anything
+absolute path, a `..`, or any link on the way is refused before anything
 is read or written. A search does not go into `.git`, `target` or
-`node_modules`, and follows no link. What a file tool answers can be said in
-a test (`tool write_file returns "..."`), so that a test touches no file.
+`node_modules`, follows no link, and skips files over 10 MB, which
+`read_file` refuses. An agent never writes the program itself (`*.spina`),
+`tools.lock`, `.env`, a journal (`*.jsonl`) or anything under `.git`, and
+never a folder. In `spina test`, `write_file` writes nothing: a test says
+what it answers (`tool write_file returns "..."`), or the call fails.
 The policy speaks of them as any tool: `owner approves spina.write_file`.
 
 **Programs of the machine**, only those listed:
@@ -362,12 +365,15 @@ tools cli { allow: [git, cargo] root: "." timeout: 30s }
 
 Each one is a tool that takes `args: List<Text>` and answers what it
 printed. It is started directly, never through a shell, so an argument is
-an argument; it runs in `root` (from the program's directory), with only
+an argument; it runs in `root` (a folder inside the program's directory), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
-the call's key in `SPINA_CALL_KEY`; an argument that is an absolute path or
-holds a `..` is refused; it is stopped at its `timeout`. Ending with an
-error and something on its error output is a failure; ending with an error
-and nothing said (`grep` finding nothing) is an answer. This keeps mistakes
+the call's key in `SPINA_CALL_KEY`; an argument holding a `..`, or a path
+from `/` or `~` (also after `=`, `:`, `@` or a short option such as `-C`),
+is refused; at its `timeout` it is stopped with everything it started, and
+it is read up to 400 KB. A set with `allow` lists programs and nothing
+else. Ending well is an answer, and so is ending with 1 and nothing on the
+error output (`grep` finding nothing); anything else, a signal included, is
+a failure. This keeps mistakes
 inside the directory; it is not a sandbox: a program listed does what its
 options let it do. List `bash` and an agent can do anything the engine can.
 
@@ -381,8 +387,10 @@ let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k
 ```
 
 The second text is a part of the file's name, or a pattern with `*`; it
-must name one file, and a refusal lists what there is. `HF_TOKEN`, when
-set, is sent for gated models. An agent can run such a model itself:
+must name one file, and a refusal lists what there is. A file already in
+the cache is used without asking the hub, and a download whose size is not
+the one announced is thrown away. `HF_TOKEN`, when set, is sent for gated
+models, over https only. An agent can run such a model itself:
 
 ```
 agent here {

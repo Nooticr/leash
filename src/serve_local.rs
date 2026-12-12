@@ -26,8 +26,7 @@ impl Drop for Servers {
     fn drop(&mut self) {
         if let Ok(mut all) = self.running.lock() {
             for (_, child) in all.values_mut() {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(child);
             }
         }
     }
@@ -55,16 +54,29 @@ pub fn model_path(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> 
     Ok(p.to_string_lossy().to_string())
 }
 
+/// A server and whatever it started: its whole group goes, then it is
+/// waited for, so nothing outlives the run and no zombie is left.
+fn stop(child: &mut Child) {
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 impl Servers {
     /// The address of the agent's model server, started if it is not yet.
     pub fn start(&self, a: &AgentDecl, root: Option<&Path>) -> Result<String, String> {
-        let model = model_path(a, root)?;
+        // One server per agent, found before anything else: the hub is not
+        // asked again on every turn.
         let mut running = self.running.lock().map_err(|e| e.to_string())?;
-        if let Some((url, child)) = running.get_mut(&model) {
+        if let Some((url, child)) = running.get_mut(&a.name) {
             if child.try_wait().ok().flatten().is_none() {
                 return Ok(url.clone());
             }
         }
+        let model = model_path(a, root)?;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
@@ -87,10 +99,29 @@ impl Servers {
                 a.name
             ));
         }
-        let log = std::env::temp_dir().join(format!("spina-model-{port}.log"));
-        let out = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+        // A log of its own, created new: a name taken in advance by a link
+        // is refused, not followed.
+        let log = std::env::temp_dir().join(format!(
+            "spina-model-{}-{port}-{}.log",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&log)
+            .map_err(|e| format!("{}: {e}", log.display()))?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut child = Command::new(program)
+        let mut cmd = Command::new(program);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let mut child = cmd
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::from(out))
@@ -118,7 +149,7 @@ impl Servers {
                 ));
             }
             if began.elapsed() > Duration::from_secs(600) {
-                let _ = child.kill();
+                stop(&mut child);
                 return Err(format!(
                     "agent `{}`: the model server did not answer within ten minutes (its log: {})",
                     a.name,
@@ -127,7 +158,7 @@ impl Servers {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        running.insert(model, (url.clone(), child));
+        running.insert(a.name.clone(), (url.clone(), child));
         Ok(url)
     }
 }
