@@ -234,16 +234,18 @@ pub fn check(f: &File) -> Vec<String> {
             || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty());
         // A workflow that hands nothing to an agent and asks nobody is plain
         // computing: whoever started it sees it end, as with any program.
-        if !hears && works(&w.body.steps) {
+        if !hears && works(&w.body.steps) && !w.from_task {
             c.err(
                 w.line,
                 format!("workflow `{}`: nobody would hear if it failed: add `on fail` or `access {{ decide: [...] }}`", w.name),
             );
         }
+        // A task of its own takes its agent and its failure policy from the
+        // workflow that runs it: that is checked where it is run.
         let inh = Inherited {
-            has_agent: false,
-            has_fail: false,
-            can_decide: false,
+            has_agent: w.from_task,
+            has_fail: w.from_task,
+            can_decide: w.from_task,
             autonomy: Autonomy::Auto,
             access: None,
         };
@@ -1474,7 +1476,8 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) && works(&b.steps) {
+        if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) && works(&b.steps) && !w.from_task
+        {
             self.err(
                 w.line,
                 format!(
@@ -1530,6 +1533,30 @@ impl<'a> Checker<'a> {
                             )
                         }
                         Some(target) => {
+                            // A task of its own works with the agent and the
+                            // failure policy of the workflow that runs it.
+                            if let (true, Some(Step::Task(t))) =
+                                (target.from_task, target.body.steps.first())
+                            {
+                                if t.by.is_none() && !inh.has_agent {
+                                    self.err(
+                                        r.line,
+                                        format!(
+                                            "`run {}`: the task has no agent: add `by: name` to it, or `agent: name` here",
+                                            r.target
+                                        ),
+                                    );
+                                }
+                                if t.on_fail.is_none() && !inh.has_fail {
+                                    self.err(
+                                        r.line,
+                                        format!(
+                                            "`run {}`: a failure would go unheard: give the task an `on fail`, or this workflow one",
+                                            r.target
+                                        ),
+                                    );
+                                }
+                            }
                             let required =
                                 target.params.iter().filter(|p| p.default.is_none()).count();
                             if r.args.len() < required || r.args.len() > target.params.len() {

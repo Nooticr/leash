@@ -1,0 +1,11 @@
+// workflows::email. `here` and `owner` come from the top of the program;
+// the task is reached by its path, and a tool by its name.
+workflow welcome_mail(name: Text, company: Text) -> Text {
+  agent: here
+  on fail { notify owner "The welcome mail failed"  abort }
+
+  call page(slug: company.lower.replace(" ", "-")) -> about: Text
+  run tasks::writing::welcome(name, company) -> note
+  ensure note.exists
+  return "Hello {name},\n\n{note}\n\n{about}"
+}

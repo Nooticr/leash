@@ -377,6 +377,9 @@ pub struct Workflow {
     pub def: u32,
     /// A fingerprint of what surrounds its steps: its header, settings and hooks.
     pub frame: u32,
+    /// Written as a `task` of its own (`task welcome(name: Text) -> note:
+    /// Text { ... }`): its agent and failure policy come from where it is run.
+    pub from_task: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -597,6 +600,9 @@ pub struct AgentDecl {
     /// `model: huggingface("owner/name", "q4_k_m")`: a model fetched from
     /// the hub, for `provider: local`.
     pub source: Option<(String, String)>,
+    /// `model: qwen`: a model the program names at its top
+    /// (`let qwen = await huggingface::download(...)`).
+    pub model_ref: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
     pub line: usize,
@@ -701,6 +707,9 @@ pub struct TestDecl {
 pub struct File {
     /// `import "other.spina"`, relative to the importing file.
     pub imports: Vec<Import>,
+    /// `let qwen = await huggingface::download("owner/name", "q4_k_m")`, at
+    /// the top of a file: a model, named for the agents that run it.
+    pub models: Vec<ModelDecl>,
     /// Text files brought in by `import "x.md" as name`: a value like any other.
     pub texts: Vec<TextFile>,
     pub agents: Vec<AgentDecl>,
@@ -787,4 +796,13 @@ impl File {
             .find(|e| e.names.iter().any(|n| n == short))
             .map(|e| format!("{}.{short}", e.name))
     }
+}
+
+/// A model fetched from the hub, named at the top of a file.
+#[derive(Debug, Clone)]
+pub struct ModelDecl {
+    pub name: String,
+    pub repo: String,
+    pub file: String,
+    pub line: usize,
 }

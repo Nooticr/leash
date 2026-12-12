@@ -176,3 +176,39 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
     });
     Ok(out)
 }
+
+/// `workflows::email::Example`: a path is one name, written with `::`.
+pub fn join_paths(toks: Vec<Token>) -> Vec<Token> {
+    let mut out: Vec<Token> = Vec::with_capacity(toks.len());
+    let mut i = 0;
+    while i < toks.len() {
+        let t = toks[i].clone();
+        if let Tok::Ident(first) = &t.tok {
+            let mut name = first.clone();
+            let mut end = t.end;
+            let mut j = i + 1;
+            while j + 1 < toks.len()
+                && matches!(toks[j].tok, Tok::Sym("::"))
+                && matches!(toks[j + 1].tok, Tok::Ident(_))
+            {
+                if let Tok::Ident(next) = &toks[j + 1].tok {
+                    name.push_str("::");
+                    name.push_str(next);
+                }
+                end = toks[j + 1].end;
+                j += 2;
+            }
+            out.push(Token {
+                tok: Tok::Ident(name),
+                line: t.line,
+                start: t.start,
+                end,
+            });
+            i = j;
+        } else {
+            out.push(t);
+            i += 1;
+        }
+    }
+    out
+}

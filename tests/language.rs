@@ -9904,3 +9904,129 @@ fn what_a_tool_or_a_round_said_cannot_write_lines_of_the_prompt() {
     );
     assert_eq!(liar.1, 1, "called once");
 }
+
+// ------------------------------------------ folders are modules
+
+const MODULES_MAIN: &str = r#"
+let small = await huggingface::download("someone/tiny-GGUF", "q4_k_m")
+agent here { provider: local  model: small }
+use roles { owner }
+
+main(name: Text = "Ana") {
+  agent: here
+  on fail { notify owner "x"  abort }
+  run workflows::email::send(name) -> mail
+  ensure mail.exists
+  return mail
+}
+
+test "a mail written two folders away" {
+  run main() as owner
+  task tasks::writing::draft returns "Welcome, Ana!"
+  expect done
+  expect result == "Dear Ana: Welcome, Ana!"
+}
+"#;
+
+const MODULES_EMAIL: &str = r#"
+workflow send(name: Text) -> Text {
+  agent: here
+  on fail { notify owner "x"  abort }
+  run tasks::writing::draft(name) -> note
+  ensure greeting::polite(note)
+  return "Dear {name}: {note}"
+}
+"#;
+
+#[test]
+fn every_file_of_the_folders_is_a_module_reached_by_its_path() {
+    let files: Vec<(&str, &str)> = vec![
+        ("main.spina", MODULES_MAIN),
+        ("workflows/email.spina", MODULES_EMAIL),
+        // A sibling module of the one that reads it: reached by its path,
+        // found from the program's top.
+        (
+            "workflows/greeting.spina",
+            "rule polite(t: Text) = t.words >= 1\n",
+        ),
+        (
+            "tasks/writing.spina",
+            r#"
+task draft(name: Text) -> note: Text {
+  goal: "Welcome {name}"
+  ensure note.contains(name)
+}
+"#,
+        ),
+        // A folder with a main of its own is another program: not read.
+        ("other/main.spina", "this is not spina at all"),
+        ("other/more.spina", "nor this"),
+    ];
+    let dir = project("modules", &files);
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let names: Vec<&str> = p.file.workflows.iter().map(|w| w.name.as_str()).collect();
+    assert!(
+        names.contains(&"workflows::email::send") && names.contains(&"tasks::writing::draft"),
+        "{names:?}"
+    );
+    // The agent's model is the one named at the top.
+    let a = p.file.agent("here").unwrap();
+    assert_eq!(
+        a.source,
+        Some(("someone/tiny-GGUF".to_string(), "q4_k_m".to_string()))
+    );
+    let reports = p.test();
+    let failed: Vec<&String> = reports.iter().flat_map(|r| &r.failures).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+
+    // A sibling's name is not read bare: the path says where it is.
+    let mut bare = files.clone();
+    let email = MODULES_EMAIL.replace("run tasks::writing::draft(", "run draft(");
+    bare[1] = ("workflows/email.spina", &email);
+    let errs = Program::load(&project("modules-bare", &bare))
+        .err()
+        .expect("refused");
+    assert!(errs.iter().any(|e| e.contains("`run draft`")), "{errs:?}");
+
+    // A task of its own run where no agent and no failure policy are.
+    let mut lone = files.clone();
+    let email = MODULES_EMAIL
+        .replace("  agent: here\n", "")
+        .replace("  on fail { notify owner \"x\"  abort }\n", "");
+    lone[1] = ("workflows/email.spina", &email);
+    let errs = Program::load(&project("modules-lone", &lone))
+        .err()
+        .expect("refused");
+    assert!(
+        errs.iter().any(|e| e.contains("the task has no agent")),
+        "{errs:?}"
+    );
+
+    // A model no file names.
+    let mut unnamed = files.clone();
+    let main = MODULES_MAIN.replace("model: small", "model: big");
+    unnamed[0] = ("main.spina", &main);
+    let errs = Program::load(&project("modules-model", &unnamed))
+        .err()
+        .expect("refused");
+    assert!(
+        errs.iter().any(|e| e.contains("no model `big`")),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn the_top_of_a_file_names_models_only_and_main_is_a_workflow() {
+    refused(
+        "let x = 3\nmain { return \"a\" }",
+        "at the top of a file, `let` names a model",
+    );
+    let p = accepted("main { let a = \"hello\"\n return a }");
+    let w = p.file.workflow("main").unwrap();
+    assert!(matches!(w.out_type, spina::ast::Type::Text));
+    let p = accepted("main(n: Int = 2) -> Int { return n * 2 }");
+    assert!(matches!(
+        p.file.workflow("main").unwrap().out_type,
+        spina::ast::Type::Int
+    ));
+}

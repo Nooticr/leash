@@ -1,0 +1,11 @@
+// tasks::writing: a task written once, run by name from any workflow.
+// Its agent and its failure policy are those of the workflow that runs it.
+use tools { word_count }
+
+task welcome(name: Text, company: Text) -> note: Text {
+  goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
+  tools: [word_count]
+  ensure note.contains(name)               else "the note names the person"
+  ensure note.words <= 30                  else "at most thirty words"
+  ensure note.lower.contains("welcome")    else "it welcomes them"
+}

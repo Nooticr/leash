@@ -4,11 +4,29 @@
 //   spina test examples/start      # the whole loop, with no model and no network
 //   spina run  examples/start      # needs llama.cpp (its `llama-server`) installed
 
-agent here { provider: local  model: huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m") }
+// 1. The model: fetched once, then read from a cache on this machine.
+let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
 
+// 2. The agent that runs it. The engine starts the model's server, and
+//    stops it when the run is over.
+agent here { provider: local  model: model }
+
+// 3. A tool and a task. The task says what "done" means; the engine refuses
+//    anything else and asks again.
+use tools { word_count }
 use roles { owner }
 
-workflow main(name: Text = "Ana", company: Text = "Atelier Nord") -> Text {
+task welcome(name: Text, company: Text) -> note: Text {
+  goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
+  tools: [word_count]
+  ensure note.contains(name)               else "the note names the person"
+  ensure note.contains(company)            else "it names the company"
+  ensure note.words <= 30                  else "at most thirty words"
+  ensure note.lower.contains("welcome")    else "it welcomes them"
+}
+
+// 4. What `spina run` plays.
+main(name: Text = "Ana", company: Text = "Atelier Nord") {
   agent: here
   on fail {
     retry 2
@@ -16,29 +34,17 @@ workflow main(name: Text = "Ana", company: Text = "Atelier Nord") -> Text {
     abort
   }
 
-  // Fetched once into a cache on this machine, and on record: a run played
-  // again does not fetch it again. The agent above runs this very file.
-  let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
-  say "Model ready: {model}"
-
-  note: Text = task draft {
-    goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
-    ensure note.contains(name)   else "the note names the person"
-    ensure note.words <= 30      else "at most thirty words"
-    ensure note.lower.contains("welcome")   else "it welcomes them"
-  }
-
+  run welcome(name, company) -> note
   ensure note.exists
   return note
 }
 
 test "a note that is too long is refused, then accepted" {
   run main() as owner
-  tool download returns "/models/qwen2.5-0.5b-instruct-q4_k_m.gguf"
-  task draft
+  task welcome
     returns "Welcome to the team, we are so very glad to have you with us, and we hope that your first weeks here will be the start of something long and good."
     then returns "Welcome to Atelier Nord, Ana!"
   expect done
   expect result == "Welcome to Atelier Nord, Ana!"
-  expect event ensure.failed in draft
+  expect event ensure.failed in welcome
 }

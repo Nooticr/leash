@@ -123,26 +123,68 @@ impl Program {
             .unwrap_or(Path::new("."))
             .canonicalize()
             .unwrap_or_default();
-        let mut files: Vec<String> = vec![];
+        // First the files and the names they declare: the entry, what it
+        // imports, and every `.spina` under the program's directory (a
+        // folder with a `main.spina` of its own is another program).
+        // `workflows/email.spina` is the module `workflows::email`.
+        let mut order: Vec<(PathBuf, String, String)> = vec![];
         let mut seen: Vec<PathBuf> = vec![];
-        let mut queue = vec![(entry, String::new())];
-        let mut merged = ast::File::default();
-        let mut sources: Vec<String> = vec![];
-        let mut text_sources: Vec<String> = vec![];
-        while let Some((p, from)) = queue.pop() {
+        let mut declared: std::collections::HashSet<String> = Default::default();
+        let mut found_files: Vec<String> = vec![];
+        let mut queue = vec![(entry.clone(), String::new())];
+        let mut walked = false;
+        loop {
+            let Some((p, from)) = queue.pop() else {
+                if walked {
+                    break;
+                }
+                walked = true;
+                let mut found = vec![];
+                spina_files(&root, &root, &mut found);
+                found.sort();
+                for p in found.into_iter().rev() {
+                    queue.push((p, String::new()));
+                }
+                continue;
+            };
             let canon = p.canonicalize().unwrap_or(p.clone());
             if seen.contains(&canon) {
                 continue;
             }
-            seen.push(canon);
+            seen.push(canon.clone());
             let shown = p.to_string_lossy().to_string();
             let src =
                 std::fs::read_to_string(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
-            let idx = files.len();
-            files.push(shown.clone());
-            let f = parser::parse_file_at(&src, idx * FILE_SPAN)
-                .map_err(|e| vec![locate(&e, &files)])?;
-            // Reversed, so the stack hands them back in the order written.
+            let module = module_of(&root, &canon);
+            found_files.push(shown.clone());
+            let f = parser::parse_file_at(&src, (found_files.len() - 1) * FILE_SPAN)
+                .map_err(|e| vec![locate(&e, &found_files)])?;
+            let full = |name: &str| {
+                if module.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{module}::{name}")
+                }
+            };
+            let names = f
+                .workflows
+                .iter()
+                .map(|w| &w.name)
+                .chain(f.agents.iter().map(|a| &a.name))
+                .chain(f.types.iter().map(|t| &t.name))
+                .chain(f.rules.iter().map(|r| &r.name))
+                .chain(f.signals.iter().map(|x| &x.name))
+                .chain(f.models.iter().map(|m| &m.name))
+                .chain(
+                    f.tools
+                        .iter()
+                        .chain(f.handler_sets.iter())
+                        .filter(|e| !e.builtin && !e.hub)
+                        .map(|e| &e.name),
+                );
+            for n in names {
+                declared.insert(full(n));
+            }
             for import in f.imports.iter().rev() {
                 let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
                 let at = format!("{shown}:{}", import.line % FILE_SPAN);
@@ -154,6 +196,45 @@ impl Program {
                         import.path
                     )]);
                 }
+                if import.alias.is_none() && import.path.ends_with(".spina") {
+                    queue.push((target, format!("{at}: import: ")));
+                }
+            }
+            order.push((p, src, module));
+        }
+
+        let mut files: Vec<String> = vec![];
+        let mut merged = ast::File::default();
+        let mut sources: Vec<String> = vec![];
+        let mut text_sources: Vec<String> = vec![];
+        for (p, src, module) in order {
+            let shown = p.to_string_lossy().to_string();
+            let idx = files.len();
+            files.push(shown.clone());
+            // A name is looked for in the file's own module, then in each
+            // folder above it, up to the program's top: a file deeper down
+            // reads what is declared higher up, and reaches deeper with a
+            // path (`workflows::email::Example`).
+            let parts: Vec<&str> = if module.is_empty() {
+                vec![]
+            } else {
+                module.split("::").collect()
+            };
+            let resolve = |name: &str| -> Option<String> {
+                (0..=parts.len()).rev().find_map(|k| {
+                    let cand = if k == 0 {
+                        name.to_string()
+                    } else {
+                        format!("{}::{name}", parts[..k].join("::"))
+                    };
+                    declared.contains(&cand).then_some(cand)
+                })
+            };
+            let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve))
+                .map_err(|e| vec![locate(&e, &files)])?;
+            for import in &f.imports {
+                let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
+                let at = format!("{shown}:{}", import.line % FILE_SPAN);
                 match &import.alias {
                     // A text file: its words, under a name.
                     Some(name) => {
@@ -176,10 +257,11 @@ impl Program {
                             import.path
                         )]);
                     }
-                    None => queue.push((target, format!("{at}: import: "))),
+                    None => {}
                 }
             }
             sources.push(src.clone());
+            merged.models.extend(f.models);
             merged.agents.extend(f.agents);
             merged.tools.extend(f.tools);
             merged.handler_sets.extend(f.handler_sets);
@@ -216,6 +298,28 @@ impl Program {
         merged.roles.dedup();
         merged.context.sort();
         merged.context.dedup();
+        // `model: qwen`: the model named at the top of a file.
+        let mut unknown = vec![];
+        for a in &mut merged.agents {
+            if let Some(name) = &a.model_ref {
+                match merged.models.iter().find(|m| &m.name == name) {
+                    Some(m) => {
+                        a.model = m.file.clone();
+                        a.source = Some((m.repo.clone(), m.file.clone()));
+                    }
+                    None => unknown.push(locate(
+                        &format!(
+                            "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`",
+                            a.line, a.name
+                        ),
+                        &files,
+                    )),
+                }
+            }
+        }
+        if !unknown.is_empty() {
+            return Err(unknown);
+        }
         merged.locking = locking;
         merged.root = Some(root.clone());
         merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
@@ -947,4 +1051,49 @@ pub fn signal_from_outside(
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by}),
         })
         .collect())
+}
+
+/// Every `.spina` file under `dir`, but not in a folder that is a program of
+/// its own (it has a `main.spina`), nor in hidden or build folders.
+fn spina_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        let Ok(t) = e.file_type() else { continue };
+        if t.is_dir() {
+            if name.starts_with('.')
+                || matches!(name.as_str(), "target" | "node_modules")
+                || p.join("main.spina").exists()
+            {
+                continue;
+            }
+            spina_files(root, &p, out);
+        } else if t.is_file() && name.ends_with(".spina") {
+            out.push(p);
+        }
+    }
+}
+
+/// The module a file is: empty at the program's top, else its folders and
+/// its name (`workflows/email.spina` is `workflows::email`).
+fn module_of(root: &Path, file: &Path) -> String {
+    let Ok(rel) = file.strip_prefix(root) else {
+        return String::new();
+    };
+    if rel.parent().is_none_or(|d| d.as_os_str().is_empty()) {
+        return String::new();
+    }
+    let mut parts: Vec<String> = rel
+        .parent()
+        .into_iter()
+        .flat_map(|d| d.components())
+        .map(|c| c.as_os_str().to_string_lossy().to_string())
+        .collect();
+    if let Some(stem) = rel.file_stem() {
+        parts.push(stem.to_string_lossy().to_string());
+    }
+    parts.join("::")
 }

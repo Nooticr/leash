@@ -25,6 +25,34 @@ pub struct Parser<'s> {
     /// The hidden name of the `else if` about to be read, when the chain it
     /// belongs to has a name on its left.
     chained: Option<String>,
+    /// The full name of each name, in a module (`workflows::email`).
+    resolve: Option<&'s Resolve<'s>>,
+}
+
+/// What a name in a module stands for: its full path, when it has one.
+pub type Resolve<'r> = dyn Fn(&str) -> Option<String> + 'r;
+
+/// Paths joined into names, and each name given its full path.
+fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
+    let mut toks = crate::lexer::join_paths(toks);
+    if let Some(resolve) = resolve {
+        for i in 0..toks.len() {
+            let Tok::Ident(name) = &toks[i].tok else {
+                continue;
+            };
+            // A field, a method, or the key of a setting or an argument is
+            // not a name of the program.
+            let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("."));
+            let a_key = matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym(":")));
+            if after_dot || a_key {
+                continue;
+            }
+            if let Some(full) = resolve(name) {
+                toks[i].tok = Tok::Ident(full);
+            }
+        }
+    }
+    toks
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -34,7 +62,18 @@ pub fn parse_file(src: &str) -> PResult<File> {
 /// `line_off` is added to every line number, so the files of one program can
 /// be told apart in its errors.
 pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
-    let toks = lex(src).map_err(|e| shift(&e, line_off))?;
+    parse_module(src, line_off, None)
+}
+
+/// A file read as part of a module (`workflows/email.spina` is
+/// `workflows::email`): each name is given its full path by `resolve`, so
+/// that the merged program has one name for each thing.
+pub fn parse_module<'a>(
+    src: &'a str,
+    line_off: usize,
+    resolve: Option<&'a Resolve<'a>>,
+) -> PResult<File> {
+    let toks = named(lex(src).map_err(|e| shift(&e, line_off))?, resolve);
     let mut p = Parser {
         src,
         toks,
@@ -46,6 +85,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
         named_at: None,
         uses_hub: false,
         chained: None,
+        resolve,
     };
     p.file()
 }
@@ -532,6 +572,13 @@ impl<'s> Parser<'s> {
                 });
             } else if self.is_kw("workflow") {
                 f.workflows.push(self.workflow(true)?);
+            } else if self.is_kw("main") && matches!(self.peek_n(1), Tok::Sym("{") | Tok::Sym("("))
+            {
+                f.workflows.push(self.main_block()?);
+            } else if self.is_kw("task") {
+                f.workflows.push(self.task_of_its_own()?);
+            } else if self.is_kw("let") {
+                f.models.push(self.model_decl()?);
             } else if self.is_kw("agent") {
                 f.agents.push(self.agent()?);
             } else if self.eat_kw("tools") {
@@ -547,7 +594,7 @@ impl<'s> Parser<'s> {
                 f.tests.push(self.test()?);
             } else {
                 return self.err(
-                    "expected `import`, `agent`, `tools`, `handlers`, `use`, `type`, `workflow` or `test`",
+                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `task`, `workflow`, `main` or `test`",
                 );
             }
         }
@@ -608,6 +655,9 @@ impl<'s> Parser<'s> {
                     self.expect_sym(")")?;
                     a.model = file.clone();
                     a.source = Some((repo, file));
+                }
+                "model" if matches!(self.peek(), Tok::Ident(_)) => {
+                    a.model_ref = Some(self.ident()?)
                 }
                 "model" => a.model = self.string()?,
                 "serve" => a.serve = Some(self.string()?),
@@ -1182,6 +1232,147 @@ impl<'s> Parser<'s> {
             num: 0,
             def,
             frame: crate::journal::key_of(&[&header.to_string(), &body_frame.to_string()]),
+            from_task: false,
+        })
+    }
+
+    /// `main { ... }`, or `main(name: Text = "Ana") -> Int { ... }`: the
+    /// workflow `spina run` plays. Without `->`, it hands back a text.
+    fn main_block(&mut self) -> PResult<Workflow> {
+        let at = self.pos;
+        let here = self.toks[at].clone();
+        let word = |w: &str| Token {
+            tok: Tok::Ident(w.into()),
+            ..here.clone()
+        };
+        self.toks[at] = word("workflow");
+        self.toks.insert(at + 1, word("main"));
+        // Past its inputs, if it has any.
+        let mut i = at + 2;
+        if matches!(self.toks[i].tok, Tok::Sym("(")) {
+            let mut depth = 0;
+            loop {
+                match self.toks.get(i).map(|t| &t.tok) {
+                    Some(Tok::Sym("(")) => depth += 1,
+                    Some(Tok::Sym(")")) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            i += 1;
+                            break;
+                        }
+                    }
+                    None | Some(Tok::Eof) => return self.err("`main(` is not closed"),
+                    _ => {}
+                }
+                i += 1;
+            }
+        }
+        if !matches!(self.toks[i].tok, Tok::Sym("->")) {
+            let arrow = Token {
+                tok: Tok::Sym("->"),
+                ..here.clone()
+            };
+            self.toks.insert(i, arrow);
+            self.toks.insert(i + 1, word("Text"));
+        }
+        self.workflow(true)
+    }
+
+    /// `task welcome(name: Text, company: Text) -> note: Text { ... }`, at
+    /// the top of a file: a task written once and run by name
+    /// (`run welcome(name, company) -> note`). It is a workflow of one task,
+    /// whose agent and failure policy are those of the workflow that runs it.
+    fn task_of_its_own(&mut self) -> PResult<Workflow> {
+        let line = self.line();
+        let start = self.pos;
+        let name = match self.peek_n(1) {
+            Tok::Ident(n) => n.clone(),
+            _ => return self.err("a task's name comes after `task`"),
+        };
+        // Its inputs are read here, then taken out, so that the task itself
+        // is read as any other.
+        let mut params = vec![];
+        if matches!(self.peek_n(2), Tok::Sym("(")) {
+            self.pos += 2;
+            let open = self.pos;
+            self.expect_sym("(")?;
+            while !self.is_sym(")") {
+                let pname = self.ident()?;
+                self.expect_sym(":")?;
+                let ty = self.ty()?;
+                let default = if self.eat_sym("=") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                params.push(Param {
+                    name: pname,
+                    ty,
+                    default,
+                });
+                self.eat_sym(",");
+            }
+            self.expect_sym(")")?;
+            let close = self.pos;
+            self.toks.drain(open..close);
+            self.pos = start;
+        }
+        let mut t = self.task()?;
+        t.num = 1;
+        let def = self.fingerprint(start);
+        let out = t.out_name.clone();
+        let out_type = t.out_type.clone();
+        let body = Body {
+            steps: vec![Step::Task(t), Step::Return(Expr::Var(out), line)],
+            frame: def,
+            ..Default::default()
+        };
+        Ok(Workflow {
+            name,
+            params,
+            out_name: None,
+            out_type,
+            body,
+            line,
+            num: 0,
+            def,
+            frame: def,
+            from_task: true,
+        })
+    }
+
+    /// `let qwen = await huggingface::download("owner/name", "q4_k_m")`, at
+    /// the top of a file: a model named for the agents that run it.
+    fn model_decl(&mut self) -> PResult<ModelDecl> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        self.expect_sym("=")?;
+        self.eat_kw("await");
+        let what = match self.peek() {
+            Tok::Ident(w) => w.clone(),
+            _ => String::new(),
+        };
+        self.bump();
+        if what != "huggingface::download" {
+            return Err(format!(
+                "line {line}: at the top of a file, `let` names a model: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`; other values are named inside a workflow"
+            ));
+        }
+        self.expect_sym("(")?;
+        let repo = self.string()?;
+        self.eat_sym(",");
+        let file = if self.is_sym(")") {
+            "gguf".to_string()
+        } else {
+            self.string()?
+        };
+        self.expect_sym(")")?;
+        Ok(ModelDecl {
+            name,
+            repo,
+            file,
+            line,
         })
     }
 
@@ -1569,16 +1760,13 @@ impl<'s> Parser<'s> {
             // `let model = await huggingface::download("owner/name", "q4")`:
             // a call to the hub, made once and kept in the journal.
             let awaited = self.is_kw("await")
-                && matches!(self.peek_n(1), Tok::Ident(h) if h == "huggingface")
-                && matches!(self.peek_n(2), Tok::Sym("::"));
+                && matches!(self.peek_n(1), Tok::Ident(h) if h.starts_with("huggingface::"));
             if awaited {
                 self.bump();
             }
-            if self.is_kw("huggingface") && matches!(self.peek_n(1), Tok::Sym("::")) {
-                self.bump();
-                self.bump();
+            if matches!(self.peek(), Tok::Ident(h) if h.starts_with("huggingface::")) {
                 let what = self.ident()?;
-                if what != "download" {
+                if what != "huggingface::download" {
                     return self
                         .err("the hub offers `huggingface::download(\"owner/name\", \"file\")`");
                 }
@@ -2408,7 +2596,10 @@ impl<'s> Parser<'s> {
                 return Err(format!("line {line}: unclosed `{{` in string"));
             };
             let inner = &rest[i + 1..i + j];
-            let toks = lex(inner).map_err(|e| format!("line {line}: in string: {e}"))?;
+            let toks = named(
+                lex(inner).map_err(|e| format!("line {line}: in string: {e}"))?,
+                self.resolve,
+            );
             let mut p = Parser {
                 src: inner,
                 toks,
@@ -2420,6 +2611,7 @@ impl<'s> Parser<'s> {
                 named_at: None,
                 uses_hub: false,
                 chained: None,
+                resolve: self.resolve,
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {
