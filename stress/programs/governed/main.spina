@@ -86,6 +86,7 @@ workflow main(book: Text = "nightly") -> Text {
     reads: [order]
     tools: [calc]
     requires: [calc]
+    answer: [calc]
     ensure fair(total, order)
   }
   task record -> receipt: Text {
