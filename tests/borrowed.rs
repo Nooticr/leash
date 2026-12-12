@@ -652,6 +652,118 @@ test "both given" {
     }
 }
 
+#[test]
+fn a_field_that_was_asked_about_is_known_too() {
+    plays(
+        r#"
+use roles { owner }
+type Contact { email: Text? }
+type Lead { company: Text, note: Text?, contact: Contact }
+fn reach(l: Lead) -> Text = if l.contact.email != none { l.contact.email.lower } else { "nobody" }
+rule said(t: Text?) = t != none && t.len > 1
+
+workflow main(note: Text? = none, mail: Text? = none) -> Text {
+  access { decide: [owner] }
+  let lead = Lead { company: "Nord", note: note, contact: Contact { email: mail } }
+  let size = if lead.note != none && lead.note.len > 2 { lead.note.len } else { 0 }
+  let quiet = note == none || note.len < 2
+  if lead.contact.email == none {
+    fail "no way to reach {lead.company}"
+  }
+  let host = lead.contact.email.split("@").last.or("?")
+  ensure lead.note != none
+  let others = [Lead { company: "Sud", contact: Contact {} }]
+  let notes = others.map(lead => lead.note ?? "-")
+  return "{size} {host} {lead.note.upper} {reach(lead)} {notes} {quiet} {said(note)}"
+}
+
+test "all there" {
+  run main(note: "hey", mail: "Ana@Nord.example") as owner
+  expect done
+  expect result == "3 Nord.example HEY ana@nord.example [\"-\"] false true"
+}
+test "no mail" {
+  run main(note: "hey") as owner
+  expect failed
+}
+"#,
+    );
+    // What was learnt of one name says nothing of another that hides it,
+    // nor of another record, nor past the braces it was learnt in.
+    let lead = "  let lead = Lead { company: \"a\", size: 1 }\n";
+    for body in [
+        "  let others = [lead]\n  if lead.note != none {\n    let lens = others.map(lead => lead.note.len)\n  }",
+        "  if lead.note != none {\n    for lead in [lead] { let w = lead.note.len }\n  }",
+        "  let other = Lead { company: \"b\", size: 1 }\n  if lead.note != none { let w = other.note.len }",
+        "  if lead.note != none { say \"x\" }\n  let w = lead.note.len",
+        "  let w = lead.note != none || lead.note.len > 2",
+        "  let w = lead.note == none && lead.note.len > 2",
+    ] {
+        refused(
+            &program("", &format!("{lead}{body}")),
+            "`.len` is read of a Text?, which may be none",
+        );
+    }
+}
+
+#[test]
+fn a_shape_said_with_its_enum_and_arms_that_begin_below_zero() {
+    plays(
+        r#"
+use roles { owner }
+enum Outcome { Sent(to: Text, at: Int)  Skipped }
+fn sign(n: Int) -> Text {
+  match n {
+    0 => "zero"
+    -1 => "minus one"
+    -2 | -3 => "a little below"
+    -4 if n < 0 => "four below"
+    k if k < 0 => "below"
+    _ => "above"
+  }
+}
+fn words(o: Outcome) -> Text = match o { Outcome::Sent(to, _) => "sent {to}"  Outcome::Skipped => "skipped" }
+
+workflow main(n: Int = 5) -> Text {
+  access { decide: [owner] }
+  let a = Outcome::Sent(to: "ana", at: n - 1)
+  let b = Outcome::Skipped
+  let c = n - 1
+  if c > 0 { say "positive" }
+  ensure c == 4
+  return "{sign(0)} {sign(-1)} {sign(-3)} {sign(-4)} {sign(-9)} {sign(2)} / {words(a)} {words(b)} {words(Sent("bo", 1))} {a.is}"
+}
+
+test "all" {
+  run main() as owner
+  expect done
+  expect result == "zero minus one a little below four below below above / sent ana skipped sent bo Sent"
+}
+"#,
+    );
+    for (body, why) in [
+        (
+            "  let w = Outcome::Lost",
+            "enum `Outcome` has no shape `Lost` (it has: Sent, Bounced, Skipped)",
+        ),
+        (
+            "  let w = Outcome::Lost(1)",
+            "enum `Outcome` has no shape `Lost`",
+        ),
+        ("  let w = Kind::Sent(\"a\", 1)", "`Kind` is not an enum"),
+        (
+            "  let w = match o { Outcome::Sent(to, at) => to  Sent(a, b) => a  _ => \"s\" }",
+            "this arm is never reached",
+        ),
+        (
+            "  let w = match o { Outcome::Sent(to, at) => to  Outcome::Skipped => \"s\" }",
+            "leaves out `Bounced`",
+        ),
+    ] {
+        refused(&program("", body), why);
+    }
+}
+
 // ---------------------------------------------------------------- journals
 
 /// Hands in the same value for every task.
@@ -866,7 +978,7 @@ main(n: Int = 3) -> Text {
   run flows::count::tell(n) -> said
   let direct = match model::shapes::Big(n) {
     model::shapes::Big(size) => "big {size}"
-    model::shapes::Small => "small"
+    model::shapes::Size::Small => "small"
   }
   ensure said.exists
   return "{said} / {direct}"

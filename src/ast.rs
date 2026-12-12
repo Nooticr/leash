@@ -1354,6 +1354,12 @@ impl File {
         self.types
             .iter()
             .find_map(|t| t.variants.iter().find(|v| v.name == name).map(|v| (t, v)))
+            // `Outcome::Sent`: the shape said with its enum before it.
+            .or_else(|| {
+                let (of, shape) = name.rsplit_once("::")?;
+                let t = self.types.iter().find(|t| t.name == of)?;
+                t.variants.iter().find(|v| v.tag() == shape).map(|v| (t, v))
+            })
     }
     /// The shape a value of an `enum` says it is.
     pub fn variant_of<'f>(&'f self, decl: &'f TypeDecl, v: &Value) -> Option<&'f Variant> {

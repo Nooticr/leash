@@ -2941,6 +2941,24 @@ impl<'a> Checker<'a> {
     }
 
     /// The names of a block: each `let` reads those before it.
+    /// `Outcome::Lost`: a shape said with its enum before it, which that
+    /// enum does not have. What to say of it, when that is the case.
+    fn no_shape(&self, name: &str) -> Option<String> {
+        let (of, shape) = name.rsplit_once("::")?;
+        let t = self.f.type_decl(of)?;
+        let short = of.rsplit("::").next().unwrap_or(of);
+        if t.variants.is_empty() {
+            return Some(format!(
+                "`{short}` is not an enum: it has no shape `{shape}`"
+            ));
+        }
+        let has: Vec<&str> = t.variants.iter().map(|v| v.tag()).collect();
+        Some(format!(
+            "enum `{short}` has no shape `{shape}` (it has: {})",
+            has.join(", ")
+        ))
+    }
+
     fn block_names(&mut self, b: &Block, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         let before = locals.len();
         for (name, e) in &b.lets {
@@ -3303,10 +3321,13 @@ impl<'a> Checker<'a> {
                     if self.f.agent(n).is_some() {
                         hint = format!(": `{n}` is an agent; as a value it is written `{n}(...)`, with what it is given, or `{n}()`");
                     }
-                    self.err(
-                        line,
-                        format!("`{n}` is read before anything produces it{hint}"),
-                    );
+                    match self.no_shape(n) {
+                        Some(why) => self.err(line, why),
+                        None => self.err(
+                            line,
+                            format!("`{n}` is read before anything produces it{hint}"),
+                        ),
+                    }
                 }
             }
             Expr::Str(parts) => {
@@ -3357,10 +3378,13 @@ impl<'a> Checker<'a> {
                                         .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
                                 ),
                         );
-                        self.err(
-                            line,
-                            format!("`{name}(...)`: no rule, `fn` or shape of an enum has that name{hint}"),
-                        );
+                        match self.no_shape(name) {
+                            Some(why) => self.err(line, why),
+                            None => self.err(
+                                line,
+                                format!("`{name}(...)`: no rule, `fn` or shape of an enum has that name{hint}"),
+                            ),
+                        }
                     }
                     Some(r) if r.params.len() != args.len() => self.err(
                         line,

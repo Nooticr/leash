@@ -514,8 +514,10 @@ impl Typer<'_> {
 
     /// The names a condition shows not to be none, when it holds (`when`)
     /// or when it does not: `note != none`, `a != none && b != none`,
-    /// `!(note == none)`. Each with the type it then has.
+    /// `!(note == none)`. Each with the type it then has. A field of a
+    /// name counts too (`lead.note != none`), under the path it is read by.
     fn known(
+        &mut self,
         cond: &Expr,
         when: bool,
         scopes: &Scopes,
@@ -529,31 +531,75 @@ impl Typer<'_> {
             Expr::Var(n) => n == "none" && !bound(n),
             _ => false,
         };
-        let name = |x: &Expr| match x {
-            Expr::Var(n) if bound(n) => match Self::lookup(scopes, locals, n) {
-                Some(Type::Optional(inner)) => Some((n.clone(), Some(*inner))),
-                _ => None,
-            },
-            _ => None,
-        };
         match cond {
             Expr::Binary(l, op, r) if (*op == "!=") == when && matches!(*op, "!=" | "==") => {
-                if none(r) {
-                    name(l).into_iter().collect()
+                let asked = if none(r) {
+                    l
                 } else if none(l) {
-                    name(r).into_iter().collect()
+                    r
                 } else {
-                    vec![]
+                    return vec![];
+                };
+                let Some((base, key)) = Self::path(asked) else {
+                    return vec![];
+                };
+                if !bound(&base) {
+                    return vec![];
+                }
+                // What it is before the question, worked out in silence:
+                // whatever is wrong with it has been said already.
+                let said = self.errs.len();
+                let was = self.expr(asked, scopes, &mut locals.to_vec(), 0);
+                self.errs.truncate(said);
+                match was {
+                    Some(Type::Optional(inner)) => vec![(key, Some(*inner))],
+                    _ => vec![],
                 }
             }
             Expr::Binary(l, op, r) if (*op == "&&" && when) || (*op == "||" && !when) => {
-                let mut all = Self::known(l, when, scopes, locals);
-                all.extend(Self::known(r, when, scopes, locals));
+                let mut all = self.known(l, when, scopes, locals);
+                all.extend(self.known(r, when, scopes, locals));
                 all
             }
-            Expr::Not(x) => Self::known(x, !when, scopes, locals),
+            Expr::Not(x) => self.known(x, !when, scopes, locals),
             _ => vec![],
         }
+    }
+
+    /// `lead.note` as the name it begins with and the path it is: what a
+    /// question about it is remembered under.
+    fn path(e: &Expr) -> Option<(String, String)> {
+        match e {
+            Expr::Var(n) => Some((n.clone(), n.clone())),
+            Expr::Field(o, name) => {
+                let (base, key) = Self::path(o)?;
+                Some((base, format!("{key}.{name}")))
+            }
+            _ => None,
+        }
+    }
+
+    /// What a question settled about a path, if the name it begins with
+    /// is still the one the question was asked of: a name given again
+    /// nearer hides what was learnt of the one further out.
+    fn settled(scopes: &Scopes, locals: &[(String, Ty)], base: &str, key: &str) -> Option<Ty> {
+        for (n, t) in locals.iter().rev() {
+            if n == key {
+                return Some(t.clone());
+            }
+            if n == base {
+                return None;
+            }
+        }
+        for sc in scopes.iter().rev() {
+            if let Some(t) = sc.get(key) {
+                return Some(t.clone());
+            }
+            if sc.contains_key(base) {
+                return None;
+            }
+        }
+        None
     }
 
     /// Whether these steps never reach what follows them: they end on a
@@ -705,10 +751,12 @@ impl Typer<'_> {
                 self.boolean(&c, line, "the condition of the `if`");
                 // `if note != none { ... }`: in there, `note` is there.
                 let before = locals.len();
-                locals.extend(Self::known(cond, true, scopes, locals));
+                let there = self.known(cond, true, scopes, locals);
+                locals.extend(there);
                 let a = self.block(then, scopes, locals, line);
                 locals.truncate(before);
-                locals.extend(Self::known(cond, false, scopes, locals));
+                let there = self.known(cond, false, scopes, locals);
+                locals.extend(there);
                 let b = self.block(els, scopes, locals, line);
                 locals.truncate(before);
                 self.one_type(vec![a, b], line, "the two branches of the `if`")
@@ -725,6 +773,12 @@ impl Typer<'_> {
                 self.called(name, args, &[], scopes, locals, line)
             }
             Expr::Field(o, name) => {
+                // `lead.note`, after `lead.note != none` was asked.
+                if let Some((base, key)) = Self::path(e) {
+                    if let Some(t) = Self::settled(scopes, locals, &base, &key) {
+                        return t;
+                    }
+                }
                 let of = self.expr(o, scopes, locals, line);
                 self.field(&of, name, line)
             }
@@ -934,10 +988,17 @@ impl Typer<'_> {
                 Some(Type::Named(name.clone()))
             }
             Expr::Binary(l, op, r) => {
-                let (a, b) = (
-                    self.expr(l, scopes, locals, line),
-                    self.expr(r, scopes, locals, line),
-                );
+                let a = self.expr(l, scopes, locals, line);
+                // `note != none && note.len > 2`: the right side is only
+                // worked out when the left one let it be, and knows what
+                // the left one asked.
+                let before = locals.len();
+                if matches!(*op, "&&" | "||") {
+                    let there = self.known(l, *op == "&&", scopes, locals);
+                    locals.extend(there);
+                }
+                let b = self.expr(r, scopes, locals, line);
+                locals.truncate(before);
                 // `none` itself, where the program gave that name to nothing.
                 let none_written = |x: &Expr| match x {
                     Expr::Lit(serde_json::Value::Null) => true,
@@ -1610,6 +1671,15 @@ impl Typer<'_> {
             Pattern::Variant(_, parts) => parts.iter().all(|(_, sub)| sub.takes_all()),
             _ => false,
         };
+        // A shape by the name it was declared under, however it is said
+        // here: `Sent`, or `Outcome::Sent`.
+        let program = self.f;
+        let shape_name = |n: &String| {
+            program
+                .variant(n)
+                .map(|(_, v)| v.name.clone())
+                .unwrap_or_else(|| n.clone())
+        };
         for (i, arm) in arms.iter().enumerate() {
             let at = if arm.line > 0 { arm.line } else { line };
             let said = i >= skip;
@@ -1617,7 +1687,7 @@ impl Typer<'_> {
             if said && ruled.is_none() {
                 let spent = |p: &Pattern| match p {
                     Pattern::Lit(v) => lits.contains(v),
-                    Pattern::Variant(n, _) => shapes.contains(n),
+                    Pattern::Variant(n, _) => shapes.contains(&shape_name(n)),
                     _ => false,
                 };
                 if all_taken {
@@ -1668,7 +1738,7 @@ impl Typer<'_> {
                             }
                         }
                         Pattern::Lit(v) => lits.push(v.clone()),
-                        Pattern::Variant(n, _) if takes_whole(p) => shapes.push(n.clone()),
+                        Pattern::Variant(n, _) if takes_whole(p) => shapes.push(shape_name(n)),
                         Pattern::Variant(..) => {}
                     }
                 }
@@ -2023,7 +2093,7 @@ impl Typer<'_> {
                     self.yield_mix.push(None);
                     for (branch, when) in [(&i.then, true), (&i.els, false)] {
                         // `if note != none { ... }`: in there, `note` is there.
-                        let known = Self::known(&i.cond, when, scopes, &[]);
+                        let known = self.known(&i.cond, when, scopes, &[]);
                         scopes.push(known.into_iter().collect());
                         self.steps(branch, scopes, out, wf);
                         scopes.pop();
@@ -2032,7 +2102,7 @@ impl Typer<'_> {
                     // there, since the run does not go on without it.
                     for (branch, when) in [(&i.then, false), (&i.els, true)] {
                         if Self::leaves(branch) {
-                            let known = Self::known(&i.cond, when, scopes, &[]);
+                            let known = self.known(&i.cond, when, scopes, &[]);
                             if let Some(here) = scopes.last_mut() {
                                 here.extend(known);
                             }
@@ -2214,7 +2284,7 @@ impl Typer<'_> {
                     // `ensure note != none`: the run does not go past it
                     // otherwise, so past it `note` is there.
                     if let Ensure::Expr(e, _, _) = en {
-                        let known = Self::known(e, true, scopes, &[]);
+                        let known = self.known(e, true, scopes, &[]);
                         if let Some(here) = scopes.last_mut() {
                             here.extend(known);
                         }

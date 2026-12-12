@@ -309,6 +309,14 @@ fn named(
         }
         if let Some(full) = resolve(name, toks[i].line) {
             toks[i].tok = Tok::Ident(full);
+        } else if let Some((of, shape)) = name.rsplit_once("::") {
+            // `Outcome::Sent`: a shape said with its enum before it. The
+            // enum is the name that resolves; the shape goes with it.
+            if shape.chars().next().is_some_and(|c| c.is_uppercase()) {
+                if let Some(full) = resolve(of, toks[i].line) {
+                    toks[i].tok = Tok::Ident(format!("{full}::{shape}"));
+                }
+            }
         }
     }
     // A string's code is read later, on its own: it is given what its item
@@ -3794,7 +3802,16 @@ impl<'s> Parser<'s> {
     fn add(&mut self) -> PResult<Expr> {
         let mut left = self.mul()?;
         loop {
-            let op = if self.eat_sym("+") {
+            // `1 => "one"` then `-1 => "below"` on the next line: a number
+            // followed by what only an arm's head holds begins that arm,
+            // and takes nothing from the value before it.
+            let next_arm = self.is_sym("-")
+                && matches!(self.peek_n(1), Tok::Int(_))
+                && (matches!(self.peek_n(2), Tok::Sym("=>") | Tok::Sym("|"))
+                    || guarded(&self.toks, self.pos + 2));
+            let op = if next_arm {
+                return Ok(left);
+            } else if self.eat_sym("+") {
                 "+"
             } else if self.eat_sym("-") {
                 "-"

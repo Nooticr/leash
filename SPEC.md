@@ -1188,8 +1188,9 @@ let out = Sent(to: "ana", at: 12)     // or Sent("ana", 12); Skipped alone
 A `type` written with `=` is one of a few words. An `enum` is one of a few
 shapes, and each shape carries its own parts. A value of it is written as the
 shape's name, with its parts in order or by name; the name begins with a
-capital and is said once in the whole program, since no enum is written
-before it.
+capital and is said once in the whole program, so that no enum need be
+written before it. It may be: `Outcome::Sent(…)` is the same value and the
+same pattern, for whoever reads better with the enum in sight.
 
 What a shape carries is read through a `match`, never with a `.`: nothing
 says a `Bounced` has a `to`. `.is` alone is always there: the shape's name, as
@@ -1229,8 +1230,10 @@ always there, and the compiler holds the line between the two:
   it is not: `note?.upper` is a `Text?`;
 - **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
   inside `if note != none { … }`, in the `else` of `if note == none`, after
-  an `if note == none { fail "…" }` or an `ensure note != none`, and across
-  `&&`, `||` and `!`, `note` is a plain `Text`;
+  an `if note == none { fail "…" }` or an `ensure note != none`, to the
+  right of `note != none &&` and of `note == none ||`, and through `!`,
+  `note` is a plain `Text`. The same holds for a field asked about
+  (`lead.note != none`), for as long as `lead` is the same `lead`;
 - a `match` takes it apart: `none => …` and a name for the rest.
 
 `none` shows as `none` in a text. A value that came back with no value at all
@@ -2257,20 +2260,20 @@ What the files rest on:
   rename, no references, and offers the same completions everywhere.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
-- **Borrowed from Rust, and what was left there.** A shape is written
-  alone (`Sent(…)`), never `Outcome::Sent`. An enum does not hold itself,
-  so there is no tree or linked list of them. There is no type with a
+- **Borrowed from Rust, and what was left there.** An enum does not hold
+  itself, so there is no tree or linked list of them. There is no type with a
   parameter of its own but `List<T>` and `T?`: a result-or-error is an enum
   written for the case. No tuple, no trait, no method declared by the
   program: an `fn` takes what it works on as its first input. A value at
   the level of the file is an `fn` that takes nothing. An `fn` is not named
   directly where an agent works; give what it gives a name first.
 - **What may be none** is known to be there after a question asked of a
-  name (`note != none`), not of a field (`lead.note != none`): give the
-  field a name with `let` first, or use `??`. Two values that may both be
-  none are not compared with each other before one is settled.
-- **In a `match`**, a negative number that begins an arm is told from a
-  subtraction by a comma after the arm before it.
+  name or of a field of one, not of anything called
+  (`leads.at(1).note != none`, `pick(x) != none`): give it a name with
+  `let` first, or use `??`. Two values that may both be none are not
+  compared with each other before one is settled. What `.first`, `.last`,
+  `.int`, `.sum` and `.at` give when there is nothing is not a `T?`: it is
+  met with `.or(…)`, not `??`.
 - **A value inside a text** holds a text of its own only on one line.
 - **Schedules** are begun by `spina serve` only, and what was due while it was
   down is not made up for. Their time limits are looked at when a run is
