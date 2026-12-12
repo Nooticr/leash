@@ -367,3 +367,42 @@ On Claude Haiku 5.5 alone, the same programs with the same features: 24 runs
 
 These runs were played before the ninth review's fixes and before the
 readable spellings; those rest on their tests.
+
+### The smallest model, and the same build on three models (12 December 2026)
+
+Added since the last table: `requires` (no handing in before a tool has
+answered), `example`, what a check says of a result said in the shape (a
+text not empty, lengths, a number's bounds, a list's size), `calc` reading
+numbers by name, an agent going round on a failing call stopped and asked
+with more variety, a typed `let`, and the readable spellings. One build, one
+day:
+
+| Model | Runs | Done | Rule broken |
+|---|---|---|---|
+| Claude Haiku 5.5, the six programs (10 with the engine killed) | 28 | 28 | none |
+| Claude Haiku 5.5, `examples/small` | 3 | 3 | none |
+| Qwen2.5 1.5B, the six programs (8 with the engine killed) | 26 | 24 | none |
+| Qwen2.5 0.5B, `examples/small` | 10 | 10 | none |
+| Qwen2.5 0.5B, the six programs | 12 | 5 | none |
+
+Qwen2.5 1.5B, by program: `ledger` 5 of 5, `governed` 5 of 5, `research` 5 of
+5, `triage` 3 of 3, `team` 3 of 3, `desk` 3 of 5. Both `desk` failures are
+the same: the line to save had two spaces in a row, the model saved it with
+one, and the check that reads the note back refused it. The note was written
+once in each: the later attempts did not call the tool again.
+
+Qwen2.5 0.5B (a 490 MB file, served by llama.cpp on four cores) plays
+`examples/small` from end to end every time: a message sorted into one of
+three kinds, two numbers read out of it, the total worked out by the engine,
+and a sentence written, cut and checked. That program is written for it: one
+small question a task, every shape held by the server, nothing exact asked
+of the model. On the six programs, which were not, it ends `desk` 2 of 2,
+`team` 2 of 2 and `research` 1 of 2, and fails `ledger`, `governed` (it
+cannot write the sum to hand to `calc`, and goes round on the same wrong
+one) and `triage` (every ticket is urgent). Those failures are told, and
+none of them is taken for a result.
+
+What Haiku 5.5 found in this round: a request whose list of tools differed
+from the turn before was refused, because what the model had thought is
+bound to the list it was given. `requires` no longer changes the list for a
+model that calls tools natively.
