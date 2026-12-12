@@ -30,26 +30,79 @@ pub struct Parser<'s> {
 }
 
 /// What a name in a module stands for: its full path, when it has one.
-pub type Resolve<'r> = dyn Fn(&str) -> Option<String> + 'r;
+pub type Resolve<'r> = dyn Fn(&str, usize) -> Option<String> + 'r;
 
 /// Paths joined into names, and each name given its full path.
 fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
     let mut toks = crate::lexer::join_paths(toks);
-    if let Some(resolve) = resolve {
-        for i in 0..toks.len() {
-            let Tok::Ident(name) = &toks[i].tok else {
-                continue;
-            };
-            // A field, a method, or the key of a setting or an argument is
-            // not a name of the program.
-            let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("."));
-            let a_key = matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym(":")));
-            if after_dot || a_key {
-                continue;
-            }
-            if let Some(full) = resolve(name) {
-                toks[i].tok = Tok::Ident(full);
-            }
+    let Some(resolve) = resolve else {
+        return toks;
+    };
+    let ident = |t: Option<&Token>| match t.map(|t| &t.tok) {
+        Some(Tok::Ident(n)) => Some(n.clone()),
+        _ => None,
+    };
+    let sym =
+        |t: Option<&Token>, s: &str| matches!(t.map(|t| &t.tok), Some(Tok::Sym(x)) if *x == s);
+    // Where the file declares something: the name after `workflow`, `type`,
+    // ..., and at the top of the file only, after `task` or `let`, or `main`.
+    let mut declares = vec![false; toks.len()];
+    // The names the file binds for itself (results, inputs, `let`, `for`,
+    // `=>`, `-> name`): they are its own, never a declaration's.
+    let mut locals: std::collections::HashSet<String> = Default::default();
+    let mut depth = 0i32;
+    for (i, slot) in declares.iter_mut().enumerate() {
+        if sym(toks.get(i), "{") {
+            depth += 1;
+        } else if sym(toks.get(i), "}") {
+            depth -= 1;
+        }
+        let Some(name) = ident(toks.get(i)) else {
+            continue;
+        };
+        let before = if i > 0 { ident(toks.get(i - 1)) } else { None };
+        let kw = before.as_deref().unwrap_or("");
+        let opens =
+            sym(toks.get(i + 1), "{") || sym(toks.get(i + 1), "(") || sym(toks.get(i + 1), "->");
+        let declared = matches!(
+            kw,
+            "workflow" | "agent" | "type" | "rule" | "tools" | "api" | "signal" | "handlers"
+        ) || (depth == 0 && matches!(kw, "task" | "let"))
+            || (depth == 0
+                && (name == "main" || name.ends_with("::main"))
+                && opens
+                && !matches!(kw, "workflow" | "run" | "spawn" | "start"));
+        if declared {
+            *slot = true;
+            continue;
+        }
+        let after_arrow = i > 0 && sym(toks.get(i - 1), "->");
+        let next_is_name = matches!(
+            toks.get(i + 1).map(|t| &t.tok),
+            Some(Tok::Ident(_)) | Some(Tok::Eof) | None
+        ) || sym(toks.get(i + 1), "}");
+        if sym(toks.get(i + 1), ":")
+            || matches!(kw, "let" | "for")
+            || sym(toks.get(i + 1), "=>")
+            || (after_arrow && next_is_name)
+            || name == "result"
+        {
+            locals.insert(name);
+        }
+    }
+    for i in 0..toks.len() {
+        let Tok::Ident(name) = &toks[i].tok else {
+            continue;
+        };
+        // A field, a method, or the key of a setting or an argument is not
+        // a name of the program; nor is what the file binds itself.
+        let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("."));
+        let a_key = sym(toks.get(i + 1), ":");
+        if !declares[i] && (after_dot || a_key || locals.contains(name)) {
+            continue;
+        }
+        if let Some(full) = resolve(name, toks[i].line) {
+            toks[i].tok = Tok::Ident(full);
         }
     }
     toks
@@ -597,7 +650,8 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "rule" | "tools" | "api" | "let" | "signal" | "handlers"));
+                    "workflow" | "task" | "agent" | "type" | "rule" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
+                    || k.ends_with("::main"));
                 if !declares {
                     return Err(format!(
                         "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `rule`, `tools`, `api`, `signal` or a model's `let`",
@@ -608,7 +662,11 @@ impl<'s> Parser<'s> {
                 continue;
             } else if self.is_kw("workflow") {
                 f.workflows.push(self.workflow(true)?);
-            } else if self.is_kw("main") && matches!(self.peek_n(1), Tok::Sym("{") | Tok::Sym("("))
+            } else if matches!(self.peek(), Tok::Ident(m) if m == "main" || m.ends_with("::main"))
+                && matches!(
+                    self.peek_n(1),
+                    Tok::Sym("{") | Tok::Sym("(") | Tok::Sym("->")
+                )
             {
                 f.workflows.push(self.main_block()?);
             } else if self.is_kw("task") {
@@ -1281,8 +1339,12 @@ impl<'s> Parser<'s> {
             tok: Tok::Ident(w.into()),
             ..here.clone()
         };
+        let name = match &here.tok {
+            Tok::Ident(n) => n.clone(),
+            _ => "main".into(),
+        };
         self.toks[at] = word("workflow");
-        self.toks.insert(at + 1, word("main"));
+        self.toks.insert(at + 1, word(&name));
         // Past its inputs, if it has any.
         let mut i = at + 2;
         if matches!(self.toks[i].tok, Tok::Sym("(")) {
@@ -2669,6 +2731,11 @@ impl<'s> Parser<'s> {
 
 /// Every name a file declares: what `public` can open.
 pub fn declared_names(f: &File) -> std::collections::HashSet<String> {
+    declared_list(f).into_iter().collect()
+}
+
+/// The same, once for each declaration.
+pub fn declared_list(f: &File) -> Vec<String> {
     f.workflows
         .iter()
         .map(|w| w.name.clone())

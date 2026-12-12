@@ -10062,3 +10062,204 @@ fn the_top_of_a_file_names_models_only_and_main_is_a_workflow() {
         spina::ast::Type::Int
     ));
 }
+
+#[test]
+fn what_the_review_of_modules_found() {
+    // A program given by its file alone, from its own folder: the folder is
+    // still the program's, and the files beside it are read.
+    let dir = project(
+        "bare-entry",
+        &[
+            ("main.spina", MODULES_MAIN),
+            ("workflows/email.spina", MODULES_EMAIL),
+            ("workflows/greeting.spina", "public rule polite(t: Text) = t.words >= 1\n"),
+            (
+                "tasks/writing.spina",
+                "public task draft(name: Text) -> note: Text {\n  goal: \"Welcome {name}\"\n  ensure note.contains(name)\n}\n",
+            ),
+        ],
+    );
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+        .args(["test", "main.spina"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && said.contains("1 test(s), 0 failed"),
+        "{said}"
+    );
+
+    // A module may declare a name its own workflow also uses for a result,
+    // an input or a test's `result`: those stay the workflow's own.
+    let dir = project(
+        "locals",
+        &[
+            (
+                "main.spina",
+                "agent a { provider: anthropic  model: \"m\"  key: K }\nuse roles { owner }\nmain {\n  agent: a\n  on fail { notify owner \"x\"  abort }\n  run m::w::go(\"Ana\") -> out\n  ensure out.exists\n  return out\n}\n",
+            ),
+            (
+                "m/w.spina",
+                r#"
+type note { body: Text }
+type result { ok: Bool }
+public workflow go(name: Text) -> Text {
+  agent: a
+  on fail { notify owner "x"  abort }
+  task draft -> note: Text {
+    goal: "Hello {name}"
+    ensure note.contains(name)
+  }
+  ensure note.exists
+  return note
+}
+test "its own result" {
+  run go(name: "Ana") as owner
+  task draft returns "Hello Ana"
+  expect result == "Hello Ana"
+}
+"#,
+            ),
+        ],
+    );
+    let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let failed: Vec<String> = p.test().into_iter().flat_map(|r| r.failures).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+
+    // In a module a name says one thing, so `public` cannot open one
+    // declaration and leave its namesake closed.
+    let errs = Program::load(&project(
+        "twice",
+        &[
+            ("main.spina", "main { return \"a\" }\n"),
+            (
+                "m/x.spina",
+                "public type secret { a: Text }\nworkflow secret() -> Text { return \"s\" }\n",
+            ),
+        ],
+    ))
+    .err()
+    .expect("refused");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("two declarations are named `secret`")),
+        "{errs:?}"
+    );
+
+    // A task written on its own is not the first of a run, from a test, a
+    // `spawn` or the command line, unless it brings its agent and policy.
+    let lone = r#"
+agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task welcome(name: Text) -> note: Text {
+  goal: "Hello {name}"
+  ensure note.contains(name)
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run welcome("Ana") -> note
+  ensure note.exists
+  return note
+}
+"#;
+    refused(
+        &format!(
+            "{lone}\ntest \"t\" {{\n  run welcome(name: \"Ana\") as owner\n  expect done\n}}\n"
+        ),
+        "is a task written on its own",
+    );
+    refused(
+        &lone.replace(
+            "run welcome(\"Ana\") -> note",
+            "spawn welcome(\"Ana\") -> note",
+        ),
+        "is a task written on its own",
+    );
+    let p = accepted(lone);
+    let started = Engine::live(&p).journal(&scratch("lone.jsonl")).run(
+        Some("welcome"),
+        &json!({"name": "Ana"}),
+        &json!({}),
+        "owner",
+    );
+    assert!(started.err().unwrap().contains("a workflow runs it"));
+
+    // A private set's tools, the same model named twice, and the privacy
+    // error's line.
+    let errs = Program::load(&project(
+        "private-tools",
+        &[
+            (
+                "main.spina",
+                "use roles { owner }\nmain {\n  call page(slug: \"x\") -> p: Text\n  return p\n}\n",
+            ),
+            (
+                "secret/t.spina",
+                "api web {\n  url: \"https://example.com\"\n  tool page(slug: Text) -> Text  get \"/p/{slug}\"  \"A page.\"\n}\n",
+            ),
+        ],
+    ))
+    .err()
+    .expect("refused");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("main.spina:3: the tool `page` is in `secret::t::web`")),
+        "{errs:?}"
+    );
+    let errs = Program::load(&project(
+        "two-models",
+        &[
+            (
+                "main.spina",
+                "let q = await huggingface::download(\"a/b\", \"x\")\nmain { return \"a\" }\n",
+            ),
+            (
+                "more.spina",
+                "let q = await huggingface::download(\"c/d\", \"y\")\n",
+            ),
+        ],
+    ))
+    .err()
+    .expect("refused");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("the model `q` is named twice")),
+        "{errs:?}"
+    );
+    let errs = Program::load(&project(
+        "private-line",
+        &[
+            (
+                "main.spina",
+                "use roles { owner }\n\nmain {\n  run m::x::b() -> r\n  return r\n}\n",
+            ),
+            ("m/x.spina", "workflow b() -> Text { return \"b\" }\n"),
+        ],
+    ))
+    .err()
+    .expect("refused");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("main.spina:4: `m::x::b` is private")),
+        "{errs:?}"
+    );
+
+    // `main -> Int { }`, and a module's own main.
+    let p = accepted("main -> Int { return 2 }");
+    assert!(matches!(
+        p.file.workflow("main").unwrap().out_type,
+        spina::ast::Type::Int
+    ));
+    let p = Program::load(&project(
+        "module-main",
+        &[
+            ("main.spina", "main { return \"outer\" }\n"),
+            ("m/x.spina", "public main { return \"inner\" }\n"),
+        ],
+    ))
+    .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(p.file.workflow("m::x::main").is_some());
+}

@@ -1144,6 +1144,9 @@ impl<'a> Checker<'a> {
                     format!("test \"{}\": no workflow `{}`", t.name, t.workflow),
                 ),
                 Some(w) => {
+                    if let Some(why) = w.not_startable() {
+                        self.err(t.line, format!("test \"{}\": {why}", t.name));
+                    }
                     for (arg, _) in &t.args {
                         if !w.params.iter().any(|p| &p.name == arg) {
                             self.err(
@@ -1538,6 +1541,13 @@ impl<'a> Checker<'a> {
                             if let (true, Some(Step::Task(t))) =
                                 (target.from_task, target.body.steps.first())
                             {
+                                // A run of its own (`spawn`) has no caller to
+                                // take them from.
+                                if r.background {
+                                    if let Some(why) = target.not_startable() {
+                                        self.err(r.line, format!("`spawn {}`: {why}", r.target));
+                                    }
+                                }
                                 if t.by.is_none() && !inh.has_agent {
                                     self.err(
                                         r.line,

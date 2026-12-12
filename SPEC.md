@@ -82,14 +82,19 @@ then in each folder above it, up to the top; anything else is reached by its
 path, `workflows::email::welcome_mail`, which is also looked for from the
 module outwards. So a file deeper down reads by plain name what is declared
 higher up, and the top's agents, roles and models are visible everywhere.
-Tools are found by their own name, whatever set holds them.
+Tools are found by their own name, whatever set holds them. What a file binds
+itself (a task's result, an input, a `let`, a loop's name, a test's `result`)
+is its own, even where its module declares the same name. In a module a name
+says one thing: two declarations of one name there are refused.
 
 **`public` and `private`.** What a module declares (`workflow`, `task`, `agent`,
 `type`, `rule`, `tools`, `api`, `signal`, a model's `let`) is seen by that
 module and the modules below it. `public` before the declaration lets any
 module reach it by its path; `private` says the default aloud. Reaching a
-private name from elsewhere is refused, with the name, its module and the word
-to add. What is declared at the top of the program is seen everywhere.
+private name from elsewhere is refused, with the file, the line, the name, its
+module and the word to add. A set of tools that is not public keeps its tools:
+naming one of them from outside is refused the same way. What is declared at
+the top of the program is seen everywhere.
 
 ```
 public workflow welcome_mail(name: Text) -> Text { ... }
@@ -117,12 +122,14 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 ```
 
 - `let name = await huggingface::download(repo, file)` names a model, for an
-  agent's `model:`. No other value is named at the top: values live inside
-  workflows.
+  agent's `model:`, once in the whole program. No other value is named at the
+  top: values live inside workflows.
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
   name, `run welcome(name, company) -> note`, from any workflow. Its agent and
   its failure policy are those of the workflow that runs it, unless it says
-  `by:` and `on fail` itself; the compiler checks each place it is run.
+  `by:` and `on fail` itself; the compiler checks each place it is run. Without
+  both, it is not the first workflow of a run: not from the command line, a
+  test or a `spawn`.
 - `main(inputs) -> Type { ... }` is `workflow main`, which `spina run` plays.
   Without `->` it hands back a `Text`; without inputs, `main { ... }`.
 

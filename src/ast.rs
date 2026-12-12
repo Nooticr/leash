@@ -809,3 +809,25 @@ pub struct ModelDecl {
     pub file: String,
     pub line: usize,
 }
+
+impl Workflow {
+    /// Why this workflow cannot be the first of a run: a task written on its
+    /// own takes its agent and failure policy from the workflow that runs it,
+    /// and as the first of a run (from the command line, a test, `spawn`)
+    /// none does.
+    pub fn not_startable(&self) -> Option<String> {
+        if !self.from_task {
+            return None;
+        }
+        let Some(Step::Task(t)) = self.body.steps.first() else {
+            return None;
+        };
+        if t.by.is_some() && t.on_fail.is_some() {
+            return None;
+        }
+        Some(format!(
+            "`{}` is a task written on its own: a workflow runs it (`run {}(...) -> x`) and gives it its agent and failure policy; to start it by itself, give it `by:` and `on fail`",
+            self.name, self.name
+        ))
+    }
+}

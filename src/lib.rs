@@ -118,10 +118,18 @@ impl Program {
         } else {
             PathBuf::from(path)
         };
+        // From the entry's full path: `main.spina` alone has the empty path
+        // for its folder, which names no folder at all.
         let root = entry
-            .parent()
-            .unwrap_or(Path::new("."))
             .canonicalize()
+            .ok()
+            .and_then(|e| e.parent().map(Path::to_path_buf))
+            .or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .map(|d| d.join(&entry))
+                    .and_then(|e| e.parent().map(Path::to_path_buf))
+            })
             .unwrap_or_default();
         // First the files and the names they declare: the entry, what it
         // imports, and every `.spina` under the program's directory (a
@@ -132,6 +140,8 @@ impl Program {
         let mut declared: std::collections::HashSet<String> = Default::default();
         let mut found_files: Vec<String> = vec![];
         let mut public: std::collections::HashSet<String> = Default::default();
+        // Each tool of a set that is not public: its name, its module, its set.
+        let mut private_tools: Vec<(String, String, String)> = vec![];
         let mut queue = vec![(entry.clone(), String::new())];
         let mut walked = false;
         loop {
@@ -167,7 +177,28 @@ impl Program {
                     format!("{module}::{name}")
                 }
             };
-            for n in parser::declared_names(&f) {
+            // In a module, a name says one thing: its `public` is then the
+            // declaration's, not the name's.
+            let list = parser::declared_list(&f);
+            if !module.is_empty() {
+                let mut sorted = list.clone();
+                sorted.sort();
+                if let Some(w) = sorted.windows(2).find(|w| w[0] == w[1]) {
+                    return Err(vec![format!(
+                        "{shown}: two declarations are named `{}` in `{module}`: in a module, a name says one thing",
+                        w[0]
+                    )]);
+                }
+                // A set of tools that is not public keeps its tools too.
+                for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
+                    if !f.public.contains(&e.name) {
+                        for t in &e.names {
+                            private_tools.push((t.clone(), module.clone(), full(&e.name)));
+                        }
+                    }
+                }
+            }
+            for n in list {
                 if f.public.contains(&n) {
                     public.insert(full(&n));
                 }
@@ -210,8 +241,8 @@ impl Program {
             };
             // What is not `public` is seen by its own module and those below
             // it only: reached from elsewhere, it is named in an error.
-            let hidden = std::cell::RefCell::new(Vec::<String>::new());
-            let resolve = |name: &str| -> Option<String> {
+            let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
+            let resolve = |name: &str, line: usize| -> Option<String> {
                 (0..=parts.len()).rev().find_map(|k| {
                     let cand = if k == 0 {
                         name.to_string()
@@ -226,7 +257,7 @@ impl Program {
                         || module == home
                         || module.starts_with(&format!("{home}::"));
                     if !below && !public.contains(&cand) {
-                        hidden.borrow_mut().push(cand.clone());
+                        hidden.borrow_mut().push((line, cand.clone()));
                     }
                     Some(cand)
                 })
@@ -236,12 +267,32 @@ impl Program {
             let mut hidden = hidden.into_inner();
             hidden.sort();
             hidden.dedup();
-            if let Some(name) = hidden.first() {
-                let (home, last) = name.rsplit_once("::").unwrap_or(("", name));
+            let here = if module.is_empty() {
+                "the program's top".to_string()
+            } else {
+                format!("`{module}`")
+            };
+            if let Some((line, name)) = hidden.first() {
+                let (home, _) = name.rsplit_once("::").unwrap_or(("", name));
                 return Err(vec![format!(
-                    "{shown}: `{name}` is private to `{home}`: write `public` before its declaration to use it from `{}`",
-                    if module.is_empty() { "the program's top".to_string() } else { module.clone() }
-                ) + &format!(" (`public ... {last}`)")]);
+                    "{shown}:{line}: `{name}` is private to `{home}`: write `public` before its declaration to use it from {here}"
+                )]);
+            }
+            // The tools of a set that is not public, named from outside its
+            // module: the same refusal.
+            let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
+            for t in crate::lexer::lex(&src).unwrap_or_default() {
+                if let lexer::Tok::Ident(n) = &t.tok {
+                    if let Some((_, home, set)) = private_tools
+                        .iter()
+                        .find(|(tool, home, _)| tool == n && !below(home))
+                    {
+                        return Err(vec![format!(
+                            "{shown}:{}: the tool `{n}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
+                            t.line
+                        )]);
+                    }
+                }
             }
             for import in &f.imports {
                 let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
@@ -309,8 +360,16 @@ impl Program {
         merged.roles.dedup();
         merged.context.sort();
         merged.context.dedup();
-        // `model: qwen`: the model named at the top of a file.
+        // `model: qwen`: the model named at the top of a file, once.
         let mut unknown = vec![];
+        for (i, m) in merged.models.iter().enumerate() {
+            if merged.models[..i].iter().any(|o| o.name == m.name) {
+                unknown.push(locate(
+                    &format!("line {}: the model `{}` is named twice", m.line, m.name),
+                    &files,
+                ));
+            }
+        }
         for a in &mut merged.agents {
             if let Some(name) = &a.model_ref {
                 match merged.models.iter().find(|m| &m.name == name) {
@@ -507,6 +566,9 @@ impl<'a> Engine<'a> {
         role: &str,
     ) -> Result<Run, String> {
         let wf = self.program.workflow(workflow)?;
+        if let Some(why) = wf.not_startable() {
+            return Err(why);
+        }
         // Asked before anything is played; told through the run's own record
         // once there is one, so that a run nobody watches does not vanish.
         let refused = self.host.preflight().err();
