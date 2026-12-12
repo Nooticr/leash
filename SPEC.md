@@ -477,7 +477,9 @@ A required tool marked `once` is no longer offered once it has answered:
 what is left is to hand in. And it has then done its work for the task, not
 for the attempt: a later attempt (after a refused hand-in, or a process that
 died) does not owe the call, may not make it again, and is told what was
-sent and what was answered. An open task (`explore`) cannot require a tool:
+sent and what was answered, in full. If the process died after the call
+left and before its answer came, the engine asks the very same call again
+under the same key: the work may be done, and only the tool can say. An open task (`explore`) cannot require a tool:
 each candidate would call it. Where the agent calls tools natively the list
 it is offered stays the same from turn to turn, and the rule is held by the
 engine alone.
@@ -496,6 +498,21 @@ writes under the shape cannot then hand in what these would refuse. The
 checks are made all the same: the shape is a help, the check is the rule.
 Nothing is derived for a task with a `fix`: its checks are about the fixed
 result, not about what is written.
+
+How much of a shape a server holds a reply to is the server's affair. The
+one tried here, llama-cpp-python, holds a type's choices, the lengths of
+texts and the sizes of lists; it ignores the least and the most of a number,
+which is why a short range of whole numbers is also said as its values; and
+it stops on a text pattern, so none is ever sent.
+
+**A model going round.** An agent that makes again the very call the engine
+has just refused (arguments a contract does not take, a tool that does not
+exist, a sum that cannot be worked out) will be refused again. After four in
+a row the attempt ends, with its turns left for the next one. Meanwhile a
+model served locally is asked with more variety, and if the call is to
+`calc`, what it may write is narrowed to the sums of the numbers the task
+can read, each by its name: it picks one. A tool server that says "not yet"
+is not the engine refusing, and may be asked as often as the turns allow.
 
 ### Open tasks: several candidates, one kept
 
@@ -843,7 +860,8 @@ imported add their lines to it.
   and makes it. On a no the task fails there and then: nothing is sent, no
   model is called to hear it, nothing is tried again, and the failure policy
   tells who it must. Asked again with other arguments, it is another call and
-  another question. With `timeout`, a question nobody answered in that time
+  another question, and the person is told it is the same call as one
+  already made. With `timeout`, a question nobody answered in that time
   is a no, said in the engine's name: a run does not wait on a person for
   ever, and a schedule is not held up by one forgotten question.
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
