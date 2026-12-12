@@ -2312,6 +2312,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "required": [t.out_name],
             }),
         });
+        if agent.tool_calls.as_deref() == Some("json") && t.fixes.is_empty() {
+            self.drawn_from(t, &mut tools);
+        }
         // One result of the right form, worked out now from what the task
         // can read. Shown as form, not as the answer.
         let example = t.example.as_ref().and_then(|(e, _)| self.eval(e).ok());
@@ -3583,8 +3586,110 @@ impl<'a, 'h> Runtime<'a, 'h> {
         sane(&mut schema);
         if shaped {
             listed(&mut schema);
+            // `tags.all(t => t.words == 1)`: each text of the list in so
+            // many words at most, said as a pattern the server writes under.
+            // Not for a text on its own: held to a pattern, a small model
+            // glues its words together rather than say less.
+            if matches!(&t.out_type, Type::List(inner) if **inner == Type::Text) {
+                for en in &t.ensures {
+                    let Ensure::Expr(e, _, _) = en else { continue };
+                    if let Some(n) = item_words(e, &t.out_name) {
+                        // No space, quote or backslash in a word: a pattern
+                        // a grammar can hold, and that keeps the JSON whole.
+                        let w = r#"[^ "\\]+"#;
+                        let pattern = if n <= 1 {
+                            format!("^{w}$")
+                        } else {
+                            format!("^{w}( {w}){{0,{}}}$", n - 1)
+                        };
+                        schema["items"]["pattern"] = json!(pattern);
+                    }
+                }
+            }
         }
         schema
+    }
+
+    /// `ensure check fetch_page(url: u).contains("{founded}")`: what the
+    /// result must be found in is known before it is written. For a server
+    /// that writes under a shape, a whole number (or a text) held to that is
+    /// offered as the numbers (or the sentences) the answer holds: a small
+    /// model then picks the year on the page rather than one it remembers.
+    /// The check is made all the same; its answer is the same call's.
+    fn drawn_from(&mut self, t: &Task, tools: &mut [ToolSpec]) {
+        let out = t.out_name.clone();
+        for en in &t.ensures {
+            let Ensure::Expr(Expr::Call(src, m, args), _, _) = en else {
+                continue;
+            };
+            if m != "contains" || !matches!(&**src, Expr::Check(..)) {
+                continue;
+            }
+            let [Arg::Expr(x)] = args.as_slice() else {
+                continue;
+            };
+            let target = match x {
+                Expr::Str(parts) if parts.len() == 1 => match &parts[0] {
+                    Part::Expr(e) => e,
+                    _ => continue,
+                },
+                e => e,
+            };
+            let field = match target {
+                Expr::Var(v) if *v == out => None,
+                Expr::Field(o, f) if matches!(&**o, Expr::Var(v) if *v == out) => Some(f.clone()),
+                _ => continue,
+            };
+            let mut read = vec![];
+            expr::reads(src, &mut vec![], &mut read);
+            if read.contains(&out) {
+                continue;
+            }
+            let Ok(Value::String(text)) = self.eval(src) else {
+                continue;
+            };
+            let Some(submit) = tools.iter_mut().find(|s| s.name == "submit") else {
+                return;
+            };
+            let mut slot = &mut submit.schema["properties"][out.as_str()];
+            if let Some(f) = &field {
+                slot = &mut slot["properties"][f.as_str()];
+            }
+            let choices: Vec<Value> = match slot["type"].as_str() {
+                Some("integer") => {
+                    let lo = slot["minimum"].as_i64().unwrap_or(i64::MIN);
+                    let hi = slot["maximum"].as_i64().unwrap_or(i64::MAX);
+                    let mut seen = vec![];
+                    for w in text.split(|c: char| !c.is_ascii_digit()) {
+                        if let Ok(n) = w.parse::<i64>() {
+                            if n >= lo && n <= hi && !seen.contains(&n) {
+                                seen.push(n);
+                            }
+                        }
+                    }
+                    seen.into_iter().map(Value::from).collect()
+                }
+                Some("string") => {
+                    let mut seen: Vec<String> = vec![];
+                    for piece in text.split(['.', '!', '?', '\n']) {
+                        let piece = piece.trim();
+                        if !piece.is_empty() && !seen.iter().any(|s| s == piece) {
+                            seen.push(piece.to_string());
+                        }
+                    }
+                    if seen.len() > 200 {
+                        continue;
+                    }
+                    seen.into_iter().map(Value::from).collect()
+                }
+                _ => continue,
+            };
+            // Nothing on the page fits: the shape says nothing more, and the
+            // check will say why.
+            if !choices.is_empty() {
+                slot["enum"] = Value::Array(choices);
+            }
+        }
     }
 
     /// The task's `fix` lines, applied to a result of the right type before
@@ -3881,5 +3986,35 @@ fn sum_for(tool: &str, args: &Value, result: &str) -> Value {
             a
         }
         _ => args.clone(),
+    }
+}
+
+/// `out.all(t => t.words == 1)` or `<= n` (`&&` with other checks): the most
+/// words each text of the result may have.
+fn item_words(e: &Expr, out: &str) -> Option<i64> {
+    match e {
+        Expr::Binary(l, "&&", r) => item_words(l, out).or_else(|| item_words(r, out)),
+        Expr::Call(o, m, args) if m == "all" && matches!(&**o, Expr::Var(v) if v == out) => {
+            let [Arg::Lambda(x, body)] = args.as_slice() else {
+                return None;
+            };
+            let Expr::Binary(l, op, r) = body else {
+                return None;
+            };
+            let (Expr::Field(w, f), Expr::Lit(Value::Number(n))) = (&**l, &**r) else {
+                return None;
+            };
+            if f != "words" || !matches!(&**w, Expr::Var(v) if v == x) {
+                return None;
+            }
+            let n = n.as_i64()?;
+            let most = match *op {
+                "==" | "<=" => n,
+                "<" => n - 1,
+                _ => return None,
+            };
+            (most >= 1).then_some(most)
+        }
+        _ => None,
     }
 }

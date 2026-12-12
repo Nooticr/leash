@@ -11254,3 +11254,75 @@ workflow main(quantity: Int = 3, unit: Int = 4250) -> Int {{
         "{out:?}"
     );
 }
+
+/// Qwen2.5 0.5B gave 2019 for a company the page said began in 2017, and
+/// three tags of two words where one was asked: what a check holds the
+/// result to is now part of what a server that writes under a shape is told.
+#[test]
+fn a_small_model_is_offered_only_what_its_checks_would_take() {
+    let (page, _) = http_service(vec![(
+        200,
+        r#""Atelier Nord began in 2017 in Lyon. Some 40 people work there.""#,
+    )]);
+    let (url, seen) = model_server(vec![
+        said(r#"{"tool": "submit", "args": {"founded": 2017}}"#),
+        said(r#"{"tool": "submit", "args": {"quote": "Atelier Nord began in 2017 in Lyon"}}"#),
+        said(r#"{"tool": "submit", "args": {"tags": ["bikes", "Lyon"]}}"#),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 3 }}
+api site {{
+  url: "{page}"
+  tool about() -> Text  get "/about"  "The company's page."
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task year -> founded: Int {{
+    goal: "The year it began"
+    tools: []
+    ensure founded > 1900 && founded < 2026
+    ensure check about().contains("{{founded}}")
+  }}
+  task cite -> quote: Text {{
+    goal: "A sentence from the page"
+    tools: []
+    ensure check about().contains(quote)
+  }}
+  task tag -> tags: List<Text> {{
+    goal: "Two tags"
+    tools: []
+    ensure tags.len == 2
+    ensure tags.all(t => t.words == 1)
+  }}
+  ensure quote.exists
+  return "{{founded}} {{tags.join(\", \")}}"
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("drawn.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == &json!("2017 bikes, Lyon")),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    let shape = |i: usize| seen[i]["response_format"]["json_schema"]["schema"].clone();
+    // Only the numbers on the page that the bounds allow: 40 is not a year.
+    assert_eq!(shape(0)["properties"]["founded"]["enum"], json!([2017]));
+    assert_eq!(
+        shape(1)["properties"]["quote"]["enum"],
+        json!([
+            "Atelier Nord began in 2017 in Lyon",
+            "Some 40 people work there"
+        ])
+    );
+    assert_eq!(
+        shape(2)["properties"]["tags"]["items"]["pattern"],
+        json!(r#"^[^ "\\]+$"#)
+    );
+}

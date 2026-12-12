@@ -671,7 +671,14 @@ that could not be the answer.
 **What a check says, said in the shape.** Some of what a task's checks ask
 can be said in the shape of its result, and is: a text that may not be
 empty, `out.len <= N`, the bounds of a number (`y > 1900 && y < 2026`), the
-size of a list (`tags.len == 3`), a type's choices. A model server that
+size of a list (`tags.len == 3`), a type's choices, and, to a server that
+writes under a shape (`tool_calls: json`), the words of each text of a list
+(`tags.all(t => t.words == 1)`). And where a check says the result is found
+in what a tool answers (`ensure check about().contains("{founded}")`, or
+`.contains(quote)`), the tool is asked before the model writes and the
+result is offered as the whole numbers in that answer the bounds allow, or
+as its sentences: a small model then takes the year on the page, not one it
+remembers. A model server that
 writes under the shape, and holds to all of it, cannot then hand in what
 these would refuse; how much a server holds to is said below. The
 checks are made all the same: the shape is a help, the check is the rule.
@@ -682,7 +689,10 @@ How much of a shape a server holds a reply to is the server's affair. The
 one tried here, llama-cpp-python, holds a type's choices, the lengths of
 texts and the sizes of lists; it ignores the least and the most of a number,
 which is why a short range of whole numbers is also said as its values; and
-it stops on a text pattern, so none is ever sent.
+and a text pattern it cannot read stops it outright (`\s` in a class
+did), so the one pattern sent, for the words of a list's texts, uses a plain
+class (`[^ "\\]+`). A text on its own is never held to a pattern: under one,
+a small model glued its words together rather than say fewer.
 
 **A model going round.** An agent that makes again the very call the engine
 has just refused for a reason that cannot change (arguments a contract does
