@@ -143,11 +143,10 @@ impl Host for Guard<'_> {
             return Err(format!("`{full}` blocked by gate: {src}"));
         }
         let key = format!("{full}\u{0}{args}");
-        if !self.keep {
-            // Already asked for this attempt, and on the record then.
-            if let Some(v) = self.early.get(&key) {
-                return Ok(v.clone());
-            }
+        // Already asked for this attempt, and on the record then: two
+        // checks on one page ask it once.
+        if let Some(v) = self.early.get(&key) {
+            return Ok(v.clone());
         }
         let began = Instant::now();
         // The engine's own tools answer here, past the gate and on the
@@ -2209,7 +2208,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Err(Stop::Waiting);
             }
             let attempt = failed + self.journal.interrupted(&a) + 1;
-            match self.attempt(t, agent, &a, &p, attempt) {
+            let done = self.attempt(t, agent, &a, &p, attempt);
+            // What was asked for this attempt is its own: a later check
+            // (the workflow's, a person's answer) asks again.
+            self.early.clear();
+            match done {
                 Ok((output, turns)) => {
                     self.finish(t, &a, &p, output, attempt, turns, &agent.name, level);
                     return Ok(());

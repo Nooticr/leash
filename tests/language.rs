@@ -11414,3 +11414,89 @@ workflow main() -> Text {{
     assert_eq!(shape(0)["properties"]["c"]["enum"], json!(["red", "blue"]));
     assert_eq!(shape(1)["properties"]["q"]["enum"], json!(["2017"]));
 }
+
+#[test]
+fn a_later_check_asks_the_page_again() {
+    let (page, sent) = http_service(vec![
+        (200, r#""Founded in 2017.""#),
+        (200, r#""Founded in 1999.""#),
+    ]);
+    let (url, _) = model_server(vec![said(
+        r#"{"tool": "submit", "args": {"founded": 2017}}"#,
+    )]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 2 }}
+api site {{
+  url: "{page}"
+  tool about() -> Text  get "/about"  "The company's page."
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task year -> founded: Int {{
+    goal: "g"
+    tools: []
+    ensure check about().contains("{{founded}}")
+  }}
+  ensure check about().contains("{{founded}}")
+  return "ok"
+}}"#
+    );
+    let p = accepted(&src);
+    let j = scratch("r28a.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let journal = std::fs::read_to_string(&j).unwrap();
+    assert_eq!(
+        sent.lock().unwrap().len(),
+        2,
+        "workflow-level check must ask the page again"
+    );
+    assert_eq!(journal.matches(r#""kind":"tool.called""#).count(), 2);
+    // The page changed in between: the workflow's own check sees it.
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+}
+
+#[test]
+fn two_early_checks_on_one_page_ask_it_once() {
+    let (page, sent) = http_service(vec![(200, r#""Founded in 2017 in Paris.""#)]);
+    let (url, _) = model_server(vec![said(
+        r#"{"tool": "submit", "args": {"t": {"year": 2017, "city": "Paris"}}}"#,
+    )]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 2 }}
+api site {{
+  url: "{page}"
+  tool about() -> Text  get "/about"  "The company's page."
+}}
+use roles {{ owner }}
+type Firm {{ year: Int, city: Text }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task year -> t: Firm {{
+    goal: "g"
+    tools: []
+    ensure check about().contains("{{t.year}}")
+    ensure check about().contains(t.city)
+  }}
+  ensure t.exists
+  return "ok"
+}}"#
+    );
+    let p = accepted(&src);
+    let j = scratch("r28b.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let journal = std::fs::read_to_string(&j).unwrap();
+    assert_eq!(sent.lock().unwrap().len(), 1, "asked once");
+    assert_eq!(journal.matches(r#""kind":"tool.called""#).count(), 1);
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+}
