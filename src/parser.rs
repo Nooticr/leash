@@ -54,9 +54,15 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
     let mut block = vec![0usize; toks.len()];
     let mut locals: std::collections::HashSet<(usize, String)> = Default::default();
     let mut depth = 0i32;
+    let mut parens = 0i32;
     let mut current = 0usize;
     for (i, slot) in declares.iter_mut().enumerate() {
         block[i] = current;
+        if sym(toks.get(i), "(") {
+            parens += 1;
+        } else if sym(toks.get(i), ")") {
+            parens -= 1;
+        }
         if sym(toks.get(i), "{") {
             depth += 1;
         } else if sym(toks.get(i), "}") {
@@ -71,7 +77,12 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
         // An item with no braces of its own (`rule r(x: T) = ...`, `type K
         // = "a" | "b"`, `let m = ...`) ends where the next item begins: what
         // it binds stays with it.
+        // Where an item can begin: outside any brace and bracket, not a
+        // field (`e.signal`), not an input (`rule ok(n: Int, team: Int)`).
         if depth == 0
+            && parens == 0
+            && !(i > 0 && sym(toks.get(i - 1), "."))
+            && !sym(toks.get(i + 1), ":")
             && matches!(
                 name.as_str(),
                 "workflow"

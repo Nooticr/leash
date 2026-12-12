@@ -3151,7 +3151,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // `answer: [calc]`: an answer that, handed in, would pass
                 // every check of the task is handed in. Asked quietly: an
                 // answer that would not is only an answer, as before.
-                if !is_error && submitted.is_none() && t.answer_from.contains(&call.name) {
+                // Not before the tools the task requires have answered: a
+                // taken answer is a hand-in, and waits for them like one.
+                if !is_error
+                    && submitted.is_none()
+                    && t.answer_from.contains(&call.name)
+                    && t.requires.iter().all(|r| answered_by.contains(r))
+                {
                     let v = serde_json::from_str::<Value>(content.trim())
                         .unwrap_or_else(|_| Value::from(content.trim()));
                     if self.would_pass(t, &v) {
@@ -3586,6 +3592,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// something of another type, changes nothing: the result is judged as
     /// it was handed in.
     fn fixed(&mut self, t: &'a Task, v: Value, a: &str, p: &str, n: u32) -> Value {
+        let now = self.fix_quietly(t, v.clone());
+        if now != v {
+            // On record: what the agent handed in is not what went on.
+            self.emit(a, p, "output.fixed", n, json!({"from": v, "to": now}));
+        }
+        now
+    }
+
+    /// What the task's `fix` makes of `v`, with nothing written down.
+    fn fix_quietly(&mut self, t: &'a Task, v: Value) -> Value {
         // One of a few texts handed in as " Bug " is a text a fix can make
         // into one of them: it is fixed first and held to its choices after.
         let chosen = matches!(&t.out_type, Type::Named(n)
@@ -3605,10 +3621,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     now = next;
                 }
             }
-        }
-        if now != v {
-            // On record: what the agent handed in is not what went on.
-            self.emit(a, p, "output.fixed", n, json!({"from": v, "to": now}));
         }
         now
     }
@@ -3708,6 +3720,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// every check, which for a task that takes its answer from a tool cost
     /// nothing (the compiler sees to it). Nothing is written down.
     fn would_pass(&mut self, t: &'a Task, v: &Value) -> bool {
+        // Judged as it would be handed in: after the task's `fix`.
+        let v = &self.fix_quietly(t, v.clone());
         if conform(v, &t.out_type, self.file).is_err() {
             return false;
         }

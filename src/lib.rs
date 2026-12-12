@@ -300,8 +300,39 @@ impl Program {
                 } else if is(i, "]") {
                     in_list = false;
                 }
-                let named_as_tool = in_list
-                    || (i > 0 && matches!(word(i - 1), Some("call" | "check" | "calls" | "tool")));
+                // A check written inside a string (`"{check page(...)}"`) is
+                // a check all the same.
+                if let lexer::Tok::Str(text) = &t.tok {
+                    let mut rest = text.as_str();
+                    while let Some(at) = rest.find("check") {
+                        let after = &rest[at + 5..];
+                        let before_ok = rest[..at]
+                            .chars()
+                            .last()
+                            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+                        let name: String = after
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if before_ok && after.starts_with(char::is_whitespace) && !name.is_empty() {
+                            if let Some((_, home, set)) = private_tools
+                                .iter()
+                                .find(|(tool, home, _)| tool == &name && !below(home))
+                            {
+                                return Err(vec![format!(
+                                    "{shown}:{}: the tool `{name}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
+                                    t.line
+                                )]);
+                            }
+                        }
+                        rest = after;
+                    }
+                }
+                // A test's `calls page(...)` and `tool page returns ...` stand
+                // in for the tool and reach nothing: a test may name any.
+                let named_as_tool =
+                    in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
                 if !named_as_tool {
                     continue;
                 }
@@ -483,7 +514,10 @@ impl Program {
                     .file
                     .workflows
                     .iter()
-                    .find(|w| !w.name.contains("::") || self.file.public.contains(&w.name))
+                    .find(|w| {
+                        !w.from_task
+                            && (!w.name.contains("::") || self.file.public.contains(&w.name))
+                    })
                     .ok_or_else(|| {
                         "this program has no workflow to start from outside: write `main { ... }`, or `public` before a module's workflow".to_string()
                     })?,

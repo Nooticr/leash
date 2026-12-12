@@ -10548,6 +10548,116 @@ test "t" {
         ],
         true,
     );
+    // What the review of `answer:` found (#21). A brace-less rule's input
+    // named like an item keyword is an input.
+    play(
+        "an_input_named_team",
+        &[
+            (
+                "m/x.spina",
+                r#"rule n(t: Int) = t > 1000
+rule ok(n: Int, team: Int) = n > 100
+public workflow go(v: Int) -> Int {
+  on fail { notify owner "x"  abort }
+  ensure ok(v, 0)
+  return v
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Int {
+  on fail { notify owner "x"  abort }
+  run m::x::go(500) -> out
+  ensure out > 0
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == 500
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    // A check inside a string reaches a private tool all the same.
+    let text = play(
+        "a_private_tool_checked_in_a_string",
+        &[
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task t(u: Text) -> note: Text {
+  goal: "x {u}"
+  ensure "{check page(slug: u)}".contains(note)
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run t("home") -> n
+  ensure n.exists
+  return n
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+test "t" {
+  run main() as owner
+  tool page returns "bye"
+  task t returns "hello"
+  expect done
+}
+"#,
+            ),
+        ],
+        false,
+    );
+    assert!(text.contains("private to `secret::t`"), "{text}");
+    // A test may stand in for any tool: a stub reaches nothing.
+    play(
+        "a_test_stubs_a_private_tool",
+        &[
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Text {
+  on fail { notify owner "x"  abort }
+  run secret::t::go("home") -> n
+  ensure n.exists
+  return n
+}
+test "t" {
+  run main() as owner
+  tool page returns "hello"
+  expect result == "hello"
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+public workflow go(u: Text) -> Text {
+  on fail { notify owner "x"  abort }
+  call page(slug: u) -> body: Text
+  ensure body.exists
+  return body
+}
+"#,
+            ),
+        ],
+        true,
+    );
     let text = play(
         "a_private_tool_called_from_outside",
         &[
@@ -10657,5 +10767,70 @@ workflow main(quantity: Int = 3, unit: Int = 4250) -> Int {{
     refused(
         &src("http://x", "answer: [word_count]"),
         "not one of its `tools`",
+    );
+}
+
+// What the review of `answer:` found (#21): a taken answer waits for the tools
+// the task requires, and is judged as it would be handed in, after `fix`.
+#[test]
+fn a_taken_answer_is_a_hand_in_in_every_way() {
+    let src = |url: &str, extra: &str, check: &str| {
+        format!(
+            r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 3 }}
+use roles {{ owner }}
+use tools {{ calc, word_count }}
+workflow main(quantity: Int = 3, unit: Int = 4250) -> Int {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task compute -> total: Int {{
+    goal: "The total in cents"
+    tools: [calc, word_count]
+    answer: [calc]
+    {extra}
+    ensure {check}
+  }}
+  ensure total > 0
+  return total
+}}"#
+        )
+    };
+    let play = |script: Vec<Value>, extra: &str, check: &str| {
+        let (url, seen) = model_server(script);
+        let p = accepted(&src(&url, extra, check));
+        let r = Engine::live(&p)
+            .journal(&scratch("taken.jsonl"))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        let turns = seen.lock().unwrap().len();
+        (r.outcome, turns)
+    };
+    let calc = |e: &str| {
+        said(&format!(
+            r#"{{"tool": "calc", "args": {{"expression": "{e}"}}}}"#
+        ))
+    };
+    let count = said(r#"{"tool": "word_count", "args": {"text": "a b"}}"#);
+    // Required first: the right sum before `word_count` is only an answer.
+    let (out, turns) = play(
+        vec![calc("3 * 4250"), count.clone(), calc("3 * 4250")],
+        "requires: [word_count]",
+        "total == quantity * unit",
+    );
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == &json!(12750)),
+        "{out:?}"
+    );
+    assert_eq!(turns, 3);
+    // After `fix`: 12999 would become 13000 and fail, so it is only an
+    // answer; 12750 becomes 12751, which passes, and is taken.
+    let (out, _) = play(
+        vec![calc("12999 * 1"), calc("3 * 4250")],
+        "fix: total + 1",
+        "total < 13000",
+    );
+    assert!(
+        matches!(&out, Outcome::Done(v) if v == &json!(12751)),
+        "{out:?}"
     );
 }
