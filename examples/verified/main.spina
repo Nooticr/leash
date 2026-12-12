@@ -2,12 +2,12 @@ agent worker { provider: anthropic model: "claude-haiku-5-5" key: ANTHROPIC_API_
 
 tools web {
   url: "http://127.0.0.1:7900/mcp"
-  tool fetch_page { describe: "Read one page of a company's site." input { url: Text } output: Text }
+  tool fetch_page(url: Text) -> Text   "Read one page of a company's site."
 }
 
 use roles { owner }
 
-policy { tools verified only }
+policy { only verified tools }
 
 workflow main(company: Text) -> Text {
   agent: worker

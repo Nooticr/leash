@@ -13,13 +13,15 @@ use roles { owner }
 
 workflow welcome(name: Text, company: Text) -> Text {
   agent: writer
-  on fail { retry 2 then ask owner "The note is not getting there" { retry | provide | abort } }
+  on fail {
+    retry 2
+    ask owner "The note is not getting there" { retry | provide | abort }
+  }
 
-  task draft -> note: Text {
-    goal:  "A two-sentence welcome note for {name}, who just joined {company}"
-    tools: []
-    ensure note.contains(name)
-    ensure note.words <= 40
+  note: Text = task draft {
+    goal: "A two-sentence welcome note for {name}, who just joined {company}"
+    ensure note.contains(name)   else "the note names the person"
+    ensure note.words <= 40      else "at most forty words"
   }
 
   ask owner -> ok: Approval { label: "Send this note?" show: note }

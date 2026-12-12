@@ -171,7 +171,9 @@ decodes under a schema cannot then write anything else: no `{}` for a text,
 no tool that does not exist. Servers take this in different ways
 (`json_schema`; `json_object` with a schema; plain JSON): the engine asks the
 strictest first, steps down when the request itself is refused, and
-remembers. With a server that takes none, the shape is asked for in words
+remembers what the first reply settled, for that server and that model. A
+request refused however the shape is said settles nothing. With a server
+that takes none, the shape is asked for in words
 only, as before.
 
 ## 3. Tools and the application's code
@@ -244,6 +246,16 @@ tools web {
 }
 ```
 
+The same contract can be written like a function, which is how the examples
+write it: what the tool takes, what it answers, then `once`, an api tool's
+request, and the words the agent is told.
+
+```
+tool fetch_page(url: Text) -> Text   "Read one page of a company's site."
+tool record_entry(book: Text, order_id: Text, total_cents: Int) -> Text once   "Write an entry."
+tool add_note(id: Int, body: Text) -> Text once   post "/contacts/{id}/notes"   "Add a note."
+```
+
 This is the tool's **contract**. A tool with one needs no place in `use:`.
 An `api` tool has had one all along (its `describe` and `input`); `output:`
 is new to both.
@@ -294,7 +306,7 @@ with no server behind them:
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `calc` | `expression: Text` (numbers, `+ - * / %`, brackets) | `Text`: the result. Whole numbers are exact up to 38 digits, and an error beyond; a division that does not come out even is a decimal, as close as a machine holds it |
+| `calc` | `expression: Text` (numbers, `+ - * / %`, brackets) | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`). A division with no end is cut after twelve places and ends in `...`. Numbers too large to hold exactly are an error, never a rounded answer |
 | `sum` | `numbers: List<Int>` | `Int` |
 | `word_count` | `text: Text` | `Int` |
 | `char_count` | `text: Text` | `Int` |
@@ -332,8 +344,9 @@ A new run is put on record as failed and its people are told, like for any
 failure; a run that was under way stays as it was, its people are told, and
 it is picked up once a person has read what changed and locked again. Until
 then it is `held` (`run.held`, with the reason): `spina status` and the
-server say so, the server looks at it again every half minute, and a
-schedule does not wait behind it.
+server say so, and the server looks at it again every half minute, reading
+the lock as it then is. A schedule waits behind a held run as behind any run
+that has not ended.
 The lock is committed with the program. An `api` has no entry in it: its
 tools are the program's own words, and the plan's fingerprint covers them.
 
@@ -389,6 +402,20 @@ with the choices. It is a text wherever a text goes (`kind.upper`,
 `Ticket { kind: "other" }`, is refused before anything runs. An agent is
 shown the choices as the shape of what it hands in.
 
+**The result first.** A task can say what it makes before its name, as any
+value is named, and lists tools only when it has some:
+
+```
+note: Text = task draft {
+  goal: "A welcome note for {name}"
+  ensure note.words <= 40   else "at most forty words"
+}
+```
+
+`task draft -> note: Text { … }` is the same task. `else "…"` after an
+`ensure` is what the check means in plain words: the agent is told it with
+the check, and it is in the reason when the check fails.
+
 **`fix`.** What a program does exactly and an agent does not, done by the
 engine on the result before it is checked:
 
@@ -403,8 +430,12 @@ task slogan -> line: Text {
 ```
 
 Each `fix` is an expression over the result that gives a value of the same
-type; they are applied in turn, to a result of the right type, and reach no
-tool. What was handed in and what went on are both on record (`output.fixed`).
+type; they are applied in turn, to a result of the right type (or, for one
+of a few texts, to any text, so that ` Bug ` can be made into `bug`), and
+reach no tool. A person's `provide` goes through them too. The agent is told
+its result will be fixed, and when a fixed result is refused, what it had
+become. What was handed in and what went on are both on record
+(`output.fixed`).
 A fix does not make a wrong answer right; it does what trimming, cutting and
 lower-casing can do.
 
@@ -639,8 +670,15 @@ on finalize { call archive_run }                       // this workflow ends, do
 is refused.
 
 ```
-on fail { retry 2 then escalate to senior then notify owner "…" then abort }
+on fail {
+  retry 2
+  escalate to senior
+  notify owner "…"
+  abort
+}
 ```
+
+(`then` between the steps is optional: one line, or one step a line.)
 
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
 goes to the named agent, which has as many, and is given everything that was
@@ -712,6 +750,20 @@ policy {
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
   tools verified only                                    // no tool that was not verified
+}
+```
+
+Each line can also be written as the sentence it is; both spellings are
+read, and mean the same:
+
+```
+policy {
+  owner approves mail.* within 24h
+  at most 20 calls to mail.*
+  at most 300 turns
+  at most 2.00 USD
+  at most 20.00 USD per day
+  only verified tools
 }
 ```
 

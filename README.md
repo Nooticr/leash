@@ -19,13 +19,15 @@ choose the next step, drop one, or declare itself done.
 ```
 workflow welcome(name: Text, company: Text) -> Text {
   agent: writer
-  on fail { retry 2 then ask owner "The note is not getting there" { retry | provide | abort } }
+  on fail {
+    retry 2
+    ask owner "The note is not getting there" { retry | provide | abort }
+  }
 
-  task draft -> note: Text {
-    goal:  "A two-sentence welcome note for {name}, who just joined {company}"
-    tools: []
-    ensure note.contains(name)          // "done" is the engine's verdict,
-    ensure note.words <= 40             // not the agent's
+  note: Text = task draft {
+    goal: "A two-sentence welcome note for {name}, who just joined {company}"
+    ensure note.contains(name)   else "the note names the person"   // "done" is the engine's
+    ensure note.words <= 40      else "at most forty words"         // verdict, not the agent's
   }
 
   ask owner -> ok: Approval { label: "Send this note?" show: note }
@@ -139,7 +141,9 @@ keeps compiling. [`SPEC.md`](SPEC.md) is the reference.
 
 **Agents, tools and types** (SPEC §2, §3). An agent is a model behind one of
 three doors: `anthropic`, `openai` (any compatible server, local models
-included) or `http`. A tool comes from an MCP server or from a plain HTTP API.
+included) or `http`. A tool comes from an MCP server or from a plain HTTP API,
+and is written like a function: what it takes, what it answers, and the words
+the agent is told about it.
 
 ```
 agent worker {
@@ -149,13 +153,16 @@ agent worker {
   price { input: "0.10" output: "0.50" currency: USD }   // per million tokens
 }
 
-tools web { url: "https://tools.example/mcp" use: [fetch_page] }
+tools web {
+  url: "https://tools.example/mcp"
+  tool fetch_page(url: Text) -> Text   "Read one page of a site."
+}
 
 api crm {
   url: "https://api.crm.example/v2"
   key: CRM_TOKEN
-  tool find_contact { get "/contacts/{email}" input { email: Text } }
-  tool add_note     { post "/contacts/{id}/notes" input { id: Int, body: Text } }
+  tool find_contact(email: Text) -> Contact     get "/contacts/{email}"       "Find a contact by its email."
+  tool add_note(id: Int, body: Text) -> Text once   post "/contacts/{id}/notes"   "Add a note to a contact."
 }
 
 type Contact { id: Int, name: Text, company: Text }
@@ -202,7 +209,11 @@ follow it and decide. `ask` stops the run until a person answers.
 ```
 use roles { owner, marketing }
 
-on fail { retry 2 then notify owner "The note did not get there" then abort }
+on fail {
+  retry 2
+  notify owner "The note did not get there"
+  abort
+}
 ```
 
 **Rules for every run** (SPEC §8). The policy is written once and holds
@@ -210,10 +221,10 @@ everywhere: approvals before a tool call, ceilings on calls, turns and money.
 
 ```
 policy {
-  approve tool_call crm.add_note by owner timeout 24h
-  limit tool_call crm.add_note to 20
-  limit money "2.00" USD
-  limit money "20.00" USD per day
+  owner approves crm.add_note within 24h
+  at most 20 calls to crm.add_note
+  at most 2.00 USD
+  at most 20.00 USD per day
 }
 ```
 
@@ -221,16 +232,16 @@ policy {
 A tool gets a contract in the program: the agent reads the program's words for
 it, never the server's, and arguments and answers are held to its types.
 `spina tools lock` records what each MCP server says of its tools; a run does
-not begin if that changed. With `tools verified only`, the compiler refuses
+not begin if that changed. With `only verified tools`, the compiler refuses
 any tool without a contract, a test and a lock entry.
 
 ```
 tools web {
   url: "http://127.0.0.1:7900/mcp"
-  tool fetch_page { describe: "Read one page of a company's site." input { url: Text } output: Text }
+  tool fetch_page(url: Text) -> Text   "Read one page of a company's site."
 }
 
-policy { tools verified only }
+policy { only verified tools }
 ```
 
 **For small models** (SPEC §2, §4, §7). A type can be one of a few texts; the

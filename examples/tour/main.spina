@@ -9,13 +9,16 @@ agent worker {
   price { input: "0.10" output: "0.50" currency: USD }   // per million tokens
 }
 
-tools web { url: "https://tools.example/mcp" use: [fetch_page] }
+tools web {
+  url: "https://tools.example/mcp"
+  tool fetch_page(url: Text) -> Text   "Read one page of a site."
+}
 
 api crm {
   url: "https://api.crm.example/v2"
   key: CRM_TOKEN
-  tool find_contact { get "/contacts/{email}" input { email: Text } }
-  tool add_note     { post "/contacts/{id}/notes" input { id: Int, body: Text } }
+  tool find_contact(email: Text) -> Contact     get "/contacts/{email}"       "Find a contact by its email."
+  tool add_note(id: Int, body: Text) -> Text once   post "/contacts/{id}/notes"   "Add a note to a contact."
 }
 
 use roles { owner, marketing }
@@ -34,15 +37,19 @@ team {
 }
 
 policy {
-  approve tool_call crm.add_note by owner timeout 24h
-  limit tool_call crm.add_note to 20
-  limit money "2.00" USD
-  limit money "20.00" USD per day
+  owner approves crm.add_note within 24h
+  at most 20 calls to crm.add_note
+  at most 2.00 USD
+  at most 20.00 USD per day
 }
 
 workflow note_for(email: Text) -> Text {
   agent: worker
-  on fail { retry 2 then notify owner "The note did not get there" then abort }
+  on fail {
+    retry 2
+    notify owner "The note did not get there"
+    abort
+  }
 
   call find_contact(email: email) -> who: Contact
   let first = who.name.split(" ").first
