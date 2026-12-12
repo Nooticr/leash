@@ -63,7 +63,7 @@ impl Kind {
             (Kind::Text, false) => crate::serve_local::DEFAULT,
             (Kind::Text, true) => "llama-server -m {model} -mm {with} --port {port} --ctx-size 8192",
             (Kind::SpeechToText, _) => {
-                "whisper-server -m {model} --port {port} --inference-path /v1/audio/transcriptions --language auto --convert"
+                "whisper-server -m {model} --port {port} --inference-path /v1/audio/transcriptions --language auto"
             }
             (Kind::TextToSpeech, false) => "llama-server -m {model} --port {port}",
             (Kind::TextToSpeech, true) => "llama-server -m {model} -mm {with} --port {port}",

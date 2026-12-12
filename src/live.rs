@@ -1346,6 +1346,13 @@ impl Host for LiveHost {
         ))
     }
 
+    fn prepare(&mut self, agent: &AgentDecl) -> Result<(), String> {
+        if agent.provider == "local" {
+            self.servers.start(agent, self.file.root.as_deref())?;
+        }
+        Ok(())
+    }
+
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         if let Some(kind) = req.agent.does {
             return self.media(req, kind);

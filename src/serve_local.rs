@@ -67,6 +67,25 @@ fn with_path(a: &AgentDecl) -> Result<Option<String>, String> {
     }
 }
 
+/// Everything an agent's model needs on this machine, put in place without
+/// starting it: its server (built if the machine has none) and its files.
+/// Answers what was made ready, in words.
+pub fn ready(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> {
+    let template = command(a);
+    let asked = template.split_whitespace().next().unwrap_or_default();
+    let built = crate::server_build::resolve(asked)?;
+    let model = model_path(a, root)?;
+    let with = with_path(a)?;
+    Ok(format!(
+        "`{asked}`{}; {model}{}",
+        match &built {
+            Some(p) => format!(" ({})", p.display()),
+            None => String::new(),
+        },
+        with.map(|w| format!(", {w}")).unwrap_or_default()
+    ))
+}
+
 /// How an agent's model is served: what the agent says, else what the
 /// catalogue says of the model, else the way of its kind.
 pub fn command(a: &AgentDecl) -> String {
@@ -74,7 +93,15 @@ pub fn command(a: &AgentDecl) -> String {
     a.serve
         .clone()
         .or_else(|| a.served.clone())
-        .unwrap_or_else(|| kind.serve(a.with.is_some()).to_string())
+        .unwrap_or_else(|| {
+            let mut way = kind.serve(a.with.is_some()).to_string();
+            // whisper.cpp reads a WAV file itself; for any other recording
+            // it asks ffmpeg, when the machine has it.
+            if kind == crate::catalogue::Kind::SpeechToText && crate::machine::found("ffmpeg") {
+                way.push_str(" --convert");
+            }
+            way
+        })
 }
 
 /// The groups of the servers running now, for a signal to stop them: a
@@ -166,17 +193,13 @@ impl Servers {
                 a.does.unwrap_or(crate::catalogue::Kind::Text).word()
             ));
         }
-        match template.split_whitespace().next() {
-            None => return Err(format!("agent `{}`: `serve` is empty", a.name)),
-            Some(program) if !program.contains('/') && !crate::machine::found(program) => {
-                let (server, from) = a.does.unwrap_or(crate::catalogue::Kind::Text).server();
-                return Err(format!(
-                    "agent `{}`: `{program}` is not on this machine. Install {from} (its `{server}`), or say how to serve a model with `serve: \"... {{model}} ... {{port}}\"`",
-                    a.name
-                ));
-            }
-            Some(_) => {}
-        }
+        let Some(asked) = template.split_whitespace().next() else {
+            return Err(format!("agent `{}`: `serve` is empty", a.name));
+        };
+        // A server the machine does not have is built here, once, when it
+        // is one the engine knows how to build.
+        let built = crate::server_build::resolve(asked)
+            .map_err(|why| format!("agent `{}`: {why}", a.name))?;
         let model = model_path(a, root)?;
         let with = with_path(a)?;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -194,6 +217,10 @@ impl Servers {
             .collect();
         let Some((program, args)) = words.split_first() else {
             return Err(format!("agent `{}`: `serve` is empty", a.name));
+        };
+        let program: &std::ffi::OsStr = match &built {
+            Some(path) => path.as_os_str(),
+            None => program.as_ref(),
         };
         // A log of its own, created new: a name taken in advance by a link
         // is refused, not followed.
@@ -223,7 +250,7 @@ impl Servers {
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(err))
             .spawn()
-            .map_err(|e| format!("agent `{}`: `{program}` could not be started: {e}", a.name))?;
+            .map_err(|e| format!("agent `{}`: `{asked}` could not be started: {e}", a.name))?;
         #[cfg(unix)]
         watch(child.id() as i32);
         let url = format!("http://127.0.0.1:{port}/v1");

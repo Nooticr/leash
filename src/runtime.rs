@@ -3295,6 +3295,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let turn_key = format!("{}:{a}:{}", self.run_id, self.journal.failed(a));
         let mut turns = 0i64;
 
+        // What the agent needs before it can be spoken to is put in place
+        // first, and is nobody's turn: a model fetched or a server built
+        // for minutes is not time the task spent.
+        if self.halted().is_none() {
+            if let Err(m) = self.host.prepare(agent) {
+                let who = format!("agent `{}`: ", agent.name);
+                let m = m.strip_prefix(&who).unwrap_or(&m);
+                return Err(Fault::Attempt(format!("{who}{m}"), 0));
+            }
+        }
+
         for turn in 0..max_turns {
             // Told to stop: no model is asked for a run that is ending.
             if self.halted().is_some() {

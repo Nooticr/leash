@@ -94,13 +94,20 @@ cd ..
 
 The program at the top of this page is [`examples/start`](examples/start/main.spina).
 Its test plays the whole loop with scripted answers, so it needs no model and
-no network; to run it for real, install [llama.cpp](https://github.com/ggml-org/llama.cpp)
-(it provides `llama-server`, which the engine starts):
+no network. To run it for real there is nothing to install first: the engine
+fetches the model, and builds the model's server
+([llama.cpp](https://github.com/ggml-org/llama.cpp)'s `llama-server`) if the
+machine has none. Both happen once, at the first run, and are kept:
 
 ```bash
 spina test examples/start       # 1 test, 0 failed
-spina run  examples/start       # downloads ~0.5 GB once, then writes the note
+spina run  examples/start       # first time: builds the server (a few minutes), downloads ~0.5 GB; then writes the note
+spina prepare examples/start    # or do the waiting ahead of the first run
 ```
+
+The build needs git, CMake and a C++ compiler; where one is missing, the
+engine says which and how to install it. A `llama-server` already on the
+machine is used as it is.
 
 A workflow that asks nothing of an agent needs no agent, no key and no
 network. [`examples/hello`](examples/hello/main.spina) computes and prints with
@@ -480,8 +487,10 @@ A recording and a picture are values like any other (`Audio`, `Image`: a
 file, by its path), a task that makes one is checked, retried and tested
 like any other, and the compiler holds each task to what its model does.
 Each kind is served on the machine by its own open server, which the
-engine starts and stops: llama.cpp, whisper.cpp, stable-diffusion.cpp
-(`spina doctor` says which a program needs and whether it is installed). A
+engine starts and stops, and builds the first time if the machine has
+none: llama.cpp, whisper.cpp, stable-diffusion.cpp (`spina doctor` says
+which a program needs and where each stands; `spina prepare` builds and
+fetches ahead of the first run). A
 hosted service that speaks the same API is an `openai` agent with `does:
 speech_to_text`.
 
@@ -827,6 +836,7 @@ SPEC §14 has the full list.
 | `src/plan.rs`, `src/runtime.rs`, `src/journal.rs`, `src/audit.rs` | the plan, the engine, the journal, the proof |
 | `src/live.rs` | real models, MCP servers, HTTP APIs |
 | `src/catalogue.rs`, `src/hub.rs`, `src/serve_local.rs` | the models a program can name, fetching one, serving it on this machine |
+| `src/server_build.rs` | building a model's server the machine does not have, once |
 | `src/media.rs` | models that hear, speak and draw: the three requests, and the files they make |
 | `Dockerfile`, `src/container.rs` | the engine's image, and what `spina docker` writes for a program |
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |

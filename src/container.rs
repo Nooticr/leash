@@ -87,31 +87,53 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
             ));
         }
     }
+    // The servers the engine builds itself, and those the image must hold.
+    let mut builds: Vec<&'static str> = vec![];
     if !local.is_empty() {
         // Each server once, with the agents it runs for.
-        let mut servers: Vec<(String, Vec<&str>)> = vec![];
+        let mut built: Vec<(String, Vec<&str>)> = vec![];
+        let mut brought: Vec<(String, Vec<&str>)> = vec![];
         for a in file.agents.iter().filter(|a| a.provider == "local") {
             let command = crate::serve_local::command(a);
             let program = command.split_whitespace().next().unwrap_or_default();
-            let kind = a.does.unwrap_or(crate::catalogue::Kind::Text);
-            let said = match kind.server() {
-                (p, project) if p == program => format!("`{p}` ({project})"),
-                _ => format!("`{program}`"),
+            let (said, list) = match crate::server_build::recipe(program) {
+                Some(r) => {
+                    if !builds.contains(&r.program) {
+                        builds.push(r.program);
+                    }
+                    (format!("`{}` ({})", r.program, r.project), &mut built)
+                }
+                None => (format!("`{program}`"), &mut brought),
             };
-            match servers.iter_mut().find(|(s, _)| *s == said) {
+            match list.iter_mut().find(|(s, _)| *s == said) {
                 Some((_, who)) => who.push(&a.name),
-                None => servers.push((said, vec![&a.name])),
+                None => list.push((said, vec![&a.name])),
             }
         }
-        let needs: Vec<String> = servers
-            .iter()
-            .map(|(s, who)| format!("{s} for {}", who.join(", ")))
-            .collect();
-        notes.push(format!(
-            "agent(s) {} run a model on the machine itself: the image needs {} on its PATH, or make the agent `provider: openai` with the address of a model server in a variable. Models are kept in the `models` volume.",
-            local.join(", "),
-            needs.join("; ")
-        ));
+        let each = |list: &[(String, Vec<&str>)]| -> String {
+            list.iter()
+                .map(|(s, who)| format!("{s} for {}", who.join(", ")))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let mut note = format!(
+            "agent(s) {} run a model on the machine itself.",
+            local.join(", ")
+        );
+        if !built.is_empty() {
+            note.push_str(&format!(
+                " The engine builds {} at the first run in the container (a few minutes, once): the image holds git, cmake and a compiler for that, and what is built is kept with the models.",
+                each(&built)
+            ));
+        }
+        if !brought.is_empty() {
+            note.push_str(&format!(
+                " The image needs {} on its PATH: add it to the Dockerfile.",
+                each(&brought)
+            ));
+        }
+        note.push_str(" Models are kept in the `models` volume. To run the model elsewhere, make the agent `provider: openai` with the address of a model server in a variable.");
+        notes.push(note);
     }
     if file
         .tools
@@ -146,6 +168,14 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         ""
     } else {
         "\n# Models fetched from the hub are kept outside the image too.\nENV SPINA_MODELS=/models\nVOLUME /models\n"
+    };
+    let servers_env = if builds.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n# The engine builds the server of its models ({}) at the first run, on the\n# machine that runs it, and keeps it with the models: the image holds what\n# that build needs.\nUSER root\nRUN apt-get update \\\n    && apt-get install -y --no-install-recommends git cmake make g++ \\\n    && rm -rf /var/lib/apt/lists/*\nUSER spina\nENV SPINA_SERVERS=/models/servers\n",
+            builds.join(", ")
+        )
     };
 
     // Recordings and pictures a run makes are files: kept outside the
@@ -185,7 +215,7 @@ RUN spina check /app && spina test /app
 # Runs live outside the image: a container that replaces another picks up
 # the runs it was playing, and the questions people have yet to answer.
 VOLUME /runs
-{models_env}{out_env}
+{models_env}{servers_env}{out_env}
 # Keys and addresses are the machine's: given when the container starts
 # (`-e NAME`, or `environment:` in compose.yaml), never copied into the
 # image. `.env` stays out of it (see .dockerignore).

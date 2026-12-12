@@ -832,9 +832,31 @@ fetch it again.
 model, starts its server on a free port of this machine, waits until it
 answers, and stops it, with all it started, when the run is over or the
 engine is interrupted (Ctrl-C). Inference is the server's: the engine
-carries no model runtime of its own, so the server of the model's kind is
-installed on the machine (`spina doctor` says which a program needs, and
-whether each is there). Nothing is fetched for a server that is not.
+carries no model runtime of its own.
+
+**Nothing to install first.** A server the machine has is used as it is.
+One it lacks is built by the engine, the first time a model of its kind is
+run: the sources of `llama-server` (llama.cpp), `whisper-server`
+(whisper.cpp) or `sd-server` (stable-diffusion.cpp) are fetched from their
+project with git, built with CMake, and the program is kept under
+`~/.cache/spina/servers`, where every later run finds it. The engine says
+so as it begins, every minute while it goes, and when it is done; the build
+is not a turn of the task that waited for it, and two runs that need the
+same server build it once. It takes a few minutes, once per machine.
+
+| | |
+|---|---|
+| `spina prepare <program>` | builds the servers and fetches the models now, so that the first run does not wait (and so that a machine can go offline after) |
+| `spina doctor <program>` | says for each model whether its server is on the machine, built by the engine, or yet to be built |
+| `SPINA_SERVERS` | where built servers are kept, instead of `~/.cache/spina/servers` |
+| `SPINA_SOURCES_URL` | a mirror of the projects' repositories, instead of `https://github.com` |
+| `SPINA_BUILD=off` | never build: a missing server is an error that says what to install |
+
+The build needs git, CMake and a C++ compiler; where one is missing the
+engine says which and how it is installed on that system, before anything
+is fetched. A server of your own choosing, or one built for a graphics
+card, is one you put on the machine's path or name in `serve`: the engine
+builds only what is missing, for the processor.
 
 ```
 agent here {
@@ -2534,7 +2556,8 @@ that holds the certificate.
 | `spina lsp` | the analyzer as a language server, for an editor |
 | `spina test` | plays the program's tests |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
-| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is installed |
+| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine, or built at the first run |
+| `spina prepare` | builds the servers of the program's models and fetches the models, ahead of the first run |
 | `spina models` | the catalogue: the models a program can name, by what they do |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
@@ -2758,11 +2781,15 @@ What the files rest on:
 - **The engine stops when asked**, as the first process of a container or
   under `--init`.
 - **The server listens beyond the container**: set `SPINA_TOKEN`.
-- An agent with `provider: local` needs the server of its model's kind in
-  the image (`llama-server`, `whisper-server`, `sd-server`) and a place to
-  keep its model (`/models`, a volume): the engine's image holds neither,
-  and `spina docker` says which servers when the program has one. What a
-  model says aloud or draws is kept in a volume of its own (`/out`).
+- An agent with `provider: local` has the server of its model's kind
+  (`llama-server`, `whisper-server`, `sd-server`) built by the engine at
+  the first run in the container, as on any machine: the Dockerfile that
+  `spina docker` writes adds git, CMake and a compiler to the image for
+  that, and keeps what is built with the models (`/models`, a volume), so
+  a container that replaces another builds and fetches nothing again. A
+  server named by the program's own `serve` is one the image must hold,
+  and `spina docker` says so. What a model says aloud or draws is kept in
+  a volume of its own (`/out`).
   Programs a `tools … { allow }` set lists must be installed in the image too.
 
 ## 14. What this version does not do yet
@@ -2814,6 +2841,13 @@ What the files rest on:
   own documentation gives; the catalogue's models were checked against
   their repositories, not each run on every machine. `Audio` and `Image`
   are names of the language now: a program's own type takes another.
+- **A server the engine builds** is built from its project's sources as
+  they are that day, with the project's own settings, for the processor:
+  no version is pinned (the address and the commit are kept beside the
+  program, in `<program>.txt`), no graphics card is used, and it is not
+  built again when its project moves on (remove it from
+  `~/.cache/spina/servers/bin` to have that). The build needs the network,
+  git, CMake and a C++ compiler; the engine installs none of them.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

@@ -105,19 +105,48 @@ fn what_would_not_work_in_a_container_is_said() {
         c.notes
     );
 
-    // A model run by the engine needs its server in the image, and a place
-    // to keep what was downloaded.
+    // A model run by the engine: its server is built in the container at
+    // the first run, with tools the image holds, and kept with the models.
     let start = Program::load("examples/start").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let c = container(&start, "start", 7700);
+    let note = c.notes.iter().find(|n| n.contains("run a model")).unwrap();
     assert!(
-        c.notes.iter().any(|n| n.contains("llama-server")),
-        "{:?}",
-        c.notes
+        note.contains("The engine builds `llama-server` (llama.cpp) for here at the first run"),
+        "{note}"
     );
-    assert!(file(&c, "Dockerfile").contains("ENV SPINA_MODELS=/models"));
+    assert!(!note.contains("on its PATH"), "{note}");
+    let dockerfile = file(&c, "Dockerfile");
+    assert!(dockerfile.contains("ENV SPINA_MODELS=/models"));
+    assert!(dockerfile.contains("install -y --no-install-recommends git cmake make g++"));
+    assert!(dockerfile.contains("USER spina\nENV SPINA_SERVERS=/models/servers"));
     assert!(file(&c, "compose.yaml").contains("- models:/models"));
     // A program that only writes makes no file to keep.
-    assert!(!file(&c, "Dockerfile").contains("SPINA_OUT"));
+    assert!(!dockerfile.contains("SPINA_OUT"));
+    // A program with no model of its own builds nothing.
+    let hello = Program::load("examples/hello").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(!file(&container(&hello, "hello", 7700), "Dockerfile").contains("cmake"));
+
+    // A server of the program's own choosing is the image's to hold.
+    let own = Program::parse(
+        r#"
+agent small { provider: local model: "m.gguf" serve: "my-server {model} {port}" }
+use roles { owner }
+workflow main() -> Text {
+  agent: small
+  on fail { retry 0 then notify owner "x" then abort }
+  task t -> note: Text { goal: "g" ensure note.exists }
+  ensure note.exists
+  return note
+}"#,
+    )
+    .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let c = container(&own, "own", 7700);
+    let note = c.notes.iter().find(|n| n.contains("run a model")).unwrap();
+    assert!(
+        note.contains("The image needs `my-server` for small on its PATH"),
+        "{note}"
+    );
+    assert!(!file(&c, "Dockerfile").contains("cmake"));
 
     // Each kind of model has its own server, and what the models say aloud
     // and draw is kept in a volume of its own.
@@ -136,6 +165,7 @@ fn what_would_not_work_in_a_container_is_said() {
         note.contains("`sd-server` (stable-diffusion.cpp) for brush"),
         "{note}"
     );
+    assert!(file(&c, "Dockerfile").contains("(whisper-server, llama-server, sd-server)"));
     assert!(file(&c, "Dockerfile").contains("ENV SPINA_OUT=/out"));
     assert!(file(&c, "compose.yaml").contains("- out:/out"));
     assert!(file(&c, "compose.yaml").contains("  out:\n"));

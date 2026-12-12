@@ -3,7 +3,7 @@
 // model fetched from the hub and served here.
 //
 //   spina test examples/machine
-//   spina run  examples/machine          # needs llama.cpp's llama-server
+//   spina run  examples/machine          # the engine builds llama.cpp's server if the machine has none
 
 agent here {
   provider:  local

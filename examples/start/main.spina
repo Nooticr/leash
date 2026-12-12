@@ -2,7 +2,8 @@
 // once from Hugging Face and run on this machine by the engine.
 //
 //   spina test examples/start      # the whole loop, with no model and no network
-//   spina run  examples/start      # needs llama.cpp (its `llama-server`) installed
+//   spina run  examples/start      # nothing to install: the engine fetches the model, and
+//                                  # builds its server (llama.cpp) once if the machine has none
 
 // 1. The model: fetched once, then read from a cache on this machine.
 let model = await hub::text::qwen_0_5b

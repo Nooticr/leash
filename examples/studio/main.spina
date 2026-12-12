@@ -2,8 +2,9 @@
 // from Hugging Face, each run on this machine by the engine.
 //
 //   spina test examples/studio                   # the whole loop, with no model and no network
-//   spina run  examples/studio memo=memo.wav     # needs the three servers below installed
-//   spina doctor examples/studio                 # says which of them this machine has
+//   spina run  examples/studio memo=memo.wav     # nothing to install: the engine builds the servers it lacks
+//   spina prepare examples/studio                # builds them and fetches the models ahead of the first run
+//   spina doctor examples/studio                 # says where each of them stands on this machine
 //
 // The models are named from the catalogue (`spina models` lists it): each
 // is fetched once, then read from a cache. Any other model of the hub is

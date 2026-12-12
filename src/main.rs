@@ -30,6 +30,7 @@ const USAGE: &str = "spina: a workflow language for agents
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys and addresses this machine must hold
   spina models                           the models a program can name: hub::text::qwen_0_5b, ...
+  spina prepare <program>                fetches its models and builds their servers now, not at the first run
   spina docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
@@ -169,6 +170,7 @@ fn real_main() -> i32 {
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("prepare") if pos.len() == 2 => cmd_prepare(&pos[1]),
         Some("models") if pos.len() == 1 => {
             print!("{}", spina::catalogue::listing());
             Ok(0)
@@ -477,6 +479,32 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
     Ok(0)
 }
 
+/// `spina prepare <program>`: what a first run would fetch and build, now.
+fn cmd_prepare(path: &str) -> Result<i32, String> {
+    let program = load(path)?;
+    let local: Vec<_> = program
+        .file
+        .agents
+        .iter()
+        .filter(|a| a.provider == "local")
+        .collect();
+    if local.is_empty() {
+        println!("no agent of this program runs a model on this machine: nothing to prepare");
+        return Ok(0);
+    }
+    let mut failed = 0;
+    for a in local {
+        match spina::serve_local::ready(a, program.file.root.as_deref()) {
+            Ok(what) => println!("agent {:<18} ready: {what}", a.name),
+            Err(why) => {
+                failed += 1;
+                println!("agent {:<18} NOT ready: {why}", a.name);
+            }
+        }
+    }
+    Ok(i32::from(failed > 0))
+}
+
 fn cmd_doctor(path: &str) -> Result<i32, String> {
     let program = load(path)?;
     let needs = program.needs();
@@ -509,11 +537,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
                 "agent {:<18} local {model}, {}; served by `{server}`: {}",
                 a.name,
                 a.does.unwrap_or(spina::catalogue::Kind::Text).says(),
-                if server.contains('/') || spina::machine::found(server) {
-                    "on this machine"
-                } else {
-                    "NOT on this machine"
-                }
+                spina::server_build::state(server)
             );
             continue;
         }

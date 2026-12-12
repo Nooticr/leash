@@ -198,6 +198,12 @@ pub trait Host: Send {
     fn preflight(&mut self) -> Result<(), String> {
         Ok(())
     }
+    /// Asked before an agent's first turn at a task: whatever the agent
+    /// needs in place before it can be spoken to (a model fetched, its
+    /// server built and started). The time it takes is nobody's turn.
+    fn prepare(&mut self, _agent: &AgentDecl) -> Result<(), String> {
+        Ok(())
+    }
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
     /// How a tool is described to a model. `full` is `set.tool`.
