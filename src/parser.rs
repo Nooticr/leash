@@ -38,7 +38,8 @@ pub type Resolve<'r> = dyn Fn(&str, usize) -> Option<String> + 'r;
 
 /// Paths joined into names, and each name given its full path.
 /// What a string's `{...}` may not resolve: the names its item binds itself,
-/// by the index of the string's token.
+/// by where the string's token starts in the source. Not by its index: the
+/// parser later takes tokens out (a task's inputs) and puts some in (`main`).
 type StrLocals = std::collections::HashMap<usize, std::rc::Rc<std::collections::HashSet<String>>>;
 
 /// `hidden`: names bound by the item around the code being read (the code
@@ -249,9 +250,9 @@ fn named(
     for (i, t) in toks.iter().enumerate() {
         if matches!(t.tok, Tok::Str(_)) {
             if let Some(set) = by_block.get(&block[i]) {
-                strs.insert(i, set.clone());
+                strs.insert(t.start, set.clone());
             } else if !hidden.is_empty() {
-                strs.insert(i, std::rc::Rc::new(hidden.clone()));
+                strs.insert(t.start, std::rc::Rc::new(hidden.clone()));
             }
         }
     }
@@ -373,7 +374,7 @@ impl<'s> Parser<'s> {
     fn bump(&mut self) -> Tok {
         let t = self.toks[self.pos].tok.clone();
         if matches!(t, Tok::Str(_)) {
-            self.last_str = self.str_locals.get(&self.pos).cloned();
+            self.last_str = self.str_locals.get(&self.toks[self.pos].start).cloned();
         }
         if self.pos < self.toks.len() - 1 {
             self.pos += 1;

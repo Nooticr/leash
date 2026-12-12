@@ -11038,6 +11038,74 @@ public workflow go(v: Int) -> Int {
         ],
         true,
     );
+    play(
+        "a_string_after_a_task_with_inputs",
+        &[
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Text {
+  on fail { notify owner "x"  abort }
+  run m::x::go("arg") -> out
+  ensure out.exists
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == "got arg"
+}
+"#,
+            ),
+            (
+                "m/x.spina",
+                r#"rule u(v: Int) = v > 10
+task helper(a: Text, b: Text) -> note: Text {
+  goal: "write {a} and {b}"
+  ensure note.exists
+}
+public workflow go(u: Text) -> Text {
+  on fail { notify owner "x"  abort }
+  return "got {u}"
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "a_tasks_own_goal_reads_its_input",
+        &[
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Text {
+  on fail { notify owner "x"  abort }
+  run m::x::go("arg") -> out
+  ensure out.exists
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == "got arg"
+}
+"#,
+            ),
+            (
+                "m/x.spina",
+                r#"rule zz(v: Int) = v > 10
+task helper(a: Text) -> note: Text {
+  goal: "write {a}"
+  ensure note.exists
+}
+public workflow go(u: Text) -> Text {
+  on fail { notify owner "x"  abort }
+  return "got {u}"
+}
+"#,
+            ),
+        ],
+        true,
+    );
 }
 
 // `answer: [calc]`: a small model works the sum out with the tool and then
