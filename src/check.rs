@@ -1237,11 +1237,23 @@ impl<'a> Checker<'a> {
                                 // one of a few texts: never true (and its `!=`
                                 // never false), so refused like anywhere else.
                                 let out = self.f.workflow(&t.workflow).map(|w| w.out_type.clone());
-                                if let (Some(out), Expr::Binary(l, "==" | "!=", r)) = (out, x) {
-                                    for (side, other) in [(l, r), (r, l)] {
-                                        if matches!(&**side, Expr::Var(v) if v == "result") {
-                                            if let Some(bad) = self.not_a_choice(other, &out) {
-                                                self.err(*line, format!("test \"{}\": {bad}", t.name));
+                                if let Some(out) = out {
+                                    let mut parts = vec![x];
+                                    while let Some(e) = parts.pop() {
+                                        let Expr::Binary(l, op, r) = e else { continue };
+                                        if matches!(*op, "&&" | "||") {
+                                            parts.push(l);
+                                            parts.push(r);
+                                            continue;
+                                        }
+                                        if !matches!(*op, "==" | "!=") {
+                                            continue;
+                                        }
+                                        for (side, other) in [(l, r), (r, l)] {
+                                            if matches!(&**side, Expr::Var(v) if v == "result") {
+                                                if let Some(bad) = self.not_a_choice(other, &out) {
+                                                    self.err(*line, format!("test \"{}\": {bad}", t.name));
+                                                }
                                             }
                                         }
                                     }
@@ -2052,10 +2064,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Every name an expression reads was produced above it.
     /// A text written out where one of a type's few texts is wanted, and
     /// not one of them: what to say of it.
     fn not_a_choice(&self, e: &Expr, want: &Type) -> Option<String> {
+        // `result != ["zzz"]` where the result is a list of choices.
+        if let (Type::List(inner), Expr::List(items)) = (want, e) {
+            return items.iter().find_map(|i| self.not_a_choice(i, inner));
+        }
         let Type::Named(n) = want else { return None };
         let d = self.f.type_decl(n)?;
         if d.choices.is_empty() {
@@ -2081,6 +2096,7 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// Every name an expression reads was produced above it.
     fn names(&mut self, e: &Expr, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         match e {
             Expr::Lit(_) => {}

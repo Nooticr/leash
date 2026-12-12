@@ -11537,13 +11537,42 @@ workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<K
         "",
         r#""zzz" is not a Kind"#,
     );
-    no("  let xs = [k, c]", "", "", "two kinds of choice");
     no(
-        r#"  x = if free == "a" { yield k } else { yield c }"#,
+        "  let xs: List<Kind> = [k, c]",
         "",
         "",
         "two kinds of choice",
     );
+    no(
+        "  let xs = [k, c]\n  let ys: List<Kind> = xs",
+        "",
+        "",
+        "two kinds of choice",
+    );
+    no(
+        "  let xs: List<Kind> = ks + [c]",
+        "",
+        "",
+        "two kinds of choice",
+    );
+    no(
+        "  x = if free == \"a\" { yield k } else { yield c }\n  let y: Kind = x",
+        "",
+        "",
+        "two kinds of choice",
+    );
+    no(
+        "",
+        "",
+        "test \"t\" {\n  run main() as owner\n  task t returns \"bug\"\n  task many returns [\"bug\"]\n  expect result != \"zzz\" && result == \"bug\"\n}",
+        r#""zzz" is not a Kind"#,
+    );
+    // Two kinds of choice as texts, where texts will do: as before.
+    accepted(&program(
+        "  let xs: List<Text> = [k, c]\n  let s = [k, c].join(\",\")\n  x = if free == \"a\" { yield k } else { yield c }\n  say \"{x} {s}\"\n  ensure xs.len > 0",
+        "",
+        "",
+    ));
     no(
         r#"  ensure ks == ["bug", "zzz"]"#,
         "",

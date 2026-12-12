@@ -21,6 +21,10 @@ struct Typer<'a> {
     /// of them): the one thing that can stand where one of a few texts is
     /// wanted without being of that type.
     lit: Option<Vec<String>>,
+    /// Lists (by address) and names that hold two kinds of choice: texts
+    /// wherever texts will do, refused where one kind is wanted.
+    mixed: HashMap<usize, String>,
+    mixed_names: HashMap<String, String>,
 }
 
 /// The text an expression spells, when it spells one with nothing worked
@@ -74,6 +78,8 @@ pub fn check(f: &File) -> Vec<String> {
         errs: vec![],
         yields: vec![],
         lit: None,
+        mixed: HashMap::new(),
+        mixed_names: HashMap::new(),
     };
     for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
         if let Hook::Gate(_, cond, src) = h {
@@ -246,11 +252,28 @@ impl Typer<'_> {
         }
     }
 
-    /// A text written out where one of a few texts is expected must be one
-    /// of them.
-    /// The texts written out in a list (or lists joined with `+`) where a
-    /// list of choices is wanted, each held to the choices.
+    /// Where one kind of choice is wanted (or a list of it): the texts
+    /// written out in a list, or in lists joined with `+`, each held to the
+    /// choices; and a list or a name that holds two kinds of choice refused.
     fn written_in(&mut self, e: &Expr, want: &Type, line: usize) {
+        let mut base = want;
+        while let Type::List(i) = base {
+            base = i;
+        }
+        if choices_of(base).is_none() {
+            return;
+        }
+        let two = match e {
+            Expr::Var(n) => self.mixed_names.get(n).cloned(),
+            e => self.mixed.get(&(e as *const Expr as usize)).cloned(),
+        };
+        if let Some(why) = two {
+            self.err(
+                line,
+                format!("{why}: two kinds of choice are never {}", article(want)),
+            );
+            return;
+        }
         let Type::List(inner) = want else { return };
         match e {
             Expr::List(items) => {
@@ -267,6 +290,8 @@ impl Typer<'_> {
         }
     }
 
+    /// A text written out where one of a few texts is expected must be one
+    /// of them.
     fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
         // A text written out, with nothing worked into it.
         let written = match e {
@@ -424,14 +449,10 @@ impl Typer<'_> {
                 // Two kinds of choice in one list: never one list of either.
                 let kinds: Vec<&Type> = types.iter().flatten().collect();
                 if let Some(first) = kinds.first() {
-                    if let Some(other) = kinds.iter().find(|t| two_kinds(t, first)) {
-                        self.err(
-                            line,
-                            format!(
-                                "a list holds {} and {}: two kinds of choice are never one",
-                                article(first),
-                                article(other)
-                            ),
+                    if let Some(other) = kinds.iter().find(|t| two_kinds_deep(t, first)) {
+                        self.mixed.insert(
+                            e as *const Expr as usize,
+                            format!("the list holds {} and {}", article(first), article(other)),
                         );
                     }
                 }
@@ -659,18 +680,17 @@ impl Typer<'_> {
                     "+" => match (&a, &b) {
                         (Some(Type::Int), Some(Type::Int)) => Some(Type::Int),
                         // One of a few texts joined with any text: texts.
-                        (Some(Type::List(x)), Some(Type::List(y))) if two_kinds(x, y) => {
-                            self.err(
-                                line,
-                                format!(
-                                    "`+` joins a list of {} and a list of {}: two kinds of choice are never one",
-                                    type_name(x),
-                                    type_name(y)
-                                ),
-                            );
-                            None
-                        }
                         (Some(Type::List(x)), Some(Type::List(y))) if compatible(x, y) => {
+                            if two_kinds_deep(x, y) {
+                                self.mixed.insert(
+                                    e as *const Expr as usize,
+                                    format!(
+                                        "`+` joins a list of {} and a list of {}",
+                                        type_name(x),
+                                        type_name(y)
+                                    ),
+                                );
+                            }
                             if x == y {
                                 a.clone()
                             } else {
@@ -1113,15 +1133,17 @@ impl Typer<'_> {
                     // Both branches must hand out the same kind of thing.
                     let known: Vec<&Type> = types.iter().flatten().collect();
                     if let Some(first) = known.first() {
-                        if let Some(other) = known.iter().find(|t| two_kinds(t, first)) {
-                            self.err(
-                                i.line,
-                                format!(
-                                    "one branch of this `if` yields {}, another {}: two kinds of choice are never one",
-                                    article(first),
-                                    article(other)
-                                ),
-                            );
+                        if let Some(other) = known.iter().find(|t| two_kinds_deep(t, first)) {
+                            if let Some(b) = &i.bind {
+                                self.mixed_names.insert(
+                                    b.clone(),
+                                    format!(
+                                        "one branch of `{b}` yields {}, another {}",
+                                        article(first),
+                                        article(other)
+                                    ),
+                                );
+                            }
                         } else if let Some(other) = known.iter().find(|t| !compatible(t, first)) {
                             self.err(
                                 i.line,
@@ -1159,6 +1181,14 @@ impl Typer<'_> {
                         // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
                         // in it is held now, whatever stands beside it.
                         self.written_in(e, t, *line);
+                    } else {
+                        let two = match e {
+                            Expr::Var(n) => self.mixed_names.get(n).cloned(),
+                            e => self.mixed.get(&(e as *const Expr as usize)).cloned(),
+                        };
+                        if let Some(why) = two {
+                            self.mixed_names.insert(name.clone(), why);
+                        }
                     }
                     let got = match ty {
                         // Held to its type when the run gets there. For one
