@@ -332,3 +332,38 @@ check. `once` was never called on.
 
 What this says: a tool that does the work for the model helps; a tool that
 only measures the model's work does not help a model this small.
+
+### Enums, a fix before the checks, a reply held to its shape, escalation (12 December 2026)
+
+`triage` sorts into `type Kind = "billing" | "bug" | "question"`; the slogan
+of `research` is cut and ended by two `fix` lines; and every reply of the
+model is held to its shape by the server (llama-cpp-python takes
+`json_object` with a schema, found by asking). The same 26 runs on Qwen2.5
+1.5B: 22 done, 4 failed, no rule broken.
+
+| Program | First pass | With the engine's tools | Now |
+|---|---|---|---|
+| `ledger` | 3 of 5 | 5 of 5 | 5 of 5 |
+| `governed` | 5 of 5 | 5 of 5 | 5 of 5 |
+| `research` | 0 of 5 | 0 of 5 | 4 of 5 |
+| `triage` | 2 of 3 | 1 of 3 | 3 of 3 |
+| `desk` | 3 of 5 | 2 of 5 | 2 of 5 |
+| `team` | 3 of 3 | 3 of 3 | 3 of 3 |
+| **All** | **16 of 26** | **16 of 26** | **22 of 26** |
+
+The four failures: three empty receipts in `desk` (the model writes the note
+with the tool, then hands in an empty text, three attempts running) and one
+note of `research` without its tag. No reply came back in the wrong shape.
+
+Escalation, with a real model above the small one: a program whose agent is
+Qwen2.5 1.5B and whose failure policy is `retry 1 then escalate to senior`,
+the senior being Claude Haiku 5.5. Three runs: each time Qwen sorted the
+ticket, failed the four-word slogan twice, and Haiku wrote it on its first
+attempt. About 0.0002 USD a run.
+
+On Claude Haiku 5.5 alone, the same programs with the same features: 24 runs
+(8 with the engine killed), 24 done, every result right, no rule broken,
+0.03 USD.
+
+These runs were played before the ninth review's fixes and before the
+readable spellings; those rest on their tests.
