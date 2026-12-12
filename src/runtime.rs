@@ -17,6 +17,9 @@ pub enum Stop {
     /// A human has to answer before this branch can go on.
     Waiting,
     Failed(String),
+    /// The run was told to stop. Not a failure: no `on fail` plays, nothing
+    /// is tried again, nobody is asked.
+    Cancelled,
 }
 
 #[derive(Debug)]
@@ -24,6 +27,8 @@ pub enum Outcome {
     Done(Value),
     Waiting,
     Failed(String),
+    /// Stopped from outside before it ended: by whom, and why.
+    Cancelled(crate::host::Stopped),
 }
 
 /// What a workflow's budget allows and what has been spent of it. Shared by
@@ -115,6 +120,8 @@ enum Fault {
     Policy(String),
     /// A person must say yes to a tool call first: the run waits.
     Waiting,
+    /// The run was told to stop.
+    Cancelled,
 }
 
 /// The host as an `ensure` sees it: tools only, behind the gates, on record.
@@ -234,6 +241,32 @@ pub fn preflight(
         }
     }
     Ok(())
+}
+
+/// Who may tell a run to stop: whoever began it, whoever may run its
+/// workflow, whoever decides in it. A workflow that says nothing of who
+/// runs it or decides in it is stopped by anyone who can reach it.
+pub fn may_cancel(wf: &Workflow, role: &str, began: &str) -> Result<(), String> {
+    let Some(acc) = &wf.body.access else {
+        return Ok(());
+    };
+    if acc.run.is_empty() && acc.decide.is_empty() {
+        return Ok(());
+    }
+    if (!role.is_empty() && role == began) || acc.run.iter().chain(&acc.decide).any(|r| r == role) {
+        return Ok(());
+    }
+    let mut who: Vec<&str> = vec![];
+    for r in acc.run.iter().chain(&acc.decide) {
+        if !who.contains(&r.as_str()) {
+            who.push(r);
+        }
+    }
+    Err(format!(
+        "role `{role}` may not stop `{}`: that is for whoever began the run, runs the workflow or decides in it ({})",
+        wf.name,
+        who.join(", ")
+    ))
 }
 
 /// Who is told when a run fails and nothing on the way told anyone: those
@@ -419,6 +452,11 @@ pub struct Runtime<'a, 'h> {
     judged: i64,
     /// Whether a person has been told or asked about this run going wrong.
     told: Arc<AtomicBool>,
+    /// Whether the run was told to stop, asked at every step.
+    halt: crate::host::Halt,
+    /// The run is being wound up after a stop: what `on cancel` and `on
+    /// finalize` do is done, not stopped in its turn.
+    winding: bool,
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
@@ -472,6 +510,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
+            halt: Default::default(),
+            winding: false,
         }
     }
 
@@ -609,6 +649,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
+            halt: self.halt.clone(),
+            winding: self.winding,
         }
     }
 
@@ -629,6 +671,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.hooks.extend(self.file.policy_gates.iter());
         }
         // A run that has ended stays ended: looking at it again changes nothing.
+        if let Some(who) = self.journal.with(|j| j.cancelled()) {
+            return Outcome::Cancelled(who);
+        }
         match self.journal.with(|j| j.ended()) {
             Some(Ok(v)) => return Outcome::Done(v),
             Some(Err(m)) => return Outcome::Failed(m),
@@ -802,7 +847,52 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({"released": true}),
             );
         }
-        let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
+        // Where everything stands before the plan is walked: a run told to
+        // stop is walked once more from here.
+        let top = self.scopes.clone();
+        let marks = (
+            self.system.len(),
+            self.agents.len(),
+            self.bound.len(),
+            self.bound_values.len(),
+            self.raised.len(),
+            self.hooks.len(),
+            self.autonomy.len(),
+            self.decide.len(),
+            self.budgets.len(),
+        );
+        let mut walked = self.workflow(wf, "1", &wf.name);
+        if matches!(walked, Err(Stop::Cancelled)) {
+            // Told to stop while it worked. A branch that was waiting on a
+            // person before the word came was not walked again since, and
+            // a workflow under way in it has not been wound up. So the plan
+            // is walked once more: what is on record is read back, nothing
+            // new is done, and every workflow that was under way plays its
+            // `on cancel`, each once.
+            self.scopes = top;
+            self.system.truncate(marks.0);
+            self.agents.truncate(marks.1);
+            self.bound.truncate(marks.2);
+            self.bound_values.truncate(marks.3);
+            self.raised.truncate(marks.4);
+            self.hooks.truncate(marks.5);
+            self.autonomy.truncate(marks.6);
+            self.decide.truncate(marks.7);
+            self.budgets.truncate(marks.8);
+            self.round_reads.clear();
+            self.rounds.clear();
+            self.yields.clear();
+            self.checks.clear();
+            self.early.clear();
+            self.judge_turns.clear();
+            self.in_hook = false;
+            self.trigger = 0;
+            self.winding = false;
+            self.journal.with(|j| j.rewind());
+            let _ = self.workflow(wf, "1", &wf.name);
+            walked = Err(Stop::Cancelled);
+        }
+        let result = walked.and_then(|v| {
             // "Done" is claimed only once the journal shows the whole plan played.
             let check = self
                 .journal
@@ -833,6 +923,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Outcome::Done(v)
             }
             Err(Stop::Waiting) => Outcome::Waiting,
+            Err(Stop::Cancelled) => {
+                let who = self.halted().unwrap_or(crate::host::Stopped {
+                    by: String::new(),
+                    reason: String::new(),
+                });
+                self.emit(
+                    "1",
+                    &wf.name,
+                    "run.cancelled",
+                    0,
+                    json!({"by": who.by, "reason": who.reason}),
+                );
+                Outcome::Cancelled(who)
+            }
             Err(Stop::Failed(m)) => {
                 // No failure is silent: if no hook or question reached a
                 // person on the way, the run tells one now.
@@ -856,6 +960,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     // ---- small helpers ----
+
+    /// Who told the run to stop, if anyone has. Not asked while the run is
+    /// wound up: what `on cancel` and `on finalize` do is done.
+    fn halted(&self) -> Option<crate::host::Stopped> {
+        if self.winding {
+            return None;
+        }
+        self.halt.asked()
+    }
+
+    /// Before anything new is done: a run told to stop does no more. What is
+    /// on record is read back as ever, so the walk still gets to every
+    /// workflow that was under way, and each plays its `on cancel`.
+    fn stop_here(&self) -> R<()> {
+        match self.halted() {
+            Some(_) => Err(Stop::Cancelled),
+            None => Ok(()),
+        }
+    }
+
+    /// The run stops when `halt` says so.
+    pub fn halt_on(&mut self, halt: crate::host::Halt) {
+        self.halt = halt;
+    }
 
     fn eval(&mut self, e: &Expr) -> Result<Value, String> {
         let env = Env {
@@ -1295,6 +1423,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(a) = self.journal.answer(id, idx) {
             return Ok(a);
         }
+        // A run told to stop asks nothing, and waits for no answer.
+        self.stop_here()?;
         self.emit(
             addr,
             path,
@@ -1311,6 +1441,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Runs a workflow whose scope the caller has already pushed.
     fn workflow(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
         let b = &wf.body;
+        // A workflow that had not begun when the run was told to stop does
+        // not begin, and so has nothing to wind up.
+        if self.journal.recorded(addr, "workflow.started", 0).is_none() {
+            self.stop_here()?;
+        }
         // Its agents first, each given what it takes from what the workflow
         // reads as it begins: nothing is under way if one cannot be.
         let mut named = vec![];
@@ -1419,13 +1554,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit(addr, path, "workflow.failed", 0, json!({"reason": m}))
             }
             Err(Stop::Waiting) => {}
+            Err(Stop::Cancelled) => {}
         }
         // A workflow that only waits has not ended: neither hook fires yet.
         let end = match &result {
             Ok(v) => Some(json!({"status": "done", "output": v})),
             Err(Stop::Failed(m)) => Some(json!({"status": "failed", "reason": m})),
             Err(Stop::Waiting) => None,
+            Err(Stop::Cancelled) => {
+                let who = self.halted().unwrap_or(crate::host::Stopped {
+                    by: String::new(),
+                    reason: String::new(),
+                });
+                self.emit(
+                    addr,
+                    path,
+                    "workflow.cancelled",
+                    0,
+                    json!({"by": who.by, "reason": who.reason}),
+                );
+                Some(json!({"status": "cancelled", "reason": who.reason, "by": who.by}))
+            }
         };
+        // What the hooks of a workflow told to stop do is done: they are
+        // how it is wound up. Only they: what stands beside this workflow
+        // is still told to stop.
+        let was_winding = self.winding;
+        if matches!(result, Err(Stop::Cancelled)) {
+            self.winding = true;
+        }
         if let Some(end) = end {
             for h in &b.hooks {
                 if let Hook::OnError(acts) = h {
@@ -1435,11 +1592,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
             for h in &b.hooks {
+                if let Hook::OnCancel(acts) = h {
+                    if end["status"] == "cancelled" {
+                        self.actions(acts, addr, path, "on cancel", &end);
+                    }
+                }
+            }
+            for h in &b.hooks {
                 if let Hook::OnFinalize(acts) = h {
                     self.actions(acts, addr, path, "on finalize", &end);
                 }
             }
         }
+        self.winding = was_winding;
         if own_system {
             self.system.pop();
         }
@@ -1472,6 +1637,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let a = format!("{addr}.{}{idx}", po.num);
                     let p = format!("{path}/{}{idx}", po.metric);
                     if self.journal.recorded(&a, "metric.posted", 0).is_none() {
+                        self.stop_here()?;
                         let v = self.ev(&po.value)?;
                         conform(&v, &metric.ty, self.file)
                             .map_err(|m| Stop::Failed(format!("`post {}`: {m}", po.metric)))?;
@@ -1514,6 +1680,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.bind(&c.out_name, ev["data"]["output"].clone());
                         continue;
                     }
+                    self.stop_here()?;
                     let full = self
                         .file
                         .full_tool(&c.tool)
@@ -1661,6 +1828,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let a = format!("{addr}.{}{idx}", say.num);
                     // Said once: a run played again does not repeat itself.
                     if self.journal.recorded(&a, "said", 0).is_none() {
+                        self.stop_here()?;
                         let text = self.render(&say.text);
                         self.emit(
                             &a,
@@ -1675,6 +1843,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let a = format!("{addr}.{}{idx}", w.num);
                     let p = format!("{path}/wait{idx}");
                     if self.journal.recorded(&a, "wait.done", 0).is_none() {
+                        self.stop_here()?;
                         let long = expr::duration_ms(&w.time).unwrap_or(0) as u64;
                         // The moment it ends is written down when it begins:
                         // a run killed while it waits waits only what is left.
@@ -1694,12 +1863,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if !self.no_sleep {
                             // In short stretches, saying each time that the
                             // run is still being played.
+                            // And looking, each half second, whether it
+                            // was told to stop: a wait is let go of at once.
                             let mut left = left.min(3_600_000);
+                            let mut since_beat = 0;
                             while left > 0 {
-                                let nap = left.min(30_000);
+                                let nap = left.min(500);
                                 std::thread::sleep(std::time::Duration::from_millis(nap));
-                                self.journal.beat();
                                 left -= nap;
+                                since_beat += nap;
+                                if since_beat >= 30_000 || left == 0 {
+                                    since_beat = 0;
+                                    self.journal.beat();
+                                }
+                                self.stop_here()?;
                             }
                         }
                         self.emit(&a, &p, "wait.done", 0, json!({"def": w.def}));
@@ -1715,6 +1892,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self.journal.recorded(&a, "signal.emitted", 0).is_some() {
                         continue;
                     }
+                    self.stop_here()?;
                     let v = self.ev(&em.value)?;
                     conform(&v, &signal.ty, self.file)
                         .map_err(|m| Stop::Failed(format!("`emit {}`: {m}", em.signal)))?;
@@ -1791,6 +1969,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.bind(&r.out_name, ev["data"]["child"].clone());
                         continue;
                     }
+                    self.stop_here()?;
                     let mut inputs = serde_json::Map::new();
                     for (i, (e, param)) in r.args.iter().zip(&target.params).enumerate() {
                         let v = match param.ty {
@@ -1924,6 +2103,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 break;
                             }
                         }
+                    }
+                    // Told to stop while they worked: that is how the whole
+                    // ends, whatever each of them was doing.
+                    if made.iter().any(|(r, _)| matches!(r, Err(Stop::Cancelled))) {
+                        return Err(Stop::Cancelled);
                     }
                     let mut waiting = false;
                     for (r, produced) in made {
@@ -2111,6 +2295,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if !forks.is_empty() {
                         let next = AtomicUsize::new(0);
                         let stop = AtomicBool::new(false);
+                        let cancelled = AtomicBool::new(false);
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
@@ -2118,7 +2303,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
-                                let (next, stop, slots) = (&next, &stop, &slots);
+                                let (next, stop, slots, cancelled) =
+                                    (&next, &stop, &slots, &cancelled);
                                 sc.spawn(move || loop {
                                     let i = next.fetch_add(1, Ordering::SeqCst);
                                     if i >= items.len() || stop.load(Ordering::SeqCst) {
@@ -2134,12 +2320,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     if matches!(r, Err(Stop::Failed(_))) {
                                         stop.store(true, Ordering::SeqCst);
                                     }
+                                    if matches!(r, Err(Stop::Cancelled)) {
+                                        cancelled.store(true, Ordering::SeqCst);
+                                    }
                                     *slots[i].lock().unwrap() = Some((r, out));
                                 });
                             }
                         });
                         drop(workers);
                         drop(forks);
+                        if cancelled.load(Ordering::SeqCst) {
+                            self.yields.pop();
+                            return Err(Stop::Cancelled);
+                        }
                         // Read back in the order of the list, whatever order they ended in.
                         for slot in slots {
                             match slot.into_inner().unwrap_or(None) {
@@ -2157,6 +2350,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     } else {
                         drop(forks);
+                        let mut stopped = false;
                         for (i, item) in items.into_iter().enumerate() {
                             self.scopes.push(HashMap::from([(f.var.clone(), item)]));
                             let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
@@ -2166,11 +2360,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // In a parallel loop one item waiting on a human
                                 // does not hold the others back.
                                 Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
+                                // Nor one that was told to stop: the items
+                                // after it that were under way are wound up.
+                                Err(Stop::Cancelled) if f.parallel.is_some() => stopped = true,
                                 other => {
                                     self.yields.pop();
                                     return other;
                                 }
                             }
+                        }
+                        if stopped {
+                            self.yields.pop();
+                            return Err(Stop::Cancelled);
                         }
                     }
                     let out = self.yields.pop().unwrap();
@@ -2190,6 +2391,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if passed.is_some_and(|ev| ev["data"]["def"] == *def) {
                         continue;
                     }
+                    self.stop_here()?;
                     let (ok, why) = self.verdict(en, None, "", &Value::Null);
                     self.flush_checks(&a, path, *seq as u32);
                     let kind = if ok { "ensure.passed" } else { "ensure.failed" };
@@ -2354,6 +2556,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.bind(&t.out_name, v);
             return Ok(());
         }
+        self.stop_here()?;
         let level = t.autonomy.unwrap_or(*self.autonomy.last().unwrap());
         let deciders = self.decide.last().cloned().unwrap_or_default();
         if level == Autonomy::Ask {
@@ -2508,6 +2711,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(m) = self.journal.broken() {
                 return Err(Stop::Failed(m));
             }
+            // Nothing is tried, tried again, handed up or asked of a
+            // person for a run that was told to stop.
+            self.stop_here()?;
             let failed = self.journal.failed(&a);
             // A person said no to a call of this task: trying again would
             // only ask the model to get round them. Found with a real model,
@@ -2628,6 +2834,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // What was asked for this attempt is its own: a later check
             // (the workflow's, a person's answer) asks again.
             self.early.clear();
+            // Told to stop while it worked: what it did not finish is not a
+            // failure of the agent, and nothing is made of it. What it did
+            // finish is kept: it was paid for.
+            if done.is_err() && self.halted().is_some() {
+                return Err(Stop::Cancelled);
+            }
             match done {
                 Ok((output, turns)) => {
                     self.finish(t, &a, &p, output, attempt, turns, &agent.name, level);
@@ -2639,6 +2851,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     return self.task_failed(&a, &p, "budget exceeded");
                 }
                 Err(Fault::Waiting) => return Err(Stop::Waiting),
+                Err(Fault::Cancelled) => return Err(Stop::Cancelled),
                 Err(Fault::Policy(why)) => {
                     self.emit(&a, &p, "budget.exceeded", attempt, json!({"reason": why}));
                     self.note_deciders(
@@ -3077,6 +3290,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut turns = 0i64;
 
         for turn in 0..max_turns {
+            // Told to stop: no model is asked for a run that is ending.
+            if self.halted().is_some() {
+                return Err(Fault::Cancelled);
+            }
             // A turn is paid for before it is taken: a spent budget calls no model.
             {
                 // Looking and taking are one gesture: two tasks side by side
@@ -3157,6 +3374,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     scope: &scope,
                     given,
                     key: &format!("{turn_key}:{turn}"),
+                    halt: &self.halt.clone(),
                 })
                 .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns));
             let reply = match reply {
@@ -3492,8 +3710,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             };
                             return Err(Fault::Attempt(why, turns));
                         }
+                        Err(Stop::Cancelled) => return Err(Fault::Cancelled),
                         Err(_) => return Err(Fault::Waiting),
                     }
+                }
+                // Told to stop: no tool is called for a run that is ending.
+                if self.halted().is_some() {
+                    return Err(Fault::Cancelled);
                 }
                 {
                     // Counting and recording are one gesture: two tasks side

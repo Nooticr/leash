@@ -490,6 +490,13 @@ out: Outreach = task reach {
   answer, a token it refuses, a result the checks refuse: each is a failed
   attempt, and the `on fail` of the agent, the task or the workflow is
   played. `escalate to` goes from a remote agent to a local one and back.
+- **When it stops waiting.** The run it began is not left to go on unheard.
+  If the task's `timeout` passes, if this run is told to stop (§11) while
+  the task waits, or if the run there asks its caller a question (a task
+  cannot answer), the other side is told to stop that run, with the reason,
+  where its card says it can be (`calls.cancel`). A time-out is a failed
+  attempt; a stop of this run is not: nothing is tried again. A run stopped
+  on the other side by its own people fails the attempt and says by whom.
 - **Once, however often it is asked.** Each attempt carries a name worked
   out from the run, the task and the attempt (`Idempotency-Key`). An engine
   that died while it waited asks again when it resumes and finds the run it
@@ -1423,7 +1430,8 @@ on event task.done { call on_task_done }               // listens to the feed
 on fail { retry 2 then ask owner "…" { retry | provide | abort } }
 gate tool_call linkedin.* { require quota.week < 400 } // blocks
 on error    { notify owner "Failed" call alert_ops }   // this workflow ends failed
-on finalize { call archive_run }                       // this workflow ends, done or failed
+on finalize { call archive_run }                       // this workflow ends, done, failed or stopped
+on cancel   { log stopped  call release_seat }         // this workflow is stopped before its end
 ```
 
 `on fail` is written in the order it is played: `retry` (one), then any
@@ -1471,6 +1479,14 @@ the agent is given; what a `timeout` tells people reads what its step can.
 workflow contains. `on error` and `on finalize` hold only for the workflow that
 declares them, and do not fire while it waits for a person. `on error` observes
 the failure; it does not turn it into a success.
+
+`on cancel` is played when the run is told to stop (§11) while the
+workflow is under way: once, for each such workflow, the innermost first.
+It tidies up and tells; it does not go on with the work, so it holds only
+`log`, `notify` and `call`. `on finalize` is played after it, with the
+status `cancelled`; `on error` is not: a run that was stopped did not fail.
+`on event` does not listen to `run.cancelled` or `workflow.cancelled`:
+`on cancel` is the hook for that.
 
 `call name` sends a POST to the `handlers` block that declares the name, with
 the hook, the step, the status, the reason, the output and the visible values.
@@ -1690,8 +1706,9 @@ test "a note that is too long goes up to the owner" {
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
   later 49h                                         // time goes by, if nobody answers
+  cancel as owner "wrong customer"                  // the run is told to stop, where it waits
 
-  expect done                                       // done | failed | waiting | refused
+  expect done                                       // done | failed | waiting | cancelled | refused
   expect result.len == 1
   expect called archive_run
   expect event tool.denied in research
@@ -1721,7 +1738,10 @@ test "a spike begins the campaign, from where the team stands" {
   an event that does not exist;
 - it fails if a task ran without the test saying what it does, or if one of its
   answers was never asked for;
-- a refused launch (role, inputs, context) is `refused`, not `failed`.
+- a refused launch (role, inputs, context) is `refused`, not `failed`;
+- `cancel as` is played like `later`, when the run waits on a person and the
+  test has no answer left to give; a run that ended first fails the test,
+  and a role that may not stop the workflow is refused at compile time.
 
 ## 10. What the compiler refuses
 
@@ -1878,6 +1898,60 @@ taken one at a time: of two people answering the same question at once, one
 is recorded and the other is told it is no longer open. Without it, a run killed right after a `spawn` began its child a second
 time, on a journal the first was still writing.
 
+### Stopping a run
+
+A run is told to stop from outside whoever plays it:
+
+```
+spina cancel my-program/ runs/r1.jsonl --as owner --reason "wrong customer"
+POST /runs/{id}/cancel          {as, reason, spawned}     the owner's server (§12)
+POST /sdr/runs/{id}/cancel      {reason}                  the caller that began it (§12)
+```
+
+The word is a small file beside the journal (`run.jsonl.stop`: who, why,
+when), so it reaches the run whoever plays it: this process, the server,
+another machine on the same disk. The first word stands; a second changes
+nothing.
+
+- **Who may.** Whoever began the run, a role that may run the workflow
+  (`access.run`) or one that decides in it (`access.decide`); any role
+  where the workflow says neither. Anyone else is refused and told who may.
+- **What stops.** Nothing new begins: no task, no attempt, no turn of a
+  model, no tool call, no question to a person, no `emit`, no `spawn`. A
+  `wait` is let go of at once, as is a task that waits on a remote agent.
+  What is already under way on the outside (a model answering, a tool
+  called) is let to finish, because a call that left cannot be unmade; what
+  it gives is put on record and nothing follows it. A model that hands in a
+  good result as the word comes has its task kept `done`.
+- **What does not happen.** A stopped task is not a failed one: nothing is
+  tried again, no `on fail` is played, nobody is asked what to do and
+  nobody is told an agent failed.
+- **What is played.** Every workflow under way plays its `on cancel`, then
+  its `on finalize`, once each, the innermost first, whether it was
+  working, waiting on a person or beside a branch that was. The journal
+  ends with `workflow.cancelled` for each and one `run.cancelled`, with who
+  and why.
+- **What it is afterwards.** `cancelled`: not `done`, not `failed`. No
+  question is open in it, an answer to one is refused, and it is not played
+  again: `spina run` on its journal says who stopped it and exits with `3`.
+  It is not undone. A run that had already ended is not stopped either: the
+  one who asks is told how it ended.
+- **While it is being stopped.** If another process plays the run, it stops
+  before its next step, within half a second when it waits, after the turn
+  or the call it is in the middle of otherwise. Until then the run's status
+  says `cancelling`. If nobody plays it (it waited on a person), whoever
+  told it to stop winds it up there and then.
+- **The runs it began.** A run begun with `spawn` or by a signal is a run
+  of its own and goes on, unless it is asked for: `--spawned yes`, or
+  `"spawned": true`, stops those the run began, and those they began.
+- **The program changed since.** A run whose program has changed cannot
+  play its hooks; it is still stopped, and its record says the hooks were
+  not played.
+
+An application that embeds the engine gives it a `Stopper` and calls
+`stop(by, reason)`; a host that waits long on something of its own reads
+`halt` on the turn it is given.
+
 ### The plan and the journal
 
 At compile time each step gets a stable address (`1.2.1[3].2`), and each block
@@ -1942,6 +2016,8 @@ POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
 POST /runs/{id}/answers         {ask, answer, value, as}
+POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
+DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 ```
 
 Runs are the journals in the `--runs` directory. On start the server resumes
@@ -1991,6 +2067,8 @@ POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?w
 GET  /sdr/runs/{id}              the run, as its caller sees it             ?wait=20
 GET  /sdr/runs/{id}/events       the same as it happens (server-sent events)
 POST /sdr/runs/{id}/answers      {"ask", "answer", "value"}  what the run asked its caller
+POST /sdr/runs/{id}/cancel       {"reason"}  stops the run                  ?wait=20
+DELETE /sdr/runs/{id}            the same
 GET  /sdr/socket                 all of it on one WebSocket
 ```
 
@@ -2003,9 +2081,11 @@ values, not the program's workers, so such an input must have a default.
 **A run, as its caller sees it:**
 
 ```
-{ "id": "e3f9a1c2b-…", "state": "running" | "waiting" | "done" | "failed",
+{ "id": "e3f9a1c2b-…", "state": "running" | "waiting" | "done" | "failed" | "cancelled",
   "result": …,                       // when done: of the type the card gives
   "error":  "…",                     // when failed
+  "cancelled":  { "by", "reason" },  // when stopped
+  "cancelling": true,                // told to stop, and not there yet
   "asks":   [{ "ask", "message", "choices", "context" }],   // open questions put to the caller's role
   "said":   ["Reading about the company", …],               // the workflow's own `say`
   "usage":  { "model_turns", "input_tokens", "output_tokens" } }
@@ -2029,7 +2109,7 @@ most the endpoint's `wait` (30s if unsaid). A client with no patience for
 events polls with it.
 
 **Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
-name), `ask`, `answered`, `waiting`, `done`, `failed`. Each has an `id`;
+name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;
 `Last-Event-ID` takes the feed up from where a reader lost it. The feed
 ends when the run does.
 
@@ -2038,6 +2118,16 @@ the run is `waiting` and the question is in `asks`. The caller answers with
 `{"ask": <its id>, "answer": <one of its choices>, "value": …}`. It can
 answer only what was put to its role, on its own runs.
 
+**Stopping.** The caller that holds a run's id may stop it (§11), as the
+endpoint's role: `POST …/cancel` with an optional `{"reason": "…"}`, or
+`DELETE` of the run. The answer is the run: `200` when it is `cancelled`,
+`202` with `"cancelling": true` when whoever plays it has yet to get there
+(`?wait=N` holds the call until it has). Asked twice, it is the same
+answer. A run that had ended is a `409` that shows the run as it ended. A
+stopped run stays what its key names: asked again under the same
+`Idempotency-Key`, the endpoint answers with it, stopped. The runs it began
+on its own are not the caller's to stop.
+
 **The socket** carries the same over one line, as JSON text messages:
 
 ```
@@ -2045,8 +2135,9 @@ answer only what was put to its role, on its own runs.
 <-  {"type": "ready"}
 ->  {"type": "start", "inputs": {…}, "key": "…"}   key: as Idempotency-Key
 <-  {"type": "started", "run": "…", "new": true}
-<-  {"type": "said" | "step" | "ask" | "answered" | "waiting" | "done" | "failed", "run": "…", "n": 3, …}
+<-  {"type": "said" | "step" | "ask" | "answered" | "waiting" | "done" | "failed" | "cancelled", "run": "…", "n": 3, …}
 ->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve"}
+->  {"type": "cancel", "run": "…", "reason": "…"}   <-  {"type": "cancelling", "run": "…"}, then its events to `cancelled`
 ->  {"type": "watch", "run": "…", "after": 3}      follow a run begun earlier
 ->  {"type": "ping"}                               <-  {"type": "pong"}
 <-  {"type": "error", "message": "…"}
@@ -2099,6 +2190,7 @@ that holds the certificate.
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
 | `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
+| `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `spina migrate` | carries a waiting run over to a changed program |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
@@ -2242,14 +2334,19 @@ What the files rest on:
   is the rule, not a gap.
 - **Server.** No TLS: put it behind a proxy.
 - **An endpoint** has one token, not one per caller, and its limit is per
-  address: behind a proxy that hides addresses, per proxy. A caller cannot
-  stop a run it began; nothing removes an exposed run but the owner. A
-  caller that waits is held by a thread of the server each.
+  address: behind a proxy that hides addresses, per proxy. Nothing removes
+  an exposed run but the owner: a caller stops its run, it does not erase
+  it. A caller that waits is held by a thread of the server each.
+- **Stopping a run** does not interrupt what has already left: a model's
+  turn or a tool call under way is let to finish (up to its own time
+  limit) before the run stops. The runs it began are stopped only when
+  asked for, and not from an endpoint. A stopped run is not begun again.
 - **A remote agent** does one turn: the whole task goes over, and nothing
   of this program's tools. A run on the other side that asks its caller
-  something fails the attempt, for a task cannot answer. When the task
-  gives up waiting (`timeout`), the run on the other side goes on to its
-  end unheard. In a test, a remote agent is scripted like any other and
+  something fails the attempt, for a task cannot answer. The run on the
+  other side is told to stop when the task stops waiting; if that word does
+  not get through (the address is down, or it is an older server with no
+  `cancel`), it goes on to its end unheard. In a test, a remote agent is scripted like any other and
   nothing is called.
 - **Money** is limited per run by the policy; a workflow's own `budget` is still
   in credits and time.

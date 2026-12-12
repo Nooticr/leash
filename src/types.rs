@@ -1980,9 +1980,10 @@ impl Typer<'_> {
                 Hook::Before(_, acts) | Hook::After(_, acts) | Hook::OnEvent(_, acts) => {
                     self.actions(acts, scopes, w.line)
                 }
-                Hook::OnError(acts) | Hook::OnFinalize(acts) | Hook::OnFail(acts, _) => {
-                    self.actions(acts, scopes, w.line)
-                }
+                Hook::OnError(acts)
+                | Hook::OnCancel(acts)
+                | Hook::OnFinalize(acts)
+                | Hook::OnFail(acts, _) => self.actions(acts, scopes, w.line),
             }
         }
         self.steps(&w.body.steps, scopes, &w.out_type, &w.name);

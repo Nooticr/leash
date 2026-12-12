@@ -73,7 +73,7 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 41] = [
+pub const EVENT_KINDS: [&str; 43] = [
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -89,9 +89,11 @@ pub const EVENT_KINDS: [&str; 41] = [
     "run.started",
     "run.done",
     "run.failed",
+    "run.cancelled",
     "workflow.started",
     "workflow.done",
     "workflow.failed",
+    "workflow.cancelled",
     "task.started",
     "task.attempt_failed",
     "task.attempt_interrupted",
@@ -1188,6 +1190,7 @@ impl<'a> Checker<'a> {
             "run.started" => "use `before workflow`",
             "run.done" => "use `on finalize`",
             "run.failed" => "use `on error`",
+            "run.cancelled" | "workflow.cancelled" => "use `on cancel`",
             "ask.answered" | "hook.fired" | "handler.called" | "handler.failed" | "run.spawned"
             | "run.migrated" => "no hook can see it",
             _ => return,
@@ -1853,6 +1856,14 @@ impl<'a> Checker<'a> {
                             ),
                         )
                     }
+                    TestStep::Cancel(role, _) => {
+                        self.role(role, t.line);
+                        if let Some(w) = self.f.workflow(&t.workflow) {
+                            if let Err(why) = crate::runtime::may_cancel(w, role, &t.role) {
+                                self.err(t.line, format!("test \"{}\": {why}", t.name));
+                            }
+                        }
+                    }
                     TestStep::Answer(n, _, _)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
@@ -2158,6 +2169,7 @@ impl<'a> Checker<'a> {
                 | Hook::After(_, acts)
                 | Hook::OnEvent(_, acts)
                 | Hook::OnError(acts)
+                | Hook::OnCancel(acts)
                 | Hook::OnFinalize(acts) => {
                     match h {
                         Hook::Before(..) => self.observers(acts, "before"),
@@ -2167,6 +2179,7 @@ impl<'a> Checker<'a> {
                             self.observers(acts, "on event")
                         }
                         Hook::OnError(_) => self.observers(acts, "on error"),
+                        Hook::OnCancel(_) => self.observers(acts, "on cancel"),
                         _ => self.observers(acts, "on finalize"),
                     }
                     self.words(acts, &known, w.line, &reads);

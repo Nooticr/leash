@@ -236,6 +236,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     let mut skew = 0u64;
     let mut unscripted: Vec<String> = vec![];
     let mut used = vec![false; test.steps.len()];
+    let stopper = crate::host::Stopper::new();
     let mut outcome;
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
@@ -254,6 +255,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             Ok(())
         }));
         rt.board(board.clone());
+        rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
         outcome = rt.launch(wf, &inputs, &context, &test.role);
@@ -284,6 +286,16 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                         used[i] = true;
                         moved = true;
                         skew += crate::expr::duration_ms(d).unwrap_or(0) as u64;
+                    }
+                    break;
+                }
+                // Like `later`, reached when no answer before it can be
+                // given: the run waits, and is told to stop.
+                TestStep::Cancel(role, why) => {
+                    if !moved {
+                        used[i] = true;
+                        moved = true;
+                        stopper.stop(role, why);
                     }
                     break;
                 }
@@ -327,6 +339,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         (None, Outcome::Done(v)) => ("done", v.clone(), String::new()),
         (None, Outcome::Waiting) => ("waiting", Value::Null, String::new()),
         (None, Outcome::Failed(m)) => ("failed", Value::Null, m.clone()),
+        (None, Outcome::Cancelled(who)) => ("cancelled", Value::Null, who.told()),
     };
     // What the test wrote and the run never met would let it pass by accident.
     for t in &unscripted {
@@ -335,6 +348,11 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         ));
     }
     for (i, s) in test.steps.iter().enumerate() {
+        if let (TestStep::Cancel(role, _), false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`cancel as {role}` was never reached: a test stops a run while it waits on a person, and this one was {state} first"
+            ));
+        }
         if let (TestStep::Answer(name, choice, _), false) = (s, used[i]) {
             report
                 .failures

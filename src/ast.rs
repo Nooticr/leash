@@ -232,6 +232,9 @@ pub enum Hook {
     OnEvent(String, Vec<Action>),
     /// The workflow that declares it ended `failed`.
     OnError(Vec<Action>),
+    /// The workflow that declares it was under way when its run was told
+    /// to stop.
+    OnCancel(Vec<Action>),
     /// The workflow that declares it ended, `done` or `failed`. Never while it waits.
     OnFinalize(Vec<Action>),
     /// Pattern over the full tool name, the condition, its source text.
@@ -350,6 +353,7 @@ impl Body {
                 | Hook::OnFail(acts, _)
                 | Hook::OnEvent(_, acts)
                 | Hook::OnError(acts)
+                | Hook::OnCancel(acts)
                 | Hook::OnFinalize(acts) => actions_mut(acts, &mut out),
                 Hook::Gate(_, e, _) => out.push(e),
             }
@@ -1238,7 +1242,7 @@ pub struct ScriptAttempt {
 
 #[derive(Debug, Clone)]
 pub enum Expectation {
-    /// `done`, `failed` or `waiting`.
+    /// `done`, `failed`, `waiting`, `cancelled` or `refused`.
     Outcome(String),
     Expr(Expr, String),
     Called(String),
@@ -1258,6 +1262,9 @@ pub enum TestStep {
     Answer(String, String, Option<Expr>),
     /// `later 49h`: when nobody answers, this much time goes by.
     Later(String),
+    /// `cancel as owner "no longer needed"`: while the run waits, this role
+    /// tells it to stop.
+    Cancel(String, String),
     Expect(Expectation, usize),
 }
 

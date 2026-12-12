@@ -1610,10 +1610,20 @@ impl<'s> Parser<'s> {
                     }
                     _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
                 }
+            } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
+                self.bump();
+                self.bump();
+                let role = self.ident()?;
+                let why = match self.peek() {
+                    Tok::Str(_) => self.string()?,
+                    _ => String::new(),
+                };
+                t.steps.push(TestStep::Cancel(role, why));
             } else if self.eat_kw("expect") {
                 let e = if self.is_kw("done")
                     || self.is_kw("failed")
                     || self.is_kw("waiting")
+                    || self.is_kw("cancelled")
                     || self.is_kw("refused")
                 {
                     Expectation::Outcome(self.ident()?)
@@ -1637,7 +1647,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later` and `expect`",
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later`, `cancel as` and `expect`",
                 );
             }
         }
@@ -2815,6 +2825,8 @@ impl<'s> Parser<'s> {
                     b.hooks.push(Hook::OnFail(self.actions_block()?, line));
                 } else if self.eat_kw("error") {
                     b.hooks.push(Hook::OnError(self.actions_block()?));
+                } else if self.eat_kw("cancel") {
+                    b.hooks.push(Hook::OnCancel(self.actions_block()?));
                 } else if self.eat_kw("finalize") {
                     b.hooks.push(Hook::OnFinalize(self.actions_block()?));
                 } else if self.eat_kw("signal") {

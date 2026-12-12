@@ -670,6 +670,7 @@ pub struct Engine<'a> {
     spawner: Option<runtime::Spawner<'a>>,
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
     origin: Value,
+    halt: host::Halt,
 }
 
 impl<'a> Engine<'a> {
@@ -683,7 +684,16 @@ impl<'a> Engine<'a> {
             spawner: None,
             board: None,
             origin: Value::Null,
+            halt: Default::default(),
         }
+    }
+
+    /// The run ends `cancelled` at its next step once `stopper.stop(..)` is
+    /// called, from any thread. A run with a journal on disk is also
+    /// stopped by `spina::cancel`, from any process.
+    pub fn stopper(mut self, stopper: &host::Stopper) -> Self {
+        self.halt = self.halt.or(stopper.halt());
+        self
     }
 
     /// With real models and tools, as the file declares them.
@@ -749,7 +759,17 @@ impl<'a> Engine<'a> {
         }
         // Asked before anything is played; told through the run's own record
         // once there is one, so that a run nobody watches does not vanish.
-        let refused = self.host.preflight().err();
+        // A run told to stop is only wound up: nothing outside is reached,
+        // so nothing outside is asked about first.
+        let told = self
+            .journal
+            .as_deref()
+            .is_some_and(|p| stop_word(p).is_some());
+        let refused = if told {
+            None
+        } else {
+            self.host.preflight().err()
+        };
         let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();
@@ -811,7 +831,22 @@ impl<'a> Engine<'a> {
         }
         rt.origin = self.origin;
         rt.refused = refused.clone();
+        // Told to stop by whoever embeds the engine, or by a word left
+        // beside the journal (`cancel`), from this process or another.
+        let word = self.journal.clone();
+        let halt = match &word {
+            Some(path) => {
+                let path = path.clone();
+                self.halt.or(host::Halt::when(move || stop_word(&path)))
+            }
+            None => self.halt,
+        };
+        rt.halt_on(halt);
         let outcome = rt.launch(wf, inputs, context, role);
+        // The word has been heard, or came too late: either way it is spent.
+        if let (Some(path), false) = (&word, matches!(outcome, Outcome::Waiting)) {
+            let _ = std::fs::remove_file(stop_path(path));
+        }
         // A run that was under way is left as it stands; whoever asked for
         // it to be picked up is told why it was not.
         if let (Some(why), Outcome::Waiting) = (&refused, &outcome) {
@@ -853,6 +888,161 @@ pub fn answer(
     out
 }
 
+/// Where the word to stop a run is left: beside its journal.
+fn stop_path(journal: &str) -> String {
+    format!("{journal}.stop")
+}
+
+/// The word left for a run, if one was: who, and why.
+fn stop_word(journal: &str) -> Option<host::Stopped> {
+    let text = std::fs::read_to_string(stop_path(journal)).ok()?;
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    Some(host::Stopped {
+        by: v["by"].as_str().unwrap_or("").to_string(),
+        reason: v["reason"].as_str().unwrap_or("").to_string(),
+    })
+}
+
+/// Tells a run to stop: `role` says so, and why. The word is left beside the
+/// journal; whoever plays the run, in this process or another, sees it
+/// before its next step, model turn or tool call, plays the `on cancel` of
+/// every workflow that was under way, and writes `run.cancelled`. A run
+/// nobody is playing (it waits on a person) is wound up the next time it is
+/// played: the server does so at once, and so does `spina cancel`.
+///
+/// Who may: whoever began the run, whoever may run its workflow, whoever
+/// decides in it. Telling a run that is already cancelled, or already told,
+/// changes nothing and is no error; one that ended `done` or `failed` did
+/// end, and that is an error. Returns the run's status, with `cancelling`
+/// set while the word has not been heard yet.
+pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
+    // One at a time with whoever answers a question of this run.
+    let _turn = journal::take_turn(journal)?;
+    let j = Journal::existing(journal)?;
+    if let Some(first) = j.events.first() {
+        if first["kind"] != "run.started" {
+            return Err(format!("{journal}: not the journal of a run"));
+        }
+        let wf = program.workflow(first["data"]["workflow"].as_str())?;
+        runtime::may_cancel(wf, role, first["data"]["by"].as_str().unwrap_or(""))?;
+        if j.cancelled().is_some() {
+            drop(j);
+            return status(journal);
+        }
+        match j.ended() {
+            Some(Ok(_)) => return Err("the run has already ended: done".into()),
+            Some(Err(why)) => return Err(format!("the run has already ended: failed ({why})")),
+            None => {}
+        }
+    }
+    drop(j);
+    // The first word stands: a second one does not rewrite who and why.
+    let said = serde_json::json!({
+        "by": role, "reason": reason,
+        "at": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+    });
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(stop_path(journal))
+    {
+        Ok(mut f) => {
+            use std::io::Write;
+            f.write_all(said.to_string().as_bytes())
+                .map_err(|e| format!("cannot leave the word to stop the run: {e}"))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("cannot leave the word to stop the run: {e}")),
+    }
+    status(journal)
+}
+
+/// Whether a run was told to stop and has not been wound up yet.
+pub fn cancelling(journal: &str) -> bool {
+    stop_word(journal).is_some()
+}
+
+/// Winds up a run that was told to stop and that nobody is playing (it
+/// waited on a person, or its player died): the plan is walked once, nothing
+/// new is done, each workflow that was under way plays its `on cancel`, and
+/// `run.cancelled` is written. A run another process is playing is left to
+/// it, and waited for a little. Returns the run's status.
+///
+/// A run begun on an earlier version of the program cannot be walked on
+/// this one: it is marked `cancelled` all the same, and its hooks, which
+/// only that version could play, are not played.
+pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
+    let now = status(journal)?;
+    if now["cancelling"] != true {
+        return Ok(now);
+    }
+    let first = Journal::existing(journal)?
+        .events
+        .first()
+        .map(|e| e["data"].clone());
+    let Some(first) = first else {
+        // Accepted and never begun: there is nothing to wind up but the word.
+        return Ok(now);
+    };
+    let none = serde_json::json!({});
+    let played = Engine::live(program).journal(journal).run(
+        first["workflow"].as_str(),
+        &none,
+        &none,
+        first["by"].as_str().unwrap_or(""),
+    );
+    match played {
+        Ok(_) => status(journal),
+        Err(m) if m.contains("being played by another process") => {
+            // Its player hears the word before its next step.
+            for _ in 0..100 {
+                if status(journal)?["cancelling"] != true {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            status(journal)
+        }
+        Err(m) if m.contains("this run is on plan") => {
+            let _turn = journal::take_turn(journal)?;
+            let mut j = Journal::existing(journal)?;
+            if j.ended().is_none() {
+                let who = stop_word(journal).unwrap_or(host::Stopped {
+                    by: String::new(),
+                    reason: String::new(),
+                });
+                let name = first["workflow"].as_str().unwrap_or("");
+                j.emit(
+                    "1",
+                    name,
+                    "run.cancelled",
+                    0,
+                    serde_json::json!({"by": who.by, "reason": who.reason, "hooks": "not played: the program has changed since the run began"}),
+                );
+            }
+            drop(j);
+            let _ = std::fs::remove_file(stop_path(journal));
+            status(journal)
+        }
+        Err(m) => Err(m),
+    }
+}
+
+/// The runs a run began with `spawn`, by their ids: each is a run of its
+/// own, with a journal of its own beside this one, and is stopped on its own
+/// unless whoever stops this one asks for them too.
+pub fn spawned(journal: &str) -> Result<Vec<String>, String> {
+    Ok(Journal::existing(journal)?
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "run.spawned")
+        .filter_map(|e| e["data"]["child"].as_str().map(String::from))
+        .collect())
+}
+
 /// Where a run stands, from its journal alone: its state, every step reached
 /// with its own state, the questions open, and the output or the reason.
 pub fn status(journal: &str) -> Result<Value, String> {
@@ -872,6 +1062,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     // Held back by the host (a locked tool that changed) and not picked up
     // since: anything the run does afterwards means it is no longer held.
     let mut held = Value::Null;
+    let mut cancelled = Value::Null;
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
@@ -891,6 +1082,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
                 reason = ev["data"]["reason"].clone();
                 continue;
             }
+            "run.cancelled" => {
+                run = "cancelled";
+                reason = ev["data"]["reason"].clone();
+                cancelled = json!({"by": ev["data"]["by"], "reason": ev["data"]["reason"]});
+                continue;
+            }
+            "workflow.cancelled" => "cancelled",
             "workflow.started" | "task.started" | "ask.answered" => "running",
             "task.attempt_failed" => "retrying",
             "workflow.done" | "task.done" | "ask.done" => "done",
@@ -910,13 +1108,21 @@ pub fn status(journal: &str) -> Result<Value, String> {
     if run == "running" && !pending.is_empty() {
         run = "waiting";
     }
-    if !held.is_null() && run != "done" && run != "failed" {
+    if !held.is_null() && run != "done" && run != "failed" && run != "cancelled" {
         run = "held";
         reason = held;
     }
+    // Told to stop, and whoever plays it has not got there yet.
+    let ended = matches!(run, "done" | "failed" | "cancelled");
+    let cancelling = !ended && stop_word(journal).is_some();
+    // Nothing of a run that was stopped is still under way or waiting.
+    let rests = |s: &'static str| match s {
+        "running" | "waiting" | "retrying" if run == "cancelled" => "cancelled",
+        s => s,
+    };
     let steps: Vec<Value> = order
         .iter()
-        .map(|a| json!({"addr": a, "path": state[a].1, "state": state[a].0}))
+        .map(|a| json!({"addr": a, "path": state[a].1, "state": rests(state[a].0)}))
         .collect();
     // What the run has cost so far, counted from its own record.
     let sum = |kind: &str, field: &str| -> u64 {
@@ -967,6 +1173,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
         "pending": pending, "output": output, "reason": reason,
+        "cancelled": cancelled, "cancelling": cancelling,
     }))
 }
 

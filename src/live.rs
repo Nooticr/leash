@@ -941,7 +941,9 @@ impl LiveHost {
             .take(16)
             .map(|b| format!("{b:02x}"))
             .collect();
-        let hold = (card["wait_ms"].as_u64().unwrap_or(30_000) / 1000).clamp(1, 60);
+        // Never held longer than a few seconds at a time: between two
+        // answers it looks whether its own run was told to stop.
+        let hold = (card["wait_ms"].as_u64().unwrap_or(30_000) / 1000).clamp(1, 5);
         let limit = Duration::from_millis(
             a.timeout
                 .as_deref()
@@ -968,6 +970,21 @@ impl LiveHost {
                 )
             })?
             .to_string();
+        // The run on the other side is let go of when this side stops
+        // waiting for it, whatever the reason: it is not left to work, and
+        // to spend, for a caller that is gone. A server that has no such
+        // call (an older one) is asked in vain, and nothing is made of it.
+        let let_go = |why: &str| {
+            if card["calls"]["cancel"].is_null() {
+                return;
+            }
+            let _ = self.post_within(
+                &format!("{url}/runs/{id}/cancel"),
+                &headers,
+                &json!({"reason": why}),
+                Some(Duration::from_secs(10)),
+            );
+        };
         loop {
             match view["state"].as_str().unwrap_or("") {
                 "done" => break,
@@ -977,21 +994,51 @@ impl LiveHost {
                         crate::expr::text(&view["error"])
                     ))
                 }
+                "cancelled" => {
+                    let by = view["cancelled"]["by"].as_str().unwrap_or("");
+                    let why = view["cancelled"]["reason"].as_str().unwrap_or("");
+                    return Err(format!(
+                        "the run it began at {url} ({id}) was stopped there{}{}",
+                        if by.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" by {by}")
+                        },
+                        if why.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {why}")
+                        },
+                    ));
+                }
                 // It asks whoever called it, and a task has nobody to
                 // answer: waiting would only be waiting for the end.
                 "waiting" if view["asks"].as_array().is_some_and(|a| !a.is_empty()) => {
+                    let asked = crate::expr::text(&view["asks"][0]["message"]);
+                    let_go(
+                        "its caller is a task of another program, which cannot answer what it asks",
+                    );
                     return Err(format!(
-                        "the run it began at {url} ({id}) asks its caller \"{}\": a task cannot answer, so the workflow there asks its own people or none",
-                        crate::expr::text(&view["asks"][0]["message"])
-                    ))
+                        "the run it began at {url} ({id}) asks its caller \"{asked}\": a task cannot answer, so the workflow there asks its own people or none (the run was told to stop)"
+                    ));
                 }
                 _ => {}
             }
-            if began.elapsed() >= limit {
+            // This side was told to stop: so is the other.
+            if let Some(who) = req.halt.asked() {
+                let_go(&format!("the run that asked for it was {}", who.told()));
                 return Err(format!(
-                    "the run it began at {url} ({id}) was still {} after {}",
+                    "the run it began at {url} ({id}) was told to stop, as this one was"
+                ));
+            }
+            if began.elapsed() >= limit {
+                let waited = a.timeout.as_deref().unwrap_or("10m");
+                let_go(&format!(
+                    "its caller waited {waited} for it and stopped waiting"
+                ));
+                return Err(format!(
+                    "the run it began at {url} ({id}) was still {} after {waited}: it was told to stop",
                     view["state"].as_str().unwrap_or("running"),
-                    a.timeout.as_deref().unwrap_or("10m")
                 ));
             }
             let left = limit
@@ -1191,6 +1238,7 @@ impl Host for LiveHost {
                     stuck: req.stuck,
                     given: req.given,
                     key: req.key,
+                    halt: req.halt,
                 };
                 self.openai_json(&asked)
             }
@@ -1311,6 +1359,7 @@ impl Host for LiveHost {
                 stuck: 0,
                 given: &Value::Null,
                 key: "",
+                halt: &Default::default(),
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);

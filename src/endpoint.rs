@@ -162,6 +162,7 @@ pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             "run":     {"method": "GET",  "path": format!("{p}/runs/{{id}}")},
             "events":  {"method": "GET",  "path": format!("{p}/runs/{{id}}/events")},
             "answer":  {"method": "POST", "path": format!("{p}/runs/{{id}}/answers")},
+            "cancel":  {"method": "POST", "path": format!("{p}/runs/{{id}}/cancel")},
             "socket":  {"method": "GET",  "path": format!("{p}/socket")},
             "openapi": {"method": "GET",  "path": format!("{p}/openapi.json")},
         },
@@ -175,9 +176,12 @@ fn run_schema(output: Value) -> Value {
         "required": ["id", "state"],
         "properties": {
             "id": {"type": "string"},
-            "state": {"type": "string", "enum": ["running", "waiting", "done", "failed"]},
+            "state": {"type": "string", "enum": ["running", "waiting", "done", "failed", "cancelled"]},
             "result": output,
             "error": {"type": "string", "description": "Why the run failed"},
+            "cancelled": {"type": "object", "description": "Who stopped the run, and why", "properties": {
+                "by": {"type": "string"}, "reason": {"type": "string"}}},
+            "cancelling": {"type": "boolean", "description": "Told to stop, and not stopped yet: it stops before its next step"},
             "asks": {"type": "array", "description": "What the run asks of its caller", "items": {
                 "type": "object", "required": ["ask", "message", "choices"],
                 "properties": {
@@ -234,8 +238,18 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             },
             format!("{p}/runs/{{id}}"): {
                 "get": {"operationId": format!("{name}_run"), "summary": "Where a run stands",
-                    "parameters": [id.clone(), wait],
-                    "responses": {"200": run, "401": error.clone(), "404": error.clone()}},
+                    "parameters": [id.clone(), wait.clone()],
+                    "responses": {"200": run.clone(), "401": error.clone(), "404": error.clone()}},
+                "delete": {"operationId": format!("{name}_cancel_delete"), "summary": "Stop a run (the same as its `cancel`)",
+                    "parameters": [id.clone(), wait.clone()],
+                    "responses": {"200": run.clone(), "202": run.clone(), "401": error.clone(), "404": error.clone(), "409": error.clone()}},
+            },
+            format!("{p}/runs/{{id}}/cancel"): {
+                "post": {"operationId": format!("{name}_cancel"), "summary": "Stop a run: nothing more is done in it",
+                    "parameters": [id.clone(), wait.clone()],
+                    "requestBody": {"required": false, "content": {"application/json": {"schema": {
+                        "type": "object", "properties": {"reason": {"type": "string"}}}}}},
+                    "responses": {"200": run.clone(), "202": run.clone(), "401": error.clone(), "404": error.clone(), "409": error.clone()}},
             },
             format!("{p}/runs/{{id}}/events"): {
                 "get": {"operationId": format!("{name}_events"), "summary": "The run as it happens",
@@ -296,6 +310,7 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
         "ask.answered" => json!({"type": "answered", "ask": d["id"]}),
         "run.done" => json!({"type": "done", "result": d["output"]}),
         "run.failed" => json!({"type": "failed", "error": d["reason"]}),
+        "run.cancelled" => json!({"type": "cancelled", "by": d["by"], "reason": d["reason"]}),
         _ => return None,
     })
 }
@@ -306,6 +321,7 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
     let state = match s["state"].as_str().unwrap_or("running") {
         "done" => "done",
         "failed" => "failed",
+        "cancelled" => "cancelled",
         "waiting" => "waiting",
         _ => "running",
     };
@@ -339,6 +355,13 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
     }
     if state == "failed" {
         v["error"] = s["reason"].clone();
+    }
+    if state == "cancelled" {
+        v["cancelled"] = s["cancelled"].clone();
+    }
+    // Told to stop and not there yet: it stops before its next step.
+    if s["cancelling"] == true {
+        v["cancelling"] = json!(true);
     }
     Ok(v)
 }

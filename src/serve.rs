@@ -578,7 +578,119 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
                 Err(m) => respond(&stream, 400, &json!({"error": m})),
             }
         }
+        // Told to stop: by whoever began the run, runs its workflow or
+        // decides in it. `DELETE /runs/{id}?as=role` says the same.
+        ("POST", ["runs", id, "cancel"]) | ("DELETE", ["runs", id]) => {
+            let Some(path) = journal_path(server, id) else {
+                return respond(&stream, 404, &json!({"error": "no such run"}));
+            };
+            let b = &req.body;
+            let role = b["as"]
+                .as_str()
+                .or(query_value(&req.query, "as"))
+                .unwrap_or("");
+            let reason = match b["reason"].as_str() {
+                Some(r) => r.to_string(),
+                None => decoded(query_value(&req.query, "reason").unwrap_or("")),
+            };
+            let with_spawned =
+                b["spawned"] == true || query_value(&req.query, "spawned") == Some("true");
+            match cancel_run(server, id, &path, role, &reason, with_spawned) {
+                Ok((mut s, also)) => {
+                    s["id"] = json!(id);
+                    if with_spawned {
+                        s["spawned"] = json!(also);
+                    }
+                    let code = if s["state"] == "cancelled" { 200 } else { 202 };
+                    respond(&stream, code, &s)
+                }
+                Err(m) => respond(&stream, refusal_code(&m), &json!({"error": m})),
+            }
+        }
         _ => respond(&stream, 404, &json!({"error": "no such route"})),
+    }
+}
+
+/// What a refusal to stop a run is, as a status: not allowed, too late, or
+/// not understood.
+fn refusal_code(why: &str) -> u16 {
+    if why.contains("may not stop") {
+        403
+    } else if why.contains("already ended") {
+        409
+    } else {
+        400
+    }
+}
+
+/// `no%20longer+needed` as it was written.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+/// Tells a run of this server to stop and sees that it is wound up: its
+/// player hears the word before its next step, and a run nobody plays (it
+/// waits on a person) is played now, only to be wound up. With `spawned`,
+/// the runs it began with `spawn` are told too, and theirs. Returns the
+/// run's status, and the ids of the others that were told.
+fn cancel_run(
+    server: &Arc<Server>,
+    id: &str,
+    path: &str,
+    role: &str,
+    reason: &str,
+    with_spawned: bool,
+) -> Result<(Value, Vec<String>), String> {
+    crate::cancel(&server.program, path, role, reason)?;
+    spawn_run(server, id.to_string(), None);
+    let mut also = vec![];
+    if with_spawned {
+        let mut at = vec![path.to_string()];
+        while let Some(parent) = at.pop() {
+            for child in crate::spawned(&parent).unwrap_or_default() {
+                let Some(p) = journal_path(server, &child) else {
+                    continue;
+                };
+                if also.contains(&child) {
+                    continue;
+                }
+                // One that has ended has ended: nothing to tell it.
+                if crate::cancel(&server.program, &p, role, reason).is_ok() {
+                    spawn_run(server, child.clone(), None);
+                    also.push(child);
+                }
+                at.push(p);
+            }
+        }
+    }
+    // A run that only waited is wound up in a moment: say so when it is.
+    let until = std::time::Instant::now() + Duration::from_millis(1500);
+    loop {
+        let s = crate::status(path)?;
+        if s["cancelling"] != true || std::time::Instant::now() >= until {
+            return Ok((s, also));
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 
@@ -655,7 +767,10 @@ fn resume_unfinished(server: &Arc<Server>) {
             continue;
         }
         let state = crate::status(&path.to_string_lossy()).ok();
-        if state.is_some_and(|s| s["state"] == "running" || s["state"] == "held") {
+        // Under way, or told to stop while the server was down: wound up now.
+        if state.is_some_and(|s| {
+            s["state"] == "running" || s["state"] == "held" || s["cancelling"] == true
+        }) {
             println!("spina: resuming run {id}");
             spawn_run(server, id, None);
         }
@@ -827,7 +942,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 // go of the run only under the lock the answerer also takes.
                 let mut active = server.active.lock().unwrap();
                 let open = crate::pending(&path).map(|p| p.len()).unwrap_or(waiting_on);
-                if open < waiting_on {
+                // The same for the word to stop: left while the run walked
+                // to where it waits, it is heard on the next walk.
+                if open < waiting_on || crate::cancelling(&path) {
                     continue;
                 }
                 active.remove(&id);
@@ -851,8 +968,9 @@ fn events(mut stream: &TcpStream, path: &str) -> std::io::Result<()> {
         for (n, line) in lines.iter().enumerate().skip(sent) {
             // The id is the event's place in the run: a reader can resume from it.
             write!(stream, "id: {}\ndata: {line}\n\n", n + 1)?;
-            ended |=
-                line.contains("\"kind\":\"run.done\"") || line.contains("\"kind\":\"run.failed\"");
+            ended |= line.contains("\"kind\":\"run.done\"")
+                || line.contains("\"kind\":\"run.failed\"")
+                || line.contains("\"kind\":\"run.cancelled\"");
         }
         stream.flush()?;
         if ended {
@@ -1158,7 +1276,10 @@ fn exposed(
                 &json!({"error": "this origin may not call this endpoint"}),
             );
         }
-        headers.push(("access-control-allow-methods", "GET, POST, OPTIONS".into()));
+        headers.push((
+            "access-control-allow-methods",
+            "GET, POST, DELETE, OPTIONS".into(),
+        ));
         headers.push((
             "access-control-allow-headers",
             "authorization, content-type, idempotency-key, prefer, last-event-id".into(),
@@ -1265,7 +1386,32 @@ fn exposed(
             }
             None => respond_with(stream, 404, &no_run, &headers),
         },
-        (_, [] | ["openapi.json"] | ["runs", _] | ["runs", _, "events" | "answers"]) => {
+        // The caller stops the run it began. `DELETE` on the run says the
+        // same as `POST` on its `cancel`.
+        ("POST", ["runs", id, "cancel"]) | ("DELETE", ["runs", id]) => {
+            match exposed_run(server, e, id) {
+                Some(path) => {
+                    let reason = req.body["reason"].as_str().unwrap_or("");
+                    match cancel_exposed(server, &path, id, e, reason, asked_wait(e, req)) {
+                        Ok(v) => {
+                            let code = if v["state"] == "cancelled" { 200 } else { 202 };
+                            respond_with(stream, code, &v, &headers)
+                        }
+                        Err(m) => {
+                            let run = endpoint::view(&path, id, &e.role).unwrap_or(Value::Null);
+                            respond_with(
+                                stream,
+                                refusal_code(&m),
+                                &json!({"error": m, "run": run}),
+                                &headers,
+                            )
+                        }
+                    }
+                }
+                None => respond_with(stream, 404, &no_run, &headers),
+            }
+        }
+        (_, [] | ["openapi.json"] | ["runs", _] | ["runs", _, "events" | "answers" | "cancel"]) => {
             respond_with(
                 stream,
                 405,
@@ -1293,6 +1439,29 @@ fn answer_exposed(
     crate::answer(path, ask, answer, value, &e.role)?;
     spawn_run(server, id.to_string(), None);
     Ok(())
+}
+
+/// The caller stops a run it began, as the endpoint's role. The answer is
+/// the run as the caller sees it: `cancelled`, or still under way with
+/// `cancelling` when what it was doing (a model's turn) is not over within
+/// the time the caller is ready to wait.
+fn cancel_exposed(
+    server: &Arc<Server>,
+    path: &str,
+    id: &str,
+    e: &Expose,
+    reason: &str,
+    wait: Duration,
+) -> Result<Value, String> {
+    cancel_run(server, id, path, &e.role, reason, false)?;
+    let until = std::time::Instant::now() + wait;
+    loop {
+        let v = endpoint::view(path, id, &e.role)?;
+        if v["cancelling"] != true || std::time::Instant::now() >= until {
+            return Ok(v);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The run as it happens, as its caller is shown it: server-sent events,
@@ -1323,7 +1492,7 @@ fn caller_events(
             if let Some(shown) = endpoint::caller_event(&ev, role) {
                 let kind = shown["type"].as_str().unwrap_or("event").to_string();
                 write!(stream, "id: {}\nevent: {kind}\ndata: {shown}\n\n", n + 1)?;
-                ended |= kind == "done" || kind == "failed";
+                ended |= kind == "done" || kind == "failed" || kind == "cancelled";
             }
         }
         stream.flush()?;
@@ -1350,9 +1519,10 @@ fn caller_events(
 ///   -> {"type": "start", "inputs": {...}, "key"?}  <- {"type": "started", "run"}
 ///   -> {"type": "watch", "run", "after"?}
 ///   -> {"type": "answer", "run", "ask", "answer", "value"?}
+///   -> {"type": "cancel", "run", "reason"?}        <- {"type": "cancelling", "run"}
 ///   -> {"type": "ping"}                            <- {"type": "pong"}
 ///   <- {"type": "said" | "step" | "ask" | "waiting" | "answered" | "done"
-///       | "failed", "run", "n", ...}
+///       | "failed" | "cancelled", "run", "n", ...}
 ///   <- {"type": "error", "message"}
 fn socket(
     server: &Arc<Server>,
@@ -1516,9 +1686,38 @@ fn socket(
                         send(stream, &json!({"type": "error", "message": why, "run": id}))?;
                     }
                 }
+                // Told to stop: the run's `cancelled` comes on this line
+                // when it is, to whoever follows it.
+                "cancel" => {
+                    let id = m["run"].as_str().unwrap_or("");
+                    let reason = m["reason"].as_str().unwrap_or("");
+                    let told = match exposed_run(server, e, id) {
+                        Some(path) => {
+                            // Where the run stood when it was told: a line
+                            // that did not follow it follows it from here.
+                            let seen = std::fs::read_to_string(&path)
+                                .map(|t| t.lines().count())
+                                .unwrap_or(0);
+                            cancel_run(server, id, &path, &e.role, reason, false)
+                                .map(|_| (path, seen))
+                        }
+                        None => Err("no such run".to_string()),
+                    };
+                    match told {
+                        Ok((path, seen)) => {
+                            send(stream, &json!({"type": "cancelling", "run": id}))?;
+                            if !watched.iter().any(|(w, ..)| w == id) {
+                                watched.push((id.to_string(), path, seen));
+                            }
+                        }
+                        Err(why) => {
+                            send(stream, &json!({"type": "error", "message": why, "run": id}))?
+                        }
+                    }
+                }
                 other => send(
                     stream,
-                    &json!({"type": "error", "message": format!("`{other}` is not a message of this socket: start, watch, answer, auth or ping")}),
+                    &json!({"type": "error", "message": format!("`{other}` is not a message of this socket: start, watch, answer, cancel, auth or ping")}),
                 )?,
             }
         }
@@ -1535,7 +1734,10 @@ fn socket(
                     shown["run"] = json!(id);
                     shown["n"] = json!(n + 1);
                     send(stream, &shown)?;
-                    if shown["type"] == "done" || shown["type"] == "failed" {
+                    if matches!(
+                        shown["type"].as_str(),
+                        Some("done" | "failed" | "cancelled")
+                    ) {
                         over.push(id.clone());
                     }
                 }

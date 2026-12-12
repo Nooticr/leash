@@ -21,6 +21,9 @@ const USAGE: &str = "spina: a workflow language for agents
                `main`; with no role, the first that may run it.
   spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
+  spina cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
+                                         stop a run: nothing more is done in it, and each
+                                         workflow under way plays its `on cancel`
   spina status <RUN.jsonl>
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
@@ -42,7 +45,7 @@ beside the program (lines of NAME=value), or from --env-file FILE, which wins
 over both.
 
 <program> is a .spina file, or a directory holding a main.spina.
-Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
+Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.";
 
 #[cfg(unix)]
 extern "C" {
@@ -159,6 +162,7 @@ fn real_main() -> i32 {
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
         Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
+        Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
         Some("status") if pos.len() == 2 => cmd_status(&pos[1]),
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
@@ -863,6 +867,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             println!("-- failed: {m}");
             Ok(1)
         }
+        Outcome::Cancelled(who) => {
+            println!("-- {}", who.told());
+            Ok(3)
+        }
     }
 }
 
@@ -949,6 +957,56 @@ fn cmd_answer(
     Ok(0)
 }
 
+/// Stops a run, and the runs it spawned when asked. A run nobody is playing
+/// is wound up here; one that another process plays stops at its next step.
+fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let role = flags
+        .get("as")
+        .ok_or("--as ROLE is required: who is stopping the run?")?;
+    let reason = flags.get("reason").map(String::as_str).unwrap_or("");
+    let program = load(program)?;
+    let mut paths = vec![path.to_string()];
+    if flags.contains_key("spawned") {
+        // Each run it began is a journal beside its own, under its id.
+        let dir = std::path::Path::new(path)
+            .parent()
+            .map(|d| d.to_path_buf())
+            .unwrap_or_default();
+        let mut at = 0;
+        while at < paths.len() {
+            for id in spina::spawned(&paths[at]).unwrap_or_default() {
+                let child = dir
+                    .join(format!("{id}.jsonl"))
+                    .to_string_lossy()
+                    .to_string();
+                if std::path::Path::new(&child).exists() && !paths.contains(&child) {
+                    paths.push(child);
+                }
+            }
+            at += 1;
+        }
+    }
+    let mut code = 0;
+    for (i, p) in paths.iter().enumerate() {
+        let told =
+            spina::cancel(&program, p, role, reason).and_then(|_| spina::wind_up(&program, p));
+        match told {
+            Ok(s) if s["state"] == "cancelled" => println!("cancelled: {p}"),
+            Ok(s) if s["cancelling"] == true => println!(
+                "told to stop: {p} (it is being played elsewhere, and stops before its next step)"
+            ),
+            Ok(s) => println!("{p}: {}", s["state"].as_str().unwrap_or("")),
+            // A run it spawned that has ended is no reason to complain.
+            Err(m) if i > 0 && m.contains("already ended") => println!("{p}: {m}"),
+            Err(m) => {
+                eprintln!("{p}: {m}");
+                code = 1;
+            }
+        }
+    }
+    Ok(code)
+}
+
 fn cmd_status(path: &str) -> Result<i32, String> {
     let s = spina::status(path)?;
     println!(
@@ -960,8 +1018,16 @@ fn cmd_status(path: &str) -> Result<i32, String> {
     if let Some(o) = s["origin"].as_object() {
         println!("begun by: {}", origin_line(o));
     }
-    if let Some(why) = s["reason"].as_str() {
+    if let Some(by) = s["cancelled"]["by"].as_str() {
+        match s["cancelled"]["reason"].as_str().filter(|r| !r.is_empty()) {
+            Some(why) => println!("stopped by: {by} ({why})"),
+            None => println!("stopped by: {by}"),
+        }
+    } else if let Some(why) = s["reason"].as_str() {
         println!("why: {why}");
+    }
+    if s["cancelling"] == true {
+        println!("told to stop: whoever plays it stops before its next step");
     }
     let c = &s["cost"];
     if c.is_object() {
@@ -988,6 +1054,7 @@ fn cmd_status(path: &str) -> Result<i32, String> {
             "failed" => "✗",
             "waiting" => "⏸",
             "retrying" => "↻",
+            "cancelled" => "■",
             _ => "●",
         };
         println!(

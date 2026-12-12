@@ -147,6 +147,15 @@ spina audit examples/welcome run.jsonl         # was the whole plan played?
 The journal is the run. Kill the process at any point and the same command
 resumes it: steps already played are not played again.
 
+A run that should not go on is told to stop, whoever plays it:
+
+```bash
+spina cancel examples/welcome run.jsonl --as owner --reason "wrong customer"
+```
+
+Nothing new begins in it, every workflow under way plays its `on cancel`,
+and it ends `cancelled`, which is neither `done` nor `failed` (SPEC §11).
+
 ## What the language promises
 
 1. **The order is fixed before anything runs.** A program compiles to a plan in
@@ -515,6 +524,7 @@ missing.
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
 | `spina run [program] [workflow] [name=value…]` | plays a workflow; `--journal` keeps the run so it can resume, `--background yes` returns at once |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
+| `spina cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `spina status <journal>` | where a run stands, who is awaited, what it cost |
 | `spina audit <program> <journal>` | whether the whole plan was played |
 | `spina serve <program>` | the HTTP server, which also fires schedules |
@@ -583,14 +593,15 @@ curl -H "Authorization: Bearer s3cret" localhost:7700/sdr/openapi.json  # the sa
 curl -X POST "localhost:7700/sdr?wait=20" -H "Authorization: Bearer s3cret" \
   -H "Idempotency-Key: order-118" \
   -d '{"inputs": {"goal": "Forge Sud, they make bikes"}}'
-# -> 201 {"id": "e…", "state": "running" | "waiting" | "done" | "failed",
+# -> 201 {"id": "e…", "state": "running" | "waiting" | "done" | "failed" | "cancelled",
 #         "result": …, "asks": […], "said": […], "usage": {…}}
 
 curl    -H "Authorization: Bearer s3cret" "localhost:7700/sdr/runs/e…?wait=20"   # held until it moves
 curl -N -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…/events      # as it happens
 curl -X POST -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…/answers \
   -d '{"ask": "1.2", "answer": "approve"}'           # what the run asked its caller
-# ws://localhost:7700/sdr/socket carries all of it: auth, start, events, answer
+curl -X DELETE -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…      # the caller stops its run
+# ws://localhost:7700/sdr/socket carries all of it: auth, start, events, answer, cancel
 ```
 
 A caller sees its run's state, result, the workflow's own `say`, and the
@@ -618,7 +629,9 @@ out: Outreach = task reach {
 
 The task goes over whole, is done there, and its answer is held to this
 task's type and `ensure`s like a local model's. A failure there is a failed
-attempt here, and the `on fail` is played.
+attempt here, and the `on fail` is played. A task that stops waiting (its
+`timeout`, or this run told to stop) tells the other side to stop the run
+it began there.
 [`examples/sdr`](examples/sdr/) and [`examples/handoff`](examples/handoff/)
 are the two sides.
 

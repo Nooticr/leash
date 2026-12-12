@@ -832,6 +832,7 @@ fn a_turn_asked_twice_begins_one_run() {
                 stuck: 0,
                 given: &given,
                 key,
+                halt: &Default::default(),
             })
             .unwrap()
     };
