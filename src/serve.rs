@@ -8,7 +8,12 @@
 //!   POST /runs/{id}/answers    {ask, answer, value?, as}
 //!   GET  /runs?as=role&state=  the runs this role may watch
 //!   GET  /workflows            what this program can run
+//!
+//! A workflow that says `expose "/sdr" as visitor { ... }` is also reached
+//! at that path, by anyone the endpoint lets in: see `endpoint.rs`.
 
+use crate::ast::{Expose, Workflow};
+use crate::endpoint::{self, Incoming};
 use crate::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -25,9 +30,18 @@ struct Server {
     starting: Mutex<std::collections::HashMap<String, String>>,
     /// Runs a thread is working on right now.
     active: Mutex<HashSet<String>>,
-    /// If set, every call must carry it as a bearer token.
+    /// If set, every call to the server's own routes must carry it as a
+    /// bearer token.
     token: Option<String>,
     counter: AtomicU64,
+    /// For each endpoint that has a `key`, by its path: the token its
+    /// callers present, read from the variable it names as the server began.
+    keys: std::collections::HashMap<String, String>,
+    /// How many runs each caller of an endpoint has begun lately.
+    limiter: Mutex<endpoint::Limiter>,
+    /// What the ids of runs begun from outside are made from: nobody can
+    /// guess the id of a run that is not theirs.
+    secret: Vec<u8>,
 }
 
 struct Request {
@@ -35,18 +49,42 @@ struct Request {
     path: String,
     query: String,
     token: Option<String>,
+    /// Every header, its name in small letters.
+    headers: std::collections::HashMap<String, String>,
+    /// The address the request came from.
+    peer: Option<std::net::IpAddr>,
     body: Value,
+    /// The body was there and was not JSON.
+    garbled: bool,
 }
 
 pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
     std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let token = std::env::var("SPINA_TOKEN").ok().filter(|t| !t.is_empty());
+    // An endpoint's key is read once, here: a server that cannot check its
+    // callers does not open the door.
+    let mut keys = std::collections::HashMap::new();
+    for (w, e) in endpoint::all(&program.file) {
+        if let Some(name) = &e.key {
+            match std::env::var(name).ok().filter(|v| !v.is_empty()) {
+                Some(v) => {
+                    keys.insert(e.path.clone(), v);
+                }
+                None => {
+                    return Err(format!(
+                        "endpoint \"{}\" (`{}`): its callers present the token `{name}` holds, and `{name}` is not set",
+                        e.path, w.name
+                    ))
+                }
+            }
+        }
+    }
     println!(
         "spina: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
         program.file.workflows.len(),
         &program.plan[..12],
-        if token.is_some() {
+        if token.is_some() || !endpoint::all(&program.file).is_empty() {
             ""
         } else {
             "  (no SPINA_TOKEN: open to anyone who can reach it)"
@@ -59,7 +97,28 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
         active: Mutex::new(HashSet::new()),
         token,
         counter: AtomicU64::new(0),
+        keys,
+        limiter: Mutex::new(endpoint::Limiter::default()),
+        secret: secret(),
     });
+    for (w, e) in endpoint::all(&server.program.file) {
+        println!(
+            "spina: `{}` is exposed at http://{addr}{} as {}{}",
+            w.name,
+            e.path,
+            e.role,
+            if e.open {
+                "  (open to anyone who can reach it)"
+            } else {
+                ""
+            }
+        );
+    }
+    if server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
+        println!(
+            "spina: no SPINA_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
+        );
+    }
     resume_unfinished(&server);
     // Time passes for the runs that wait: each is looked at again now and
     // then, so a question's `timeout` does what it says without a visitor.
@@ -178,58 +237,133 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn read_request(stream: &TcpStream) -> Option<Request> {
+/// Bytes nobody else could have: what run ids are made from.
+fn secret() -> Vec<u8> {
+    let mut bytes = vec![0u8; 32];
+    let read = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .is_ok();
+    if !read {
+        // No such file on this machine: the moment, the process and where
+        // its memory happens to be, hashed.
+        use sha2::{Digest, Sha256};
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let here = &bytes as *const _ as usize;
+        bytes = Sha256::digest(format!("{now}:{}:{here}", std::process::id())).to_vec();
+    }
+    bytes
+}
+
+fn read_request(stream: &TcpStream, file: &crate::ast::File) -> Option<Request> {
+    // A caller that says nothing does not hold a thread for ever.
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
+    // A first line or a header of more than 16 KiB is not a request.
+    let read_line = |reader: &mut BufReader<&TcpStream>, into: &mut String| -> Option<usize> {
+        let n = reader.by_ref().take(16 * 1024).read_line(into).ok()?;
+        (n < 16 * 1024).then_some(n)
+    };
+    read_line(&mut reader, &mut line)?;
     let mut parts = line.split_whitespace();
     let method = parts.next()?.to_string();
     let target = parts.next()?.to_string();
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let (mut length, mut token) = (0usize, None);
-    loop {
+    let mut headers = std::collections::HashMap::new();
+    for _ in 0..200 {
         let mut h = String::new();
-        reader.read_line(&mut h).ok()?;
+        if read_line(&mut reader, &mut h)? == 0 {
+            return None;
+        }
         let h = h.trim_end();
         if h.is_empty() {
             break;
         }
         if let Some((k, v)) = h.split_once(':') {
-            match k.to_ascii_lowercase().as_str() {
-                "content-length" => length = v.trim().parse().unwrap_or(0),
-                "authorization" => token = v.trim().strip_prefix("Bearer ").map(String::from),
-                _ => {}
-            }
+            headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_string());
         }
     }
-    let mut raw = vec![0u8; length.min(16 * 1024 * 1024)];
-    reader.read_exact(&mut raw).ok()?;
+    let length: usize = headers
+        .get("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.strip_prefix("Bearer ").or(v.strip_prefix("bearer ")))
+        .map(|t| t.trim().to_string());
+    // What a stranger sends is smaller than what the application does.
+    let most = if endpoint::find(file, path).is_some() {
+        1024 * 1024
+    } else {
+        16 * 1024 * 1024
+    };
+    if length > most {
+        return None;
+    }
+    let mut raw = vec![];
+    reader
+        .by_ref()
+        .take(length as u64)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() < length {
+        return None;
+    }
     let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+    let garbled = body.is_null() && raw.iter().any(|b| !b.is_ascii_whitespace());
     Some(Request {
         method,
         path: path.to_string(),
         query: query.to_string(),
         token,
+        headers,
+        peer: stream.peer_addr().ok().map(|a| a.ip()),
         body,
+        garbled,
     })
 }
 
-fn respond(mut stream: &TcpStream, status: u16, body: &Value) -> std::io::Result<()> {
-    let text = body.to_string();
+fn respond(stream: &TcpStream, status: u16, body: &Value) -> std::io::Result<()> {
+    respond_with(stream, status, body, &[])
+}
+
+fn respond_with(
+    mut stream: &TcpStream,
+    status: u16,
+    body: &Value,
+    headers: &[(&str, String)],
+) -> std::io::Result<()> {
+    let text = if status == 204 {
+        String::new()
+    } else {
+        body.to_string()
+    };
     let reason = match status {
         200 => "OK",
         201 => "Created",
+        204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        429 => "Too Many Requests",
         _ => "Error",
     };
-    write!(
-        stream,
-        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
         text.len()
-    )
+    );
+    for (k, v) in headers {
+        // One header, one line, whatever a value holds.
+        let v: String = v.chars().filter(|c| !c.is_control()).collect();
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    write!(stream, "{head}\r\n{text}")
 }
 
 fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
@@ -241,15 +375,50 @@ fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
 }
 
 fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
-    let Some(req) = read_request(&stream) else {
-        return respond(&stream, 400, &json!({"error": "cannot read the request"}));
-    };
-    if server.token.is_some() && req.token != server.token {
+    let file = &server.program.file;
+    let Some(req) = read_request(&stream, file) else {
         return respond(
             &stream,
-            401,
-            &json!({"error": "missing or wrong bearer token"}),
+            400,
+            &json!({"error": "cannot read the request (or its body is too large)"}),
         );
+    };
+    // The endpoints of the program, for whoever looks for them: each is
+    // listed to those it would let in.
+    if req.method == "GET" && req.path.trim_end_matches('/') == "/.well-known/spina.json" {
+        let list: Vec<Value> = endpoint::all(file)
+            .into_iter()
+            .filter(|(_, e)| allowed(server, e, req.token.as_deref()))
+            .map(|(w, e)| {
+                json!({"name": e.name(), "path": e.path, "auth": if e.open { "none" } else { "bearer" },
+                    "describe": e.describe.clone().or(w.body.label.clone())})
+            })
+            .collect();
+        return respond(
+            &stream,
+            200,
+            &json!({"contract": endpoint::CONTRACT, "plan": server.program.plan, "endpoints": list}),
+        );
+    }
+    if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
+        return exposed(server, &stream, &req, wf, e, &rest);
+    }
+    let own = match &server.token {
+        Some(t) => req
+            .token
+            .as_deref()
+            .is_some_and(|x| endpoint::same_token(x, t)),
+        // A server with a door to the outside and no token of its own keeps
+        // its own routes to the machine it runs on.
+        None => endpoint::all(file).is_empty() || from_here(&req),
+    };
+    if !own {
+        let why = if server.token.is_some() {
+            "missing or wrong bearer token"
+        } else {
+            "this server exposes endpoints and has no SPINA_TOKEN: its own routes answer only on its machine"
+        };
+        return respond(&stream, 401, &json!({"error": why}));
     }
     let segments: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), segments.as_slice()) {
@@ -700,5 +869,685 @@ fn events(mut stream: &TcpStream, path: &str) -> std::io::Result<()> {
         }
         sent = lines.len();
         std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+// ---- a workflow reached from outside: the endpoint contract ----
+
+/// Whether a token opens an endpoint: its own key, or the server's.
+fn allowed(server: &Server, e: &Expose, token: Option<&str>) -> bool {
+    if e.open {
+        return true;
+    }
+    let Some(token) = token else { return false };
+    server
+        .keys
+        .get(&e.path)
+        .is_some_and(|k| endpoint::same_token(token, k))
+        || server
+            .token
+            .as_deref()
+            .is_some_and(|t| endpoint::same_token(token, t))
+}
+
+/// Whether a request was made on this machine, by a program of it: it comes
+/// from this machine's own address, was not passed on by a proxy, and was
+/// not sent by a page in a browser (which reaches `127.0.0.1` as easily as
+/// its owner does, and may have been told by another name that it is here).
+fn from_here(req: &Request) -> bool {
+    let passed_on = ["x-forwarded-for", "forwarded", "x-real-ip", "via", "origin"]
+        .iter()
+        .any(|h| req.headers.contains_key(*h));
+    let host_here = req.headers.get("host").is_none_or(|h| {
+        let name = match h.rsplit_once(':') {
+            Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
+            _ => h.as_str(),
+        };
+        name.eq_ignore_ascii_case("localhost")
+            || name
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    req.peer.is_none_or(|ip| ip.is_loopback()) && !passed_on && host_here
+}
+
+/// Who is asking, for the count of what each caller begins: the address the
+/// request came from, or, when that is a proxy on this machine, the one the
+/// proxy says it came from.
+fn caller(req: &Request) -> String {
+    let peer = req.peer.map(|ip| ip.to_string()).unwrap_or_default();
+    if req.peer.is_some_and(|ip| ip.is_loopback()) {
+        if let Some(last) = req
+            .headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.rsplit(',').next())
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+        {
+            return last;
+        }
+    }
+    peer
+}
+
+/// What a browser is told so that a page of an allowed origin may call.
+fn cors(e: &Expose, req: &Request) -> Vec<(&'static str, String)> {
+    let Some(origin) = req.headers.get("origin") else {
+        return vec![];
+    };
+    let any = e.origins.iter().any(|o| o == "*");
+    if !any && !e.origins.iter().any(|o| o == origin) {
+        return vec![];
+    }
+    vec![
+        (
+            "access-control-allow-origin",
+            if any { "*".into() } else { origin.clone() },
+        ),
+        ("vary", "origin".into()),
+        (
+            "access-control-expose-headers",
+            "location, retry-after".into(),
+        ),
+    ]
+}
+
+/// The id of a run begun through an endpoint: it says which endpoint, and
+/// nothing else that could be guessed.
+fn exposed_id(server: &Server, e: &Expose, key: Option<(&str, &str)>) -> String {
+    use sha2::{Digest, Sha256};
+    let hex = |bytes: &[u8], n: usize| -> String {
+        bytes.iter().take(n).map(|b| format!("{b:02x}")).collect()
+    };
+    let mut h = Sha256::new();
+    h.update(&server.secret);
+    h.update(e.path.as_bytes());
+    match key {
+        // Asked twice under one key by one caller, a run is begun once.
+        Some((key, who)) => {
+            h.update(b"\0key\0");
+            h.update(who.as_bytes());
+            h.update(b"\0");
+            h.update(key.as_bytes());
+        }
+        None => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            h.update(now.to_le_bytes());
+            h.update(server.counter.fetch_add(1, Ordering::SeqCst).to_le_bytes());
+        }
+    }
+    format!("{}{}", exposed_prefix(e), hex(&h.finalize(), 16))
+}
+
+/// What the id of every run of an endpoint begins with.
+fn exposed_prefix(e: &Expose) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(e.path.as_bytes());
+    format!("e{:02x}{:02x}{:02x}{:02x}-", d[0], d[1], d[2], d[3])
+}
+
+/// The journal of a run of this endpoint. A run of another endpoint, or one
+/// begun by the application, is no run at all here.
+fn exposed_run(server: &Server, e: &Expose, id: &str) -> Option<String> {
+    id.starts_with(&exposed_prefix(e))
+        .then(|| journal_path(server, id))
+        .flatten()
+}
+
+/// Why a start was refused: the status, the words, and how long to wait.
+type Refusal = (u16, String, Option<u64>);
+
+/// Begins a run for a caller of an endpoint, or finds the one its key
+/// already began. Answers the run's id and whether it is new.
+fn start_exposed(
+    server: &Arc<Server>,
+    wf: &Workflow,
+    e: &Expose,
+    inputs: &Value,
+    key: Option<&str>,
+    who: &str,
+    token: Option<&str>,
+) -> Result<(String, bool), Refusal> {
+    let file = &server.program.file;
+    let inputs = match inputs {
+        Value::Null => json!({}),
+        Value::Object(_) => inputs.clone(),
+        _ => {
+            return Err((
+                400,
+                "`inputs` is an object: {\"inputs\": {name: value}}".into(),
+                None,
+            ))
+        }
+    };
+    // Who works is the program's to say.
+    let given: Vec<&str> = inputs
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, _)| k.as_str())
+        .collect();
+    if let Some(p) = wf
+        .params
+        .iter()
+        .find(|p| given.contains(&p.name.as_str()) && crate::expr::holds_agent(&p.ty, file))
+    {
+        return Err((
+            400,
+            format!("`{}` is not a caller's to give: it says who works", p.name),
+            None,
+        ));
+    }
+    if let Err(m) = crate::runtime::preflight(file, wf, &inputs, &json!({}), &e.role) {
+        let code = if m.contains("may not run") { 403 } else { 400 };
+        return Err((code, m, None));
+    }
+    if let Some(k) = key {
+        if k.is_empty() || k.len() > 200 || k.chars().any(|c| c.is_control()) {
+            return Err((
+                400,
+                "an `Idempotency-Key` is 1 to 200 characters, none of them a control character"
+                    .into(),
+                None,
+            ));
+        }
+    }
+    // Under a key, the caller is whoever holds the token, or the address.
+    let id = exposed_id(server, e, key.map(|k| (k, token.unwrap_or(who))));
+    let path = format!("{}/{id}.jsonl", server.runs);
+    if key.is_some() && std::path::Path::new(&path).exists() {
+        // Begun already: the same question gets the same run; another
+        // question under the same key is a mistake, and is said.
+        let first = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| t.lines().next().map(String::from))
+            .and_then(|l| serde_json::from_str::<Value>(&l).ok());
+        if let Some(first) = first {
+            if !crate::expr::same(&first["data"]["inputs"], &inputs, file) {
+                return Err((
+                    409,
+                    "this `Idempotency-Key` began a run with other inputs: a new question takes a new key".into(),
+                    None,
+                ));
+            }
+        }
+        spawn_run(server, id.clone(), None);
+        return Ok((id, false));
+    }
+    // Counted here: looking at a run costs nothing, beginning one does.
+    if let Err(secs) = server
+        .limiter
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take(e, who)
+    {
+        let (n, per) = e.limit.clone().unwrap_or((0, String::new()));
+        return Err((
+            429,
+            format!(
+                "this endpoint begins {n} run(s) per {per} for one caller: ask again in {secs}s"
+            ),
+            Some(secs),
+        ));
+    }
+    begin(
+        server,
+        &id,
+        &wf.name,
+        inputs,
+        json!({}),
+        &e.role,
+        json!({"endpoint": e.path}),
+    )
+    .map_err(|m| (500, m, None))?;
+    Ok((id, true))
+}
+
+/// The run as its caller sees it, once it has moved on from `running` or
+/// the wait is over.
+fn view_after(path: &str, id: &str, role: &str, wait: Duration) -> Value {
+    let until = std::time::Instant::now() + wait;
+    loop {
+        let v = endpoint::view(path, id, role)
+            .unwrap_or_else(|_| json!({"id": id, "state": "running", "asks": [], "said": []}));
+        if v["state"] != "running" || std::time::Instant::now() >= until {
+            return v;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// How long the caller asks to be kept: `?wait=20`, or `Prefer: wait=20`
+/// (RFC 7240), in seconds, and never longer than the endpoint allows.
+fn asked_wait(e: &Expose, req: &Request) -> Duration {
+    let secs = query_value(&req.query, "wait")
+        .map(str::to_string)
+        .or_else(|| {
+            req.headers.get("prefer").and_then(|p| {
+                p.split([',', ';'])
+                    .filter_map(|x| x.trim().strip_prefix("wait="))
+                    .next()
+                    .map(str::to_string)
+            })
+        })
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    Duration::from_millis(secs.saturating_mul(1000).min(endpoint::wait_ms(e)))
+}
+
+fn exposed(
+    server: &Arc<Server>,
+    stream: &TcpStream,
+    req: &Request,
+    wf: &Workflow,
+    e: &Expose,
+    rest: &[&str],
+) -> std::io::Result<()> {
+    let file = &server.program.file;
+    let mut headers = cors(e, req);
+    // A browser asks first whether it may ask.
+    if req.method == "OPTIONS" {
+        if headers.is_empty() {
+            return respond(
+                stream,
+                403,
+                &json!({"error": "this origin may not call this endpoint"}),
+            );
+        }
+        headers.push(("access-control-allow-methods", "GET, POST, OPTIONS".into()));
+        headers.push((
+            "access-control-allow-headers",
+            "authorization, content-type, idempotency-key, prefer, last-event-id".into(),
+        ));
+        headers.push(("access-control-max-age", "600".into()));
+        return respond_with(stream, 204, &Value::Null, &headers);
+    }
+    // A page that was not let in is refused whatever it sends: a browser
+    // asks first only for some requests, and sends the others unasked.
+    if req.headers.contains_key("origin") && headers.is_empty() {
+        return respond(
+            stream,
+            403,
+            &json!({"error": "this origin may not call this endpoint"}),
+        );
+    }
+    // The socket lets a browser, which cannot send a header, say its token
+    // as its first message.
+    if req.method == "GET" && rest == ["socket"] {
+        return socket(server, stream, req, wf, e);
+    }
+    if !allowed(server, e, req.token.as_deref()) {
+        headers.push(("www-authenticate", "Bearer".into()));
+        return respond_with(
+            stream,
+            401,
+            &json!({"error": "this endpoint takes a bearer token: `Authorization: Bearer ...`"}),
+            &headers,
+        );
+    }
+    let no_run = json!({"error": "no such run"});
+    match (req.method.as_str(), rest) {
+        ("GET", []) => respond_with(
+            stream,
+            200,
+            &endpoint::card(file, wf, e, &server.program.plan),
+            &headers,
+        ),
+        ("GET", ["openapi.json"]) => respond_with(
+            stream,
+            200,
+            &endpoint::openapi(file, wf, e, &server.program.plan),
+            &headers,
+        ),
+        ("POST", []) => {
+            if req.garbled || !(req.body.is_object() || req.body.is_null()) {
+                return respond_with(
+                    stream,
+                    400,
+                    &json!({"error": "the body is a JSON object: {\"inputs\": {name: value}}"}),
+                    &headers,
+                );
+            }
+            let key = req.headers.get("idempotency-key").map(String::as_str);
+            let who = caller(req);
+            match start_exposed(
+                server,
+                wf,
+                e,
+                &req.body["inputs"],
+                key,
+                &who,
+                req.token.as_deref(),
+            ) {
+                Err((code, m, retry)) => {
+                    if let Some(secs) = retry {
+                        headers.push(("retry-after", secs.to_string()));
+                    }
+                    respond_with(stream, code, &json!({"error": m}), &headers)
+                }
+                Ok((id, new)) => {
+                    let path = format!("{}/{id}.jsonl", server.runs);
+                    let v = view_after(&path, &id, &e.role, asked_wait(e, req));
+                    headers.push(("location", format!("{}/runs/{id}", e.path)));
+                    respond_with(stream, if new { 201 } else { 200 }, &v, &headers)
+                }
+            }
+        }
+        ("GET", ["runs", id]) => match exposed_run(server, e, id) {
+            Some(path) => {
+                let v = view_after(&path, id, &e.role, asked_wait(e, req));
+                respond_with(stream, 200, &v, &headers)
+            }
+            None => respond_with(stream, 404, &no_run, &headers),
+        },
+        ("GET", ["runs", id, "events"]) => match exposed_run(server, e, id) {
+            Some(path) => {
+                let after = req
+                    .headers
+                    .get("last-event-id")
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                caller_events(stream, &path, &e.role, after, &headers)
+            }
+            None => respond_with(stream, 404, &no_run, &headers),
+        },
+        ("POST", ["runs", id, "answers"]) => match exposed_run(server, e, id) {
+            Some(path) => {
+                let b = &req.body;
+                match answer_exposed(server, &path, id, e, b) {
+                    Ok(()) => respond_with(stream, 200, &json!({"recorded": true}), &headers),
+                    Err(m) => respond_with(stream, 400, &json!({"error": m}), &headers),
+                }
+            }
+            None => respond_with(stream, 404, &no_run, &headers),
+        },
+        (_, [] | ["openapi.json"] | ["runs", _] | ["runs", _, "events" | "answers"]) => {
+            respond_with(
+                stream,
+                405,
+                &json!({"error": format!("`{}` is not asked that way", req.path)}),
+                &headers,
+            )
+        }
+        _ => respond_with(stream, 404, &json!({"error": "no such route"}), &headers),
+    }
+}
+
+/// What a run asked of its caller is answered, as the endpoint's role: a
+/// question for anyone else is not this caller's to answer.
+fn answer_exposed(
+    server: &Arc<Server>,
+    path: &str,
+    id: &str,
+    e: &Expose,
+    b: &Value,
+) -> Result<(), String> {
+    let (Some(ask), Some(answer)) = (b["ask"].as_str(), b["answer"].as_str()) else {
+        return Err("an answer is {\"ask\": ..., \"answer\": ..., \"value\": ...}".into());
+    };
+    let value = (!b["value"].is_null()).then(|| b["value"].clone());
+    crate::answer(path, ask, answer, value, &e.role)?;
+    spawn_run(server, id.to_string(), None);
+    Ok(())
+}
+
+/// The run as it happens, as its caller is shown it: server-sent events,
+/// each numbered by its place in the run, so a reader who lost the line
+/// picks up where it was (`Last-Event-ID`).
+fn caller_events(
+    mut stream: &TcpStream,
+    path: &str,
+    role: &str,
+    after: usize,
+    headers: &[(&str, String)],
+) -> std::io::Result<()> {
+    let mut head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n".to_string();
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    write!(stream, "{head}\r\n")?;
+    let mut sent = after;
+    let mut idle = 0u32;
+    loop {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut ended = false;
+        for (n, line) in lines.iter().enumerate().skip(sent) {
+            let Ok(ev) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if let Some(shown) = endpoint::caller_event(&ev, role) {
+                let kind = shown["type"].as_str().unwrap_or("event").to_string();
+                write!(stream, "id: {}\nevent: {kind}\ndata: {shown}\n\n", n + 1)?;
+                ended |= kind == "done" || kind == "failed";
+            }
+        }
+        stream.flush()?;
+        if ended {
+            return Ok(());
+        }
+        if lines.len() <= sent {
+            idle += 1;
+            if idle.is_multiple_of(50) {
+                write!(stream, ": waiting\n\n")?;
+            }
+        } else {
+            idle = 0;
+            sent = lines.len();
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// One conversation over a WebSocket: the caller begins runs, follows them
+/// and answers what they ask, all as JSON messages.
+///
+///   -> {"type": "auth", "token": "..."}           where the endpoint has a key
+///   -> {"type": "start", "inputs": {...}, "key"?}  <- {"type": "started", "run"}
+///   -> {"type": "watch", "run", "after"?}
+///   -> {"type": "answer", "run", "ask", "answer", "value"?}
+///   -> {"type": "ping"}                            <- {"type": "pong"}
+///   <- {"type": "said" | "step" | "ask" | "waiting" | "answered" | "done"
+///       | "failed", "run", "n", ...}
+///   <- {"type": "error", "message"}
+fn socket(
+    server: &Arc<Server>,
+    mut stream: &TcpStream,
+    req: &Request,
+    wf: &Workflow,
+    e: &Expose,
+) -> std::io::Result<()> {
+    let header = |name: &str| req.headers.get(name).map(String::as_str).unwrap_or("");
+    let upgrade = header("upgrade").eq_ignore_ascii_case("websocket")
+        && header("connection")
+            .to_ascii_lowercase()
+            .contains("upgrade");
+    let key = header("sec-websocket-key");
+    if !upgrade || key.is_empty() || header("sec-websocket-version") != "13" {
+        return respond_with(
+            stream,
+            400,
+            &json!({"error": "this is a WebSocket: ask with `Upgrade: websocket`, version 13"}),
+            &[("sec-websocket-version", "13".into())],
+        );
+    }
+    // A page of a browser says where it comes from, and a socket is not
+    // held by the rule that holds its other requests: it is held here.
+    if let Some(origin) = req.headers.get("origin") {
+        if !e.origins.iter().any(|o| o == "*" || o == origin) {
+            return respond(
+                stream,
+                403,
+                &json!({"error": "this origin may not call this endpoint"}),
+            );
+        }
+    }
+    write!(
+        stream,
+        "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n\r\n",
+        endpoint::accept_key(key)
+    )?;
+    stream.flush()?;
+    stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let send = |mut stream: &TcpStream, v: &Value| -> std::io::Result<()> {
+        stream.write_all(&endpoint::frame(0x1, v.to_string().as_bytes()))
+    };
+    let mut authed = allowed(server, e, req.token.as_deref());
+    let mut token = req.token.clone();
+    let who = caller(req);
+    let mut reader = endpoint::Reader::default();
+    // The runs this conversation follows: id, journal, lines already sent.
+    let mut watched: Vec<(String, String, usize)> = vec![];
+    let mut quiet = std::time::Instant::now();
+    let mut buf = [0u8; 8192];
+    loop {
+        match stream.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => reader.push(&buf[..n]),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(err) => return Err(err),
+        }
+        loop {
+            let msg = match reader.take() {
+                Ok(Some(m)) => m,
+                Ok(None) => break,
+                Err(why) => {
+                    let _ = send(stream, &json!({"type": "error", "message": why}));
+                    let _ = stream.write_all(&endpoint::frame(0x8, &1002u16.to_be_bytes()));
+                    return Ok(());
+                }
+            };
+            quiet = std::time::Instant::now();
+            let text = match msg {
+                Incoming::Text(t) => t,
+                Incoming::Ping(p) => {
+                    stream.write_all(&endpoint::frame(0xA, &p))?;
+                    continue;
+                }
+                Incoming::Pong => continue,
+                Incoming::Close => {
+                    let _ = stream.write_all(&endpoint::frame(0x8, &1000u16.to_be_bytes()));
+                    return Ok(());
+                }
+            };
+            let Ok(m) = serde_json::from_str::<Value>(&text) else {
+                send(
+                    stream,
+                    &json!({"type": "error", "message": "a message is one JSON object"}),
+                )?;
+                continue;
+            };
+            let kind = m["type"].as_str().unwrap_or("");
+            if kind == "ping" {
+                send(stream, &json!({"type": "pong"}))?;
+                continue;
+            }
+            if kind == "auth" {
+                token = m["token"].as_str().map(String::from);
+                authed = allowed(server, e, token.as_deref());
+                if !authed {
+                    send(stream, &json!({"type": "error", "message": "wrong token"}))?;
+                    let _ = stream.write_all(&endpoint::frame(0x8, &1008u16.to_be_bytes()));
+                    return Ok(());
+                }
+                send(stream, &json!({"type": "ready"}))?;
+                continue;
+            }
+            if !authed {
+                send(
+                    stream,
+                    &json!({"type": "error", "message": "this endpoint takes a token: first send {\"type\": \"auth\", \"token\": \"...\"}"}),
+                )?;
+                continue;
+            }
+            match kind {
+                "start" => {
+                    match start_exposed(
+                        server,
+                        wf,
+                        e,
+                        &m["inputs"],
+                        m["key"].as_str(),
+                        &who,
+                        token.as_deref(),
+                    ) {
+                        Ok((id, new)) => {
+                            send(stream, &json!({"type": "started", "run": id, "new": new}))?;
+                            if !watched.iter().any(|(w, ..)| *w == id) {
+                                let path = format!("{}/{id}.jsonl", server.runs);
+                                watched.push((id, path, 0));
+                            }
+                        }
+                        Err((code, why, retry)) => send(
+                            stream,
+                            &json!({"type": "error", "message": why, "code": code, "retry_after": retry}),
+                        )?,
+                    }
+                }
+                "watch" => {
+                    let id = m["run"].as_str().unwrap_or("");
+                    match exposed_run(server, e, id) {
+                        Some(path) => {
+                            let after = m["after"].as_u64().unwrap_or(0) as usize;
+                            watched.retain(|(w, ..)| w != id);
+                            watched.push((id.to_string(), path, after));
+                        }
+                        None => send(
+                            stream,
+                            &json!({"type": "error", "message": "no such run", "run": id}),
+                        )?,
+                    }
+                }
+                "answer" => {
+                    let id = m["run"].as_str().unwrap_or("");
+                    let done = match exposed_run(server, e, id) {
+                        Some(path) => answer_exposed(server, &path, id, e, &m),
+                        None => Err("no such run".to_string()),
+                    };
+                    if let Err(why) = done {
+                        send(stream, &json!({"type": "error", "message": why, "run": id}))?;
+                    }
+                }
+                other => send(
+                    stream,
+                    &json!({"type": "error", "message": format!("`{other}` is not a message of this socket: start, watch, answer, auth or ping")}),
+                )?,
+            }
+        }
+        // What the runs it follows have done since.
+        let mut over = vec![];
+        for (id, path, sent) in watched.iter_mut() {
+            let text = std::fs::read_to_string(&*path).unwrap_or_default();
+            let lines: Vec<&str> = text.lines().collect();
+            for (n, line) in lines.iter().enumerate().skip(*sent) {
+                let Ok(ev) = serde_json::from_str::<Value>(line) else {
+                    continue;
+                };
+                if let Some(mut shown) = endpoint::caller_event(&ev, &e.role) {
+                    shown["run"] = json!(id);
+                    shown["n"] = json!(n + 1);
+                    send(stream, &shown)?;
+                    if shown["type"] == "done" || shown["type"] == "failed" {
+                        over.push(id.clone());
+                    }
+                }
+            }
+            *sent = (*sent).max(lines.len());
+        }
+        watched.retain(|(id, ..)| !over.contains(id));
+        // A line nobody has spoken on for a while is tried: a caller that
+        // left is found, and its thread let go.
+        if quiet.elapsed() > Duration::from_secs(25) {
+            stream.write_all(&endpoint::frame(0x9, b""))?;
+            quiet = std::time::Instant::now();
+        }
     }
 }

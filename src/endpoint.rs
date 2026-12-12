@@ -1,0 +1,737 @@
+//! A workflow reached from outside.
+//!
+//! `expose "/sdr" as visitor { ... }` in a workflow makes the server answer
+//! at that path. What it answers is the same for every endpoint of every
+//! Spina program: the endpoint contract, version 1. A caller that knows the
+//! contract can use any of them, and so can another Spina program: an agent
+//! whose provider is `remote` hands its tasks to one.
+//!
+//!   GET  /.well-known/spina.json   the endpoints this server has
+//!   GET  /sdr                      the card: what it takes and answers
+//!   GET  /sdr/openapi.json         the same, as an OpenAPI 3.1 document
+//!   POST /sdr                      {inputs}  -> a run (201), or the run
+//!                                  an `Idempotency-Key` already began (200)
+//!   GET  /sdr/runs/{id}            where the run stands, as its caller
+//!                                  sees it; `?wait=20` holds until it moves
+//!   GET  /sdr/runs/{id}/events     the same, as it happens (server-sent
+//!                                  events; `Last-Event-ID` picks up)
+//!   POST /sdr/runs/{id}/answers    {ask, answer, value?}: what the run
+//!                                  asked of its caller
+//!   GET  /sdr/socket               all of it over one WebSocket
+//!
+//! A caller sees its own runs and nothing of how they are played: what the
+//! workflow says (`say`), which step it is at, what it asks of the caller,
+//! and its result or the reason it failed.
+
+use crate::ast::*;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+pub const CONTRACT: &str = "spina.endpoint/1";
+
+/// What the server itself answers at: an endpoint does not take its place.
+const RESERVED: [&str; 7] = [
+    "runs",
+    "workflows",
+    "signals",
+    "schedules",
+    "team",
+    ".well-known",
+    "endpoints",
+];
+
+/// What follows an endpoint's own path.
+const OWN: [&str; 3] = ["runs", "socket", "openapi.json"];
+
+/// `/sdr`, `/sales/sdr`: a path of plain words.
+pub fn path_ok(path: &str) -> Result<(), String> {
+    let Some(rest) = path.strip_prefix('/') else {
+        return Err("a path begins with `/`: \"/sdr\"".into());
+    };
+    if rest.is_empty() {
+        return Err("`/` is the server's own: give the endpoint a name, \"/sdr\"".into());
+    }
+    if rest.ends_with('/') {
+        return Err("a path does not end with `/`".into());
+    }
+    let segments: Vec<&str> = rest.split('/').collect();
+    for seg in &segments {
+        let plain = !seg.is_empty()
+            && seg
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+        if !plain {
+            return Err(format!(
+                "each part of a path is made of small letters, digits, `-` and `_`: `{seg}` is not"
+            ));
+        }
+    }
+    if RESERVED.contains(&segments[0]) {
+        return Err(format!(
+            "`/{}` is the server's own (so are {})",
+            segments[0],
+            RESERVED
+                .iter()
+                .filter(|r| **r != segments[0])
+                .map(|r| format!("`/{r}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if let Some(last) = segments.last().filter(|s| OWN.contains(s)) {
+        return Err(format!(
+            "a path does not end with `{last}`: that is what an endpoint answers under its own path"
+        ));
+    }
+    Ok(())
+}
+
+/// Every endpoint of a program, with the workflow it opens on.
+pub fn all(file: &File) -> Vec<(&Workflow, &Expose)> {
+    file.workflows
+        .iter()
+        .flat_map(|w| w.body.exposes.iter().map(move |e| (w, e)))
+        .collect()
+}
+
+/// The endpoint a request's path is for, and what follows its own path.
+pub fn find<'f, 'p>(
+    file: &'f File,
+    path: &'p str,
+) -> Option<(&'f Workflow, &'f Expose, Vec<&'p str>)> {
+    let path = path.trim_end_matches('/');
+    all(file).into_iter().find_map(|(w, e)| {
+        let rest = path.strip_prefix(e.path.as_str())?;
+        if !rest.is_empty() && !rest.starts_with('/') {
+            return None;
+        }
+        let rest: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+        Some((w, e, rest))
+    })
+}
+
+/// The inputs a caller gives: those of the workflow that hold no agent.
+/// Who works is the program's to say, not a stranger's.
+pub fn caller_inputs<'f>(file: &'f File, wf: &'f Workflow) -> Vec<&'f Param> {
+    wf.params
+        .iter()
+        .filter(|p| !crate::expr::holds_agent(&p.ty, file))
+        .collect()
+}
+
+pub fn inputs_schema(file: &File, wf: &Workflow) -> Value {
+    let mine = caller_inputs(file, wf);
+    let props: Map<String, Value> = mine
+        .iter()
+        .map(|p| (p.name.clone(), crate::expr::schema(&p.ty, file)))
+        .collect();
+    let required: Vec<&String> = mine
+        .iter()
+        .filter(|p| p.default.is_none())
+        .map(|p| &p.name)
+        .collect();
+    json!({"type": "object", "properties": props, "required": required, "additionalProperties": false})
+}
+
+/// How long a caller that asks to wait is kept, at most.
+pub fn wait_ms(e: &Expose) -> u64 {
+    e.wait
+        .as_deref()
+        .and_then(crate::expr::duration_ms)
+        .unwrap_or(30_000) as u64
+}
+
+/// The card: everything a caller needs to use the endpoint, and nothing of
+/// how the workflow behind it is written.
+pub fn card(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
+    let p = &e.path;
+    json!({
+        "contract": CONTRACT,
+        "name": e.name(),
+        "path": p,
+        "describe": e.describe.clone().or(wf.body.label.clone()),
+        "plan": plan,
+        "auth": if e.open { "none" } else { "bearer" },
+        "input": inputs_schema(file, wf),
+        "output": crate::expr::schema(&wf.out_type, file),
+        "limit": e.limit.as_ref().map(|(n, per)| json!({"requests": n, "per": per})),
+        "wait_ms": wait_ms(e),
+        "calls": {
+            "start":   {"method": "POST", "path": p},
+            "run":     {"method": "GET",  "path": format!("{p}/runs/{{id}}")},
+            "events":  {"method": "GET",  "path": format!("{p}/runs/{{id}}/events")},
+            "answer":  {"method": "POST", "path": format!("{p}/runs/{{id}}/answers")},
+            "socket":  {"method": "GET",  "path": format!("{p}/socket")},
+            "openapi": {"method": "GET",  "path": format!("{p}/openapi.json")},
+        },
+    })
+}
+
+/// The shape of a run as its caller sees it, as a JSON Schema.
+fn run_schema(output: Value) -> Value {
+    json!({
+        "type": "object",
+        "required": ["id", "state"],
+        "properties": {
+            "id": {"type": "string"},
+            "state": {"type": "string", "enum": ["running", "waiting", "done", "failed"]},
+            "result": output,
+            "error": {"type": "string", "description": "Why the run failed"},
+            "asks": {"type": "array", "description": "What the run asks of its caller", "items": {
+                "type": "object", "required": ["ask", "message", "choices"],
+                "properties": {
+                    "ask": {"type": "string"},
+                    "message": {"type": "string"},
+                    "choices": {"type": "array", "items": {"type": "string"}},
+                    "context": {},
+                }}},
+            "said": {"type": "array", "items": {"type": "string"}},
+            "usage": {"type": "object", "properties": {
+                "model_turns": {"type": "integer"},
+                "input_tokens": {"type": "integer"},
+                "output_tokens": {"type": "integer"},
+            }},
+        },
+    })
+}
+
+/// The endpoint as an OpenAPI 3.1 document, for the tools that read one.
+pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
+    let p = &e.path;
+    let name = e.name();
+    let error = json!({"description": "Refused", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}});
+    let run = json!({"description": "The run, as its caller sees it", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Run"}}}});
+    let id = json!({"name": "id", "in": "path", "required": true, "schema": {"type": "string"}});
+    let wait = json!({"name": "wait", "in": "query", "required": false,
+        "description": "Seconds to hold the answer until the run is done, failed or asks something",
+        "schema": {"type": "integer", "minimum": 0}});
+    let security = if e.open {
+        json!([])
+    } else {
+        json!([{"token": []}])
+    };
+    let mut doc = json!({
+        "openapi": "3.1.0",
+        "info": {
+            "title": name,
+            "version": plan.chars().take(12).collect::<String>(),
+            "description": e.describe.clone().or(wf.body.label.clone()).unwrap_or_default(),
+            "x-spina-contract": CONTRACT,
+        },
+        "paths": {
+            p.as_str(): {
+                "get": {"operationId": format!("{name}_card"), "summary": "What the endpoint takes and answers",
+                    "responses": {"200": {"description": "The card", "content": {"application/json": {"schema": {"type": "object"}}}}}},
+                "post": {"operationId": format!("{name}_start"), "summary": "Begin a run",
+                    "parameters": [wait.clone(),
+                        {"name": "Idempotency-Key", "in": "header", "required": false, "schema": {"type": "string"},
+                         "description": "Asked twice under one key, a run is begun once"}],
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {
+                        "type": "object", "properties": {"inputs": {"$ref": "#/components/schemas/Inputs"}}}}}},
+                    "responses": {"201": run.clone(), "200": run.clone(), "400": error.clone(), "401": error.clone(),
+                        "403": error.clone(), "409": error.clone(), "429": error.clone()}},
+            },
+            format!("{p}/runs/{{id}}"): {
+                "get": {"operationId": format!("{name}_run"), "summary": "Where a run stands",
+                    "parameters": [id.clone(), wait],
+                    "responses": {"200": run, "401": error.clone(), "404": error.clone()}},
+            },
+            format!("{p}/runs/{{id}}/events"): {
+                "get": {"operationId": format!("{name}_events"), "summary": "The run as it happens",
+                    "parameters": [id.clone()],
+                    "responses": {"200": {"description": "Server-sent events", "content": {"text/event-stream": {"schema": {"type": "string"}}}},
+                        "401": error.clone(), "404": error.clone()}},
+            },
+            format!("{p}/runs/{{id}}/answers"): {
+                "post": {"operationId": format!("{name}_answer"), "summary": "Answer what the run asked of its caller",
+                    "parameters": [id],
+                    "requestBody": {"required": true, "content": {"application/json": {"schema": {
+                        "type": "object", "required": ["ask", "answer"], "properties": {
+                            "ask": {"type": "string"}, "answer": {"type": "string"}, "value": {}}}}}},
+                    "responses": {"200": {"description": "Recorded", "content": {"application/json": {"schema": {"type": "object"}}}},
+                        "400": error.clone(), "401": error.clone(), "404": error}},
+            },
+        },
+        "components": {
+            "schemas": {
+                "Inputs": inputs_schema(file, wf),
+                "Run": run_schema(crate::expr::schema(&wf.out_type, file)),
+                "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}},
+            },
+        },
+        "security": security,
+    });
+    if !e.open {
+        doc["components"]["securitySchemes"] =
+            json!({"token": {"type": "http", "scheme": "bearer"}});
+    }
+    doc
+}
+
+/// One event of a run's journal as its caller is shown it, if it is.
+pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
+    let d = &ev["data"];
+    let step = || {
+        ev["path"]
+            .as_str()
+            .and_then(|p| p.rsplit('/').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    Some(match ev["kind"].as_str()? {
+        "said" => json!({"type": "said", "text": d["text"]}),
+        "task.started" => json!({"type": "step", "step": step(), "state": "started"}),
+        "task.done" => json!({"type": "step", "step": step(), "state": "done"}),
+        "ask.waiting" => {
+            let mine = d["roles"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|x| x == role));
+            if mine {
+                json!({"type": "ask", "ask": d["id"], "message": d["message"], "choices": d["choices"], "context": d["context"]})
+            } else {
+                json!({"type": "waiting"})
+            }
+        }
+        "ask.answered" => json!({"type": "answered", "ask": d["id"]}),
+        "run.done" => json!({"type": "done", "result": d["output"]}),
+        "run.failed" => json!({"type": "failed", "error": d["reason"]}),
+        _ => return None,
+    })
+}
+
+/// Where a run stands, as its caller sees it.
+pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
+    let s = crate::status(journal)?;
+    let state = match s["state"].as_str().unwrap_or("running") {
+        "done" => "done",
+        "failed" => "failed",
+        "waiting" => "waiting",
+        _ => "running",
+    };
+    let asks: Vec<Value> = s["pending"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| a["roles"].as_array().is_some_and(|r| r.iter().any(|x| x == role)))
+        .map(|a| json!({"ask": a["id"], "message": a["message"], "choices": a["choices"], "context": a["context"]}))
+        .collect();
+    let said: Vec<Value> = std::fs::read_to_string(journal)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|e| e["kind"] == "said")
+        .map(|e| e["data"]["text"].clone())
+        .collect();
+    let mut v = json!({
+        "id": id,
+        "state": state,
+        "asks": asks,
+        "said": said,
+        "usage": {
+            "model_turns": s["cost"]["model_turns"],
+            "input_tokens": s["cost"]["input_tokens"],
+            "output_tokens": s["cost"]["output_tokens"],
+        },
+    });
+    if state == "done" {
+        v["result"] = s["output"].clone();
+    }
+    if state == "failed" {
+        v["error"] = s["reason"].clone();
+    }
+    Ok(v)
+}
+
+/// Two texts compared without saying, by the time it takes, where they differ.
+pub fn same_token(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= (*a.get(i).unwrap_or(&0) ^ *b.get(i).unwrap_or(&0)) as usize;
+    }
+    diff == 0
+}
+
+/// How many requests each caller has made lately, per endpoint.
+#[derive(Default)]
+pub struct Limiter {
+    seen: HashMap<(String, String), VecDeque<Instant>>,
+}
+
+impl Limiter {
+    /// Counts one request. Refused, it answers how many seconds until the
+    /// caller may ask again.
+    pub fn take(&mut self, e: &Expose, caller: &str) -> Result<(), u64> {
+        let Some((n, per)) = &e.limit else {
+            return Ok(());
+        };
+        let window = Duration::from_secs(match per.as_str() {
+            "second" => 1,
+            "minute" => 60,
+            "hour" => 3600,
+            _ => 86_400,
+        });
+        let now = Instant::now();
+        // A table that only grew would be a way to fill the server's memory.
+        if self.seen.len() > 50_000 {
+            self.seen.retain(|_, times| {
+                times
+                    .back()
+                    .is_some_and(|t| now.duration_since(*t) < window)
+            });
+        }
+        let times = self
+            .seen
+            .entry((e.path.clone(), caller.to_string()))
+            .or_default();
+        while times
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= window)
+        {
+            times.pop_front();
+        }
+        if times.len() as i64 >= *n {
+            let wait = times
+                .front()
+                .map(|t| window.saturating_sub(now.duration_since(*t)).as_secs() + 1)
+                .unwrap_or(1);
+            return Err(wait);
+        }
+        times.push_back(now);
+        Ok(())
+    }
+}
+
+// ---- the socket: RFC 6455, as much of it as a JSON conversation needs ----
+
+/// SHA-1, which the WebSocket handshake asks for and nothing else here does.
+pub fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    let bits = (data.len() as u64) * 8;
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bits.to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for (i, word) in chunk.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | (!b & d), 0x5A827999),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
+                _ => (b ^ c ^ d, 0xCA62C1D6),
+            };
+            let t = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(*wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = t;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    }
+    let mut out = [0u8; 20];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(ABC[(n >> 18) as usize & 63] as char);
+        out.push(ABC[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ABC[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ABC[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// What the server answers a client's `Sec-WebSocket-Key` with.
+pub fn accept_key(key: &str) -> String {
+    let mut joined = key.trim().as_bytes().to_vec();
+    joined.extend_from_slice(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    base64(&sha1(&joined))
+}
+
+/// One frame from the server: a text, a pong or a close. Never masked.
+pub fn frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x80 | opcode];
+    match payload.len() {
+        n if n < 126 => out.push(n as u8),
+        n if n < 65_536 => {
+            out.push(126);
+            out.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            out.push(127);
+            out.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+/// A message read whole from a client.
+#[derive(Debug, PartialEq)]
+pub enum Incoming {
+    Text(String),
+    Ping(Vec<u8>),
+    Pong,
+    Close,
+}
+
+/// What a client has sent so far, put back together: frames may come in
+/// pieces, and a message in several frames.
+#[derive(Default)]
+pub struct Reader {
+    buf: Vec<u8>,
+    /// The frames of a message that has not ended yet.
+    partial: Vec<u8>,
+}
+
+/// The longest message a client may send.
+const MAX_MESSAGE: usize = 1024 * 1024;
+
+impl Reader {
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+    }
+
+    /// The next whole message, if one has arrived. An error is a client
+    /// that does not speak the protocol: the connection is closed.
+    pub fn take(&mut self) -> Result<Option<Incoming>, String> {
+        loop {
+            if self.buf.len() < 2 {
+                return Ok(None);
+            }
+            let (fin, opcode) = (self.buf[0] & 0x80 != 0, self.buf[0] & 0x0f);
+            if self.buf[0] & 0x70 != 0 {
+                return Err("an extension nobody agreed on".into());
+            }
+            let masked = self.buf[1] & 0x80 != 0;
+            let (len, mut at) = match self.buf[1] & 0x7f {
+                126 => {
+                    if self.buf.len() < 4 {
+                        return Ok(None);
+                    }
+                    (u16::from_be_bytes([self.buf[2], self.buf[3]]) as usize, 4)
+                }
+                127 => {
+                    if self.buf.len() < 10 {
+                        return Ok(None);
+                    }
+                    let mut n = [0u8; 8];
+                    n.copy_from_slice(&self.buf[2..10]);
+                    (u64::from_be_bytes(n).min(usize::MAX as u64) as usize, 10)
+                }
+                n => (n as usize, 2),
+            };
+            // A browser always masks what it sends; one that does not is
+            // not a client of this protocol.
+            if !masked {
+                return Err("a client's frames are masked".into());
+            }
+            if len > MAX_MESSAGE || self.partial.len() + len > MAX_MESSAGE {
+                return Err("a message of more than 1 MiB".into());
+            }
+            if self.buf.len() < at + 4 + len {
+                return Ok(None);
+            }
+            let mask = [
+                self.buf[at],
+                self.buf[at + 1],
+                self.buf[at + 2],
+                self.buf[at + 3],
+            ];
+            at += 4;
+            let payload: Vec<u8> = self.buf[at..at + len]
+                .iter()
+                .enumerate()
+                .map(|(i, b)| b ^ mask[i % 4])
+                .collect();
+            self.buf.drain(..at + len);
+            match opcode {
+                // A piece of a message, its first or a later one.
+                0x0..=0x2 => {
+                    if opcode == 0x2 {
+                        return Err("this socket speaks JSON, as text".into());
+                    }
+                    self.partial.extend_from_slice(&payload);
+                    if fin {
+                        let whole = std::mem::take(&mut self.partial);
+                        return String::from_utf8(whole)
+                            .map(|t| Some(Incoming::Text(t)))
+                            .map_err(|_| "a text that is not UTF-8".to_string());
+                    }
+                }
+                0x8 => return Ok(Some(Incoming::Close)),
+                0x9 => return Ok(Some(Incoming::Ping(payload))),
+                0xA => return Ok(Some(Incoming::Pong)),
+                other => return Err(format!("unknown frame {other:#x}")),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handshake_answers_as_the_rfc_says() {
+        // The example of RFC 6455, section 1.3.
+        assert_eq!(
+            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+        // FIPS 180 test vectors.
+        let hex = |d: [u8; 20]| d.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(
+            hex(sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(hex(sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+        assert_eq!(base64(b"any carnal pleas"), "YW55IGNhcm5hbCBwbGVhcw==");
+        assert_eq!(base64(b"any carnal pleasu"), "YW55IGNhcm5hbCBwbGVhc3U=");
+        assert_eq!(base64(b"any carnal pleasur"), "YW55IGNhcm5hbCBwbGVhc3Vy");
+    }
+
+    fn masked(opcode: u8, fin: bool, payload: &[u8]) -> Vec<u8> {
+        let mask = [7u8, 11, 13, 17];
+        let mut out = vec![if fin { 0x80 } else { 0 } | opcode];
+        match payload.len() {
+            n if n < 126 => out.push(0x80 | n as u8),
+            n if n < 65_536 => {
+                out.push(0x80 | 126);
+                out.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+            n => {
+                out.push(0x80 | 127);
+                out.extend_from_slice(&(n as u64).to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&mask);
+        out.extend(payload.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+        out
+    }
+
+    #[test]
+    fn frames_are_read_whole_however_they_arrive() {
+        let mut r = Reader::default();
+        // The example of RFC 6455, section 5.7: a masked "Hello".
+        r.push(&[
+            0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58,
+        ]);
+        assert_eq!(r.take(), Ok(Some(Incoming::Text("Hello".into()))));
+        assert_eq!(r.take(), Ok(None));
+        // A byte at a time.
+        let bytes = masked(0x1, true, "{\"type\":\"ping\"}".as_bytes());
+        for b in &bytes[..bytes.len() - 1] {
+            r.push(&[*b]);
+            assert_eq!(r.take(), Ok(None));
+        }
+        r.push(&bytes[bytes.len() - 1..]);
+        assert_eq!(
+            r.take(),
+            Ok(Some(Incoming::Text("{\"type\":\"ping\"}".into())))
+        );
+        // A message in two frames, a ping between them, and a long one.
+        r.push(&masked(0x1, false, b"Hel"));
+        r.push(&masked(0x9, true, b"x"));
+        r.push(&masked(0x0, true, b"lo"));
+        assert_eq!(r.take(), Ok(Some(Incoming::Ping(b"x".to_vec()))));
+        assert_eq!(r.take(), Ok(Some(Incoming::Text("Hello".into()))));
+        let long = "é".repeat(40_000);
+        r.push(&masked(0x1, true, long.as_bytes()));
+        assert_eq!(r.take(), Ok(Some(Incoming::Text(long))));
+        r.push(&masked(0x8, true, b""));
+        assert_eq!(r.take(), Ok(Some(Incoming::Close)));
+        // What is not the protocol ends the conversation.
+        let mut r = Reader::default();
+        r.push(&[0x81, 0x05, b'H', b'e', b'l', b'l', b'o']);
+        assert!(r.take().is_err());
+        let mut r = Reader::default();
+        r.push(&masked(0x2, true, b"\x00\x01"));
+        assert!(r.take().is_err());
+        // What the server sends, a client reads: lengths of each size.
+        assert_eq!(frame(0x1, b"hi"), [0x81, 2, b'h', b'i']);
+        assert_eq!(frame(0x1, &[0u8; 300])[..4], [0x81, 126, 1, 44]);
+        assert_eq!(frame(0x1, &vec![0u8; 70_000])[..2], [0x81, 127]);
+    }
+
+    #[test]
+    fn a_path_is_made_of_plain_words() {
+        assert!(path_ok("/sdr").is_ok());
+        assert!(path_ok("/sales/sdr-2").is_ok());
+        for bad in [
+            "sdr",
+            "/",
+            "/sdr/",
+            "/Sdr",
+            "/a b",
+            "/runs",
+            "/runs/x",
+            "/sdr/runs",
+            "/x/socket",
+            "/a//b",
+        ] {
+            assert!(path_ok(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_caller_is_held_to_the_limit() {
+        let e = Expose {
+            path: "/sdr".into(),
+            limit: Some((2, "minute".into())),
+            ..Default::default()
+        };
+        let mut l = Limiter::default();
+        assert!(l.take(&e, "a").is_ok());
+        assert!(l.take(&e, "a").is_ok());
+        let wait = l.take(&e, "a").unwrap_err();
+        assert!((1..=61).contains(&wait), "{wait}");
+        // Each caller has its own count.
+        assert!(l.take(&e, "b").is_ok());
+        assert!(same_token("abc", "abc"));
+        assert!(!same_token("abc", "abd"));
+        assert!(!same_token("abc", "abcd"));
+        assert!(!same_token("", "x"));
+    }
+}

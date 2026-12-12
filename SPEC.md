@@ -182,7 +182,7 @@ An agent is described entirely in the language.
 
 ```
 agent writer {
-  provider:   anthropic              // anthropic | openai | http
+  provider:   anthropic              // anthropic | openai | local | http | remote
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
                                      // (a token budget on Claude models before 4.6)
@@ -196,13 +196,15 @@ agent writer {
 }
 ```
 
-Any agent plugs in through one of three doors:
+Any agent plugs in through one of these doors:
 
 | `provider` | What it is |
 |---|---|
 | `anthropic` | Claude's Messages API |
 | `openai` | any endpoint that speaks that protocol (most models do) |
 | `http` | any agent behind a URL: it receives one turn as JSON and answers `{"text", "calls"}` |
+| `local` | a model fetched once and served on this machine (below) |
+| `remote` | a workflow another Spina server exposes: the whole task is handed to it (below) |
 
 A workflow names its agent (`agent: writer`), which holds for everything it
 contains; a task may name another (`by: researcher`).
@@ -451,6 +453,55 @@ The same program then runs against `127.0.0.1` on a laptop and against
 another host in a container, with nothing rewritten. `spina doctor` lists
 the variable; `run` and `serve` refuse to start without it. The same holds
 for the `url:` of `tools`, `api` and `handlers` (§3).
+
+### A remote agent: a task handed to another program
+
+An agent need not be a model this engine speaks to. `provider: remote`
+names a workflow another Spina server exposes (§12): the task is handed to
+it whole, done there with that program's own model, tools, checks and
+people, and what it answers comes back as the task's result.
+
+```
+agent sdr(seller: Text) {
+  provider: remote
+  url:      SDR_URL          // the endpoint: an address, or the NAME of a variable
+  key:      SDR_KEY          // the NAME of the variable that holds its token
+  timeout:  5m               // how long a task waits for the run (10m if unsaid)
+  on fail { retry 1  escalate to writer(seller)  notify owner "No message"  abort }
+}
+
+out: Outreach = task reach {
+  by:   sdr("Atelier Nord")
+  goal: "Qualify {company} and draft the first message to it."
+  ensure out.message.contains(company)
+}
+```
+
+- **What goes over.** The agent's inputs are the inputs of the workflow on
+  the other side, by name: `seller` here is `seller` there. If that
+  workflow has an input named `goal`, the task's goal goes in it, with what
+  the task's last attempt was refused for. An input the endpoint does not
+  take, or one it needs and is not given, fails the attempt and says which.
+- **What comes back.** The run's result is the task's result. It is held to
+  the task's type and its `ensure`s here, exactly as a model's would be: a
+  remote agent is trusted no more than a local one. What the other side
+  spent in tokens is counted on the task.
+- **When it fails.** A run that fails there, an address that does not
+  answer, a token it refuses, a result the checks refuse: each is a failed
+  attempt, and the `on fail` of the agent, the task or the workflow is
+  played. `escalate to` goes from a remote agent to a local one and back.
+- **Once, however often it is asked.** Each attempt carries a name worked
+  out from the run, the task and the attempt (`Idempotency-Key`). An engine
+  that died while it waited asks again when it resumes and finds the run it
+  had begun, not a second one.
+- **What a remote agent is not given.** `model`, `system`, `thinking`,
+  `max_tokens` and `tool_calls` are the other program's to say, and the
+  compiler refuses them here. So are `tools:`, `requires:` and `answer:` on
+  a task done by an agent known to be remote: it works with its own tools.
+
+In every other way it is an agent: named in `agents:`, given to `by:`,
+handed to a workflow, kept in a list, escalated to, priced (`price:`).
+`spina doctor` lists its address and its key.
 
 ### Local and small models
 
@@ -1574,7 +1625,20 @@ test "a spike begins the campaign, from where the team stands" {
   a contract on a handler, two inputs of one name; `use tools` naming a tool
   the engine does not bring;
   a `call` that does not give a tool what its contract takes;
-- under `tools verified only`, a tool with no contract, no test or no lock.
+- under `tools verified only`, a tool with no contract, no test or no lock;
+- an `expose` that is not in a workflow of the file, whose path is not
+  plain words under `/`, is one of the server's own, ends in `runs` or
+  `socket`, or lies inside another's; one with no role, a role that is not
+  declared or may not run the workflow; one that is neither `open` nor has
+  a `key`, or both; a `key` that is not the name of a variable; a `limit`
+  below one or per anything but a second, minute, hour or day; an origin
+  that is not `scheme://host`; a `wait` outside 1s to 10m; on a workflow
+  that needs a context, or one whose input holds an agent and has no
+  default;
+- a `remote` agent with no `url`, or given `model`, `system`, `thinking`,
+  `max_tokens` or `tool_calls`; a `timeout` on an agent that is not
+  remote, or outside 1s to 24h; `tools`, `requires` or `answer` on a task
+  done by a remote agent.
 
 Errors show the line and, for a misspelt name, the closest one.
 
@@ -1705,6 +1769,144 @@ context, wrong type, a role without the right) is refused at once, before a run
 exists. If `SPINA_TOKEN` is set every call must carry it. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
 
+These routes are for the application that owns the program: whoever may
+call them says which role it acts as, and sees every step. They are not a
+door for strangers. That door is written in the program.
+
+### A workflow reached from outside: `expose`
+
+```
+workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
+  expose "/sdr" as client {
+    describe: "Qualifies one company and drafts the first message to it"
+    key:      SDR_KEY                        // or  open: yes
+    limit:    30 per hour                    // runs one caller may begin
+    origins:  ["https://app.example.com"]    // pages that may call; or  any
+    wait:     20s                            // how long a call may be held
+  }
+  access { run: [owner, client]  decide: [owner] }
+  …
+}
+```
+
+`expose` puts one workflow, with its agents, tasks, tools and checks behind
+it, at a path of the server. It says the two things a door must say: **as
+whom** a caller acts (a role of the program, which must be allowed to run
+the workflow: a caller is never anything else, whatever it sends), and
+**who may call** (`key:` names the variable of the server that holds the
+token callers present; `open: yes` lets anyone in who can reach the
+address). There is no default for either: a door nobody decided on is not
+opened. `spina serve` refuses to start while a key's variable is unset.
+
+What a caller can do is the same for every exposed workflow of every Spina
+program, so that one client, or one `remote` agent (§2), speaks to all of
+them. That contract is named `spina.endpoint/1`:
+
+```
+GET  /.well-known/spina.json     the endpoints this server has, each shown to who it would let in
+GET  /sdr                        the card: what it takes, what it answers, how to call it
+GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
+POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
+GET  /sdr/runs/{id}              the run, as its caller sees it             ?wait=20
+GET  /sdr/runs/{id}/events       the same as it happens (server-sent events)
+POST /sdr/runs/{id}/answers      {"ask", "answer", "value"}  what the run asked its caller
+GET  /sdr/socket                 all of it on one WebSocket
+```
+
+**The card** gives `contract`, `name`, `describe`, `plan`, `auth` (`bearer`
+or `none`), `input` and `output` as JSON Schemas worked out from the
+workflow's inputs and its result's type, `limit`, `wait_ms` and the calls
+above. An input that holds an `Agent` is not on it: a stranger gives
+values, not the program's workers, so such an input must have a default.
+
+**A run, as its caller sees it:**
+
+```
+{ "id": "e3f9a1c2b-…", "state": "running" | "waiting" | "done" | "failed",
+  "result": …,                       // when done: of the type the card gives
+  "error":  "…",                     // when failed
+  "asks":   [{ "ask", "message", "choices", "context" }],   // open questions put to the caller's role
+  "said":   ["Reading about the company", …],               // the workflow's own `say`
+  "usage":  { "model_turns", "input_tokens", "output_tokens" } }
+```
+
+Nothing else leaves: not the steps, not the prompts, not what tools
+answered, not questions put to other roles, not other runs. The steps and
+the journal stay with the owner's routes.
+
+**Beginning a run.** `POST` with `{"inputs": {…}}`, held to the workflow's
+inputs as any launch is: a missing one, an unknown one or one of the wrong
+type is a `400` that says which, before a run exists. The answer is `201`
+with the run and a `Location`. A call that must not begin two runs sends
+`Idempotency-Key: <its own name for the request>`: asked again under the
+same key, the endpoint answers `200` with the run it had begun; under the
+same key with other inputs, `409`.
+
+**Waiting.** `?wait=N` (seconds), or `Prefer: wait=N`, holds a `POST` or a
+`GET` of a run until it is done, failed or asks its caller something, at
+most the endpoint's `wait` (30s if unsaid). A client with no patience for
+events polls with it.
+
+**Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
+name), `ask`, `answered`, `waiting`, `done`, `failed`. Each has an `id`;
+`Last-Event-ID` takes the feed up from where a reader lost it. The feed
+ends when the run does.
+
+**Answering.** When the workflow asks its caller's role (`ask client -> …`),
+the run is `waiting` and the question is in `asks`. The caller answers with
+`{"ask": <its id>, "answer": <one of its choices>, "value": …}`. It can
+answer only what was put to its role, on its own runs.
+
+**The socket** carries the same over one line, as JSON text messages:
+
+```
+->  {"type": "auth", "token": "…"}                 first, where the endpoint has a key
+<-  {"type": "ready"}
+->  {"type": "start", "inputs": {…}, "key": "…"}   key: as Idempotency-Key
+<-  {"type": "started", "run": "…", "new": true}
+<-  {"type": "said" | "step" | "ask" | "answered" | "waiting" | "done" | "failed", "run": "…", "n": 3, …}
+->  {"type": "answer", "run": "…", "ask": "…", "answer": "approve"}
+->  {"type": "watch", "run": "…", "after": 3}      follow a run begun earlier
+->  {"type": "ping"}                               <-  {"type": "pong"}
+<-  {"type": "error", "message": "…"}
+```
+
+A client that can set headers sends `Authorization: Bearer …` with the
+handshake and needs no `auth` message. A browser cannot, hence the first
+message; it is never put in the address, where it would be logged.
+
+**What holds the door.**
+
+- *Runs are their endpoint's.* A run's id is long, made with a secret of
+  the server, and answers only under the path that began it: no id is
+  guessed, and one endpoint does not show another's runs. Who holds the id
+  holds the run, so an `open` endpoint's callers keep theirs to themselves.
+- *The token* is compared in constant time. A wrong or missing one is a
+  `401`; on the socket, an `error` and the line is closed. `SPINA_TOKEN`,
+  the owner's, opens every endpoint too.
+- *The limit* counts the runs one caller begins (asking again under a known
+  key is free), and answers `429` with `Retry-After`. A caller is the
+  address it comes from, or the one a proxy on this machine says it comes
+  from (`X-Forwarded-For`, its last entry).
+- *Pages.* With `origins`, a browser page of a listed origin may call
+  (CORS), and a socket opened by a page of another is refused. With none,
+  no page may: a call that names an origin not on the list is refused
+  whatever it is. A call that says no `Origin` is not a page's.
+- *Size and time.* A body over 1 MiB is refused, as are over-long headers;
+  a caller that stops sending is dropped after thirty seconds.
+- *The owner's routes.* Once a program exposes anything, `/runs`,
+  `/workflows`, `/signals` and the rest answer only with `SPINA_TOKEN`, or,
+  when none is set, only to a program of this machine: a call from another
+  address, one a proxy says it passed on, one a browser page sent, or one
+  made under a name that is not this machine's is refused. A proxy that
+  says nothing of what it passes on cannot be told from a local program:
+  behind one, set `SPINA_TOKEN`, or forward the endpoints' paths only.
+- *No context.* A run begun from outside has none: a workflow that needs
+  one (`use context`) cannot be exposed. What a caller may set is an input.
+
+The server speaks plain HTTP. To the internet, it stands behind a proxy
+that holds the certificate.
+
 ## 13. The tools around the language
 
 | Command | What it does |
@@ -1775,6 +1977,16 @@ What the files rest on:
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
 - **Server.** No TLS: put it behind a proxy.
+- **An endpoint** has one token, not one per caller, and its limit is per
+  address: behind a proxy that hides addresses, per proxy. A caller cannot
+  stop a run it began; nothing removes an exposed run but the owner. A
+  caller that waits is held by a thread of the server each.
+- **A remote agent** does one turn: the whole task goes over, and nothing
+  of this program's tools. A run on the other side that asks its caller
+  something fails the attempt, for a task cannot answer. When the task
+  gives up waiting (`timeout`), the run on the other side goes on to its
+  end unheard. In a test, a remote agent is scripted like any other and
+  nothing is called.
 - **Money** is limited per run by the policy; a workflow's own `budget` is still
   in credits and time.
 - **Types** of values that come from outside (context, tools, what a model

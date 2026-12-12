@@ -62,6 +62,11 @@ pub struct TurnRequest<'c> {
     /// had just failed. A model served locally is then asked with more
     /// variety, so that it does not say the same thing again.
     pub stuck: u32,
+    /// What the agent was given where it was named: its inputs, by name.
+    pub given: &'c Value,
+    /// A name for this turn that is the same when a process that died plays
+    /// it again: whoever is asked twice under it does the work once.
+    pub key: &'c str,
 }
 
 #[derive(Debug, Clone, Default)]

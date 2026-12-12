@@ -11,6 +11,7 @@ pub mod board;
 pub mod builtin;
 pub mod check;
 pub mod container;
+pub mod endpoint;
 pub mod expr;
 pub mod files;
 pub mod flow;
@@ -1080,6 +1081,19 @@ impl Program {
                         required: true,
                     });
                 }
+            }
+        }
+        // What an endpoint's callers present: the server reads it as it
+        // begins, and nothing else needs it.
+        for (_, e) in endpoint::all(&self.file) {
+            if let Some(var) = &e.key {
+                out.push(Need {
+                    what: format!("endpoint {}", e.path),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: false,
+                });
             }
         }
         out

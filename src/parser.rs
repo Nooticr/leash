@@ -1114,9 +1114,17 @@ impl<'s> Parser<'s> {
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
+                "timeout" => match self.bump() {
+                    Tok::Dur(d) => a.timeout = Some(d),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `timeout` is a duration: `timeout: 10m`"
+                        ))
+                    }
+                },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `price` and `on fail`, not `{key}`",
+                        "line {}: an agent takes `provider`, `model`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `timeout`, `price` and `on fail`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -1934,6 +1942,87 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `expose "/sdr" as visitor { describe: "..."  key: SDR_KEY  limit: 60
+    /// per minute  origins: ["https://app.example.com"]  wait: 30s }`
+    fn expose(&mut self) -> PResult<Expose> {
+        let line = self.line();
+        self.bump();
+        let mut e = Expose {
+            path: self.string()?,
+            line,
+            ..Default::default()
+        };
+        if !self.eat_kw("as") {
+            return Err(format!(
+                "line {line}: an endpoint says who its callers act as: `expose \"{}\" as visitor {{ ... }}`",
+                e.path
+            ));
+        }
+        e.role = self.ident()?;
+        if !self.is_sym("{") {
+            return Err(format!(
+                "line {line}: an endpoint says who may call it: `expose \"{}\" as {} {{ key: NAME_OF_A_VARIABLE }}`, or `{{ open: yes }}` for anyone",
+                e.path, e.role
+            ));
+        }
+        self.bump();
+        while !self.is_sym("}") {
+            let l = self.line();
+            let key = self.ident()?;
+            self.expect_sym(":")?;
+            match key.as_str() {
+                "describe" => e.describe = Some(self.string()?),
+                "key" => e.key = Some(self.ident()?),
+                "open" => match self.ident()?.as_str() {
+                    "yes" => e.open = true,
+                    "no" => e.open = false,
+                    _ => return Err(format!("line {l}: `open` is `yes` or `no`")),
+                },
+                "limit" => {
+                    let Tok::Int(n) = self.bump() else {
+                        return Err(format!(
+                            "line {l}: `limit` is a number of requests and a time: `limit: 60 per minute`"
+                        ));
+                    };
+                    if !self.eat_kw("per") {
+                        return Err(format!(
+                            "line {l}: `limit` is a number of requests and a time: `limit: {n} per minute`"
+                        ));
+                    }
+                    e.limit = Some((n, self.ident()?));
+                }
+                "origins" => {
+                    if self.eat_kw("any") {
+                        e.origins = vec!["*".to_string()];
+                    } else {
+                        self.expect_sym("[")?;
+                        while !self.is_sym("]") {
+                            e.origins.push(self.string()?);
+                            self.eat_sym(",");
+                        }
+                        self.expect_sym("]")?;
+                    }
+                }
+                "wait" => match self.bump() {
+                    Tok::Dur(d) => e.wait = Some(d),
+                    _ => {
+                        return Err(format!(
+                            "line {l}: `wait` is a duration: `wait: 30s`"
+                        ))
+                    }
+                },
+                other => {
+                    return Err(format!(
+                        "line {l}: an endpoint takes `describe`, `key`, `open`, `limit`, `origins` and `wait`, not `{other}`"
+                    ))
+                }
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(e)
+    }
+
     fn body(&mut self) -> PResult<Body> {
         let mut b = Body::default();
         let mut n = 0usize;
@@ -1986,6 +2075,8 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(1), Tok::Ident(k) if matches!(k.as_str(), "cron" | "every" | "at"))
             {
                 b.schedules.push(self.schedule()?);
+            } else if self.is_kw("expose") && matches!(self.peek_n(1), Tok::Str(_)) {
+                b.exposes.push(self.expose()?);
             } else if self.is_kw("access") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 b.access = Some(self.access()?);
             } else if self.is_kw("before") || self.is_kw("after") {

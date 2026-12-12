@@ -458,6 +458,9 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
         let state = match (n.set, n.required) {
             (true, _) => from.as_deref().unwrap_or("set, from the environment"),
             (false, true) => "MISSING",
+            (false, false) if n.what.starts_with("endpoint ") => {
+                "not set (`spina serve` needs it: its callers present it)"
+            }
             (false, false) => "not set (a local model may not need it)",
         };
         println!("{:<24} {:<26} {state}", n.what, n.var);

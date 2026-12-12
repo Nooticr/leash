@@ -182,6 +182,7 @@ pub fn check(f: &File) -> Vec<String> {
     c.agents();
     c.tests();
     c.schedules();
+    c.exposes();
     c.program_policy();
     for t in &f.types {
         // A type that is one of a few texts: each said once, none of them empty.
@@ -954,6 +955,147 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// An endpoint is a door to the outside: it says who may come through,
+    /// as whom, and it opens on a workflow that a stranger can start.
+    fn exposes(&mut self) {
+        fn nested<'b>(steps: &'b [Step], out: &mut Vec<&'b Expose>) {
+            for s in steps {
+                if let Step::Workflow(w) = s {
+                    out.extend(&w.body.exposes);
+                    nested(&w.body.steps, out);
+                }
+                for b in s.blocks() {
+                    nested(b, out);
+                }
+            }
+        }
+        let mut seen: Vec<(&str, &str)> = vec![];
+        for w in &self.f.workflows {
+            let mut inner = vec![];
+            nested(&w.body.steps, &mut inner);
+            for e in inner {
+                self.err(
+                    e.line,
+                    "an endpoint begins a run: `expose` goes in a workflow of the file, not in one nested in another".into(),
+                );
+            }
+            for e in &w.body.exposes {
+                let what = format!("expose \"{}\"", e.path);
+                if let Err(m) = crate::endpoint::path_ok(&e.path) {
+                    self.err(e.line, format!("{what}: {m}"));
+                }
+                for (path, other) in &seen {
+                    let (a, b) = (path.trim_end_matches('/'), e.path.trim_end_matches('/'));
+                    if a == b {
+                        self.err(
+                            e.line,
+                            format!("{what}: `{other}` is already exposed there: one path, one workflow"),
+                        );
+                    } else if a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/")) {
+                        self.err(
+                            e.line,
+                            format!("{what}: it and \"{path}\" (`{other}`) are one inside the other: what comes after an endpoint's path is its own (`/runs`, `/socket`)"),
+                        );
+                    }
+                }
+                seen.push((&e.path, &w.name));
+                if !self.f.roles.contains(&e.role) {
+                    let hint = near(&e.role, self.f.roles.iter().map(|r| r.as_str()));
+                    self.err(
+                        e.line,
+                        format!("{what}: role `{}` is not declared{hint}", e.role),
+                    );
+                } else if w
+                    .body
+                    .access
+                    .as_ref()
+                    .is_some_and(|a| !a.run.is_empty() && !a.run.contains(&e.role))
+                {
+                    self.err(
+                        e.line,
+                        format!(
+                            "{what}: `{}` may not run `{}` (see its `access`)",
+                            e.role, w.name
+                        ),
+                    );
+                }
+                if let Some(why) = w.not_startable() {
+                    self.err(e.line, format!("{what}: {why}"));
+                }
+                match (&e.key, e.open) {
+                    (None, false) => self.err(
+                        e.line,
+                        format!("{what}: say who may call it: `key: NAME_OF_A_VARIABLE` (callers present the token that variable holds), or `open: yes` for anyone who can reach the server"),
+                    ),
+                    (Some(_), true) => self.err(
+                        e.line,
+                        format!("{what}: it has a `key` and is `open`: one or the other"),
+                    ),
+                    (Some(k), false) if !k.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') => self.err(
+                        e.line,
+                        format!("{what}: `key` is the NAME of a variable on the server, in capitals (`SDR_KEY`), never the token itself"),
+                    ),
+                    _ => {}
+                }
+                if let Some((n, per)) = &e.limit {
+                    if *n < 1 {
+                        self.err(e.line, format!("{what}: `limit` is at least 1 request"));
+                    }
+                    if !["second", "minute", "hour", "day"].contains(&per.as_str()) {
+                        self.err(
+                            e.line,
+                            format!("{what}: `limit` is per `second`, `minute`, `hour` or `day`, not per `{per}`"),
+                        );
+                    }
+                }
+                for o in e.origins.iter().filter(|o| *o != "*") {
+                    let rest = o.strip_prefix("https://").or(o.strip_prefix("http://"));
+                    if rest.is_none_or(|r| {
+                        r.is_empty() || r.contains('/') || r.contains(char::is_whitespace)
+                    }) {
+                        self.err(
+                            e.line,
+                            format!("{what}: an origin is where a page comes from, `https://app.example.com`, with no path: \"{o}\" is not one (`origins: any` allows every page)"),
+                        );
+                    }
+                }
+                if let Some(d) = &e.wait {
+                    match crate::expr::duration_ms(d) {
+                        Some(ms) if (1_000..=600_000).contains(&ms) => {}
+                        _ => self.err(
+                            e.line,
+                            format!("{what}: `wait` is between 1s and 10m: a caller that waits holds a connection open"),
+                        ),
+                    }
+                }
+                // A stranger gives values, not the program's own workers.
+                for p in &w.params {
+                    if crate::expr::holds_agent(&p.ty, self.f) && p.default.is_none() {
+                        self.err(
+                            e.line,
+                            format!(
+                                "{what}: `{}` takes `{}`, which holds an agent: a caller from outside does not choose who works, so the input has a default (`{}: {} = ...`)",
+                                w.name,
+                                p.name,
+                                p.name,
+                                crate::expr::type_name(&p.ty)
+                            ),
+                        );
+                    }
+                }
+                if !self.f.context.is_empty() {
+                    self.err(
+                        e.line,
+                        format!(
+                            "{what}: a run begun from outside is given no context, and this program uses `{}`",
+                            self.f.context.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
     fn err(&mut self, line: usize, msg: String) {
         self.errs.push(format!("line {line}: {msg}"));
     }
@@ -1421,6 +1563,21 @@ impl<'a> Checker<'a> {
                 }
             }
             let gives = |setting: &str| a.given.iter().any(|(k, _)| k == setting);
+            if let Some(t) = &a.timeout {
+                if a.provider != "remote" {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `timeout` is how long a task waits for a `remote` agent's run; a model's turn has its own", a.name),
+                    );
+                } else if !crate::expr::duration_ms(t)
+                    .is_some_and(|ms| (1_000..=86_400_000).contains(&ms))
+                {
+                    self.err(
+                        a.line,
+                        format!("agent `{}`: `timeout` is between 1s and 24h", a.name),
+                    );
+                }
+            }
             if a.provider == "local" && gives("model") {
                 self.err(
                     a.line,
@@ -1456,17 +1613,44 @@ impl<'a> Checker<'a> {
                     ),
                 ),
                 "local" => {}
+                // A workflow another engine exposes: the whole task goes
+                // to it, and it works with what is its own.
+                "remote" => {
+                    if a.url.is_none() && a.url_var.is_none() && !gives("url") {
+                        self.err(
+                            a.line,
+                            format!("agent `{}` is `remote`: it needs the `url` of the endpoint its tasks are handed to", a.name),
+                        );
+                    }
+                    let theirs = [
+                        ("model", !a.model.is_empty() || a.model_ref.is_some() || gives("model")),
+                        ("system", a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some()),
+                        ("thinking", a.thinking.is_some() || gives("thinking")),
+                        ("tool_calls", a.tool_calls.is_some()),
+                        ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
+                        ("serve", a.serve.is_some()),
+                    ];
+                    for (setting, _) in theirs.iter().filter(|(_, set)| *set) {
+                        self.err(
+                            a.line,
+                            format!(
+                                "agent `{}` is `remote`: `{setting}` is said by the workflow on the other side, which has its own agents; here it takes `url`, `key`, `timeout`, `max_turns`, `price` and `on fail`",
+                                a.name
+                            ),
+                        );
+                    }
+                }
                 "" => self.err(
                     a.line,
                     format!(
-                        "agent `{}` needs a `provider`: anthropic, openai, local or http",
+                        "agent `{}` needs a `provider`: anthropic, openai, local, http or remote",
                         a.name
                     ),
                 ),
                 other => self.err(
                     a.line,
                     format!(
-                        "agent `{}`: unknown provider `{other}` (anthropic, openai, local or http)",
+                        "agent `{}`: unknown provider `{other}` (anthropic, openai, local, http or remote)",
                         a.name
                     ),
                 ),
@@ -2498,6 +2682,30 @@ impl<'a> Checker<'a> {
         // What a failed task does: what it says itself, else what its agent
         // says, else what the workflows around it say, from the inside out.
         let performer = t.by.as_ref().map(|b| b.name.as_str()).or(inh.agent);
+        // A remote agent is a workflow on another engine: it works with
+        // its own tools, and is asked for a result, not for calls.
+        if let Some(remote) = performer
+            .and_then(|n| self.f.agent(n))
+            .filter(|a| a.provider == "remote")
+        {
+            for (what, names) in [
+                ("tools", &t.tools),
+                ("requires", &t.requires),
+                ("answer", &t.answer_from),
+            ] {
+                if !names.is_empty() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "task `{}` is given to `{}`, a remote agent, which works with its own tools: `{what}: [{}]` cannot be handed over",
+                            t.name,
+                            remote.name,
+                            names.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
         let theirs = performer.and_then(|n| self.f.agent_policy(n));
         match (&t.on_fail, theirs) {
             (Some(acts), _) => {

@@ -29,6 +29,9 @@ pub struct LiveHost {
     /// For each model server, how far it goes in holding a reply to a
     /// shape: found out once, by asking, and shared by every fork.
     shapes: std::sync::Arc<std::sync::Mutex<HashMap<String, u8>>>,
+    /// For each endpoint a `remote` agent hands its tasks to, the card it
+    /// answered: read once, and shared by every fork.
+    cards: std::sync::Arc<std::sync::Mutex<HashMap<String, Value>>>,
 }
 
 struct Reply {
@@ -105,6 +108,7 @@ impl LiveHost {
             file: file.clone(),
             servers: Default::default(),
             shapes: Default::default(),
+            cards: Default::default(),
         }
     }
 
@@ -799,6 +803,233 @@ impl LiveHost {
         Ok(turn)
     }
 
+    /// One GET, answered in JSON, with the status it came under.
+    fn get_json(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        limit: Duration,
+    ) -> Result<(u16, Value), String> {
+        let host = url
+            .split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split(['/', ':'])
+            .next()
+            .unwrap_or("");
+        let agent = if matches!(host, "127.0.0.1" | "localhost") {
+            &self.local
+        } else {
+            &self.http
+        };
+        let mut req = agent.get(url).timeout(limit);
+        for (k, v) in headers {
+            req = req.set(k, v);
+        }
+        let (code, text) = match req.call() {
+            Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+            Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+            Err(e) => return Err(format!("{url}: {e}")),
+        };
+        let v = serde_json::from_str(&text).unwrap_or(Value::Null);
+        Ok((code, v))
+    }
+
+    /// A whole task handed to a workflow another engine exposes
+    /// (`provider: remote`), over the endpoint contract: the run is begun
+    /// under a key, so that asking twice begins it once, and followed until
+    /// it ends. What it answers is the task's result, checked here like any
+    /// other. The agent's inputs are the workflow's, by name; an input of
+    /// the workflow named `goal` is given the task itself, as it would be
+    /// put to a model.
+    fn remote(&self, req: &TurnRequest) -> Result<Turn, String> {
+        let a = req.agent;
+        let url = a.url.as_deref().unwrap_or("").trim_end_matches('/');
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err(match &a.url_var {
+                Some(var) => format!(
+                    "its `url` is what `{var}` holds, and `{var}` is not set to an http(s) address"
+                ),
+                None => format!("its `url` is an http(s) address, and \"{url}\" is not one"),
+            });
+        }
+        if let Some(extra) = req.tools.iter().find(|t| t.name != "submit") {
+            return Err(format!(
+                "it is a remote agent and works with its own tools: `{}` cannot be handed over",
+                extra.name
+            ));
+        }
+        let out = req
+            .tools
+            .iter()
+            .find(|t| t.name == "submit")
+            .and_then(|t| t.schema["required"][0].as_str())
+            .ok_or("a remote agent hands in a result and is asked for nothing else")?
+            .to_string();
+        let mut headers = vec![];
+        match (&a.key, key_of(&a.key, "")) {
+            (_, Some(k)) => headers.push(("authorization", format!("Bearer {k}"))),
+            (Some(var), None) => return Err(format!("its key `{var}` is not set")),
+            (None, None) => {}
+        }
+        // What the other side takes, as it says itself.
+        let known = self.cards.lock().ok().and_then(|c| c.get(url).cloned());
+        let card = match known {
+            Some(card) => card,
+            None => {
+                let (code, card) = self.get_json(url, &headers, Duration::from_secs(30))?;
+                if code == 401 || code == 403 {
+                    return Err(format!(
+                        "{url} does not let it in (HTTP {code}): see the agent's `key`"
+                    ));
+                }
+                if card["contract"] != crate::endpoint::CONTRACT {
+                    return Err(format!(
+                        "{url} is not a workflow a Spina server exposes (HTTP {code}, no card of `{}`)",
+                        crate::endpoint::CONTRACT
+                    ));
+                }
+                if let Ok(mut cards) = self.cards.lock() {
+                    cards.insert(url.to_string(), card.clone());
+                }
+                card
+            }
+        };
+        let takes: Vec<&String> = card["input"]["properties"]
+            .as_object()
+            .map(|m| m.keys().collect())
+            .unwrap_or_default();
+        let mut inputs = serde_json::Map::new();
+        for (name, value) in req.given.as_object().into_iter().flatten() {
+            if !takes.contains(&name) {
+                let known: Vec<&str> = takes.iter().map(|s| s.as_str()).collect();
+                return Err(format!(
+                    "it is given `{name}`, which {url} does not take (it takes: {})",
+                    known.join(", ")
+                ));
+            }
+            inputs.insert(name.clone(), value.clone());
+        }
+        if takes.iter().any(|t| *t == "goal") && !inputs.contains_key("goal") {
+            // The task as a model would be put it, without the engine's
+            // own words about how a model hands in.
+            let how = format!(
+                "\n\nWhen `{out}` is ready, call `submit` with it. Nothing else counts as finishing."
+            );
+            let mut told = vec![];
+            if !req.system.trim().is_empty() {
+                told.push(req.system.trim().to_string());
+            }
+            for m in req.messages {
+                match m {
+                    Msg::User(t) => told.push(t.replace(&how, "")),
+                    Msg::ToolResults(rs) => {
+                        for r in rs.iter().filter(|r| r.is_error) {
+                            told.push(format!("Your last result was refused: {}", r.content));
+                        }
+                    }
+                    Msg::Assistant { .. } => {}
+                }
+            }
+            inputs.insert("goal".into(), Value::String(told.join("\n\n")));
+        }
+        // Begun under a name of its own: a process that died while it
+        // waited asks again and finds the run it had begun.
+        use sha2::{Digest, Sha256};
+        let key: String = Sha256::digest(format!("{}:{}", a.name, req.key))
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let hold = (card["wait_ms"].as_u64().unwrap_or(30_000) / 1000).clamp(1, 60);
+        let limit = Duration::from_millis(
+            a.timeout
+                .as_deref()
+                .and_then(crate::expr::duration_ms)
+                .unwrap_or(600_000) as u64,
+        );
+        let began = std::time::Instant::now();
+        let mut sent = headers.clone();
+        sent.push(("idempotency-key", key));
+        let reply = self.post_within(
+            &format!("{url}?wait={hold}"),
+            &sent,
+            &json!({"inputs": inputs}),
+            Some(Duration::from_secs(hold + 30)),
+        )?;
+        let mut view: Value =
+            serde_json::from_str(&reply.body).map_err(|e| format!("{url}: not JSON ({e})"))?;
+        let id = view["id"]
+            .as_str()
+            .ok_or_else(|| {
+                format!(
+                    "{url} began no run: {}",
+                    reply.body.chars().take(200).collect::<String>()
+                )
+            })?
+            .to_string();
+        loop {
+            match view["state"].as_str().unwrap_or("") {
+                "done" => break,
+                "failed" => {
+                    return Err(format!(
+                        "the run it began at {url} ({id}) failed: {}",
+                        crate::expr::text(&view["error"])
+                    ))
+                }
+                // It asks whoever called it, and a task has nobody to
+                // answer: waiting would only be waiting for the end.
+                "waiting" if view["asks"].as_array().is_some_and(|a| !a.is_empty()) => {
+                    return Err(format!(
+                        "the run it began at {url} ({id}) asks its caller \"{}\": a task cannot answer, so the workflow there asks its own people or none",
+                        crate::expr::text(&view["asks"][0]["message"])
+                    ))
+                }
+                _ => {}
+            }
+            if began.elapsed() >= limit {
+                return Err(format!(
+                    "the run it began at {url} ({id}) was still {} after {}",
+                    view["state"].as_str().unwrap_or("running"),
+                    a.timeout.as_deref().unwrap_or("10m")
+                ));
+            }
+            let left = limit
+                .saturating_sub(began.elapsed())
+                .as_secs()
+                .clamp(1, hold);
+            let (code, next) = self.get_json(
+                &format!("{url}/runs/{id}?wait={left}"),
+                &headers,
+                Duration::from_secs(left + 30),
+            )?;
+            if next["state"].is_null() {
+                return Err(format!(
+                    "{url} no longer knows the run it began ({id}, HTTP {code})"
+                ));
+            }
+            // A run that waits on a person of its own side is waited for,
+            // without asking the server again at once.
+            if next["state"] == "waiting" {
+                std::thread::sleep(
+                    Duration::from_secs(1).min(limit.saturating_sub(began.elapsed())),
+                );
+            }
+            view = next;
+        }
+        Ok(Turn {
+            text: String::new(),
+            calls: vec![ToolCall {
+                id: id.clone(),
+                name: "submit".into(),
+                args: json!({out: view["result"]}),
+            }],
+            input_tokens: view["usage"]["input_tokens"].as_u64().unwrap_or(0),
+            output_tokens: view["usage"]["output_tokens"].as_u64().unwrap_or(0),
+            raw: json!({"endpoint": url, "run": id}),
+        })
+    }
+
     // ---- tools: MCP over HTTP ----
 
     /// One MCP call. A server that no longer knows our session (it was
@@ -936,6 +1167,7 @@ impl Host for LiveHost {
             "anthropic" => self.anthropic(req),
             "openai" => self.openai(req),
             "http" => self.custom(req),
+            "remote" => self.remote(req),
             // A model on this machine: its server started by the engine, then
             // spoken to as any server of that kind, one JSON object a turn.
             "local" => {
@@ -957,6 +1189,8 @@ impl Host for LiveHost {
                     inputs: req.inputs,
                     scope: req.scope,
                     stuck: req.stuck,
+                    given: req.given,
+                    key: req.key,
                 };
                 self.openai_json(&asked)
             }
@@ -1075,6 +1309,8 @@ impl Host for LiveHost {
                 inputs: &Value::Null,
                 scope: &Value::Null,
                 stuck: 0,
+                given: &Value::Null,
+                key: "",
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);

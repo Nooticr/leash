@@ -517,6 +517,75 @@ curl -X POST localhost:7700/runs/r…/answers \
 several files, Markdown prompts, seven tests. It points its tools at local
 addresses (`127.0.0.1:7801`, `:7802`); replace them with your own.
 
+**Open to the outside** (SPEC §12). The routes above are the owner's. A door
+for others is written in the program, on the workflow it opens:
+
+```
+workflow main(goal: Text, seller: Text = "Atelier Nord") -> Outreach {
+  expose "/sdr" as client {
+    key:     SDR_KEY                        // or  open: yes
+    limit:   30 per hour
+    origins: ["https://app.example.com"]
+  }
+  access { run: [owner, client]  decide: [owner] }
+  …
+}
+```
+
+The agent behind `main`, with its tools, tasks and checks, now answers at
+`/sdr`, and every caller acts as `client`, whatever it sends. Every exposed
+workflow of every Spina program is called the same way (the contract is
+named `spina.endpoint/1`), over REST or one WebSocket:
+
+```bash
+SDR_KEY=s3cret spina serve examples/sdr --port 7700
+
+curl localhost:7700/.well-known/spina.json           # what this server exposes
+curl -H "Authorization: Bearer s3cret" localhost:7700/sdr               # what /sdr takes and answers
+curl -H "Authorization: Bearer s3cret" localhost:7700/sdr/openapi.json  # the same, as OpenAPI 3.1
+
+curl -X POST "localhost:7700/sdr?wait=20" -H "Authorization: Bearer s3cret" \
+  -H "Idempotency-Key: order-118" \
+  -d '{"inputs": {"goal": "Forge Sud, they make bikes"}}'
+# -> 201 {"id": "e…", "state": "running" | "waiting" | "done" | "failed",
+#         "result": …, "asks": […], "said": […], "usage": {…}}
+
+curl    -H "Authorization: Bearer s3cret" "localhost:7700/sdr/runs/e…?wait=20"   # held until it moves
+curl -N -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…/events      # as it happens
+curl -X POST -H "Authorization: Bearer s3cret" localhost:7700/sdr/runs/e…/answers \
+  -d '{"ask": "1.2", "answer": "approve"}'           # what the run asked its caller
+# ws://localhost:7700/sdr/socket carries all of it: auth, start, events, answer
+```
+
+A caller sees its run's state, result, the workflow's own `say`, and the
+questions put to its role. It never sees the steps, the prompts or another
+caller's run. The inputs are checked before a run exists; the same
+`Idempotency-Key` never begins two runs; the limit answers `429`.
+
+**A remote agent** (SPEC §2) is the other side of that door: an agent of
+this program that is a workflow exposed by another.
+
+```
+agent sdr(seller: Text) {
+  provider: remote
+  url:      SDR_URL       // http://…/sdr
+  key:      SDR_KEY
+  on fail { retry 1  escalate to writer(seller)  notify owner "No message"  abort }
+}
+
+out: Outreach = task reach {
+  by:   sdr("Atelier Nord")     // or a local agent: who does a task is a value
+  goal: "Qualify {company} and draft the first message to it."
+  ensure out.message.contains(company)
+}
+```
+
+The task goes over whole, is done there, and its answer is held to this
+task's type and `ensure`s like a local model's. A failure there is a failed
+attempt here, and the `on fail` is played.
+[`examples/sdr`](examples/sdr/) and [`examples/handoff`](examples/handoff/)
+are the two sides.
+
 **From Rust.** Spina is also a crate: `Program::load`, `Program::test`,
 `Engine`, `spina::answer`, `spina::status`. In a `build.rs`,
 `spina::build_check("flows")` makes `cargo build` fail when a program is
@@ -599,6 +668,8 @@ SPEC §14 has the full list.
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
 | [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
+| [`examples/sdr`](examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |
+| [`examples/handoff`](examples/handoff/) | a task handed to a remote agent, with a local one behind it |
 | [`examples/project`](examples/project/) | a program over folders: workflows, tasks and tools as modules |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
 | [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
@@ -607,6 +678,8 @@ SPEC §14 has the full list.
 | `src/live.rs` | real models, MCP servers, HTTP APIs |
 | `Dockerfile`, `src/container.rs` | the engine's image, and what `spina docker` writes for a program |
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
+| `src/endpoint.rs` | what an exposed workflow answers: the card, OpenAPI, the socket's frames |
+| `src/flow.rs` | where each agent value goes, and whether its failure would be heard |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |

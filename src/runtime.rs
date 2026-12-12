@@ -2623,7 +2623,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 return Err(Stop::Waiting);
             }
             let attempt = failed + self.journal.interrupted(&a) + 1;
-            let done = self.attempt(t, agent, &a, &p, attempt);
+            let given = json!(up.values);
+            let done = self.attempt(t, agent, &given, &a, &p, attempt);
             // What was asked for this attempt is its own: a later check
             // (the workflow's, a person's answer) asks again.
             self.early.clear();
@@ -2668,10 +2669,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// asked for one turn at a time; each tool it wants is checked against
     /// the task's list and the gates, then called by the runtime, never by
     /// the model. The attempt ends when the model hands in its result.
+    #[allow(clippy::too_many_arguments)]
     fn attempt(
         &mut self,
         t: &'a Task,
         agent: &AgentDecl,
+        given: &Value,
         a: &str,
         p: &str,
         attempt: u32,
@@ -3064,7 +3067,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // Whether what was refused on the last turn was a sum.
         let mut calc_refused = false;
         let mut stuck = 0u32;
-        let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
+        // A remote agent is handed the whole task: one turn is one run on
+        // the other side, and a refused result is a failed attempt.
+        let by_default = if agent.provider == "remote" { 1 } else { 12 };
+        let max_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
+        // The same when a dead process plays the attempt again, another
+        // once the attempt has failed.
+        let turn_key = format!("{}:{a}:{}", self.run_id, self.journal.failed(a));
         let mut turns = 0i64;
 
         for turn in 0..max_turns {
@@ -3146,6 +3155,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     stuck,
                     inputs: &inputs,
                     scope: &scope,
+                    given,
+                    key: &format!("{turn_key}:{turn}"),
                 })
                 .map_err(|m| Fault::Attempt(format!("agent `{}`: {m}", agent.name), turns));
             let reply = match reply {

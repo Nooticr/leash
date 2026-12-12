@@ -409,10 +409,48 @@ pub struct Body {
     pub schedules: Vec<Schedule>,
     /// The signals that begin it.
     pub listens: Vec<Listen>,
+    /// Where it is reached from outside: `expose "/sdr" as visitor { ... }`.
+    pub exposes: Vec<Expose>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
     pub frame: u32,
+}
+
+/// `expose "/sdr" as visitor { key: SDR_KEY  limit: 60 per minute }`, in a
+/// workflow: the server answers at that path, over HTTP and over a socket,
+/// and each request begins a run of the workflow as that role.
+#[derive(Debug, Clone, Default)]
+pub struct Expose {
+    /// `/sdr`: where the endpoint lives on the server.
+    pub path: String,
+    /// The role a caller acts as: what it may run, and which questions of
+    /// the run are its to answer.
+    pub role: String,
+    /// What it does, in a sentence, for whoever reads its card.
+    pub describe: Option<String>,
+    /// The NAME of a variable on the server that holds the token callers
+    /// present. Never the token.
+    pub key: Option<String>,
+    /// `open: yes`: anyone who can reach the server may call it.
+    pub open: bool,
+    /// `limit: 60 per minute`: requests one caller may make, and in what
+    /// time (`minute`, `hour` or `day`).
+    pub limit: Option<(i64, String)>,
+    /// `origins: ["https://app.example.com"]`: the pages a browser may call
+    /// it from. `*` is any page.
+    pub origins: Vec<String>,
+    /// `wait: 30s`: how long a caller that asks to wait is kept waiting.
+    pub wait: Option<String>,
+    pub line: usize,
+}
+
+impl Expose {
+    /// The endpoint's name: its path without the first stroke, `sdr`, or
+    /// `sales_sdr` for `/sales/sdr`.
+    pub fn name(&self) -> String {
+        self.path.trim_matches('/').replace(['/', '-'], "_")
+    }
 }
 
 /// `signal signup_spike: Spike`: something that happened, with what is known
@@ -865,8 +903,10 @@ pub struct AgentDecl {
     /// task this agent performs is out of attempts, unless the task says so
     /// itself. With the line it is written on.
     pub on_fail: Option<(Vec<Action>, usize)>,
-    /// `anthropic`, `openai` (any compatible endpoint) or `http` (any agent
-    /// behind a URL that speaks Spina's turn contract).
+    /// `anthropic`, `openai` (any compatible endpoint), `local` (a model the
+    /// engine serves), `http` (any agent behind a URL that speaks Spina's
+    /// turn contract) or `remote` (a workflow another engine exposes: the
+    /// whole task is handed to it).
     pub provider: String,
     pub model: String,
     pub url: Option<String>,
@@ -895,6 +935,9 @@ pub struct AgentDecl {
     pub model_ref: Option<String>,
     /// How a local model is served: a command, with `{model}` and `{port}`.
     pub serve: Option<String>,
+    /// For a `remote` agent: how long a task waits for the run it began on
+    /// the other side, as written (`10m`). Ten minutes if unset.
+    pub timeout: Option<String>,
     pub line: usize,
 }
 
