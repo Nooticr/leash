@@ -272,6 +272,23 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     );
     assert!(!servers.join("src/llama-server").exists());
     assert!(!servers.join("llama-server.lock").exists());
+    // The engine says what the processor has; the compiler is not left to
+    // guess it, and what the build uses is written down.
+    let record = servers.join("bin/llama-server.txt");
+    let kept = std::fs::read_to_string(&record).unwrap();
+    assert_eq!(
+        kept.lines().nth(4),
+        Some(spina::server_build::cpu().join(" ").as_str()),
+        "{kept}"
+    );
+    if cfg!(target_arch = "x86_64") {
+        let log = std::fs::read_to_string(servers.join("llama-server.log")).unwrap();
+        assert!(log.contains("-DGGML_NATIVE=OFF"), "{log}");
+        assert!(
+            log.contains("-DGGML_AVX2=ON") || log.contains("-DGGML_AVX2=OFF"),
+            "{log}"
+        );
+    }
     // It is not the version this engine names, and doctor says so.
     let state = spina::server_build::state("llama-server");
     assert!(state.starts_with("built by the engine"), "{state}");
@@ -295,8 +312,21 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}\n{told}");
     assert_eq!(built.metadata().unwrap().modified().unwrap(), was);
 
-    // A server whose sources hold another repository is fetched with it.
+    // A server built for a processor that had more than this one (a
+    // folder carried from another machine) is not run: it is built again.
     std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
+    let mut lines: Vec<String> = kept.lines().map(String::from).collect();
+    lines[4] = format!("{} AVX9000", lines[4]).trim().to_string();
+    std::fs::write(&record, lines.join("\n") + "\n").unwrap();
+    assert!(spina::server_build::built("llama-server").is_none());
+    let state = spina::server_build::state("llama-server");
+    assert!(state.contains("for another processor"), "{state}");
+    assert!(state.contains("AVX9000"), "{state}");
+    assert_eq!(spina::server_build::server("llama-server").unwrap(), built);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), kept);
+    let was = built.metadata().unwrap().modified().unwrap();
+
+    // A server whose sources hold another repository is fetched with it.
     let sd = spina::server_build::server("sd-server").unwrap();
     assert_eq!(sd, servers.join("bin/sd-server"));
     assert!(std::fs::read_to_string(servers.join("sd-server.log"))
@@ -549,6 +579,7 @@ fn a_machine_without_tools_builds_with_the_engine_s_own() {
     let text = std::fs::read_to_string(servers.join("bin/llama-server.txt")).unwrap();
     // Its own compiler builds for the processor, whatever card is asked.
     assert!(text.contains("\ncpu\nown tools\n"), "{text}");
+    assert_eq!(text.lines().count(), 5, "{text}");
     let log = std::fs::read_to_string(servers.join("llama-server.log")).unwrap();
     assert!(log.contains("-DCMAKE_CXX_COMPILER_ARG1=c++"), "{log}");
     assert!(!log.contains("-DGGML_CUDA=ON"), "{log}");

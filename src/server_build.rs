@@ -159,10 +159,103 @@ fn found(names: &[&str]) -> bool {
     names.iter().any(|n| crate::machine::found(&file_name(n)))
 }
 
-/// The server as the engine built it earlier, if it did.
+/// The server as the engine built it earlier, if it did, and if this
+/// processor has all it was built to use: a folder carried to another
+/// machine (a volume, a shared home) is built again there, not run to die.
 pub fn built(program: &str) -> Option<PathBuf> {
     let p = dir().join("bin").join(file_name(program));
-    p.is_file().then_some(p)
+    (p.is_file() && lacking(program).is_empty()).then_some(p)
+}
+
+/// What a server built earlier uses that this processor has not.
+fn lacking(program: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(dir().join("bin").join(format!("{program}.txt")))
+        .unwrap_or_default();
+    let has = cpu();
+    text.lines()
+        .nth(4)
+        .unwrap_or("")
+        .split_whitespace()
+        .filter(|f| !has.contains(f))
+        .map(String::from)
+        .collect()
+}
+
+/// The features of this processor that a build may use, by the names the
+/// servers' compute library gives them: asked of the processor as the
+/// system lets it be used, not guessed from its model. A compiler told to
+/// build "for this machine" guesses, and on a virtual machine or with an
+/// older compiler guesses wrong: the server then dies at its first
+/// computation.
+pub fn cpu() -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut has: Vec<&'static str> = vec![];
+    #[cfg(target_arch = "x86_64")]
+    {
+        let all = [
+            ("SSE42", std::arch::is_x86_feature_detected!("sse4.2")),
+            ("AVX", std::arch::is_x86_feature_detected!("avx")),
+            ("AVX2", std::arch::is_x86_feature_detected!("avx2")),
+            ("BMI2", std::arch::is_x86_feature_detected!("bmi2")),
+            ("FMA", std::arch::is_x86_feature_detected!("fma")),
+            ("F16C", std::arch::is_x86_feature_detected!("f16c")),
+        ];
+        has.extend(
+            all.iter()
+                .filter(|(_, there)| *there)
+                .map(|(name, _)| *name),
+        );
+        let wide = std::arch::is_x86_feature_detected!("avx512f")
+            && std::arch::is_x86_feature_detected!("avx512cd")
+            && std::arch::is_x86_feature_detected!("avx512vl")
+            && std::arch::is_x86_feature_detected!("avx512dq")
+            && std::arch::is_x86_feature_detected!("avx512bw");
+        if wide {
+            has.push("AVX512");
+            if std::arch::is_x86_feature_detected!("avx512vbmi") {
+                has.push("AVX512_VBMI");
+            }
+            if std::arch::is_x86_feature_detected!("avx512vnni") {
+                has.push("AVX512_VNNI");
+            }
+            if std::arch::is_x86_feature_detected!("avx512bf16") {
+                has.push("AVX512_BF16");
+            }
+        }
+    }
+    has
+}
+
+/// Every feature a build can be told of on this kind of processor.
+const CPU_FEATURES: [&str; 10] = [
+    "SSE42",
+    "AVX",
+    "AVX2",
+    "BMI2",
+    "FMA",
+    "F16C",
+    "AVX512",
+    "AVX512_VBMI",
+    "AVX512_VNNI",
+    "AVX512_BF16",
+];
+
+/// What CMake is told of the processor: each feature it has, each it has
+/// not, and never to find out by itself.
+fn cpu_flags() -> Vec<String> {
+    if !cfg!(target_arch = "x86_64") {
+        // Elsewhere the compiler's own reading of the machine is sound.
+        return vec![];
+    }
+    let has = cpu();
+    let mut flags = vec!["-DGGML_NATIVE=OFF".to_string()];
+    for f in CPU_FEATURES {
+        flags.push(format!(
+            "-DGGML_{f}={}",
+            if has.contains(&f) { "ON" } else { "OFF" }
+        ));
+    }
+    flags
 }
 
 /// What a build is made for.
@@ -726,6 +819,7 @@ fn compile(
         .arg("-B")
         .arg(out)
         .args(["-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF"])
+        .args(cpu_flags())
         .args(&tools.args)
         .args(r.flags)
         .args(match gpu {
@@ -803,13 +897,14 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::write(
         home.join("bin").join(format!("{}.txt", r.program)),
         format!(
-            "{url}\n{commit}\n{}\n{}\n",
+            "{url}\n{commit}\n{}\n{}\n{}\n",
             if gpu == Gpu::None { "cpu" } else { gpu.word() },
             if tools.own {
                 "own tools"
             } else {
                 "machine's tools"
-            }
+            },
+            cpu().join(" ")
         ),
     );
     let _ = std::fs::remove_dir_all(&src);
@@ -881,6 +976,13 @@ pub fn state(program: &str) -> String {
         return "NOT on this machine, and `SPINA_BUILD` says not to build it".into();
     }
     let missing = missing_tools();
+    let other = lacking(program);
+    if !other.is_empty() && dir().join("bin").join(file_name(program)).is_file() {
+        return format!(
+            "built by the engine for another processor (it uses {}, which this one has not): the engine builds it again at the first run (minutes, once)",
+            other.join(", ")
+        );
+    }
     if missing.is_empty() {
         return "not on this machine: the engine builds it at the first run (minutes, once)".into();
     }

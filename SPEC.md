@@ -863,6 +863,13 @@ and how far it is.
   an archive that is not the one named is not unpacked. They are kept
   under `~/.cache/spina/servers/tools` (some 500 MB). Sources come with
   git where the machine has it, as an archive where it does not.
+- **A server is built for the processor it runs on**, and the engine is
+  the one that says what that processor has (AVX2, AVX-512 and the like):
+  a compiler left to find out guesses from the processor's model, and in a
+  virtual machine or a container guesses wrong, and the server dies at its
+  first computation. What a server uses is written beside it; a folder of
+  servers carried to a processor that has less (a volume, a shared home)
+  is built again there, and `spina doctor` says so beforehand.
 - **A graphics card is built for when the machine can build for it**:
   Metal on Apple's processors, CUDA where `nvidia-smi` and the toolkit's
   `nvcc` are, Vulkan where a driver and its kit (`glslc`) are. A build for
