@@ -13,7 +13,13 @@ agent worker {
   __AGENT__
 }
 
-tools shop { url: "__TOOLS__" use: [list_orders, record_entry, has_entry, fetch_page] }
+tools shop {
+  url: "__TOOLS__"
+  use: [list_orders, has_entry, fetch_page]
+  // The one tool that writes: asked for the same entry again, the agent is
+  // told it is written, and the owner is not asked for a second yes.
+  tool record_entry(book: Text, order_id: Text, total_cents: Int) -> Text once   "Write one order's total into a ledger book."
+}
 use roles { owner }
 use tools { calc }
 

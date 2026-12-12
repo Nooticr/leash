@@ -1094,10 +1094,20 @@ impl Typer<'_> {
                         // of a few texts this is the way in from any text:
                         // written out, it is checked now; worked out, then.
                         Some(t) => {
-                            self.member(e, &Some(t.clone()), *line);
                             if let Some(g) = &got {
-                                let via_text = choices_of(t).is_some()
-                                    && matches!(plain(g), Type::Text | Type::Url);
+                                // Through lists: `List<Kind>` from a list.
+                                let (mut ig, mut it) = (g, t);
+                                while let (Type::List(x), Type::List(y)) = (ig, it) {
+                                    (ig, it) = (x, y);
+                                }
+                                let to_few = choices_of(it).is_some();
+                                // Written out, or one of a few already: held
+                                // now, like anywhere else.
+                                if to_few && (self.lit.is_some() || choices_of(ig).is_some()) {
+                                    self.fits(&got, t, *line, &format!("`{name}`"));
+                                }
+                                let via_text =
+                                    to_few && matches!(plain(ig), Type::Text | Type::Url);
                                 if !via_text && !compatible(g, t) {
                                     self.err(
                                         *line,

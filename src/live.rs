@@ -558,7 +558,7 @@ impl LiveHost {
         // Stuck on the same failing call: asked with more variety, so the
         // next reply is not the last one again.
         if req.stuck > 0 {
-            body["temperature"] = json!((0.5 * req.stuck as f64).min(1.5));
+            body["temperature"] = json!((0.6 + 0.3 * req.stuck as f64).min(1.5));
         }
         let base = a
             .url
@@ -607,7 +607,18 @@ impl LiveHost {
         let v = match settled {
             Some(level) => {
                 body["response_format"] = said(level);
-                self.post_json(&url, &headers, &body)?
+                match self.post_json(&url, &headers, &body) {
+                    // A server that does not take a temperature: asked
+                    // again without one, rather than failing the attempt on
+                    // a help it did not need.
+                    Err(e) if e.contains("HTTP 400 ") && body.get("temperature").is_some() => {
+                        if let Some(m) = body.as_object_mut() {
+                            m.remove("temperature");
+                        }
+                        self.post_json(&url, &headers, &body)?
+                    }
+                    other => other?,
+                }
             }
             None => {
                 let mut level = 0u8;
@@ -1072,6 +1083,14 @@ fn encoded(text: &str) -> String {
 /// shown `"<text>"`, it writes the text.
 fn shape_of(schema: &Value) -> String {
     if let Some(options) = schema["enum"].as_array() {
+        // A range of whole numbers said as its values: said as a range.
+        if let (true, Some(lo), Some(hi)) = (
+            options.len() > 12,
+            schema["minimum"].as_i64(),
+            schema["maximum"].as_i64(),
+        ) {
+            return format!("<whole number from {lo} to {hi}>");
+        }
         let all: Vec<String> = options.iter().map(Value::to_string).collect();
         return format!("<one of {}>", all.join(", "));
     }

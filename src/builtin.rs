@@ -411,6 +411,31 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
     Ok(written(v))
 }
 
+/// The sums that can be made of two of the numbers a task can read, each
+/// written by name: what `calc` is narrowed to for a model that keeps
+/// writing a sum it cannot be given.
+pub fn sums(reads: &Value) -> Vec<String> {
+    let names = numbers_in(reads, "");
+    if names.len() < 2 || names.len() > 6 {
+        return vec![];
+    }
+    let mut out = vec![];
+    for (i, a) in names.iter().enumerate() {
+        for (j, b) in names.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            if i < j {
+                out.push(format!("{a} * {b}"));
+                out.push(format!("{a} + {b}"));
+            }
+            out.push(format!("{a} - {b}"));
+            out.push(format!("{a} / {b}"));
+        }
+    }
+    out
+}
+
 /// The names of the numbers in what a task can read: `order.quantity`.
 fn numbers_in(v: &Value, under: &str) -> Vec<String> {
     let mut out = vec![];

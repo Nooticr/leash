@@ -660,13 +660,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             // On record too: whoever looks at the run sees that it is held
             // and why, not a run that seems to be going on.
-            self.emit(
-                "1",
-                &wf.name,
-                "run.held",
-                self.trigger,
-                json!({"reason": why}),
-            );
+            let held = self.trigger ^ key_of(&[&why]);
+            self.emit("1", &wf.name, "run.held", held, json!({"reason": why}));
             self.trigger = was;
             return Outcome::Waiting;
         }
@@ -2345,14 +2340,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for en in &t.ensures {
                 // In the program's own words where it gave some: a small
                 // model reads "at most five words" better than a condition.
-                prompt.push_str(&format!("\n- {}{}", en.src(), self.said(en)));
+                // The values written into a text are known now: the check
+                // is shown with them in place. Shown the braces, with the
+                // values on a line below, a small model copies the braces
+                // (it asked for the page of `https://{company}.example`).
+                let mut shown = en.src();
+                let mut below = vec![];
                 if let Ensure::Expr(e, _, _) = en {
                     expr::rules_asked(e, &mut asked);
-                    // The values written into a text are known now: say them,
-                    // or the agent sees only braces.
-                    for line in self.spelled_out(e) {
-                        prompt.push_str(&format!("\n  where {line}"));
+                    let mut found = vec![];
+                    expr::templates(e, &mut found);
+                    for (text, x) in &found {
+                        let Ok(v) = self.eval(x) else { continue };
+                        let (from, to) = (format!("\"{text}\""), format!("\"{}\"", expr::text(&v)));
+                        if shown.contains(&from) && expr::text(&v).len() <= 300 {
+                            shown = shown.replace(&from, &to);
+                        } else {
+                            below.push(format!("\"{text}\" is \"{}\"", expr::short(&v, 200)));
+                        }
                     }
+                }
+                // The check's words may speak of the result, which is not
+                // there yet: it is named, not shown as missing.
+                self.scopes.push(HashMap::from([(
+                    t.out_name.clone(),
+                    Value::from(format!("`{}`", t.out_name)),
+                )]));
+                let words = self.said(en);
+                self.scopes.pop();
+                prompt.push_str(&format!("\n- {shown}{words}"));
+                for line in below {
+                    prompt.push_str(&format!("\n  where {line}"));
                 }
             }
             // A rule's name says nothing to an agent: its condition does.
@@ -2421,7 +2439,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !self.file.contract(&full).is_some_and(|c| c.once) {
                 continue;
             }
-            let before = self.journal.with(|j| {
+            // What the journal holds of this tool at this task: its last
+            // call, and whether an answer came back after it.
+            let (answer, last_call) = self.journal.with(|j| {
                 let mine: Vec<&Value> = j
                     .events
                     .iter()
@@ -2431,20 +2451,63 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let answer = mine
                     .iter()
                     .rev()
-                    .find(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == true)?;
-                let sent = mine.iter().rev().find(|e| e["kind"] == "tool.called");
-                Some((
-                    sent.map(|e| e["data"]["args"].clone())
-                        .unwrap_or(Value::Null),
-                    answer["data"]["result"].clone(),
-                ))
+                    .find(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == true)
+                    .map(|e| {
+                        // Whole, where it was kept whole.
+                        let d = &e["data"];
+                        if d["answer"].is_null() {
+                            d["result"].clone()
+                        } else {
+                            d["answer"].clone()
+                        }
+                    });
+                let called = mine.iter().rposition(|e| e["kind"] == "tool.called");
+                let unanswered = called
+                    .filter(|i| !mine[*i..].iter().any(|e| e["kind"] == "tool.returned"))
+                    .map(|i| {
+                        (
+                            mine[i]["data"]["args"].clone(),
+                            mine[i]["data"]["key"].clone(),
+                        )
+                    });
+                let sent = called.map(|i| mine[i]["data"]["args"].clone());
+                (answer.zip(sent), unanswered)
             });
-            if let Some((sent, answer)) = before {
+            let mut done = answer;
+            // Sent, and the process died before the answer: the call may
+            // have done its work. The engine asks again the very same call,
+            // under the same key, so that a tool that writes writes once;
+            // what it answers is what the first call would have answered.
+            if let (None, Some((sent, Value::String(key)))) = (&done, &last_call) {
+                self.emit(
+                    a,
+                    p,
+                    "tool.called",
+                    attempt,
+                    json!({"tool": full, "args": sent, "key": key, "again": true}),
+                );
+                let again = self.host.tool_keyed(&full, sent, key);
+                let (ok, content) = match &again {
+                    Ok(v) => (true, expr::text(v)),
+                    Err(m) => (false, m.clone()),
+                };
+                self.emit(
+                    a,
+                    p,
+                    "tool.returned",
+                    attempt,
+                    json!({"tool": full, "ok": ok, "result": expr::short(&Value::from(content.clone()), 400), "answer": content, "again": true}),
+                );
+                if ok {
+                    done = Some((Value::from(content), sent.clone()));
+                }
+            }
+            if let Some((answer, sent)) = done {
                 answered_by.push(short.clone());
                 let note = format!(
                     "\n\n`{short}` was already called for this task, with {}, and answered: {}. It does its work once and is not called again: go on from there and hand in the result.",
                     expr::short(&sent, 300),
-                    expr::short(&answer, 300)
+                    expr::short(&answer, 4000)
                 );
                 if let Some(Msg::User(first)) = messages.first_mut() {
                     first.push_str(&note);
@@ -2505,6 +2568,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     !done_once
                 })
                 .cloned()
+                .map(|mut spec| {
+                    // Going round on a sum it cannot be given: `calc` is
+                    // narrowed to the sums of the numbers the task can
+                    // read, written by name, and the model picks one.
+                    if shaped && stuck > 0 && spec.name == "calc" {
+                        let menu = crate::builtin::sums(&inputs);
+                        if !menu.is_empty()
+                            && self.file.full_tool("calc").as_deref() == Some("spina.calc")
+                        {
+                            spec.schema["properties"]["expression"] =
+                                json!({"type": "string", "enum": menu});
+                        }
+                    }
+                    spec
+                })
                 .collect();
             let owed: Vec<String> = owed.into_iter().cloned().collect();
             let began = Instant::now();
@@ -2560,6 +2638,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 calls: reply.calls.clone(),
             });
             if reply.calls.is_empty() {
+                failed_last = None;
+                stuck = 0;
                 messages.push(Msg::User(if owed.is_empty() {
                     "Call `submit` with the result, or a tool you need first.".into()
                 } else {
@@ -2793,9 +2873,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(role) = approver {
                     let id = format!("{a}!{}", &key[..8]);
                     // The person sees what they are saying yes to.
+                    // And whether it is the very call they already allowed:
+                    // a model that has lost its place asks again, and a
+                    // second yes is a second write.
                     let message = format!(
-                        "Allow this call to {full}? {}",
-                        expr::short(&call.args, 300)
+                        "Allow this call to {full}? {}{}",
+                        expr::short(&call.args, 300),
+                        if nth > 0 {
+                            format!(
+                                " (The same call has already been made {nth} time(s) in this task, and was answered. This would make it again.)"
+                            )
+                        } else {
+                            String::new()
+                        }
                     );
                     let context = json!({"tool": full, "args": call.args, "task": t.name});
                     match self.ask(
@@ -2916,6 +3006,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     match &unfit {
                         Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms}),
+                        // What a tool that does its thing once answered is
+                        // kept whole: no later attempt can ask it again.
+                        None if !is_error && self.file.contract(&full).is_some_and(|c| c.once) => {
+                            json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": content, "ms": ms})
+                        }
                         None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
                     },
                 );
@@ -2947,7 +3042,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // the model is going round. It is asked with more variety, and
             // after a few rounds the attempt ends there, with its turns left
             // for the next one, which is told what went wrong.
-            let now = results.iter().any(|r| r.is_error).then(|| {
+            // Only refusals of the engine's own count: a call that does not
+            // fit a contract, a tool that does not exist, a sum that cannot
+            // be worked out. These fail the same way every time. A tool
+            // server that says "not ready yet" may be asked again.
+            let certain = results.iter().any(|r| {
+                r.is_error
+                    && (r.content.contains("was not called:")
+                        || r.content.contains("could not do that:")
+                        || r.content.starts_with("There is no tool")
+                        || r.content.starts_with("Not yet:"))
+            });
+            let now = certain.then(|| {
                 reply
                     .calls
                     .iter()
@@ -2987,7 +3093,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 format!("no result after {max_turns} turns")
             } else {
                 format!(
-                    "no result after {max_turns} turns: {} was never called, and the task requires it",
+                    "no result after {max_turns} turns: {} never answered, and the task requires it",
                     never.join(" and ")
                 )
             },
@@ -3256,6 +3362,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             }
         }
+        // A short range of whole numbers is also said as the numbers
+        // themselves: some servers that write under a shape hold a reply to
+        // a list of values and not to a least and a most (llama-cpp-python,
+        // found by asking for a year and being given 2031).
+        fn listed(schema: &mut Value) {
+            if let (Some(lo), Some(hi)) = (schema["minimum"].as_i64(), schema["maximum"].as_i64()) {
+                if lo > hi {
+                    // No number is both: the checks will say so; the shape
+                    // says nothing, so that the request is not refused.
+                    if let Some(m) = schema.as_object_mut() {
+                        m.remove("minimum");
+                        m.remove("maximum");
+                    }
+                } else if hi - lo < 400 {
+                    schema["enum"] = json!((lo..=hi).collect::<Vec<i64>>());
+                }
+            }
+            if let Some(props) = schema["properties"].as_object_mut() {
+                props.values_mut().for_each(listed);
+            }
+        }
+        listed(&mut schema);
         schema
     }
 

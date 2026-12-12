@@ -5074,8 +5074,9 @@ fn a_value_written_into_a_check_is_said_to_the_agent() {
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert!(
-        host.1[0]
-            .contains("- note.contains(\"{n} errors\")\n  where \"{n} errors\" is \"60 errors\""),
+        // The check is shown with the value in place, not as braces.
+        host.1[0].contains("- note.contains(\"60 errors\")")
+            && !host.1[0].contains("- note.contains(\"{n}"),
         "{}",
         host.1[0]
     );
@@ -9018,4 +9019,125 @@ fn the_name_of_a_result_is_part_of_what_a_task_is_in_either_spelling() {
     ));
     assert_ne!(a, b, "another name is another task");
     assert_eq!(a, c, "layout is not");
+}
+
+// ----------------------------------- what the eleventh review found
+
+#[test]
+fn a_required_write_cut_before_its_answer_is_asked_again_as_it_was() {
+    // The process dies after the call left and before its answer came. The
+    // work may be done: the engine asks the very same call again, under the
+    // same key, and the agent is not left to make another one.
+    let p = accepted(NOTE);
+    let mut host = script(
+        vec![
+            ("fetch", json!({"url": "note v1"})),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Ok(json!("written, id 41"))],
+    );
+    let j = scratch("cut-write.jsonl");
+    let _ = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let first_key = host.keys[0].clone();
+    // Cut the journal just after the call was put on record.
+    let lines: Vec<String> = std::fs::read_to_string(&j)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    let cut = lines
+        .iter()
+        .position(|l| l.contains("\"tool.called\""))
+        .unwrap();
+    std::fs::write(&j, lines[..=cut].join("\n") + "\n").unwrap();
+    let _ = std::fs::remove_file(format!("{j}.playing"));
+
+    let mut host = script(
+        // (The attempt that was cut is counted: this one is the second.)
+        vec![
+            ("submit", json!({"out": "unused"})),
+            ("fetch", json!({"url": "another note altogether"})),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Ok(json!("written, id 41"))],
+    );
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.keys, [first_key], "the same call, once, and no other");
+    assert!(
+        host.told.iter().any(|t| t.contains("has done its work")),
+        "{:?}",
+        host.told
+    );
+}
+
+#[test]
+fn a_tool_that_is_not_ready_yet_may_be_asked_again() {
+    // Going round is about what the engine itself refuses, which never
+    // changes. A server that says "not yet" four times and then answers is
+    // asked a fifth.
+    let p = accepted(&program(FETCHING).replace(
+        r#"agent a { provider: http url: "http://agent.invalid" }"#,
+        r#"agent a { provider: http url: "http://agent.invalid" max_turns: 12 }"#,
+    ));
+    let u = json!({"url": "u"});
+    let mut host = script(
+        vec![
+            ("fetch", u.clone()),
+            ("fetch", u.clone()),
+            ("fetch", u.clone()),
+            ("fetch", u.clone()),
+            ("fetch", u),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![
+            Err("503: not ready yet".into()),
+            Err("503: not ready yet".into()),
+            Err("503: not ready yet".into()),
+            Err("503: not ready yet".into()),
+            Ok(json!("page")),
+        ],
+    );
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+}
+
+#[test]
+fn a_typed_let_holds_what_is_written_out_now_lists_too() {
+    let src = |body: &str| {
+        format!(
+            r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+use roles {{ owner }}
+type Kind = "billing" | "bug"
+type Sev = "low" | "bug"
+workflow main(free: Text = "bug") -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+{body}
+  task t -> out: Text {{ goal: "g" ensure out.exists }}
+  ensure out.exists
+  return out
+}}"#
+        )
+    };
+    accepted(&src(
+        "  let xs: List<Kind> = [\"bug\", \"billing\"]\n  let ys: List<Kind> = [free]",
+    ));
+    refused(
+        &src("  let xs: List<Kind> = [\"bug\", \"zzz\"]"),
+        r#""zzz" is not a Kind"#,
+    );
+    refused(
+        &src("  let k: Kind = free\n  let s: Sev = k"),
+        "two different types",
+    );
 }
