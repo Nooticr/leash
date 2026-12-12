@@ -21,7 +21,7 @@ fn table() -> Vec<Entry> {
     vec![
         (
             "calc",
-            "Work out a sum. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". The answer is exact, decimals included. Use it for every total, never your own arithmetic.",
+            "Work out a sum. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". A number you can read may be written by its name, like \"order.quantity * order.unit_cents\". The answer is exact, decimals included. Use it for every total, never your own arithmetic.",
             vec![("expression", text())],
             Type::Text,
         ),
@@ -100,10 +100,17 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
 /// The answer of one of these tools, or None for a tool that is not one.
 /// Arguments have been held to the contract before this is reached.
 pub fn call(full: &str, args: &Value) -> Option<Result<Value, String>> {
+    call_reading(full, args, &Value::Null)
+}
+
+/// The same, for an agent in a task: `reads` is what the task can read, and
+/// `calc` takes the names of the numbers in it (`order.quantity * 3`). A
+/// model that writes the name where the number goes has said what it means.
+pub fn call_reading(full: &str, args: &Value, reads: &Value) -> Option<Result<Value, String>> {
     let name = full.strip_prefix(SET)?.strip_prefix('.')?;
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some(match name {
-        "calc" => calc(&text("expression")).map(Value::String),
+        "calc" => calc(&text("expression"), reads).map(Value::String),
         "sum" => {
             let mut total: i64 = 0;
             let mut over = false;
@@ -236,12 +243,62 @@ fn written(v: Num) -> String {
 }
 
 /// Arithmetic that is exact: on whole numbers and on decimals alike.
-fn calc(src: &str) -> Result<String, String> {
-    struct P {
+fn calc(src: &str, reads: &Value) -> Result<String, String> {
+    struct P<'r> {
         s: Vec<char>,
         i: usize,
+        reads: &'r Value,
     }
-    impl P {
+    impl P<'_> {
+        /// `order.quantity`: a number the task can read, by its name.
+        fn named(&mut self) -> Result<Num, String> {
+            let start = self.i;
+            while self
+                .s
+                .get(self.i)
+                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+            {
+                self.i += 1;
+            }
+            let name: String = self.s[start..self.i].iter().collect();
+            let name = name.trim_end_matches('.').to_string();
+            let mut at = self.reads;
+            for part in name.split('.') {
+                at = &at[part];
+            }
+            let text = match at {
+                Value::Number(n) => n.to_string(),
+                Value::String(t) => t.trim().to_string(),
+                Value::Null => {
+                    let known: Vec<String> = numbers_in(self.reads, "");
+                    return Err(if known.is_empty() {
+                        format!(
+                            "`{name}` is not a number: write the numbers themselves, like 12 * 899"
+                        )
+                    } else {
+                        format!(
+                            "there is no number called `{name}`. The numbers you can name: {}. Or write the numbers themselves",
+                            known.join(", ")
+                        )
+                    });
+                }
+                _ => return Err(format!("`{name}` is not a number")),
+            };
+            // Read as it would be if it had been written in the sum.
+            let mut inner = P {
+                s: text.chars().collect(),
+                i: 0,
+                reads: &Value::Null,
+            };
+            let ok = text
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-'));
+            match (ok, inner.factor(0)) {
+                (true, Ok(v)) if inner.i == inner.s.len() => Ok(v),
+                _ => Err(format!("`{name}` is {text:?}, which is not a number")),
+            }
+        }
+
         fn ws(&mut self) {
             while self.s.get(self.i).is_some_and(|c| c.is_whitespace()) {
                 self.i += 1;
@@ -327,10 +384,8 @@ fn calc(src: &str) -> Result<String, String> {
                         .and_then(|(n, d)| num(n, d))
                         .ok_or_else(|| TOO_LARGE.to_string())
                 }
-                // A name where a number goes: the commonest slip of a model.
-                Some(c) if c.is_alphabetic() => Err(format!(
-                    "`{c}` is not part of a sum: write the numbers themselves, like 12 * 899, not their names"
-                )),
+                // A name where a number goes: read from what the task can read.
+                Some(c) if c.is_alphabetic() || c == '_' => self.named(),
                 Some(c) => Err(format!(
                     "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
                 )),
@@ -344,6 +399,7 @@ fn calc(src: &str) -> Result<String, String> {
     let mut p = P {
         s: src.chars().collect(),
         i: 0,
+        reads,
     };
     let v = p.expr(0)?;
     p.ws();
@@ -353,4 +409,25 @@ fn calc(src: &str) -> Result<String, String> {
         ));
     }
     Ok(written(v))
+}
+
+/// The names of the numbers in what a task can read: `order.quantity`.
+fn numbers_in(v: &Value, under: &str) -> Vec<String> {
+    let mut out = vec![];
+    if let Value::Object(m) = v {
+        for (k, x) in m {
+            let name = if under.is_empty() {
+                k.clone()
+            } else {
+                format!("{under}.{k}")
+            };
+            match x {
+                Value::Number(_) => out.push(name),
+                Value::Object(_) => out.extend(numbers_in(x, &name)),
+                _ => {}
+            }
+        }
+    }
+    out.truncate(12);
+    out
 }

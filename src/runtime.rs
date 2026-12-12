@@ -2741,7 +2741,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                 }
                 let began = Instant::now();
-                let answered = match crate::builtin::call(&full, &call.args) {
+                let answered = match crate::builtin::call_reading(&full, &call.args, &inputs) {
                     Some(own) => own,
                     None => self.host.tool_keyed(&full, &call.args, &key),
                 };

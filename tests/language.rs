@@ -7495,7 +7495,7 @@ fn the_engine_brings_exact_tools_that_need_no_server_no_lock_and_no_test() {
     assert!(calc("1 / 0").is_err());
     assert!(calc("12 * price")
         .unwrap_err()
-        .contains("not part of a sum"));
+        .contains("`price` is not a number"));
     assert!(calc("(1 + 2").is_err());
     assert!(calc("").is_err());
     assert_eq!(
@@ -8650,4 +8650,53 @@ fn the_bounds_of_a_number_and_the_size_of_a_list_are_part_of_the_shape() {
     // A text that may be empty is not told it may not be.
     assert!(note["minLength"].is_null());
     assert_eq!(note["maxLength"], 9);
+}
+
+#[test]
+fn calc_reads_the_numbers_a_task_can_see_by_their_names() {
+    let reads = json!({"order": {"id": "A-103", "quantity": 12, "unit_cents": 899}, "rate": "2.5"});
+    let calc = |e: &str| {
+        spina::builtin::call_reading("spina.calc", &json!({"expression": e}), &reads).unwrap()
+    };
+    assert_eq!(
+        calc("order.quantity * order.unit_cents"),
+        Ok(json!("10788"))
+    );
+    assert_eq!(calc("(order.quantity + 1) * rate"), Ok(json!("32.5")));
+    assert!(calc("order.id * 2")
+        .unwrap_err()
+        .contains("`order.id` is \"A-103\""));
+    let unknown = calc("order.price * 2").unwrap_err();
+    assert!(
+        unknown.contains("order.quantity") && unknown.contains("order.unit_cents"),
+        "{unknown}"
+    );
+    // In a task, the agent's call is given what the task reads.
+    plays(&format!(
+        "{}\n{}",
+        r#"
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+use tools { calc }
+type Order { quantity: Int, unit_cents: Int }
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  let order = Order { quantity: 12, unit_cents: 899 }
+  total: Text = task compute {
+    goal: "The total of {order.quantity} at {order.unit_cents}"
+    reads: [order]
+    tools: [calc]
+    requires: [calc]
+    ensure total == "10788"
+  }
+  ensure total.exists
+  return total
+}"#,
+        r#"test "by name" {
+  run main() as owner
+  task compute calls calc(expression: "order.quantity * order.unit_cents") returns "10788"
+  expect done
+}"#
+    ));
 }

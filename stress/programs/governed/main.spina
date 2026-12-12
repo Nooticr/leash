@@ -77,6 +77,7 @@ workflow main(book: Text = "nightly") -> Text {
     goal:  "The total in cents of this order: its quantity times its unit price. Work it out with calc."
     reads: [order]
     tools: [calc]
+    requires: [calc]
     ensure fair(total, order)
   }
   task record -> receipt: Text {

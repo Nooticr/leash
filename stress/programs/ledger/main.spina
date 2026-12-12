@@ -38,6 +38,7 @@ workflow book_one(order: Order, book: Text) -> Entry {
     goal:  "The total in cents of this order: its quantity times its unit price. Work it out with calc."
     reads: [order]
     tools: [calc]
+    requires: [calc]
     ensure total == order.quantity * order.unit_cents
   }
 
