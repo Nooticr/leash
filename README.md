@@ -703,8 +703,13 @@ references, rename, an outline, formatting and completion. A name is found
 the way the compiler finds it, so renaming the field `title` leaves the
 `let` and the word of the same letters alone, and follows the field into
 the other files, the `{...}` of a prompt and the values a test hands in. A
-rename is tried first: the program is read again under the new name, and
-one the compiler would refuse is not offered. [`editors/vscode`](editors/vscode/)
+step is renamed with what tests say of it, a metric where it is posted and
+read, a set of tools in `tools.lock` too. A rename is tried first: the
+program is read again under the new name, and one the compiler would refuse
+is not offered. What is offered while typing fits the place: after
+`lead.`, the fields and methods of a `Lead`; after `agent:`, the agents;
+at the beginning of a line of a test, the words a test begins with.
+[`editors/vscode`](editors/vscode/)
 colours `.spina` files, gives them their icon and starts the server; its
 README says how to do the same in Neovim and Helix.
 
@@ -798,6 +803,7 @@ SPEC §14 has the full list.
 | `src/flow.rs` | where each agent value goes, and whether its failure would be heard |
 | `src/analyze.rs`, `src/lsp.rs` | the analyzer, and the language server that speaks for it |
 | `src/names.rs` | where a name is written, and the changes that give it another (find references, rename) |
+| `src/offers.rs` | what could be written at a place (completion) |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |

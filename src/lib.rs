@@ -28,6 +28,7 @@ pub mod lsp;
 pub mod machine;
 pub mod migrate;
 pub mod names;
+pub mod offers;
 pub mod parser;
 pub mod plan;
 pub mod runtime;

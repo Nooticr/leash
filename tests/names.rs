@@ -1374,6 +1374,22 @@ fn a_set_of_tools_is_renamed_in_the_lock_too() {
         "read_page",
         "it is not the program's to change",
     );
+    // Nor is a tool an `api` declares renamed: it says why.
+    let tour = dir.parent().unwrap().join("tour");
+    let _ = std::fs::remove_dir_all(&tour);
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tour"),
+        &tour,
+    );
+    refused(
+        &tour,
+        "main.spina",
+        "tool add_note",
+        0,
+        5,
+        "note_down",
+        "the server does not rename a tool",
+    );
     // Without the lock's entry the program would be refused: the rename
     // was tried with it.
     std::fs::write(dir.join("tools.lock"), lock.replace("site.", "web.")).unwrap();

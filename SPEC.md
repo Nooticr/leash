@@ -2496,7 +2496,7 @@ and before it is saved.
 | rename | the changes that write another name in all those places, or why the name keeps the one it has |
 | document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
 | formatting | the file as `spina fmt` lays it out |
-| completion | the words of the language and the names the program declares |
+| completion | what fits the place: what the value before a `.` has, the words that begin a line there, the names in reach |
 
 The program a file belongs to is the nearest folder above it with a
 `main.spina`, or the file alone. The whole text is sent at each change and
@@ -2514,9 +2514,12 @@ three things, and a rename of one leaves the other two.
 | a workflow, task, agent, type, enum, shape, `fn`, rule, trait, signal, model or set of tools | every file, said by its name or by a path (`report::parts::Section`), in code and in the `{...}` of a text |
 | an input | its header, its body, and every caller that gives it by name (`checked(outline, least: 2)`, a test's `run main(topic: ...)`) |
 | a `let`, a result (`-> outline: Section`, `run ... -> head`), what a `for`, an arm or `x => ...` names | its own item only; the same name in another workflow, another method or a function written inside a text is another name |
-| a method | where it is said (`fn size(self)` in every `impl` and `trait`) and where it is called; for every type that has a method of that name |
-| a field | its type's declaration, where a value of the type is built, and each `.field` the compiler read of that type |
+| a method | where it is said and where it is called, for its own type: a trait's method in the trait and in every `impl` of it, a type's own in its `impl`. Another type's method of the same name is another method |
+| a field | its type's declaration, where a value of the type is built, and each `.field` read of that type: as the compiler typed it, or, where a text or a test reads it of a name the workflow binds (`"{lead.company}"`), by that name's type |
 | a part of a shape (`Sent(to: Text)`) | the enum, and where the shape is built with the part named |
+| a step (`task draft`, a workflow inside a workflow, what an `ask` gives: `ask owner -> ok`) | where it is written, and where a test says it by its name: `task draft returns`, `judge draft`, `answer ok with approve`, `expect event ... in draft` |
+| a metric of the team | `metric`, `target`, `post`, a `gate`'s `require`, every bare read in a workflow, and a test's `expect` |
+| a set of tools served elsewhere | as any declaration, and in `tools.lock`, where it stands before each of its tools (`"web.fetch_page"`) |
 
 `Lead { name }` gives a field the value of the same name: renaming the
 value writes `Lead { name: full_name }`, renaming the field `Lead {
@@ -2531,6 +2534,15 @@ workflow's input is typed, keys and all. A value of the run read by its name
 that holds the task. A shape said as a text is renamed with its shape
 (`{ is: "Answer", ... }`, `verdict.is == "Answer"`).
 
+A step has one name for the workflow, for its tests and for the journal.
+What an `ask` gives is a name of the workflow and the step's name at once,
+and both follow. Two steps may have one name in two workflows: where no
+test says the name, each is renamed alone; where one does, the test means
+both and the rename is refused. A set of tools is renamed with the lock
+written as it would be, so the program is tried against the tools a person
+looked at, under their new name; a tool's own name is the one its server
+gives it, and stays.
+
 **A rename is tried before it is given.** The program is read again with
 the new name written in, and what the compiler would refuse is not offered:
 the editor is told why, with the compiler's own words, and nothing changes.
@@ -2540,15 +2552,39 @@ A rename is also refused, with the reason, when:
 - the new name is a word of the language, begins with a capital where the
   old one did not (or the reverse), or is already said where the old one is
   written: one would be taken for the other;
-- one step reads the field of two types (`"{ana.name} {source.name}"`):
-  name one of the values with `let` first;
+- one step reads the field of two types and one of the two values is not a
+  name the workflow binds (`"{ana.name} {sources.first.name}"`): name it
+  with `let` first;
 - a value with no type named, given to nothing that says its type, has a key
   of the field's name (`let loose = { name: "x" }`);
 - a text is the shape's name where nothing says it is the shape, or a test
   reads the name of a run and nothing says of which workflow;
+- a test says a step by a name two steps have, or the new name is already
+  a step's, a metric's, or a name of the workflow where the metric is read;
+- it is a tool (one served elsewhere has the name its server gives it);
 - it is `main`, a word of the language, the language's own method
   (`.map`), or the folder or file in a path (those are renamed by renaming
   the folder or the file).
+
+**What is offered depends on the place.** The place is read from the text
+before it, as the lexer would read it; what the program declares is read
+from the program as it is, or, while a half-typed line keeps it from being
+put together, as it last could be.
+
+| The place | What is offered |
+|---|---|
+| after a `.` | what the value has: the fields and methods of its type and the language's own for it (`len`, `first`, `map` of a list; `upper`, `contains` of a text). The type is the compiler's, for a name the item binds and the fields read of it (`lead.fact?.`), for `self`, and in a test for a name of the run. A value that may be none has `exists` and `or`; read with `?.`, what it would have. Where the type cannot be told (the result of a call), every field and method there is |
+| after a set of tools and a `.` (`approve tool_call social.`) | its tools |
+| after `agent:`, `by:`, `escalate to` | the agents |
+| after `run`, `spawn`, `start` | the workflows and tasks |
+| after `emit`, `post` | the signals, the metrics |
+| after `notify`, `ask`, `as`, `by`, and in the lists of `access` | the roles |
+| in `tools: [...]`, after `call`, and after `tool` in a test | the tools |
+| in a test, after `task`, `judge`, `answer`, `in` | the steps, by the names a test says them by |
+| where a type is written (an input, a field, after `->`, inside `<...>`) | the language's types and the program's |
+| at the beginning of a line | the words that begin a line there: declarations at the top of a file, steps in a workflow, what a task, an agent, a test, the team or a policy takes |
+| where a value is written | the names bound above in the item, nearest first and each with its type; the metrics; the `fn`s, rules, types, shapes and agents |
+| in a text outside its `{...}`, in a comment, where a type or an enum gives its own names | nothing |
 
 `editors/vscode/` colours `.spina` files and starts the server for them; its
 README has the three lines that do the same in Neovim and in Helix.
@@ -2616,17 +2652,19 @@ What the files rest on:
   program: two things of one name in two modules hide each other's
   silence. It does not say that a `_` arm would take a shape added later,
   nor that an arm's name is never read.
-- **The language server** offers the same completions everywhere. Its
-  rename does not reach what only a run could tell: a step's name (`task
-  draft`, `ask ok`: a test says it by name, and so does the journal of a run
-  already begun), a metric of the team, a set of tools named in
-  `tools.lock`, and a shape's name inside a longer text (`"it was
-  {verdict.is}"` compared with `"it was Answer"`). The first three are
-  refused, with the reason; the last cannot be seen. A method is
-  renamed for every type that has one of its name, and a field a test reads
-  of a run's value (`"{lead.company}"`) is taken for the one type with a
-  field of that name. A run begun under the old names is resumed under them:
-  rename between runs.
+- **The language server** cannot see a shape's name inside a longer text
+  (`"it was {verdict.is}"` compared with `"it was Answer"`): a rename of
+  the shape leaves that text as it is, and no check will say so. It follows
+  a field read off a name the workflow binds, not off any value: `.name`
+  read of two types in one step, one of them the result of a call, is
+  refused until the value is named. A field that a spread brings into
+  another type (`Contact { ...lead, email: e }`) is two fields of one name,
+  and is refused: rename both types' field by hand. A tool is not renamed:
+  one served elsewhere has the name its server gives it, and one an `api`
+  declares is refused with the reason. Completions
+  know the type of a name, not of every value: after a call or `x => x.`
+  they offer every field and method. A run begun under the old names is
+  resumed under them: rename between runs.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

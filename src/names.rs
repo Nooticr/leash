@@ -413,7 +413,7 @@ fn module(name: &str) -> &str {
 }
 
 /// A program read for its names.
-struct Names {
+pub(crate) struct Names {
     program: String,
     report: Report,
     traces: Vec<Vec<Stretch>>,
@@ -436,7 +436,101 @@ struct Names {
     local_types: HashMap<(usize, usize, String), Vec<Type>>,
 }
 
+thread_local! {
+    /// Each program as it last could be put together: what an editor is
+    /// answered from while a line is half typed.
+    static KEPT: std::cell::RefCell<HashMap<String, std::rc::Rc<Names>>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// The program a file belongs to, as it is now. It is kept when it could
+/// be put together, for `last`.
+pub(crate) fn look(file: &Path) -> std::rc::Rc<Names> {
+    let names = std::rc::Rc::new(Names::of(file));
+    if names.report.file.is_some() {
+        KEPT.with(|k| {
+            k.borrow_mut().insert(names.program.clone(), names.clone());
+        });
+    }
+    names
+}
+
+/// The program a file belongs to, as it last could be put together.
+pub(crate) fn last(file: &Path) -> Option<std::rc::Rc<Names>> {
+    let program = program_of(file).to_string_lossy().to_string();
+    KEPT.with(|k| k.borrow().get(&program).cloned())
+}
+
 impl Names {
+    /// The program put together, when it could be.
+    pub(crate) fn file(&self) -> Option<&crate::ast::File> {
+        self.report.file.as_ref()
+    }
+
+    /// The names an item binds, each with its type when it has one type
+    /// wherever it is bound. The item is said by its name.
+    pub(crate) fn bound_in(&self, item: &str) -> Vec<(String, Type)> {
+        let mut blocks = vec![];
+        for (file, trace) in self.traces.iter().enumerate() {
+            let Some(first) = trace.first() else { continue };
+            for (i, t) in first.toks.iter().enumerate() {
+                if t.declares && word(&first.toks, i).is_some_and(|w| short(w) == short(item)) {
+                    blocks.push((file, t.block));
+                }
+            }
+        }
+        let mut out: Vec<(String, Type)> = vec![];
+        for ((file, block, name), known) in &self.local_types {
+            let Some(t) = known.first() else { continue };
+            if blocks.contains(&(*file, *block))
+                && known.iter().all(|o| type_name(o) == type_name(t))
+            {
+                out.push((name.clone(), t.clone()));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// The type of a name an item binds.
+    pub(crate) fn bound(&self, item: &str, name: &str) -> Option<Type> {
+        let all = self.bound_in(item);
+        all.into_iter().find(|(n, _)| n == name).map(|(_, t)| t)
+    }
+
+    /// The type of a name, when every item that binds it agrees on it.
+    pub(crate) fn bound_somewhere(&self, name: &str) -> Option<Type> {
+        let mut found: Option<Type> = None;
+        for ((_, _, n), known) in &self.local_types {
+            if n != name {
+                continue;
+            }
+            for t in known {
+                match &found {
+                    Some(f) if type_name(f) != type_name(t) => return None,
+                    _ => found = Some(t.clone()),
+                }
+            }
+        }
+        found
+    }
+
+    /// The steps of the program, by the names a test says them by.
+    pub(crate) fn steps(&self) -> Vec<String> {
+        let mut out: Vec<String> = vec![];
+        for (file, trace) in self.traces.iter().enumerate() {
+            let Some(first) = trace.first() else { continue };
+            for i in 0..first.toks.len() {
+                if let Some(w) = word(&first.toks, i).filter(|_| self.names_step(file, i)) {
+                    if !out.iter().any(|o| o == w) {
+                        out.push(w.to_string());
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn of(file: &Path) -> Names {
         let program = program_of(file).to_string_lossy().to_string();
         let ((report, reads), traces) =
@@ -895,16 +989,23 @@ impl Names {
         if TAKEN.contains(&w.as_str()) {
             return Err(format!("`{w}` is a word of the language"));
         }
-        let served = self.report.file.as_ref().and_then(|f| {
-            f.tools
-                .iter()
-                .find(|e| !e.builtin && e.apis.is_empty() && e.names.contains(&w))
-        });
+        let served = self
+            .report
+            .file
+            .as_ref()
+            .and_then(|f| f.tools.iter().find(|e| !e.builtin && e.names.contains(&w)));
         if let Some(set) = served {
-            return Err(format!(
-                "`{w}` is the name `{}` has for the tool where it is served: it is not the program's to change",
-                set.name
-            ));
+            return Err(if set.apis.is_empty() {
+                format!(
+                    "`{w}` is the name `{}` has for the tool where it is served: it is not the program's to change",
+                    set.name
+                )
+            } else {
+                format!(
+                    "`{w}` is a tool of `{}`: the server does not rename a tool, which is said in `tools: [...]`, in `call`, in a policy and in tests",
+                    set.name
+                )
+            });
         }
         Err(format!(
             "`{w}` is not a name the program declares or binds: there is nothing to rename"

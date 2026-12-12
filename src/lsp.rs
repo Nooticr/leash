@@ -2,7 +2,8 @@
 //! An editor sends the files as they are typed; it is sent back what
 //! `spina analyze` would say of them, and is answered when it asks what a
 //! name is, where it is declared, where else it is written, what a file
-//! holds, what could be written here, and how the file should be laid out.
+//! holds, what could be written here (`offers.rs`), and how the file should
+//! be laid out.
 //! Asked to give a name another one, it answers with the changes to make
 //! in every file of the program (`names.rs`).
 //!
@@ -16,16 +17,6 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-
-/// The words of the language an editor may offer.
-const WORDS: [&str; 60] = [
-    "workflow", "task", "agent", "type", "enum", "fn", "rule", "tools", "api", "handlers",
-    "signal", "policy", "team", "test", "use", "import", "public", "let", "run", "call", "ask",
-    "say", "wait", "fail", "ensure", "return", "yield", "if", "else", "match", "for", "in",
-    "parallel", "repeat", "until", "start", "await", "spawn", "emit", "post", "expose", "access",
-    "on", "notify", "retry", "abort", "escalate", "goal", "by", "check", "judge", "none", "true",
-    "false", "Text", "Int", "Bool", "Url", "List", "Approval",
-];
 
 fn read_message(input: &mut impl BufRead) -> Option<Value> {
     let mut length = None;
@@ -329,6 +320,10 @@ impl Server {
     /// back what was said of files that have nothing against them now.
     fn publish(&mut self, file: &Path, out: &mut impl Write) {
         let report = self.report(file);
+        if report.file.is_some() {
+            // Kept for what is asked while a line is half typed.
+            crate::names::look(file);
+        }
         let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
         let mut texts: HashMap<&str, &str> = HashMap::new();
         for (name, text) in report.files.iter().zip(&report.sources) {
@@ -418,7 +413,7 @@ impl Server {
                     "definitionProvider": true,
                     "documentSymbolProvider": true,
                     "documentFormattingProvider": true,
-                    "completionProvider": {},
+                    "completionProvider": {"triggerCharacters": ["."]},
                     "referencesProvider": true,
                     "renameProvider": {"prepareProvider": true},
                 },
@@ -590,36 +585,23 @@ impl Server {
                 }
             }
             "textDocument/completion" => {
-                let mut items: Vec<Value> = WORDS
-                    .iter()
-                    .map(|w| json!({"label": w, "kind": 14}))
-                    .collect();
-                if let Some(file) = path.map(|p| self.report(&p)).and_then(|r| r.file) {
-                    let mut add = |name: &str, kind: u8, detail: &str| {
-                        items.push(json!({"label": name, "kind": kind, "detail": detail}));
-                    };
-                    for w in &file.workflows {
-                        add(&w.name, 3, if w.from_task { "task" } else { "workflow" });
-                    }
-                    for d in &file.fns {
-                        add(&d.name, 3, "fn");
-                    }
-                    for d in &file.rules {
-                        add(&d.name, 3, "rule");
-                    }
-                    for a in &file.agents {
-                        add(&a.name, 7, "agent");
-                    }
-                    for t in &file.types {
-                        add(&t.name, if t.variants.is_empty() { 22 } else { 13 }, "type");
-                        for v in &t.variants {
-                            add(&v.name, 20, "shape");
+                let Some(path) = path else {
+                    return Ok(json!({"isIncomplete": false, "items": []}));
+                };
+                let (line, character) = place(params);
+                let items: Vec<Value> = crate::offers::offers(&path, line, character)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, o)| {
+                        // In the order they are given: what is nearest first.
+                        let mut item =
+                            json!({"label": o.label, "kind": o.kind, "sortText": format!("{n:04}")});
+                        if !o.detail.is_empty() {
+                            item["detail"] = json!(o.detail);
                         }
-                    }
-                    for r in &file.roles {
-                        add(r, 21, "role");
-                    }
-                }
+                        item
+                    })
+                    .collect();
                 Ok(json!({"isIncomplete": false, "items": items}))
             }
             _ => Err((

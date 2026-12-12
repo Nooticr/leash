@@ -532,8 +532,13 @@ test "plays" {
         .iter()
         .map(|i| i["label"].as_str().unwrap())
         .collect();
-    for word in ["match", "lib::helper::shout", "Sent", "owner"] {
+    // At the beginning of a line of a workflow: a step, a name bound
+    // above, what the program declares. A role is not a value.
+    for word in ["match", "lib::helper::shout", "Sent", "note"] {
         assert!(labels.contains(&word), "{word} is not offered");
+    }
+    for word in ["owner", "test", "enum"] {
+        assert!(!labels.contains(&word), "{word} is offered");
     }
 
     // A question it does not know is answered so, and it goes on.
