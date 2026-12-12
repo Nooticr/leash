@@ -596,8 +596,8 @@ main(company: Text = "Nord") {
             "`nothing` is read before anything produces it",
         ),
         (
-            with(w, "agent: w(company: company)", ""),
-            "given its inputs in order",
+            with(w, "agent: w(firm: company)", ""),
+            "agent `w` has no input `firm` (it takes: company)",
         ),
         (with(w, "agents: []", ""), "`agents: []` names nobody"),
         (

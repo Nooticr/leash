@@ -927,26 +927,57 @@ impl<'s> Parser<'s> {
         Ok(params)
     }
 
-    /// `writer`, or `writer(company, "warm")`: an agent and what it is given.
+    /// `writer`, `writer(company, "warm")` or `writer(company, tone: "warm")`:
+    /// an agent and what it is given, in order or by name.
     fn agent_ref(&mut self) -> PResult<AgentRef> {
         let line = self.line();
         let name = self.ident()?;
-        let mut args = vec![];
-        if self.eat_sym("(") {
-            while !self.is_sym(")") {
-                // `writer(company: x)` reads like a call to a tool; an agent
-                // is given its inputs in the order it declares them.
-                if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
-                    return Err(format!(
-                        "line {line}: an agent is given its inputs in order, without their names: `{name}(value, other)`"
-                    ));
-                }
-                args.push(self.expr()?);
-                self.eat_sym(",");
-            }
-            self.expect_sym(")")?;
+        let (mut args, mut names) = (vec![], vec![]);
+        if self.is_sym("(") {
+            (args, names) = self.given(&name)?;
         }
-        Ok(AgentRef { name, args, line })
+        Ok(AgentRef {
+            name,
+            args,
+            names,
+            handed: false,
+            line,
+        })
+    }
+
+    /// `(a, b)`, `(name: a, other: b)`, or first the one then the other:
+    /// what a workflow or an agent is given, in order or by name. Which
+    /// name goes where is settled once the whole program is read.
+    fn given(&mut self, what: &str) -> PResult<(Vec<Expr>, Vec<Option<String>>)> {
+        let line = self.line();
+        self.expect_sym("(")?;
+        let mut args = vec![];
+        let mut names: Vec<Option<String>> = vec![];
+        while !self.is_sym(")") {
+            let by_name =
+                matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":"));
+            if by_name {
+                let n = self.ident()?;
+                self.bump();
+                if names.iter().any(|x| x.as_deref() == Some(n.as_str())) {
+                    return Err(format!("line {line}: `{what}(...)` gives `{n}` twice"));
+                }
+                names.push(Some(n));
+            } else if names.iter().any(|n| n.is_some()) {
+                return Err(format!(
+                    "line {line}: `{what}(...)`: once a value is given by name, those after it are too"
+                ));
+            } else {
+                names.push(None);
+            }
+            args.push(self.expr()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym(")")?;
+        if names.iter().all(|n| n.is_none()) {
+            names.clear();
+        }
+        Ok((args, names))
     }
 
     /// An address: written out, or the NAME of a variable that holds it.
@@ -1572,6 +1603,7 @@ impl<'s> Parser<'s> {
             "Bool" => Type::Bool,
             "Url" => Type::Url,
             "Approval" => Type::Approval,
+            "Agent" => Type::Agent,
             "List" => {
                 self.expect_sym("<")?;
                 let inner = self.ty()?;
@@ -1845,6 +1877,7 @@ impl<'s> Parser<'s> {
             },
         };
         let (mut zone, mut role, mut overlap) = (None, None, false);
+        let (mut inputs, mut inputs_src) = (vec![], String::new());
         loop {
             if self.is_kw("zone") && matches!(self.peek_n(1), Tok::Str(_)) {
                 self.bump();
@@ -1858,6 +1891,16 @@ impl<'s> Parser<'s> {
                 self.bump();
                 self.bump();
                 overlap = true;
+            } else if self.is_kw("with")
+                && matches!(self.peek_n(1), Tok::Sym("("))
+                && inputs.is_empty()
+            {
+                // `with (segment: "SMEs")`: what the run is given, since
+                // nobody is there to give it.
+                self.bump();
+                let start = self.toks[self.pos].start;
+                inputs = self.named_args()?;
+                inputs_src = self.src[start..self.toks[self.pos - 1].end].to_string();
             } else {
                 break;
             }
@@ -1870,6 +1913,8 @@ impl<'s> Parser<'s> {
             zone,
             role,
             overlap,
+            inputs,
+            inputs_src,
             line,
         })
     }
@@ -2081,7 +2126,7 @@ impl<'s> Parser<'s> {
                 v.push(Action::Retry(self.int()? as u32));
             } else if self.eat_kw("escalate") {
                 self.expect_kw("to")?;
-                v.push(Action::Escalate(self.ident()?));
+                v.push(Action::Escalate(self.agent_ref()?));
             } else if self.eat_kw("ask") {
                 let role = self.ident()?;
                 let s = self.raw_string()?;
@@ -2182,18 +2227,14 @@ impl<'s> Parser<'s> {
             let background = self.is_kw("spawn");
             self.bump();
             let target = self.ident()?;
-            self.expect_sym("(")?;
-            let mut args = vec![];
-            while !self.is_sym(")") {
-                args.push(self.expr()?);
-                self.eat_sym(",");
-            }
-            self.expect_sym(")")?;
+            let (args, names) = self.given(&target)?;
             self.expect_sym("->")?;
             let out_name = self.ident()?;
             Ok(Step::Run(Run {
                 target,
                 args,
+                names,
+                agents: vec![],
                 out_name,
                 line,
                 num: next_num(n),
@@ -2355,13 +2396,7 @@ impl<'s> Parser<'s> {
             // a start with no await does not compile.
             self.bump();
             let target = self.ident()?;
-            self.expect_sym("(")?;
-            let mut args = vec![];
-            while !self.is_sym(")") {
-                args.push(self.expr()?);
-                self.eat_sym(",");
-            }
-            self.expect_sym(")")?;
+            let (args, names) = self.given(&target)?;
             self.expect_sym("->")?;
             let job = self.ident()?;
             let num = next_num(n);
@@ -2396,6 +2431,8 @@ impl<'s> Parser<'s> {
             let run = Step::Run(Run {
                 target,
                 args,
+                names,
+                agents: vec![],
                 out_name,
                 line,
                 num,
@@ -3035,13 +3072,18 @@ impl<'s> Parser<'s> {
                 }
                 // `name(a, b)`: a rule of the file, asked about these values.
                 if self.is_sym("(") {
-                    self.bump();
-                    let mut args = vec![];
-                    while !self.is_sym(")") {
-                        args.push(self.expr()?);
-                        self.eat_sym(",");
+                    let (args, names) = self.given(&name)?;
+                    // Given a value by name, it is an agent handed to a
+                    // workflow: `review(text, checker: senior(effort: "high"))`.
+                    if !names.is_empty() {
+                        return Ok(Expr::Agent(AgentRef {
+                            name,
+                            args,
+                            names,
+                            handed: false,
+                            line,
+                        }));
                     }
-                    self.expect_sym(")")?;
                     return Ok(Expr::Rule(name, args));
                 }
                 // A capitalised name followed by `{` builds a value of that type.

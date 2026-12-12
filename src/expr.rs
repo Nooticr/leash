@@ -149,6 +149,7 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
         Expr::List(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
         Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
+        Expr::Agent(r) => r.args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Struct(_, items) => {
             for i in items {
                 match i {
@@ -186,6 +187,7 @@ pub fn has_check(e: &Expr) -> bool {
         Expr::Check(..) => true,
         // A rule is a plain condition: the compiler keeps `check` out of it.
         Expr::Rule(_, args) => args.iter().any(has_check),
+        Expr::Agent(r) => r.args.iter().any(has_check),
         Expr::Lit(_) | Expr::Var(_) => false,
         Expr::Str(parts) => parts
             .iter()
@@ -247,6 +249,13 @@ pub fn eval(
         }
         // What the language itself answers: a run of numbers, the smaller
         // and the larger of two.
+        // Only where an agent is handed over; the compiler keeps it there.
+        Expr::Agent(r) => {
+            return Err(format!(
+                "`{}(...)` names an agent: it is handed to a workflow, not read as a value",
+                r.name
+            ))
+        }
         Expr::Rule(name, args) if BUILT_IN.contains(&name.as_str()) => {
             let mut given = vec![];
             for a in args {
@@ -599,6 +608,7 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
         Type::Text => v.is_string(),
         Type::Int => v.is_i64() || v.is_u64(),
         Type::Bool | Type::Approval => v.is_boolean(),
+        Type::Agent => return agent_given(v, f).map(|_| ()),
         // An address has no space and no line break in it: a "URL" followed
         // by a paragraph is a paragraph.
         Type::Url => v.as_str().is_some_and(|s| {
@@ -737,6 +747,70 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
     }
 }
 
+/// An agent as a value: its name, or `{"agent": name, "given": {input:
+/// value}}`, the form a workflow hands it on in. Answers the agent and what
+/// it is given, held to the types it takes; an input passed over must have a
+/// default.
+pub fn agent_given<'f>(
+    v: &Value,
+    f: &'f File,
+) -> Result<(&'f crate::ast::AgentDecl, Map<String, Value>), String> {
+    let (name, given) = match v {
+        Value::String(name) => (name.as_str(), Map::new()),
+        Value::Object(m)
+            if m.get("agent").is_some_and(Value::is_string)
+                && m.keys().all(|k| k == "agent" || k == "given")
+                && m.get("given").is_none_or(Value::is_object) =>
+        {
+            (
+                m["agent"].as_str().unwrap_or_default(),
+                m.get("given")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        }
+        _ => {
+            return Err(format!(
+                "expected an agent, by its name, got {}",
+                short(v, 40)
+            ))
+        }
+    };
+    let Some(decl) = f.agent(name) else {
+        let known: Vec<&str> = f.agents.iter().map(|a| a.name.as_str()).collect();
+        return Err(format!(
+            "no agent `{name}` (there is: {})",
+            known.join(", ")
+        ));
+    };
+    for (input, value) in &given {
+        match decl.params.iter().find(|p| &p.name == input) {
+            Some(p) => {
+                conform(value, &p.ty, f).map_err(|m| format!("agent `{name}`, `{input}`: {m}"))?
+            }
+            None => {
+                return Err(format!(
+                    "agent `{name}` has no input `{input}`: it is `{}`",
+                    decl.signature()
+                ))
+            }
+        }
+    }
+    if let Some(p) = decl
+        .params
+        .iter()
+        .find(|p| p.default.is_none() && !given.contains_key(&p.name))
+    {
+        return Err(format!(
+            "agent `{name}` takes `{}` and nothing gives it: it is `{}`",
+            p.name,
+            decl.signature()
+        ));
+    }
+    Ok((decl, given))
+}
+
 /// `"bug", "question"`: the texts a type may be, as a person reads them.
 pub fn one_of(choices: &[String]) -> String {
     let all: Vec<String> = choices.iter().map(|c| format!("{c:?}")).collect();
@@ -750,6 +824,9 @@ pub fn schema(t: &Type, f: &File) -> Value {
         Type::Text => json!({"type": "string"}),
         Type::Int => json!({"type": "integer"}),
         Type::Bool | Type::Approval => json!({"type": "boolean"}),
+        Type::Agent => {
+            json!({"type": "string", "description": "The name of an agent of the program"})
+        }
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
         Type::List(inner) => json!({"type": "array", "items": schema(inner, f)}),
         Type::Named(name) => match f.type_decl(name) {
@@ -777,6 +854,7 @@ pub fn type_name(t: &Type) -> String {
         Type::Bool => "Bool".into(),
         Type::Url => "Url".into(),
         Type::Approval => "Approval".into(),
+        Type::Agent => "Agent".into(),
         Type::List(i) => format!("List<{}>", type_name(i)),
         Type::Named(n) => n.clone(),
     }

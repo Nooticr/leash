@@ -193,15 +193,14 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         fail(&mut report, format!("no workflow `{}`", test.workflow));
         return report;
     };
-    let mut inputs = Map::new();
-    for (name, e) in &test.args {
-        match eval_in(file, e, &Value::Null) {
-            Ok(v) => {
-                inputs.insert(name.clone(), v);
-            }
-            Err(m) => fail(&mut report, format!("input `{name}`: {m}")),
+    let inputs = match crate::runtime::plain_inputs(file, wf, &test.args) {
+        Ok(Value::Object(inputs)) => inputs,
+        Ok(_) => Map::new(),
+        Err(m) => {
+            fail(&mut report, m);
+            Map::new()
         }
-    }
+    };
     let mut context = Map::new();
     // The team's board for this test: its own, begun from what the test gives.
     let board = Arc::new(crate::board::MemoryBoard::default());

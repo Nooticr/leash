@@ -149,7 +149,16 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
                         continue;
                     }
                     let origin = json!({"schedule": s.src(), "at": crate::schedule::show(s, at)});
-                    match begin(&clock, &id, &w.name, json!({}), json!({}), &s.role, origin) {
+                    // What the schedule gives the run, since nobody is there to.
+                    let inputs =
+                        match crate::runtime::plain_inputs(&clock.program.file, w, &s.inputs) {
+                            Ok(inputs) => inputs,
+                            Err(m) => {
+                                eprintln!("spina: schedule of `{}`: {m}", w.name);
+                                continue;
+                            }
+                        };
+                    match begin(&clock, &id, &w.name, inputs, json!({}), &s.role, origin) {
                         Ok(()) => {
                             eprintln!("spina: schedule began `{}` as run {id}", w.name);
                             previous.insert(key, id);

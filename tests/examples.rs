@@ -147,7 +147,7 @@ fn the_agents_example_passes_its_own_tests() {
     let program =
         spina::Program::load("examples/agents").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
-    assert_eq!(reports.len(), 3, "the example lost tests");
+    assert_eq!(reports.len(), 4, "the example lost tests");
     for r in reports {
         assert!(
             r.failures.is_empty(),

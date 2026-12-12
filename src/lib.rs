@@ -18,6 +18,7 @@ pub mod host;
 pub mod hub;
 pub mod journal;
 pub mod lexer;
+pub mod link;
 pub mod live;
 pub mod machine;
 pub mod migrate;
@@ -85,8 +86,11 @@ impl Program {
                 i.line
             )]);
         }
-        link(&mut file);
-        let mut errs = check::check(&file);
+        let mut errs = link::link(&mut file);
+        // What a value is given to is settled before anything is checked.
+        if errs.is_empty() {
+            errs = check::check(&file);
+        }
         // Types are worked out on a program whose names all resolve.
         if errs.is_empty() {
             errs = types::check(&file);
@@ -452,8 +456,10 @@ impl Program {
         merged.public.sort();
         merged.root = Some(root.clone());
         merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
-        link(&mut merged);
-        let mut errs = check::check(&merged);
+        let mut errs = link::link(&mut merged);
+        if errs.is_empty() {
+            errs = check::check(&merged);
+        }
         // Types are worked out on a program whose names all resolve.
         if errs.is_empty() {
             errs = types::check(&merged);
@@ -1084,22 +1090,6 @@ impl Program {
         (!missing.is_empty()).then(|| {
             format!("this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
         })
-    }
-}
-
-/// What is only known once every file of a program is read: whether the
-/// agent a task of its own names has a failure policy of its own.
-fn link(file: &mut ast::File) {
-    let with_policy: Vec<String> = file
-        .agents
-        .iter()
-        .filter(|a| a.on_fail.is_some())
-        .map(|a| a.name.clone())
-        .collect();
-    for w in file.workflows.iter_mut().filter(|w| w.from_task) {
-        if let Some(ast::Step::Task(t)) = w.body.steps.first() {
-            w.by_has_policy = t.by.as_ref().is_some_and(|b| with_policy.contains(&b.name));
-        }
     }
 }
 

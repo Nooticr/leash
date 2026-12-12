@@ -11,6 +11,9 @@ pub enum Type {
     Url,
     /// The answer to an `ask` step: approved or rejected by a human.
     Approval,
+    /// An agent handed to a workflow by whoever runs it: with what it was
+    /// given, to be named there (`agent:`, `by:`, `escalate to`).
+    Agent,
     List(Box<Type>),
     Named(String),
 }
@@ -31,6 +34,9 @@ pub enum Expr {
     Check(String, Vec<(String, Expr)>),
     /// `name(a, b)`: a `rule` of the file, asked about these values.
     Rule(String, Vec<Expr>),
+    /// `senior(company, effort: "high")`: an agent, given a value by name.
+    /// It stands only where an agent is handed to a workflow.
+    Agent(AgentRef),
 }
 
 #[derive(Debug, Clone)]
@@ -116,9 +122,11 @@ pub enum Action {
     Log(String),
     Notify(String, Vec<Part>),
     Retry(u32),
-    /// `escalate to senior`: once an agent is out of attempts, the task is
-    /// given to this one, with as many attempts and all that was refused.
-    Escalate(String),
+    /// `escalate to senior`, or `escalate to senior(company, "high")`: once
+    /// an agent is out of attempts, the task is given to this one, with all
+    /// that was refused. If that agent has an `on fail` of its own, it is
+    /// played from there.
+    Escalate(AgentRef),
     Ask(String, Vec<Part>, Vec<Choice>),
     Abort,
     /// Hands control to a Rust closure the host registered under this name.
@@ -162,11 +170,52 @@ pub struct Access {
 /// `writer`, or `writer(company, "warm")`: an agent, and what it is given.
 /// Written with nothing, it is the agent as a workflow above gave it its
 /// inputs, or else the agent with the defaults it declares.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct AgentRef {
     pub name: String,
     pub args: Vec<Expr>,
+    /// As written, the name each value was given under, if any
+    /// (`writer(tone: "warm")`). Once the program is whole the values are
+    /// in the agent's own order and this is empty.
+    pub names: Vec<Option<String>>,
+    /// The name is an input of the workflow, of type `Agent`: the agent is
+    /// whichever was handed over, with what it was given there.
+    pub handed: bool,
     pub line: usize,
+}
+
+/// Spelled as what it says, wherever it was written: a program's
+/// fingerprint does not move with its lines.
+impl std::fmt::Debug for AgentRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.args.is_empty() {
+            write!(f, "{:?}", self.name)
+        } else {
+            write!(f, "{:?}{:?}", self.name, self.args)
+        }
+    }
+}
+
+impl Expr {
+    /// The agent an expression names, where one is wanted: `senior`, or
+    /// `senior(company, "high")`.
+    pub fn as_agent(&self, line: usize) -> Option<AgentRef> {
+        match self {
+            Expr::Var(name) => Some(AgentRef {
+                name: name.clone(),
+                line,
+                ..Default::default()
+            }),
+            Expr::Rule(name, args) => Some(AgentRef {
+                name: name.clone(),
+                args: args.clone(),
+                line,
+                ..Default::default()
+            }),
+            Expr::Agent(r) => Some(AgentRef { line, ..r.clone() }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -339,6 +388,10 @@ pub struct Schedule {
     /// Whether a new run may begin while the last one this schedule began
     /// has not ended. By default it may not: the moment is skipped.
     pub overlap: bool,
+    /// `with (segment: "SMEs", n: 5)`: what the run it begins is given,
+    /// and those words as written.
+    pub inputs: Vec<(String, Expr)>,
+    pub inputs_src: String,
     pub line: usize,
 }
 
@@ -364,7 +417,12 @@ impl Schedule {
             .as_ref()
             .map(|z| format!(" zone \"{z}\""))
             .unwrap_or_default();
-        format!("{when}{zone} as {}", self.role)
+        let with = if self.inputs.is_empty() {
+            String::new()
+        } else {
+            format!(" with {}", self.inputs_src)
+        };
+        format!("{when}{zone} as {}{with}", self.role)
     }
 }
 
@@ -445,6 +503,13 @@ pub struct Task {
 pub struct Run {
     pub target: String,
     pub args: Vec<Expr>,
+    /// As written, the name each value was given under, if any
+    /// (`run welcome(company: c)`). Once the program is whole the values
+    /// are in the order of the workflow's inputs and this is empty.
+    pub names: Vec<Option<String>>,
+    /// For each value, the agent it names when the input it goes to is an
+    /// `Agent`. Filled once the program is whole.
+    pub agents: Vec<Option<AgentRef>>,
     pub out_name: String,
     pub line: usize,
     pub num: usize,

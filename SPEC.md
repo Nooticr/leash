@@ -57,7 +57,8 @@ workflow fails where nobody is watching (begun by a schedule, a `spawn`, a
 signal, the server), the role it was started as is told.
 
 An input given as `name=value` is read as what the workflow declares it to
-be: `name=42` is the text "42" for a `Text`, the number for an `Int`.
+be: `name=42` is the text "42" for a `Text`, the number for an `Int`, and
+`checker=senior` is the agent of that name for an `Agent` (§2).
 
 Five steps need no agent:
 
@@ -209,7 +210,7 @@ contains; a task may name another (`by: researcher`).
 ### What an agent is given
 
 An agent takes inputs, written as a workflow's are, and the workflow or the
-task that names it hands them over, in order:
+task that names it hands them over, in order or by name:
 
 ```
 agent writer(company: Text, tone: Text = "plain", effort: Text = "medium") {
@@ -222,6 +223,7 @@ agent writer(company: Text, tone: Text = "plain", effort: Text = "medium") {
 
 workflow main(company: Text, tone: Text = "warm") -> Text {
   agent: writer(company, tone)                     // `effort` keeps its default
+  // or: agent: writer(company, effort: "high")    // `tone` keeps its own
   …
 }
 ```
@@ -242,8 +244,10 @@ workflow main(company: Text, tone: Text = "warm") -> Text {
   workflow bound it; if none did, the agent with its defaults. An agent with
   an input that has no default, named bare where nothing binds it, is
   refused by the compiler.
-- Values are given in order, never by name. The types are checked as a
-  workflow's are.
+- Values are given in the order the agent declares its inputs, or by name
+  (`writer(effort: "high", company: company)`), or the first ones in order
+  and the rest by name. An input passed over keeps its default; one with
+  no default must be given. The types are checked as a workflow's are.
 
 ### Several agents
 
@@ -269,17 +273,90 @@ says `agent:` or `agents:` once; naming one agent twice is refused.
 
 An agent may say itself what happens when its work fails, with the same
 steps in the same order as a workflow's `on fail` (§7). It holds for every
-task the agent is first given, wherever that task is. The messages of its
-`notify` and `ask` read the agent's inputs, and whatever the task could
-read.
+task the agent is given, wherever that task is. What it tells people, and
+what it gives whoever it hands the task up to, reads the agent's own inputs
+(and the context, the imported texts, `today`): an agent sees nothing else
+of the workflows that use it.
+
+```
+agent junior(company: Text) {
+  …
+  on fail {
+    retry 1
+    escalate to senior(company, effort: "high")   // given from junior's inputs
+    notify lead "A reply for {company} was stopped"
+    abort
+  }
+}
+
+agent senior(company: Text, effort: Text = "medium") {
+  …
+  on fail { retry 2  notify lead "A reply for {company} got past both"  abort }
+}
+```
 
 For one task, the policy played is the first of: the task's own `on fail`;
 its agent's; the `on fail` of the workflows around it, the nearest first. A
-task that finds none is refused by the compiler. The policy of the task's
-first agent holds for the whole climb: an agent reached by `escalate to` has
-the same number of attempts, and its own `on fail` is not read there.
-`escalate to` names an agent and gives it nothing: one that takes inputs
-must be bound by a workflow around the task, or have a default for each.
+task that finds none is refused by the compiler.
+
+**The climb.** When the task goes up to another agent, the same rule is
+asked again for that agent: if it has an `on fail` of its own, and the task
+wrote none itself, that policy is played from there. Its `retry` says how
+many attempts the task has with it, its `escalate to` say where the task
+goes next, its `notify` and its `ask` say who hears. What the policy before
+it still had to say is over. An agent that says nothing of failures goes on
+under the policy that brought the task to it. Above, `junior` tries twice,
+`senior` three times, and it is `senior`'s words the lead reads; `junior`'s
+are read only when the task stops before it can go up (a person's no to a
+call, a shut gate). A task's own `on fail` holds all the way up, whoever
+the task reaches. Agents whose policies would hand a task round in a ring
+are refused.
+
+`escalate to senior` names the agent as a workflow around the task bound
+it, or with its defaults; `escalate to senior(company, "high")` gives it
+its inputs there. Those values are read from where the policy is written:
+an agent's inputs in an agent's `on fail`, what the workflow reads as it
+begins in a workflow's, what the task can read in a task's.
+
+### An agent handed to a workflow
+
+A workflow run by another names its own agents. To work with one its
+caller chooses, it takes it as an input, of type `Agent`:
+
+```
+workflow review(text: Text, checker: Agent) -> Text {
+  agent: checker                        // also: agents: [...], by:, escalate to
+  on fail { retry 1  notify owner "No verdict"  abort }
+  verdict: Text = task check { goal: "Is this good? {text}"  ensure … }
+  ensure verdict.exists
+  return verdict
+}
+
+workflow main(company: Text, checker: Agent = senior("Atelier Nord")) -> Text {
+  agents: [junior(company), senior(company)]
+  …
+  run review(reply, senior(company, effort: "high")) -> first   // given here
+  run review(reply, junior) -> second                           // as bound above
+  run review(text: reply, checker: checker) -> third            // handed on
+  …
+}
+```
+
+- The agent comes with what it was given where it was handed over: in the
+  workflow that receives it, it is named alone.
+- Whether the agent handed over has an `on fail` of its own is not known
+  where the workflow is written, so its tasks need one on them or on the
+  workflow. If it has one, it is played, as for any agent.
+- From outside (the command line, the server) the input is the agent's
+  name, `checker=billing_desk`, for an agent that needs nothing more than
+  its defaults, or the name and what it is given:
+  `checker={"agent": "senior", "given": {"company": "Sud"}}`. It is checked
+  against the agent before the run begins. A test and a schedule write it
+  as a workflow does: `run main(checker: senior("Sud"))`,
+  `schedule … with (checker: senior("Sud"))`.
+- An `Agent` is an input of a workflow or of a task of its own, and nothing
+  else: not a result, not a field, not an item of a list, and not a value
+  to read (`"{checker}"` is refused).
 
 ### An address the machine holds
 
@@ -641,6 +718,11 @@ task research -> fact: Fact {
 | nested | `workflow name -> output: Type { … }` inside another | what its parent reads |
 | reused | `run name(args) -> output` | its arguments only |
 
+What a `run`, a `start` or a `spawn` gives is written in the order of the
+workflow's inputs, or by name, or the first ones in order and the rest by
+name: `run welcome(name, company: "Atelier Nord")`. An input passed over
+keeps its default.
+
 **What an agent is given to read.** The values its task mentions: the names in
 its `goal`, its own `system` text and its `ensure`s. `reads:` adds others. It
 is not handed everything that happens to exist around it.
@@ -995,6 +1077,7 @@ workflow digest(topic: Text = "the week") -> Text {
   schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner   // weekdays at nine
   schedule every 6h as owner                                 // 00:00, 06:00, 12:00, 18:00
   schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner // once
+  schedule every 1d as owner with (topic: "yesterday")       // what the run is given
   …
 }
 ```
@@ -1005,9 +1088,11 @@ workflow digest(topic: Text = "the week") -> Text {
   happens once. `zone` is an IANA time zone, UTC if unset; an hour the clocks
   skip does not happen, one they repeat happens once.
 - A schedule belongs to a workflow of the file and starts a whole run as the
-  role it names. Nobody is there to give it anything, so the compiler wants a
-  default for every input, a role that may run the workflow, and a program
-  that reads no context.
+  role it names. Nobody is there to give it anything: `with (name: value)`
+  says what the run is given, in values written out, and the compiler wants
+  every input either given there or with a default, a role that may run the
+  workflow, and a program that reads no context. Two schedules of one
+  workflow can give it different things.
 - `spina serve` is what begins them, from the moment it starts: what was due
   while it was down is not made up for. The run's id is made from the workflow
   and the moment, so a server started again begins that moment once.
@@ -1047,8 +1132,11 @@ on fail {
 plays the nearest: its own, else its agent's, else the workflow's around it.
 
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
-goes to the named agent, which has as many, and is given everything that was
-refused so far. Several can be written, each the next one up. It is how a
+goes to the named agent, and is given everything that was refused so far.
+That agent has as many attempts, unless it has an `on fail` of its own,
+which is then played from there (§2, the climb). It may be given its inputs
+where it is named: `escalate to senior(company, "high")`. Several can be
+written, each the next one up. It is how a
 small model does what it can and a larger one takes what it could not: the
 checks are the same for both, and a person hears only when the last has
 failed. A person's no to a call, or a shut gate, ends the task without going
@@ -1057,6 +1145,14 @@ up: another agent would not get past them.
 `on event` listens to what happens inside the workflow. It does not see the run
 begin or end around it (`before workflow`, `on finalize` and `on error` are for
 that), nor what hooks themselves do.
+
+**What a hook's message reads.** A hook of a workflow is played at every
+step below it, so its message may name anything the workflow reads or
+produces: its inputs, the context, what any of its steps gives a name to.
+What is not there yet when the message is written shows as `{?}`. A name
+that nothing in the workflow bears is refused, with the closest one. A
+task's own `on fail` reads what the task can read; an agent's reads what
+the agent is given; what a `timeout` tells people reads what its step can.
 
 `before`, `after`, `on event`, `on fail` and `gate` hold for everything the
 workflow contains. `on error` and `on finalize` hold only for the workflow that
@@ -1324,7 +1420,17 @@ test "a spike begins the campaign, from where the team stands" {
   agents twice, or one agent twice; an agent whose `system` text reads
   anything but its inputs and imported texts; an input used for a setting
   that takes none (`key: secret`); an agent whose `on fail` escalates to
-  itself;
+  itself, or agents whose policies hand a task round in a ring;
+- a value given by a name the workflow or the agent does not have, given
+  twice, or in order after one given by name; an input with no default
+  passed over;
+- an `Agent` anywhere but as an input of a workflow; an agent handed over
+  and then given values, or read as a value; an `Agent` input named like an
+  agent; a value for an `Agent` input that names no agent;
+- a `notify` or an `ask` whose message reads a name nothing bears where it
+  is played;
+- a schedule that gives an input the workflow does not have, or a value
+  that is not written out;
 - an `on fail` that neither tells nor asks anyone;
 - an agent, tool, role, type, handler or imported text that is not declared;
 - a name read before it is produced;
@@ -1593,10 +1699,10 @@ What the files rest on:
   in an `ensure`.
 - **In a test**, a workflow begun by a `spawn` or a signal is put on record and
   not played.
-- **Giving values.** `run`, `spawn`, an agent's inputs and a nested workflow
-  take values in order, not by name. A `schedule` gives none: every input of
-  its workflow needs a default. `escalate to` gives none either. An agent is
-  not itself a value: a workflow is not handed one by the workflow that
-  runs it, it names its own from what it is given.
-- **An agent's `on fail`** holds for the tasks it is first given, not for
-  those that climb to it by `escalate to`.
+- **A nested workflow** takes no inputs: it reads what its parent reads.
+- **An agent handed to a workflow** is assumed, where the workflow is
+  written, to say nothing of failures: its tasks need an `on fail` on them
+  or on the workflow, even when every agent it will ever be handed has one.
+- **A hook's message** is checked for names that exist nowhere in its
+  workflow, not for whether each is there yet when the hook is played: a
+  name produced further down shows as `{?}` until then.

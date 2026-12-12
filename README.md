@@ -206,11 +206,14 @@ type Contact { id: Int, name: Text, company: Text }
 ```
 
 **What an agent is given** (SPEC §2). An agent takes inputs, as a workflow
-does: the workflow that names it hands them over, and a task may hand its
-own. A workflow names as many agents as it needs; the first does every task
-that names nobody. Each agent can carry its own `on fail`, which a task
-plays unless it wrote one itself. An address can be the name of a variable
-of the machine. These lines are from [`examples/agents`](examples/agents/main.spina):
+does: the workflow that names it hands them over, in order or by name, and
+a task may hand its own. A workflow names as many agents as it needs; the
+first does every task that names nobody. Each agent can carry its own
+`on fail`, which a task plays unless it wrote one itself, and which takes
+over when a task climbs to that agent by `escalate to`. A workflow can be
+handed an agent by the one that runs it, as an input of type `Agent`. An
+address can be the name of a variable of the machine. These lines are from
+[`examples/agents`](examples/agents/main.spina):
 
 ```
 agent junior(company: Text, tone: Text = "plain") {
@@ -221,23 +224,32 @@ agent junior(company: Text, tone: Text = "plain") {
   system:     "You answer the customers of {company}. Your tone is {tone}."
   on fail {
     retry 1
-    escalate to senior
-    notify lead "A reply for {company} got past both agents"
+    escalate to senior(company, effort: "high")   // senior's own `on fail` from there
+    notify lead "A reply for {company} was stopped"
     abort
   }
 }
 
 agent expert(kind: Kind) { … }
 
-workflow main(message: Text, company: Text, tone: Text = "warm") -> Text {
-  agents: [junior(company, tone), senior(company, "high"), expert("question")]
+workflow review(text: Text, checker: Agent) -> Text {   // works with the agent it is handed
+  agent: checker
+  …
+}
+
+workflow main(message: Text, company: Text, tone: Text = "warm",
+              checker: Agent = senior("Atelier Nord")) -> Text {
+  agents: [junior(company, tone: tone), expert("question")]
 
   kind: Kind = task sort { … }                       // by junior, the first
   advice: Text = task advise { by: expert(kind) … }  // given what `sort` found
-  verdict: Text = task check { by: senior … }        // as bound above
+  run review(text: reply, checker: checker) -> verdict
   …
 }
 ```
+
+`spina run examples/agents checker=billing_desk` hands `main` another agent
+by its name.
 
 **Tasks and what "done" means** (SPEC §4, §5). A task gets a goal, the tools it
 may use and its checks. A condition used in several places is named once with
@@ -372,11 +384,13 @@ beside another step, or as a run of its own.
 
 ```
 schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+schedule every 1d as owner with (topic: "yesterday")   // what the run is given
 
 start note_for(email) -> job      // goes on beside what follows
 post signups += count
 await job -> note
 spawn celebrate(Spike { day: day, signups: count }) -> child   // a run of its own
+run welcome(name, company: "Atelier Nord") -> note             // values in order, or by name
 ```
 
 **Teams** (SPEC §8, [`examples/company`](examples/company/main.spina)). Several

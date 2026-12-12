@@ -187,8 +187,34 @@ pub fn check(f: &File) -> Vec<String> {
                 .map(|m| (m.name.clone(), Some(m.ty.clone())))
         }));
         let mut scopes: Scopes = vec![globals, HashMap::new()];
+        // What a schedule gives the run it begins is of the inputs' types.
+        for s in &w.body.schedules {
+            for (name, value) in &s.inputs {
+                let Some(p) = w.params.iter().find(|p| &p.name == name) else {
+                    continue;
+                };
+                if p.ty == Type::Agent {
+                    if let Some(r) = value.as_agent(s.line) {
+                        t.agent_ref(&r, &scopes);
+                    }
+                    continue;
+                }
+                t.member(value, &Some(p.ty.clone()), s.line);
+                let got = t.expr(value, &scopes, &mut vec![], s.line);
+                t.fits(
+                    &got,
+                    &p.ty,
+                    s.line,
+                    &format!("`{name}`, given by the schedule of `{}`,", w.name),
+                );
+            }
+        }
         for p in &w.params {
-            if let Some(d) = &p.default {
+            if let (Type::Agent, Some(d)) = (&p.ty, &p.default) {
+                if let Some(r) = d.as_agent(w.line) {
+                    t.agent_ref(&r, &scopes);
+                }
+            } else if let Some(d) = &p.default {
                 t.member(d, &Some(p.ty.clone()), w.line);
                 let got = t.expr(d, &scopes, &mut vec![], w.line);
                 t.fits(&got, &p.ty, w.line, &format!("the default of `{}`", p.name));
@@ -507,7 +533,17 @@ impl Typer<'_> {
                 }
                 Some(Type::Text)
             }
-            Expr::Var(n) => Self::lookup(scopes, locals, n),
+            Expr::Var(n) => {
+                let t = Self::lookup(scopes, locals, n);
+                if t == Some(Type::Agent) {
+                    self.err(
+                        line,
+                        format!("`{n}` is an agent handed to this workflow: it is named where an agent works (`agent:`, `by:`, `escalate to`) or handed on (`run w({n})`), not read as a value"),
+                    );
+                    return None;
+                }
+                t
+            }
             Expr::Field(o, name) => {
                 let of = self.expr(o, scopes, locals, line);
                 self.field(&of, name, line)
@@ -587,6 +623,8 @@ impl Typer<'_> {
                 }
                 None
             }
+            // Refused by name where it does not belong; typed where it does.
+            Expr::Agent(_) => None,
             Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
                 for a in args {
                     let got = self.expr(a, scopes, locals, line);
@@ -1023,6 +1061,9 @@ impl Typer<'_> {
             if let Action::Notify(_, msg) | Action::Ask(_, msg, _) = a {
                 self.parts(msg, scopes, line);
             }
+            if let Action::Escalate(r) = a {
+                self.agent_ref(r, scopes);
+            }
         }
     }
 
@@ -1038,6 +1079,9 @@ impl Typer<'_> {
 
     /// What an agent is given, where it is named, is of the types it takes.
     fn agent_ref(&mut self, r: &AgentRef, scopes: &Scopes) {
+        if r.handed {
+            return;
+        }
         let agent = self.f.agent(&r.name);
         for (i, x) in r.args.iter().enumerate() {
             let got = self.expr(x, scopes, &mut vec![], r.line);
@@ -1161,6 +1205,12 @@ impl Typer<'_> {
                 Step::Run(r) => {
                     let target = self.f.workflow(&r.target);
                     for (i, a) in r.args.iter().enumerate() {
+                        // What goes to an `Agent` input names an agent,
+                        // given what that agent takes.
+                        if let Some(agent) = r.agents.get(i).and_then(|x| x.as_ref()) {
+                            self.agent_ref(agent, scopes);
+                            continue;
+                        }
                         let got = self.expr(a, scopes, &mut vec![], r.line);
                         if let Some(p) = target.and_then(|t| t.params.get(i)) {
                             self.member(a, &Some(p.ty.clone()), r.line);
