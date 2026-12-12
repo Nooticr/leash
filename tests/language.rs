@@ -4591,16 +4591,25 @@ fn the_turn_limit_is_exact_when_tasks_run_side_by_side() {
 #[test]
 fn the_policy_limits_hold_for_the_whole_run() {
     // So many calls per run: the one too many is refused, whatever the task.
+    // After the task's own call came back, the refusal is told to the agent
+    // rather than failing the task: that call may have done the work (a
+    // small model posted, then tried to post again, and lost the run).
     let p = accepted(&governed("  limit tool_call mail.* to 1"));
     let j = scratch("policy-calls.jsonl");
     let mut host = mailer(&["a@example.org", "b@example.org"]);
+    let r = play(&p, &j, &mut host);
+    assert!(matches!(r, Outcome::Done(_)), "{r:?}");
+    assert_eq!(host.sent, 1);
+    assert!(kinds(&j).contains(&"gate.blocked".to_string()));
+    // Told once: asked a third time, the attempt fails as before.
+    let j = scratch("policy-calls-3.jsonl");
+    let mut host = mailer(&["a@example.org", "b@example.org", "c@example.org"]);
     let r = play(&p, &j, &mut host);
     assert!(
         matches!(r, Outcome::Failed(ref m) if m.contains("the policy allows 1 call(s) to mail.* per run")),
         "{r:?}"
     );
     assert_eq!(host.sent, 1);
-    assert!(kinds(&j).contains(&"gate.blocked".to_string()));
 
     // So many model turns per run.
     let p = accepted(&governed("  limit turns 1"));

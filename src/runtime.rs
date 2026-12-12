@@ -2486,6 +2486,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.
         let mut asked: HashMap<String, u32> = HashMap::new();
+        // Whether a reached call limit has already been told to the agent.
+        let mut limit_told = false;
         // For each tool, its last call that was answered, and what the agent
         // was told of it: a `once` tool is not sent the same thing twice in
         // a row. (Open, close, open again is three things.)
@@ -2989,6 +2991,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let key = call_key(&self.run_id, a, &full, &call.args, nth);
                 // The policy: so many calls per run, and for some tools a
                 // person's yes to this very call.
+                // A limit reached after this task's own call to the tool came
+                // back refuses the call, not the task: that call may have done
+                // the work, and a small model asking once more must not lose
+                // it. It is told once; asked again, or with no call of its own
+                // to stand on, the attempt fails as a shut gate does.
                 if let Some(why) = self.over_calls(&full, &key) {
                     self.emit(
                         a,
@@ -2997,7 +3004,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         attempt,
                         json!({"tool": full, "require": why}),
                     );
-                    return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
+                    let had_its_call = asked.keys().any(|k| k.starts_with(&format!("{full} ")));
+                    if !had_its_call || limit_told {
+                        return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
+                    }
+                    limit_told = true;
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "`{}` was not called: {why}. If the task is done, hand in the result with `submit`.",
+                            call.name
+                        ),
+                        is_error: true,
+                    });
+                    continue;
                 }
                 // The first rule that speaks of this tool: its role, its limit.
                 let approver = self.file.policy.iter().find_map(|rule| match rule {
