@@ -10326,3 +10326,186 @@ fn from_outside_only_what_is_public_starts() {
     let (ok, out) = start(Some("jobs::clean::hidden"));
     assert!(!ok && out.contains("private to `jobs::clean`"), "{out}");
 }
+
+// What the review of the resolution of names found (#19): a name a block binds
+// hides nothing outside that block, and never where only a declaration stands.
+#[test]
+fn a_local_name_hides_nothing_outside_its_own_block() {
+    let play = |name: &str, files: &[(&str, &str)], expect_ok: bool| {
+        let dir = scratch(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in files {
+            let p = std::path::Path::new(&dir).join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        let has_test = files.iter().any(|(_, t)| t.contains("test \""));
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+            .current_dir(&dir)
+            .args([if has_test { "test" } else { "check" }, "main.spina"])
+            .output()
+            .unwrap();
+        let text =
+            String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.success(), expect_ok, "{name}: {text}");
+        text
+    };
+    play(
+        "a_field_does_not_hide_a_workflow",
+        &[
+            (
+                "m/x.spina",
+                r#"type Report { summary: Text }
+workflow summary(t: Text) -> Text {
+  agent: a
+  on fail { notify owner "x"  abort }
+  return "INNER"
+}
+public workflow go(name: Text) -> Text {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run summary(name) -> s
+  ensure s.exists
+  return s
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+workflow summary(t: Text) -> Text {
+  agent: a
+  on fail { notify owner "x"  abort }
+  return "TOP"
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run m::x::go("Ana") -> out
+  ensure out.exists
+  return out
+}
+test "which summary" {
+  run main() as owner
+  expect result == "INNER"
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "a_result_does_not_hide_what_it_runs",
+        &[
+            (
+                "m/x.spina",
+                r#"workflow draft(t: Text) -> Text {
+  agent: a
+  on fail { notify owner "x"  abort }
+  return "INNER"
+}
+public workflow go(name: Text) -> Text {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run draft(name) -> draft
+  ensure draft.exists
+  return draft
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run m::x::go("Ana") -> out
+  ensure out.exists
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == "INNER"
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "an_input_named_like_a_private_tool",
+        &[
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+main(page: Text = "home") {
+  agent: a
+  on fail { notify owner "x"  abort }
+  ensure page.exists
+  return page
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    play(
+        "a_module_type_after_a_tool_arrow",
+        &[
+            (
+                "m/x.spina",
+                r#"type Page { title: Text }
+api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Page  get "/p/{slug}"  "A page."
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"main { return "a" }
+"#,
+            ),
+        ],
+        true,
+    );
+    let text = play(
+        "a_private_tool_called_from_outside",
+        &[
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  call page(slug: "home") -> p: Text
+  ensure p.exists
+  return p
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+            ),
+        ],
+        false,
+    );
+    assert!(text.contains("private to `secret::t`"), "{text}");
+}

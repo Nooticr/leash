@@ -281,7 +281,28 @@ impl Program {
             // The tools of a set that is not public, named from outside its
             // module: the same refusal.
             let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
-            for t in crate::lexer::lex(&src).unwrap_or_default() {
+            // Only where a tool is named: after `call`, and in a list of
+            // tools (`tools: [...]`, `requires: [...]`, `use: [...]`). An
+            // input or a field that happens to share its name is not it.
+            let toks = crate::lexer::lex(&src).unwrap_or_default();
+            let mut in_list = false;
+            for (i, t) in toks.iter().enumerate() {
+                let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
+                    Some(lexer::Tok::Ident(w)) => Some(w.as_str()),
+                    _ => None,
+                };
+                let is = |j: usize, s: &str| matches!(toks.get(j).map(|t| &t.tok), Some(lexer::Tok::Sym(x)) if *x == s);
+                if is(i, "[") {
+                    in_list = i >= 2
+                        && is(i - 1, ":")
+                        && matches!(word(i - 2), Some("tools" | "requires" | "use"));
+                } else if is(i, "]") {
+                    in_list = false;
+                }
+                let named_as_tool = in_list || (i > 0 && word(i - 1) == Some("call"));
+                if !named_as_tool {
+                    continue;
+                }
                 if let lexer::Tok::Ident(n) = &t.tok {
                     if let Some((_, home, set)) = private_tools
                         .iter()

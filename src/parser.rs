@@ -47,15 +47,23 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
     // Where the file declares something: the name after `workflow`, `type`,
     // ..., and at the top of the file only, after `task` or `let`, or `main`.
     let mut declares = vec![false; toks.len()];
-    // The names the file binds for itself (results, inputs, `let`, `for`,
-    // `=>`, `-> name`): they are its own, never a declaration's.
-    let mut locals: std::collections::HashSet<String> = Default::default();
+    // Each top-level item of the file is a block: its header and its body.
+    // What a block binds for itself (inputs, results, `let`, `for`, `=>`,
+    // `run ... -> name`, keys) is its own, and hides a declaration of the
+    // same name only inside that block, and only where a value is read.
+    let mut block = vec![0usize; toks.len()];
+    let mut locals: std::collections::HashSet<(usize, String)> = Default::default();
     let mut depth = 0i32;
+    let mut current = 0usize;
     for (i, slot) in declares.iter_mut().enumerate() {
+        block[i] = current;
         if sym(toks.get(i), "{") {
             depth += 1;
         } else if sym(toks.get(i), "}") {
             depth -= 1;
+            if depth == 0 {
+                current += 1;
+            }
         }
         let Some(name) = ident(toks.get(i)) else {
             continue;
@@ -76,18 +84,42 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
             *slot = true;
             continue;
         }
-        let after_arrow = i > 0 && sym(toks.get(i - 1), "->");
-        let next_is_name = matches!(
-            toks.get(i + 1).map(|t| &t.tok),
-            Some(Tok::Ident(_)) | Some(Tok::Eof) | None
-        ) || sym(toks.get(i + 1), "}");
+        // `run draft(x) -> d`, `call page(x) -> p`: the name after the arrow
+        // of a step is what it binds. After a type's arrow (`-> Page get`)
+        // it is a type.
+        let bound_by_step = i >= 2 && sym(toks.get(i - 1), "->") && {
+            let mut k = i - 2;
+            if sym(toks.get(k), ")") {
+                let mut d = 0i32;
+                loop {
+                    if sym(toks.get(k), ")") {
+                        d += 1;
+                    } else if sym(toks.get(k), "(") {
+                        d -= 1;
+                        if d == 0 {
+                            break;
+                        }
+                    }
+                    if k == 0 {
+                        break;
+                    }
+                    k -= 1;
+                }
+                k = k.saturating_sub(1);
+            }
+            k >= 1
+                && matches!(
+                    ident(toks.get(k - 1)).as_deref(),
+                    Some("run" | "call" | "spawn" | "start")
+                )
+        };
         if sym(toks.get(i + 1), ":")
             || matches!(kw, "let" | "for")
             || sym(toks.get(i + 1), "=>")
-            || (after_arrow && next_is_name)
+            || bound_by_step
             || name == "result"
         {
-            locals.insert(name);
+            locals.insert((block[i], name));
         }
     }
     for i in 0..toks.len() {
@@ -95,10 +127,26 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
             continue;
         };
         // A field, a method, or the key of a setting or an argument is not
-        // a name of the program; nor is what the file binds itself.
+        // a name of the program.
         let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("."));
         let a_key = sym(toks.get(i + 1), ":");
-        if !declares[i] && (after_dot || a_key || locals.contains(name)) {
+        if !declares[i] && (after_dot || a_key) {
+            continue;
+        }
+        // Where only a declaration can stand: what a step runs, starts or
+        // emits, who it is escalated to, an agent or a model by name. There a
+        // local of the same name hides nothing.
+        let before = if i > 0 { ident(toks.get(i - 1)) } else { None };
+        let setting = if i >= 2 && sym(toks.get(i - 1), ":") {
+            ident(toks.get(i - 2))
+        } else {
+            None
+        };
+        let wants_declaration = matches!(
+            before.as_deref(),
+            Some("run" | "spawn" | "start" | "emit" | "to")
+        ) || matches!(setting.as_deref(), Some("by" | "agent" | "model"));
+        if !declares[i] && !wants_declaration && locals.contains(&(block[i], name.clone())) {
             continue;
         }
         if let Some(full) = resolve(name, toks[i].line) {
