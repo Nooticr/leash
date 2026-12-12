@@ -68,7 +68,9 @@ workflow main(book: Text = "nightly") -> Text {
   task load -> orders: List<Order> {
     goal:  "List the orders waiting to be booked with list_orders, and hand them in as they are"
     tools: [list_orders]
+    requires: [list_orders]
     ensure orders.len == 4
+    ensure check list_orders().contains(orders.first.id) && check list_orders().contains(orders.last.id)
   }
 
   start summary("ateliernord") -> job

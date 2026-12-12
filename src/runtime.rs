@@ -2289,7 +2289,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ),
             schema: json!({
                 "type": "object",
-                "properties": {t.out_name.clone(): self.result_schema(t)},
+                "properties": {t.out_name.clone(): self.result_schema(t, agent.tool_calls.as_deref() == Some("json"))},
                 "required": [t.out_name],
             }),
         });
@@ -2352,7 +2352,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     expr::templates(e, &mut found);
                     for (text, x) in &found {
                         let Ok(v) = self.eval(x) else { continue };
-                        let (from, to) = (format!("\"{text}\""), format!("\"{}\"", expr::text(&v)));
+                        // As a text, quoted: a value that holds a quote
+                        // or a line break stays one value, and cannot
+                        // write lines of its own into the list of checks.
+                        let (from, to) = (
+                            format!("\"{text}\""),
+                            Value::String(expr::text(&v)).to_string(),
+                        );
                         if shown.contains(&from) && expr::text(&v).len() <= 300 {
                             shown = shown.replace(&from, &to);
                         } else {
@@ -2362,12 +2368,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 // The check's words may speak of the result, which is not
                 // there yet: it is named, not shown as missing.
-                self.scopes.push(HashMap::from([(
-                    t.out_name.clone(),
-                    Value::from(format!("`{}`", t.out_name)),
-                )]));
-                let words = self.said(en);
-                self.scopes.pop();
+                let words = self.said_before(en, &t.out_name);
                 prompt.push_str(&format!("\n- {shown}{words}"));
                 for line in below {
                     prompt.push_str(&format!("\n  where {line}"));
@@ -2386,7 +2387,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if !refused.is_empty() {
             prompt.push_str("\n\nYour earlier attempts at this task were rejected:");
             for (i, why) in refused.iter().enumerate() {
-                prompt.push_str(&format!("\n- attempt {}: {why}", i + 1));
+                // One refusal, one line: a value quoted in it cannot start
+                // a line of its own.
+                prompt.push_str(&format!(
+                    "\n- attempt {}: {}",
+                    i + 1,
+                    why.replace(['\n', '\r'], " ")
+                ));
             }
             prompt.push_str("\nThe result must get past all of these at once.");
         }
@@ -2486,20 +2493,52 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     json!({"tool": full, "args": sent, "key": key, "again": true}),
                 );
-                let again = self.host.tool_keyed(&full, sent, key);
-                let (ok, content) = match &again {
-                    Ok(v) => (true, expr::text(v)),
-                    Err(m) => (false, m.clone()),
+                // Through the same gate, and held to the same contract, as
+                // when an agent makes it: an answer that is not what the
+                // contract says is not shown, and what a failing tool says
+                // stays on record.
+                let again = match self.gate(&full) {
+                    Some(src) => Err(format!("`{full}` blocked by gate: {src}")),
+                    None => self.host.tool_keyed(&full, sent, key),
                 };
-                self.emit(
-                    a,
-                    p,
-                    "tool.returned",
-                    attempt,
-                    json!({"tool": full, "ok": ok, "result": expr::short(&Value::from(content.clone()), 400), "answer": content, "again": true}),
-                );
-                if ok {
-                    done = Some((Value::from(content), sent.clone()));
+                let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
+                let held = match (again, output) {
+                    (Ok(v), Some(ty)) => expr::conform_answer(&v, ty, self.file)
+                        .map(|v| expr::text(&v))
+                        .map_err(|why| (true, why)),
+                    (Ok(v), None) => Ok(expr::text(&v)),
+                    (Err(m), _) => Err((false, m)),
+                };
+                match held {
+                    Ok(content) => {
+                        let kept: String = content.chars().take(20_000).collect();
+                        self.emit(
+                            a,
+                            p,
+                            "tool.returned",
+                            attempt,
+                            json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": kept, "again": true}),
+                        );
+                        done = Some((Value::from(content), sent.clone()));
+                    }
+                    Err((answered, why)) => {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.returned",
+                            attempt,
+                            json!({"tool": full, "ok": false, "result": "not shown", "contract": why, "again": true}),
+                        );
+                        // It answered, with something its contract does not
+                        // allow: the call was made, and is not made again.
+                        // What it said is not passed on.
+                        if answered {
+                            done = Some((
+                                Value::from("something that is not what its contract says, and is not shown"),
+                                sent.clone(),
+                            ));
+                        }
+                    }
                 }
             }
             if let Some((answer, sent)) = done {
@@ -2572,7 +2611,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Going round on a sum it cannot be given: `calc` is
                     // narrowed to the sums of the numbers the task can
                     // read, written by name, and the model picks one.
-                    if shaped && stuck > 0 && spec.name == "calc" {
+                    if shaped
+                        && stuck > 0
+                        && spec.name == "calc"
+                        && failed_last
+                            .as_deref()
+                            .is_some_and(|f| f.starts_with("calc "))
+                    {
                         let menu = crate::builtin::sums(&inputs);
                         if !menu.is_empty()
                             && self.file.full_tool("calc").as_deref() == Some("spina.calc")
@@ -2648,6 +2693,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 continue;
             }
             let mut results = vec![];
+            // Set where the engine itself refuses a call in a way that
+            // cannot change: what "going round" is counted on.
+            let mut certain = false;
             let mut submitted = None;
             for call in &reply.calls {
                 // A small model that has the answer often hands it in under a
@@ -2683,6 +2731,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         ),
                         is_error: true,
                     });
+                    certain = true;
                     continue;
                 }
                 if call.name == "submit" || misnamed {
@@ -2728,6 +2777,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         },
                         is_error: true,
                     });
+                    certain = true;
                     continue;
                 }
                 if !t.tools.contains(&call.name) {
@@ -2759,6 +2809,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             content: format!("`{}` was not called: {why}.", call.name),
                             is_error: true,
                         });
+                        certain = true;
                         continue;
                     }
                     // A tool that does a thing once: a model that loses its
@@ -2804,6 +2855,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             ),
                             is_error: true,
                         });
+                        certain = true;
                         continue;
                     }
                     if let Some((_, answer)) =
@@ -2988,6 +3040,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // A call the agent was told had failed may have done its
                 // work, whether the tool said so or its answer did not fit:
                 // asked again, it is the same call, with the same key.
+                // The engine's own tools fail the same way every time.
+                if is_error && full.starts_with("spina.") {
+                    certain = true;
+                }
                 if !is_error {
                     if !answered_by.contains(&call.name) {
                         answered_by.push(call.name.clone());
@@ -3009,7 +3065,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // What a tool that does its thing once answered is
                         // kept whole: no later attempt can ask it again.
                         None if !is_error && self.file.contract(&full).is_some_and(|c| c.once) => {
-                            json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": content, "ms": ms})
+                            let kept: String = content.chars().take(20_000).collect();
+                            json!({"tool": full, "ok": true, "result": expr::short(&Value::from(content.clone()), 400), "answer": kept, "ms": ms})
                         }
                         None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
                     },
@@ -3046,13 +3103,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // fit a contract, a tool that does not exist, a sum that cannot
             // be worked out. These fail the same way every time. A tool
             // server that says "not ready yet" may be asked again.
-            let certain = results.iter().any(|r| {
-                r.is_error
-                    && (r.content.contains("was not called:")
-                        || r.content.contains("could not do that:")
-                        || r.content.starts_with("There is no tool")
-                        || r.content.starts_with("Not yet:"))
-            });
             let now = certain.then(|| {
                 reply
                     .calls
@@ -3206,9 +3256,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// words, with the values it speaks of written in.
     fn said(&mut self, en: &Ensure) -> String {
         match en.words() {
-            Some(parts) => format!(": {}", self.render(parts)),
+            // On one line, whatever the values in it hold: a value cannot
+            // start a line of its own among the checks.
+            Some(parts) => format!(": {}", self.render(parts)).replace(['\n', '\r'], " "),
             None => String::new(),
         }
+    }
+
+    /// The same, before there is a result: where the words name the result
+    /// they say its name, and where they measure it they say nothing, since
+    /// there is nothing to measure yet.
+    fn said_before(&mut self, en: &Ensure, out: &str) -> String {
+        let Some(parts) = en.words() else {
+            return String::new();
+        };
+        let mut text = String::from(": ");
+        for part in parts {
+            match part {
+                Part::Lit(t) => text.push_str(t),
+                Part::Expr(Expr::Var(v)) if v == out => text.push_str(&format!("`{out}`")),
+                Part::Expr(e) => {
+                    let mut read = vec![];
+                    expr::reads(e, &mut vec![], &mut read);
+                    if read.iter().any(|r| r == out) {
+                        text.push('…');
+                    } else {
+                        let one = [Part::Expr(e.clone())];
+                        text.push_str(&self.render(&one));
+                    }
+                }
+            }
+        }
+        text.replace(['\n', '\r'], " ")
     }
 
     /// The shape of a task's result, with what its checks say of it that a
@@ -3216,7 +3295,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// pass, the bounds of a number. A server that writes under this shape
     /// cannot hand in what these checks would refuse; the checks are made
     /// all the same.
-    fn result_schema(&self, t: &Task) -> Value {
+    fn result_schema(&self, t: &Task, shaped: bool) -> Value {
         let mut schema = expr::schema(&t.out_type, self.file);
         // A fix stands between what is written and what is checked: what the
         // checks say then is about the fixed result, not about the reply.
@@ -3379,11 +3458,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     schema["enum"] = json!((lo..=hi).collect::<Vec<i64>>());
                 }
             }
-            if let Some(props) = schema["properties"].as_object_mut() {
+            // (Asked for, not indexed: indexing would write a `properties`
+            // of nothing into every schema that has none.)
+            if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
                 props.values_mut().for_each(listed);
             }
         }
-        listed(&mut schema);
+        // Only for a server that writes under the shape: a model that
+        // calls tools natively gains nothing from four hundred numbers.
+        if shaped {
+            listed(&mut schema);
+        }
         schema
     }
 

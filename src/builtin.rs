@@ -415,7 +415,14 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
 /// written by name: what `calc` is narrowed to for a model that keeps
 /// writing a sum it cannot be given.
 pub fn sums(reads: &Value) -> Vec<String> {
-    let names = numbers_in(reads, "");
+    // Only names `calc` can read back.
+    let names: Vec<String> = numbers_in(reads, "")
+        .into_iter()
+        .filter(|n| {
+            n.chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        })
+        .collect();
     if names.len() < 2 || names.len() > 6 {
         return vec![];
     }

@@ -501,7 +501,9 @@ impl LiveHost {
             for t in req.tools {
                 system.push_str(&format!(
                     "- {}: {} Arguments: {}\n",
-                    t.name, t.description, t.schema
+                    t.name,
+                    t.description,
+                    brief(&t.schema)
                 ));
             }
         }
@@ -1122,5 +1124,29 @@ fn spec_of(t: &Value) -> ToolSpec {
         } else {
             json!({"type": "object"})
         },
+    }
+}
+
+/// A schema as it is written into a prompt: a range of whole numbers said as
+/// its values (for the server that writes under the shape) is said to the
+/// model as its least and its most, not as four hundred numbers.
+fn brief(schema: &Value) -> Value {
+    match schema {
+        Value::Object(m) => {
+            let long = m
+                .get("enum")
+                .and_then(Value::as_array)
+                .is_some_and(|e| e.len() > 12)
+                && m.contains_key("minimum")
+                && m.contains_key("maximum");
+            Value::Object(
+                m.iter()
+                    .filter(|(k, _)| !(long && k.as_str() == "enum"))
+                    .map(|(k, v)| (k.clone(), brief(v)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(brief).collect()),
+        other => other.clone(),
     }
 }

@@ -494,7 +494,8 @@ that could not be the answer.
 can be said in the shape of its result, and is: a text that may not be
 empty, `out.len <= N`, the bounds of a number (`y > 1900 && y < 2026`), the
 size of a list (`tags.len == 3`), a type's choices. A model server that
-writes under the shape cannot then hand in what these would refuse. The
+writes under the shape, and holds to all of it, cannot then hand in what
+these would refuse; how much a server holds to is said below. The
 checks are made all the same: the shape is a help, the check is the rule.
 Nothing is derived for a task with a `fix`: its checks are about the fixed
 result, not about what is written.
@@ -1076,9 +1077,10 @@ model turn at a time.
 
 1. The engine sends the model the system prompt, the goal, what the task may
    read, every `ensure` the result will be held to, and the task's tools only,
-   plus `submit` to hand in the result. A text with a value written into it
-   is spelled out (`"{what.errors} errors" is "60 errors"`), there and in
-   every refusal: braces alone say nothing to a model.
+   plus `submit` to hand in the result. A check that has a value written into
+   a text is shown with the value in place (`note.contains("60 errors")`),
+   quoted as one text whatever it holds; a refusal names the check as it is
+   written and says what the text was. Braces alone say nothing to a model.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
