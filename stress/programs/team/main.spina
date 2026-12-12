@@ -50,6 +50,7 @@ workflow watch(site: Text) -> Text {
   task measure -> stats: Stats {
     goal:  "Read the figures of the site {site} with read_stats and hand them in as they are"
     tools: [read_stats]
+    answer: [read_stats]
     ensure stats.day == site
     ensure stats.signups >= 0 && stats.errors >= 0
   }

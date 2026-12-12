@@ -399,6 +399,12 @@ pub struct Task {
     /// answered by, before it may hand in. Until then there is no `submit`
     /// to call.
     pub requires: Vec<String>,
+    /// `answer: [calc]`: tools whose answer may be the result. When one of
+    /// them answers with a value that, handed in, would pass every check,
+    /// it is handed in. A small model that works the sum out and then loses
+    /// its place does not have to write it down again; nothing is accepted
+    /// that the task's checks would refuse.
+    pub answer_from: Vec<String>,
     pub autonomy: Option<Autonomy>,
     /// `fix: line.first_words(5)`: what the engine does to the result before
     /// it is checked, each in turn. For what a program does exactly and an

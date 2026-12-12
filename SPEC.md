@@ -162,7 +162,12 @@ inserts a value; `\{` and `\}` write a brace.
 
 By convention `main.spina` holds what everyone shares (models, agents, roles)
 and each workflow, task or set of tools lives in a folder of its own. Starting a program without naming a
-workflow starts the one called `main`, otherwise the first.
+workflow starts the one called `main`, otherwise the first that may be started from
+outside: one of the program's top, or a module's marked `public`. From the command line
+and the server, a module's workflow that is not `public` is refused, named or not; the
+program reaches it through a workflow that runs it. (A run already begun goes on as its
+journal says; whoever can write a journal can also write the program, so this is no
+wall against them.)
 
 ## 2. Agents
 
@@ -431,13 +436,17 @@ Each one is a tool that takes `args: List<Text>` and answers what it
 printed. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
-the call's key in `SPINA_CALL_KEY`; an argument holding a `..`, or a path
+the call's key in `SPINA_CALL_KEY` and a mark of its own in `SPINA_CALL`; an argument holding a `..`, or a path
 from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
 one-letter options such as `-uo/x`), or one that goes through a link, is
 refused; at its `timeout` it is stopped with everything it started, and
-it is read up to 400 KB. A program that leaves its group on purpose
-(`setsid`, a daemon) is beyond the engine's reach: the call still ends at
-its time, but that program keeps running. A set with `allow` lists programs and nothing
+it is read up to 400 KB. A program that leaves its group (`setsid`, a
+daemon) still carries the call's mark: on Linux, the engine finds it by that
+and stops it when the call ends. What runs without the mark is beyond its
+reach: a program that drops its environment, and work handed to something
+already running (`sudo` with its own environment, `systemd-run`, `docker
+run -d`, a tmux server). The call still ends at its time; that program keeps
+running. A set with `allow` lists programs and nothing
 else. Ending well is an answer, and so is ending with 1 and nothing on the
 error output (`grep` finding nothing); anything else, a signal included, is
 a failure. This keeps mistakes
@@ -635,6 +644,23 @@ never does, the task fails and its people are told. An open task (`explore`) can
 each candidate would call it. Where the agent calls tools natively the list
 it is offered stays the same from turn to turn, and the rule is held by the
 engine alone.
+
+`answer: [calc]` names tools whose answer may be the result. When one of
+them answers with a value that, handed in, would pass the result's type and
+every `ensure`, it is handed in, as if the agent had: a small model that
+works a sum out with `calc` and then loses its place is done all the same.
+An answer that would not pass is only an answer. Its checks are asked of
+every answer, so they must cost nothing: a task with `answer` and a `check`
+or a `judge` among its `ensure` is refused, and so is one with no `ensure`.
+
+```
+task compute -> total: Int {
+  goal: "The total in cents: {order.quantity} times {order.unit_cents}"
+  tools: [calc]
+  answer: [calc]
+  ensure total == order.quantity * order.unit_cents
+}
+```
 
 **`example`.** One result of the right form, shown to the agent as form and
 not as the answer: `example: "Tools that last!"`, or a record. It is a value

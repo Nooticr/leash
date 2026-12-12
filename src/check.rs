@@ -1956,6 +1956,43 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
+        for name in &t.answer_from {
+            if !t.tools.contains(name) {
+                self.err(
+                    t.line,
+                    format!(
+                        "task `{}` takes its answer from `{name}`, which is not one of its `tools`",
+                        t.name
+                    ),
+                );
+            }
+        }
+        // An answer taken from a tool is held to the task's checks before it
+        // is taken, and only checks that cost nothing can be asked that
+        // often: with a `check` or a `judge`, the agent hands in itself.
+        if !t.answer_from.is_empty()
+            && t.ensures.iter().any(|e| match e {
+                Ensure::Judge(..) => true,
+                Ensure::Expr(e, _, _) => crate::expr::has_check(e),
+            })
+        {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}` takes its answer from a tool, so its checks are asked of every answer: a `check` or a `judge` among them would be paid for each time; hand in with `submit` instead",
+                    t.name
+                ),
+            );
+        }
+        if !t.answer_from.is_empty() && t.ensures.is_empty() {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}` takes its answer from a tool: say with `ensure` which answer is the result, or any answer would be",
+                    t.name
+                ),
+            );
+        }
         for name in &t.requires {
             if !t.tools.contains(name) {
                 self.err(

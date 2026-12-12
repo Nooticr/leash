@@ -10480,6 +10480,74 @@ api web {
         ],
         true,
     );
+    // A private tool reached through a check (#20) is refused the same way.
+    let text = play(
+        "a_private_tool_checked_from_outside",
+        &[
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task t(u: Text) -> note: Text {
+  goal: "x {u}"
+  ensure check page(slug: u).contains(note)
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run t("home") -> n
+  ensure n.exists
+  return n
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+            ),
+        ],
+        false,
+    );
+    assert!(text.contains("private to `secret::t`"), "{text}");
+    // A rule's inputs stay with the rule: the next item's `short` is its
+    // module's own (#20).
+    play(
+        "a_rules_inputs_stay_with_it",
+        &[
+            (
+                "m/x.spina",
+                r#"rule short(t: Text) = t.len < 100
+rule named(short: Text) = short.len > 0
+public workflow go(n: Text) -> Text {
+  on fail { notify owner "x"  abort }
+  ensure short(n)
+  return n
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"use roles { owner }
+rule short(t: Text) = t.len < 2
+main {
+  on fail { notify owner "x"  abort }
+  run m::x::go("Ana") -> out
+  ensure out.exists
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == "Ana"
+}
+"#,
+            ),
+        ],
+        true,
+    );
     let text = play(
         "a_private_tool_called_from_outside",
         &[
@@ -10508,4 +10576,86 @@ main {
         false,
     );
     assert!(text.contains("private to `secret::t`"), "{text}");
+}
+
+// `answer: [calc]`: a small model works the sum out with the tool and then
+// loses its place. An answer that would pass every check is the result; one
+// that would not is only an answer.
+#[test]
+fn a_tools_answer_that_passes_the_checks_is_handed_in() {
+    let src = |url: &str, extra: &str| {
+        format!(
+            r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 4 }}
+use roles {{ owner }}
+use tools {{ calc }}
+workflow main(quantity: Int = 3, unit: Int = 4250) -> Int {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task compute -> total: Int {{
+    goal: "The total in cents: {{quantity}} times {{unit}}"
+    tools: [calc]
+    {extra}
+    ensure total == quantity * unit
+  }}
+  ensure total > 0
+  return total
+}}"#
+        )
+    };
+    // A wrong sum first (only an answer), then the right one: taken, and no
+    // fourth turn is asked for.
+    let script = || {
+        vec![
+            said(r#"{"tool": "calc", "args": {"expression": "3 + 4250"}}"#),
+            said(r#"{"tool": "calc", "args": {"expression": "3 * 4250"}}"#),
+            said(r#"{"tool": "calc", "args": {"expression": "1 + 1"}}"#),
+            said(r#"{"tool": "calc", "args": {"expression": "2 + 2"}}"#),
+        ]
+    };
+    let (url, seen) = model_server(script());
+    let p = accepted(&src(&url, "answer: [calc]"));
+    let journal = scratch("answer-from.jsonl");
+    let r = Engine::live(&p)
+        .journal(&journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == &json!(12750)),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    let j = std::fs::read_to_string(&journal).unwrap();
+    assert!(j.contains("\"output.taken\""));
+    // Without it, the same agent never hands in, and the task fails.
+    let (url, _) = model_server(script());
+    let p = accepted(&src(&url, ""));
+    let r = Engine::live(&p)
+        .journal(&scratch("answer-not.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(!matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    // `total = ...` and `total == ...`: what is wanted is the sum on the
+    // right, and the right sum is the result.
+    for e in ["total == quantity * unit", "total = quantity * unit"] {
+        let (url, _) = model_server(vec![said(&format!(
+            r#"{{"tool": "calc", "args": {{"expression": "{e}"}}}}"#
+        ))]);
+        let p = accepted(&src(&url, "answer: [calc]"));
+        let r = Engine::live(&p)
+            .journal(&scratch("answer-eq.jsonl"))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(
+            matches!(&r.outcome, Outcome::Done(v) if v == &json!(12750)),
+            "{e}: {:?}",
+            r.outcome
+        );
+    }
+    // The tool is one of the task's; a check that costs a call is refused.
+    refused(
+        &src("http://x", "answer: [word_count]"),
+        "not one of its `tools`",
+    );
 }

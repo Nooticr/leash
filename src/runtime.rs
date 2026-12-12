@@ -3040,7 +3040,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 } else {
                     crate::builtin::call_reading(
                         &full,
-                        &call.args,
+                        &sum_for(&full, &call.args, &t.out_name),
                         &inputs,
                         self.file.root.as_deref(),
                         self.host.writes_files(),
@@ -3147,6 +3147,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         ),
                         turns,
                     ));
+                }
+                // `answer: [calc]`: an answer that, handed in, would pass
+                // every check of the task is handed in. Asked quietly: an
+                // answer that would not is only an answer, as before.
+                if !is_error && submitted.is_none() && t.answer_from.contains(&call.name) {
+                    let v = serde_json::from_str::<Value>(content.trim())
+                        .unwrap_or_else(|_| Value::from(content.trim()));
+                    if self.would_pass(t, &v) {
+                        self.emit(
+                            a,
+                            p,
+                            "output.taken",
+                            attempt,
+                            json!({"from": call.name, "output": v}),
+                        );
+                        submitted = Some(v);
+                    }
                 }
                 results.push(ToolResult {
                     id: call.id.clone(),
@@ -3687,6 +3704,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// Whether `v`, handed in, would be the task's result: its type, and
+    /// every check, which for a task that takes its answer from a tool cost
+    /// nothing (the compiler sees to it). Nothing is written down.
+    fn would_pass(&mut self, t: &'a Task, v: &Value) -> bool {
+        if conform(v, &t.out_type, self.file).is_err() {
+            return false;
+        }
+        if !t.allow_empty && v.as_str().is_some_and(|s| s.trim().is_empty()) {
+            return false;
+        }
+        self.scopes
+            .push(HashMap::from([(t.out_name.clone(), v.clone())]));
+        let ok = t.ensures.iter().all(|en| match en {
+            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+                matches!(self.eval(e), Ok(Value::Bool(true)))
+            }
+            _ => false,
+        });
+        self.scopes.pop();
+        ok
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn finish(
         &mut self,
@@ -3799,5 +3838,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(m) => self.emit(&a, &p, "output.rejected", asked, json!({"reason": m})),
             }
         }
+    }
+}
+
+/// `calc` asked for `total = quantity * unit` or `total == ...`, where
+/// `total` is the result the task hands in: a small model writing down what
+/// it wants. What is wanted is the sum on the right, and that is what is
+/// worked out. Any other expression goes as it was.
+fn sum_for(tool: &str, args: &Value, result: &str) -> Value {
+    let Some(e) = args.get("expression").and_then(Value::as_str) else {
+        return args.clone();
+    };
+    if tool != "spina.calc" {
+        return args.clone();
+    }
+    let t = e.trim_start();
+    let Some(rest) = t.strip_prefix(result) else {
+        return args.clone();
+    };
+    let rest = rest.trim_start();
+    let right = rest
+        .strip_prefix("==")
+        .or_else(|| rest.strip_prefix('=').filter(|r| !r.starts_with('=')));
+    match right {
+        Some(r) if !r.trim().is_empty() => {
+            let mut a = args.clone();
+            a["expression"] = Value::from(r.trim());
+            a
+        }
+        _ => args.clone(),
     }
 }

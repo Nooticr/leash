@@ -68,6 +68,40 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
         let Some(name) = ident(toks.get(i)) else {
             continue;
         };
+        // An item with no braces of its own (`rule r(x: T) = ...`, `type K
+        // = "a" | "b"`, `let m = ...`) ends where the next item begins: what
+        // it binds stays with it.
+        if depth == 0
+            && matches!(
+                name.as_str(),
+                "workflow"
+                    | "agent"
+                    | "type"
+                    | "rule"
+                    | "tools"
+                    | "api"
+                    | "signal"
+                    | "handlers"
+                    | "task"
+                    | "let"
+                    | "main"
+                    | "test"
+                    | "use"
+                    | "policy"
+                    | "team"
+                    | "import"
+                    | "public"
+                    | "private"
+            )
+            && !(i > 0
+                && matches!(
+                    ident(toks.get(i - 1)).as_deref(),
+                    Some("public" | "private")
+                ))
+        {
+            current += 1;
+            block[i] = current;
+        }
         let before = if i > 0 { ident(toks.get(i - 1)) } else { None };
         let kw = before.as_deref().unwrap_or("");
         let opens =
@@ -2378,6 +2412,7 @@ impl<'s> Parser<'s> {
             tools: vec![],
             reads: vec![list.clone()],
             requires: vec![],
+            answer_from: vec![],
             autonomy: t.autonomy,
             fixes: vec![],
             example: None,
@@ -2450,6 +2485,7 @@ impl<'s> Parser<'s> {
             tools: vec![],
             reads: vec![],
             requires: vec![],
+            answer_from: vec![],
             autonomy: None,
             fixes: vec![],
             example: None,
@@ -2489,6 +2525,8 @@ impl<'s> Parser<'s> {
                 t.reads = self.ident_list()?;
             } else if self.setting("requires")? {
                 t.requires = self.ident_list()?;
+            } else if self.setting("answer")? {
+                t.answer_from = self.ident_list()?;
             } else if self.setting("explore")? {
                 self.explore.0 = Some(self.int()?);
             } else if self.setting("pick")? {

@@ -281,9 +281,10 @@ impl Program {
             // The tools of a set that is not public, named from outside its
             // module: the same refusal.
             let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
-            // Only where a tool is named: after `call`, and in a list of
-            // tools (`tools: [...]`, `requires: [...]`, `use: [...]`). An
-            // input or a field that happens to share its name is not it.
+            // Only where a tool is named: after `call` and `check`, in a
+            // test's `calls` and `tool ... returns`, and in a list of tools
+            // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
+            // [...]`). An input or a field that shares its name is not it.
             let toks = crate::lexer::lex(&src).unwrap_or_default();
             let mut in_list = false;
             for (i, t) in toks.iter().enumerate() {
@@ -295,11 +296,12 @@ impl Program {
                 if is(i, "[") {
                     in_list = i >= 2
                         && is(i - 1, ":")
-                        && matches!(word(i - 2), Some("tools" | "requires" | "use"));
+                        && matches!(word(i - 2), Some("tools" | "requires" | "use" | "answer"));
                 } else if is(i, "]") {
                     in_list = false;
                 }
-                let named_as_tool = in_list || (i > 0 && word(i - 1) == Some("call"));
+                let named_as_tool = in_list
+                    || (i > 0 && matches!(word(i - 1), Some("call" | "check" | "calls" | "tool")));
                 if !named_as_tool {
                     continue;
                 }
@@ -473,7 +475,21 @@ impl Program {
     /// Runs the program starts itself (a schedule, `spawn`, a signal) are not
     /// asked here.
     pub fn startable(&self, name: Option<&str>) -> Result<&ast::Workflow, String> {
-        let wf = self.workflow(name)?;
+        // Not named: `main`, else the first that may be started from here.
+        let wf = match name {
+            None => match self.file.workflow("main") {
+                Some(w) => w,
+                None => self
+                    .file
+                    .workflows
+                    .iter()
+                    .find(|w| !w.name.contains("::") || self.file.public.contains(&w.name))
+                    .ok_or_else(|| {
+                        "this program has no workflow to start from outside: write `main { ... }`, or `public` before a module's workflow".to_string()
+                    })?,
+            },
+            Some(_) => self.workflow(name)?,
+        };
         if let Some((home, _)) = wf.name.rsplit_once("::") {
             if !self.file.public.contains(&wf.name) {
                 return Err(format!(
