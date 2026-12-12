@@ -2,60 +2,238 @@
   "name": "Spina",
   "scopeName": "source.spina",
   "patterns": [
-    { "include": "#comment" },
-    { "include": "#string" },
-    { "include": "#declaration" },
-    { "include": "#step" },
-    { "include": "#setting" },
-    { "include": "#keyword" },
-    { "include": "#constant" },
-    { "include": "#type" },
-    { "include": "#number" },
-    { "include": "#operator" }
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#macro"
+    },
+    {
+      "include": "#path"
+    },
+    {
+      "include": "#step"
+    },
+    {
+      "include": "#action"
+    },
+    {
+      "include": "#setting"
+    },
+    {
+      "include": "#call"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#constant"
+    },
+    {
+      "include": "#env"
+    },
+    {
+      "include": "#type"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#operator"
+    }
   ],
   "repository": {
-    "comment": { "name": "comment.line.double-slash.spina", "match": "//.*$" },
+    "comment": {
+      "name": "comment.line.double-slash.spina",
+      "match": "//.*$"
+    },
     "string": {
       "name": "string.quoted.double.spina",
       "begin": "\"",
       "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.spina", "match": "\\\\[n\"\\\\{}]" },
+        {
+          "name": "constant.character.escape.spina",
+          "match": "\\\\[n\"\\\\{}]"
+        },
         {
           "name": "meta.interpolation.spina",
           "begin": "\\{",
           "end": "\\}",
-          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.spina" } },
-          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.spina" } },
-          "patterns": [{ "name": "variable.other.spina", "match": "[\\p{L}_][\\p{L}\\p{N}_.]*" }]
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.spina"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.spina"
+            }
+          },
+          "patterns": [
+            {
+              "name": "variable.other.spina",
+              "match": "[\\p{L}_][\\p{L}\\p{N}_.]*"
+            }
+          ]
         }
       ]
     },
     "declaration": {
-      "match": "\\b(workflow|task|agent|tools|handlers|type|test|rule|signal|api|tool)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
-      "captures": {
-        "1": { "name": "keyword.declaration.spina" },
-        "2": { "name": "entity.name.function.spina" }
-      }
+      "patterns": [
+        {
+          "match": "\\b(type)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.spina storage.type.spina"
+            },
+            "2": {
+              "name": "entity.name.type.spina"
+            }
+          }
+        },
+        {
+          "match": "\\b(signal)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.spina storage.type.spina"
+            },
+            "2": {
+              "name": "entity.name.type.spina"
+            }
+          }
+        },
+        {
+          "match": "\\b(workflow|task|rule|tool|test)\\s+([\\p{L}_][\\p{L}\\p{N}_]*(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.fn.spina storage.type.spina"
+            },
+            "2": {
+              "name": "entity.name.function.spina"
+            }
+          }
+        },
+        {
+          "match": "\\b(agent|tools|api|handlers)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.struct.spina storage.type.spina"
+            },
+            "2": {
+              "name": "entity.name.type.struct.spina"
+            }
+          }
+        },
+        {
+          "match": "\\b(let)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.let.spina storage.type.spina"
+            },
+            "2": {
+              "name": "variable.other.spina"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(main)\\b",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.main.spina"
+            }
+          }
+        },
+        {
+          "match": "\\b(team|policy)\\b(?=\\s*\\{)",
+          "name": "keyword.declaration.struct.spina storage.type.spina"
+        },
+        {
+          "match": "\\b(use|import)\\b",
+          "name": "keyword.other.use.spina"
+        },
+        {
+          "match": "\\b(public|private)\\b",
+          "name": "storage.modifier.visibility.spina"
+        },
+        {
+          "match": "^\\s*(test)\\b(?=\\s*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.fn.spina storage.type.spina"
+            }
+          }
+        }
+      ]
     },
     "step": {
       "name": "keyword.control.spina",
-      "match": "\\b(let|say|wait|fail|call|run|start|await|spawn|schedule|cron|every|zone|overlap|ask|for|in|parallel|if|else|repeat|up|to|until|yield|return|ensure|check|judge|import|use)\\b"
+      "match": "\\b(if|else|for|in|parallel|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait)\\b"
     },
     "setting": {
-      "match": "\\b(label|goal|tools|reads|explore|pick|by|agent|system|autonomy|budget|access|show|timeout|provider|model|thinking|url|key|max_turns|max_tokens|tool_calls|price|input|output|currency|credits|time|decide|watch)(?=\\s*:)",
-      "name": "variable.parameter.spina"
+      "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",
+      "captures": {
+        "1": {
+          "name": "variable.other.member.spina"
+        }
+      }
     },
     "keyword": {
-      "name": "keyword.other.spina",
-      "match": "\\b(public|private|main|local|team|metric|target|emit|post|signal|policy|approve|limit|verified|only|once|escalate|fix|empty|requires|example|allow|root|serve|huggingface|download|await|approves|within|most|calls|output|input|describe|per|day|begun|turns|money|on|fail|error|finalize|event|before|after|gate|tool_call|require|retry|then|notify|call|log|abort|provide|given|tool|returns|calls|answer|with|later|expect|called|as|roles|context)\\b"
+      "name": "storage.modifier.spina",
+      "match": "\\b(verified|only|once|local|within|most|per|metric|target)\\b"
     },
     "constant": {
       "name": "constant.language.spina",
-      "match": "\\b(true|false|auto|done|failed|waiting|refused|approve|reject|anthropic|openai|http|off|low|medium|high|xhigh|max)\\b"
+      "match": "\\b(true|false|auto|done|failed|waiting|refused|reject|anthropic|openai|http|off|low|medium|high|xhigh|max)\\b"
     },
-    "type": { "name": "support.type.spina", "match": "\\b(Text|Int|Bool|Url|Approval|List|\\p{Lu}[\\p{L}\\p{N}_]*)\\b" },
-    "number": { "name": "constant.numeric.spina", "match": "\\b\\d+(s|m|h|d)?\\b" },
-    "operator": { "name": "keyword.operator.spina", "match": "->|=>|==|!=|>=|<=|&&|\\|\\||[<>!+\\-*=]" }
+    "type": {
+      "name": "entity.name.type.spina",
+      "match": "\\b(\\p{Lu}[\\p{L}\\p{N}_]*)\\b"
+    },
+    "number": {
+      "name": "constant.numeric.spina",
+      "match": "\\b\\d+(\\.\\d+)?(s|m|h|d)?\\b"
+    },
+    "operator": {
+      "name": "keyword.operator.spina",
+      "match": "->|=>|==|!=|>=|<=|&&|\\|\\||[<>!+\\-*=]"
+    },
+    "action": {
+      "name": "keyword.other.spina",
+      "match": "\\b(run|call|start|spawn|ask|ensure|check|judge|emit|post|notify|escalate|schedule|cron|every|zone|overlap|on|before|after|gate|approve|approves|limit|require|log|expect|given|returns|calls|called|as)\\b"
+    },
+    "macro": {
+      "name": "entity.name.function.macro.spina",
+      "match": "\\b(say|huggingface::download|huggingface)\\b"
+    },
+    "call": {
+      "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.spina"
+        }
+      }
+    },
+    "path": {
+      "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)(::)",
+      "captures": {
+        "1": {
+          "name": "entity.name.namespace.spina"
+        },
+        "2": {
+          "name": "keyword.operator.namespace.spina"
+        }
+      }
+    },
+    "env": {
+      "name": "constant.other.caps.spina",
+      "match": "\\b[A-Z][A-Z0-9_]{2,}\\b"
+    }
   }
 }

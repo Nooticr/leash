@@ -2,7 +2,7 @@
   "name": "spina-language",
   "displayName": "Spina",
   "description": "Syntax colouring for Spina, the workflow language for agents",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engines": {
     "vscode": "^1.80.0"
   },
