@@ -95,6 +95,7 @@ workflow celebrate(spike: Spike) -> Text {
     goal:  "Publish this text with publish_post, for the day {spike.day}, then hand in the link it gives back: {text}"
     tools: [publish_post]
     requires: [publish_post]
+    answer:   [publish_post]
     ensure link.starts_with("https://")
   }
 
