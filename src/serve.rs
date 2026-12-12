@@ -79,8 +79,10 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
             if path.extension().is_none_or(|x| x != "jsonl") {
                 continue;
             }
-            let waiting =
-                crate::status(&path.to_string_lossy()).is_ok_and(|s| s["state"] == "waiting");
+            // A run held back by a changed tool is looked at again too: it
+            // goes on by itself once a person has locked the tools again.
+            let waiting = crate::status(&path.to_string_lossy())
+                .is_ok_and(|s| s["state"] == "waiting" || s["state"] == "held");
             if waiting {
                 spawn_run(&sweeper, id, None);
             }
@@ -134,7 +136,11 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
                             name.starts_with(&prefix)
                                 && name.ends_with(".jsonl")
                                 && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
-                                    st["state"] != "done" && st["state"] != "failed"
+                                    // A held run is not at work: it does not
+                                    // keep the next one from beginning.
+                                    st["state"] != "done"
+                                        && st["state"] != "failed"
+                                        && st["state"] != "held"
                                 })
                         })
                     });
@@ -475,7 +481,7 @@ fn resume_unfinished(server: &Arc<Server>) {
             continue;
         }
         let state = crate::status(&path.to_string_lossy()).ok();
-        if state.is_some_and(|s| s["state"] == "running") {
+        if state.is_some_and(|s| s["state"] == "running" || s["state"] == "held") {
             println!("spina: resuming run {id}");
             spawn_run(server, id, None);
         }

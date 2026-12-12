@@ -509,8 +509,16 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
     let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
+    // Held back by the host (a locked tool that changed) and not picked up
+    // since: anything the run does afterwards means it is no longer held.
+    let mut held = Value::Null;
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
+        match ev["kind"].as_str().unwrap_or("") {
+            "run.held" => held = ev["data"]["reason"].clone(),
+            "notify.sent" => {}
+            _ => held = Value::Null,
+        }
         let s = match ev["kind"].as_str().unwrap_or("") {
             "run.done" => {
                 run = "done";
@@ -540,6 +548,10 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let pending: Vec<Value> = j.pending().iter().map(|e| e["data"].clone()).collect();
     if run == "running" && !pending.is_empty() {
         run = "waiting";
+    }
+    if !held.is_null() && run != "done" && run != "failed" {
+        run = "held";
+        reason = held;
     }
     let steps: Vec<Value> = order
         .iter()

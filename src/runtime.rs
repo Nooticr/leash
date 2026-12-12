@@ -640,7 +640,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let at = self.journal.with(|j| {
                 j.events
                     .iter()
-                    .filter(|e| e["kind"] != "notify.sent")
+                    .filter(|e| e["kind"] != "notify.sent" && e["kind"] != "run.held")
                     .count()
             });
             let was = self.trigger;
@@ -653,6 +653,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     &format!("`{}` was not picked up: {why}", wf.name),
                 );
             }
+            // On record too: whoever looks at the run sees that it is held
+            // and why, not a run that seems to be going on.
+            self.emit(
+                "1",
+                &wf.name,
+                "run.held",
+                self.trigger,
+                json!({"reason": why}),
+            );
             self.trigger = was;
             return Outcome::Waiting;
         }

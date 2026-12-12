@@ -56,8 +56,9 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 41] = [
+pub const EVENT_KINDS: [&str; 42] = [
     "output.fixed",
+    "run.held",
     "run.migrated",
     "run.spawned",
     "said",

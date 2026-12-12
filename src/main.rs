@@ -828,6 +828,9 @@ fn cmd_status(path: &str) -> Result<i32, String> {
     if let Some(o) = s["origin"].as_object() {
         println!("begun by: {}", origin_line(o));
     }
+    if let Some(why) = s["reason"].as_str() {
+        println!("why: {why}");
+    }
     let c = &s["cost"];
     if c.is_object() {
         println!(

@@ -330,7 +330,10 @@ is not asked a second time. If a tool is no longer what was locked, or was
 let in after the lock was written, nothing is played and no model is called.
 A new run is put on record as failed and its people are told, like for any
 failure; a run that was under way stays as it was, its people are told, and
-it is picked up once a person has read what changed and locked again.
+it is picked up once a person has read what changed and locked again. Until
+then it is `held` (`run.held`, with the reason): `spina status` and the
+server say so, the server looks at it again every half minute, and a
+schedule does not wait behind it.
 The lock is committed with the program. An `api` has no entry in it: its
 tools are the program's own words, and the plan's fingerprint covers them.
 
@@ -1108,9 +1111,6 @@ come, in order of authority, from:
   that began it is not told.
 - **An open task** fails if one candidate cannot meet the task's checks: all N
   must get there for one to be picked.
-- **A run that was under way when a locked tool changed** stays as it was
-  and its people are told, but `spina status` still shows it running, and a
-  schedule whose last run is in that state waits for it.
 - **An empty text** is refused as a task's whole result, not inside a record
   or a list.
 - **A tool's contract**: its types and the server's own schema are not

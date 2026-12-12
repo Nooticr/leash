@@ -7611,6 +7611,13 @@ workflow main() -> Text {{
     // Asked again, the owner is not told a second time.
     let _ = go();
     assert_eq!(kinds(&j).iter().filter(|x| *x == "notify.sent").count(), 1);
+    // Whoever looks at the run sees it held, and why.
+    let st = spina::status(&j).unwrap();
+    assert_eq!(st["state"], "held");
+    assert!(
+        st["reason"].as_str().unwrap().contains("web.fetch_page"),
+        "{st}"
+    );
 
     // A person reads what changed and locks again: the run goes on to its end.
     spina::tools_lock::lock(&p).unwrap();
