@@ -58,6 +58,10 @@ pub struct TurnRequest<'c> {
     /// Everything visible where the task stands. A scripted host answers
     /// from it; a model is not sent it.
     pub scope: &'c Value,
+    /// How many times running the agent has just made the very call that
+    /// had just failed. A model served locally is then asked with more
+    /// variety, so that it does not say the same thing again.
+    pub stuck: u32,
 }
 
 #[derive(Debug, Clone, Default)]

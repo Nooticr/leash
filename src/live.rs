@@ -555,6 +555,11 @@ impl LiveHost {
         if let Some(n) = a.max_tokens {
             body["max_tokens"] = json!(n);
         }
+        // Stuck on the same failing call: asked with more variety, so the
+        // next reply is not the last one again.
+        if req.stuck > 0 {
+            body["temperature"] = json!((0.5 * req.stuck as f64).min(1.5));
+        }
         let base = a
             .url
             .as_deref()
@@ -992,6 +997,7 @@ impl Host for LiveHost {
                 tools: &tools,
                 inputs: &Value::Null,
                 scope: &Value::Null,
+                stuck: 0,
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);

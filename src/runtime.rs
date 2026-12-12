@@ -2394,6 +2394,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The tools this attempt has called and been answered by: what the
         // task `requires` is held against it.
         let mut answered_by: Vec<String> = vec![];
+        // The call that failed last, and how many times running it has been
+        // made again as it was.
+        let mut failed_last: Option<String> = None;
+        let mut stuck = 0u32;
         let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
         let mut turns = 0i64;
 
@@ -2458,6 +2462,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     system: &system,
                     messages: &messages,
                     tools: &offered,
+                    stuck,
                     inputs: &inputs,
                     scope: &scope,
                 })
@@ -2847,6 +2852,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     )),
                     Err(m) => Err(Fault::Attempt(m, turns)),
                 };
+            }
+            // The very calls that had just failed, made again as they were:
+            // the model is going round. It is asked with more variety, and
+            // after a few rounds the attempt ends there, with its turns left
+            // for the next one, which is told what went wrong.
+            let now = results.iter().any(|r| r.is_error).then(|| {
+                reply
+                    .calls
+                    .iter()
+                    .map(|c| format!("{} {}", c.name, canonical(&c.args)))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+            stuck = match (&now, &failed_last) {
+                (Some(a), Some(b)) if a == b => stuck + 1,
+                _ => 0,
+            };
+            failed_last = now;
+            if stuck >= 3 {
+                let said = results
+                    .iter()
+                    .find(|r| r.is_error)
+                    .map(|r| expr::short(&Value::from(r.content.clone()), 200))
+                    .unwrap_or_default();
+                return Err(Fault::Attempt(
+                    format!(
+                        "made the same call {} times running although it had failed each time: {said}",
+                        stuck + 1
+                    ),
+                    turns,
+                ));
             }
             messages.push(Msg::ToolResults(results));
         }

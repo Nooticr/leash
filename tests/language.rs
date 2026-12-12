@@ -8749,3 +8749,66 @@ workflow main() -> Text {{
         "{last}"
     );
 }
+
+#[test]
+fn an_agent_going_round_on_a_failing_call_is_stopped_and_asked_differently() {
+    struct Round(Vec<u32>);
+    impl Host for &mut Round {
+        fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+            self.0.push(req.stuck);
+            Ok(Turn {
+                calls: vec![ToolCall {
+                    id: "c".into(),
+                    name: "calc".into(),
+                    args: json!({"expression": "total * 2"}),
+                }],
+                ..Default::default()
+            })
+        }
+        fn tool_spec(&mut self, full: &str) -> ToolSpec {
+            open_spec(full)
+        }
+        fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+            Ok(json!(1))
+        }
+        fn judge(
+            &mut self,
+            _: &spina::ast::AgentDecl,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> Option<bool> {
+            Some(true)
+        }
+        fn handler(&mut self, _: &Call) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let p = accepted(
+        r#"
+agent a { provider: http url: "http://agent.invalid" max_turns: 12 }
+use roles { owner }
+use tools { calc }
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  n: Text = task t { goal: "g" tools: [calc] ensure n.exists }
+  ensure n.exists
+  return n
+}"#,
+    );
+    let mut host = Round(vec![]);
+    let j = scratch("round.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    // Four turns of twelve: the attempt ends when the round is plain, and
+    // says what kept failing. Each turn was asked with more variety.
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("4 times running") && m.contains("`total` is not a number")),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(host.0, [0, 0, 1, 2]);
+}
