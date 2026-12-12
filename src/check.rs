@@ -56,7 +56,8 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 40] = [
+pub const EVENT_KINDS: [&str; 41] = [
+    "output.fixed",
     "run.migrated",
     "run.spawned",
     "said",
@@ -151,6 +152,18 @@ pub fn check(f: &File) -> Vec<String> {
         }
     }
     for t in &f.types {
+        // A type that is one of a few texts: each said once, none of them empty.
+        let mut said = HashSet::new();
+        for choice in &t.choices {
+            if choice.trim().is_empty() {
+                c.err(
+                    t.line,
+                    format!("type `{}`: a choice cannot be an empty text", t.name),
+                );
+            } else if !said.insert(choice) {
+                c.err(t.line, format!("type `{}` says {choice:?} twice", t.name));
+            }
+        }
         let mut fields = HashSet::new();
         for (name, ty) in &t.fields {
             c.ty(ty, t.line);
@@ -1178,6 +1191,20 @@ impl<'a> Checker<'a> {
         for a in acts {
             let (this, name) = match a {
                 Action::Retry(_) => (0, "retry"),
+                Action::Escalate(agent) => {
+                    if self.f.agent(agent).is_none() {
+                        let known: Vec<&str> =
+                            self.f.agents.iter().map(|a| a.name.as_str()).collect();
+                        self.err(
+                            line,
+                            format!(
+                                "`escalate to {agent}`: no agent of that name (there is: {})",
+                                known.join(", ")
+                            ),
+                        );
+                    }
+                    (0, "escalate")
+                }
                 Action::Notify(..) => (1, "notify"),
                 Action::Ask(..) => (2, "ask"),
                 Action::Abort => (2, "abort"),
@@ -1197,11 +1224,11 @@ impl<'a> Checker<'a> {
             if this < stage || (this == 2 && stage == 2) || (this == 0 && stage == 0 && heard) {
                 self.err(
                     line,
-                    format!("`on fail` is played in this order: `retry`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),
+                    format!("`on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),
                 );
             }
             stage = this.max(stage);
-            if this == 0 {
+            if matches!(a, Action::Retry(_)) {
                 // A second `retry` is as out of place as a late one.
                 if acts
                     .iter()
@@ -1817,6 +1844,16 @@ impl<'a> Checker<'a> {
             self.parts(s, scopes, t.line);
         }
         scopes.push(HashSet::from([t.out_name.clone()]));
+        for (fix, src) in &t.fixes {
+            // The engine's own gesture on the result: it reaches no tool.
+            if crate::expr::has_check(fix) {
+                self.err(
+                    t.line,
+                    format!("`fix: {src}` calls a tool: a fix is worked out from the result alone"),
+                );
+            }
+            self.names(fix, scopes, &mut vec![], t.line);
+        }
         for en in &t.ensures {
             self.ensure(en, scopes, t.line);
         }
@@ -1950,8 +1987,8 @@ impl<'a> Checker<'a> {
                     "map" => self.err(line, "`.map` takes what each item becomes: `.map(x => ...)`".into()),
                     "count" if lambda => {}
                     "count" => self.err(line, "`.count` takes a condition: `.count(x => ...)`".into()),
-                    "or" | "split" | "take" | "skip" if value => {}
-                    "or" | "split" | "take" | "skip" => self.err(line, format!("`.{method}` takes one value")),
+                    "or" | "split" | "take" | "skip" | "first_words" if value => {}
+                    "or" | "split" | "take" | "skip" | "first_words" => self.err(line, format!("`.{method}` takes one value")),
                     "replace" if matches!(args.as_slice(), [Arg::Expr(_), Arg::Expr(_)]) => {}
                     "replace" => self.err(line, "`.replace` takes what to find and what to put: `.replace(\"a\", \"b\")`".into()),
                     "join" if value => {}

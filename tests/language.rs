@@ -2749,9 +2749,15 @@ fn model_server(replies: Vec<Value>) -> (String, std::sync::Arc<std::sync::Mutex
             sink.lock()
                 .unwrap()
                 .push(serde_json::from_slice(&body).unwrap());
+            // `{"refuse": 500}` stands for a server that does not take the
+            // request as it is written.
+            let status = match replies[i.min(replies.len() - 1)]["refuse"].as_u64() {
+                Some(code) => format!("{code} No"),
+                None => "200 OK".to_string(),
+            };
             let reply = replies[i.min(replies.len() - 1)].to_string();
             let mut out = &stream;
-            write!(out, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+            write!(out, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
         }
     });
     (url, seen)
@@ -2859,7 +2865,7 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
     // No native tools are sent; the tools are in the system prompt, and the
     // server is asked for JSON.
     assert!(seen[0].get("tools").is_none());
-    assert_eq!(seen[0]["response_format"]["type"], "json_object");
+    assert_eq!(seen[0]["response_format"]["type"], "json_schema");
     let system = seen[0]["messages"][0]["content"].as_str().unwrap();
     assert!(
         system.contains("ONE JSON object")
@@ -6974,7 +6980,9 @@ impl Host for &mut Script {
         if let Some(spina::host::Msg::ToolResults(rs)) = req.messages.last() {
             self.told.extend(rs.iter().map(|r| r.content.clone()));
         }
-        let (name, args) = self.calls[(req.turn as usize).min(self.calls.len() - 1)].clone();
+        // One call a turn, going on from attempt to attempt.
+        let at = (req.attempt.saturating_sub(1) + req.turn) as usize;
+        let (name, args) = self.calls[at.min(self.calls.len() - 1)].clone();
         Ok(Turn {
             calls: vec![ToolCall {
                 id: "c".into(),
@@ -7606,4 +7614,277 @@ workflow main() -> Text {{
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+}
+
+// ------------------------------------------------ for small models
+
+const KINDS: &str = r#"
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+type Kind = "billing" | "bug" | "question"
+type Ticket { id: Text, kind: Kind, urgent: Bool }
+workflow main(first: Kind = "bug") -> Text {
+  agent: a
+  on fail { retry 1 then notify owner "x" then abort }
+  task t -> out: Ticket { goal: "Sort it" tools: [] ensure out.id.exists }
+  label = if out.kind == "bug" { yield "fix it" } else { yield out.kind.upper }
+  let again = Ticket { id: "T-2", kind: "question", urgent: false }
+  ensure label.exists
+  return "{label} {first} {again.kind}"
+}"#;
+
+#[test]
+fn a_type_can_be_one_of_a_few_texts() {
+    let p = accepted(KINDS);
+    // A word that is not one of them is a result of the wrong type: refused,
+    // with the choices, and the agent tries again.
+    let mut host = script(
+        vec![
+            (
+                "submit",
+                json!({"out": {"id": "T-1", "kind": "refund", "urgent": false}}),
+            ),
+            (
+                "submit",
+                json!({"out": {"id": "T-1", "kind": "billing", "urgent": false}}),
+            ),
+        ],
+        vec![Ok(json!(1))],
+    );
+    let j = scratch("kinds.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "BILLING bug question"),
+        "{:?}",
+        r.outcome
+    );
+    let refusal = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        refusal.contains(r#"one of \"billing\", \"bug\", \"question\""#),
+        "{refusal}"
+    );
+    // An input from outside is held to it too.
+    let r = Engine::new(
+        &p,
+        &mut script(vec![("submit", json!({}))], vec![Ok(json!(1))]),
+    )
+    .run(None, &json!({"first": "refund"}), &json!({}), "owner")
+    .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("first")),
+        "{:?}",
+        r.outcome
+    );
+
+    // What the compiler sees before any run.
+    refused(
+        &KINDS.replace(r#"out.kind == "bug""#, r#"out.kind == "bugg""#),
+        r#""bugg" is not a Kind"#,
+    );
+    refused(
+        &KINDS.replace(r#"kind: "question", urgent"#, r#"kind: "other", urgent"#),
+        r#""other" is not a Kind"#,
+    );
+    refused(
+        &KINDS.replace(r#"first: Kind = "bug""#, r#"first: Kind = "big""#),
+        r#""big" is not a Kind"#,
+    );
+    refused(&KINDS.replace("out.kind.upper", "out.kind.size"), "size");
+    refused(
+        &KINDS.replace(r#""billing" | "bug""#, r#""bug" | "bug""#),
+        "twice",
+    );
+    refused(&KINDS.replace(r#""billing" |"#, r#""" |"#), "empty text");
+    refused(
+        &KINDS.replace(r#"out.kind == "bug""#, "out.kind == 3"),
+        "never equal",
+    );
+}
+
+/// Says which agent it is asked as, and hands in what that agent would.
+struct Ranks(Vec<String>);
+
+impl Host for &mut Ranks {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.0.push(req.agent.name.clone());
+        let out = if req.agent.name == "senior" {
+            "good"
+        } else {
+            "bad"
+        };
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: "c".into(),
+                name: "submit".into(),
+                args: json!({"out": out}),
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
+        Ok(json!(1))
+    }
+    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+const LADDER: &str = r#"
+agent junior { provider: http url: "http://agent.invalid" }
+agent senior { provider: http url: "http://agent.invalid" }
+agent never  { provider: http url: "http://agent.invalid" }
+use roles { owner }
+workflow main() -> Text {
+  agent: junior
+  on fail { retry 1 then escalate to senior then notify owner "x" then abort }
+  task t -> out: Text { goal: "g" tools: [] ensure out == WANT }
+  ensure out.exists
+  return out
+}"#;
+
+#[test]
+fn a_task_an_agent_cannot_do_goes_up_to_the_next_one() {
+    // The small one has its attempts, then the bigger one has as many.
+    let p = accepted(&LADDER.replace("WANT", "\"good\""));
+    let mut host = Ranks(vec![]);
+    let j = scratch("ladder.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.0, ["junior", "junior", "senior"]);
+    assert!(
+        !kinds(&j).iter().any(|x| x == "notify.sent"),
+        "nobody had to be told"
+    );
+
+    // Nobody gets there: each had its attempts, then a person is told.
+    let p = accepted(&LADDER.replace("WANT", "\"neither\""));
+    let mut host = Ranks(vec![]);
+    let j = scratch("ladder-fails.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    assert_eq!(host.0, ["junior", "junior", "senior", "senior"]);
+    assert_eq!(kinds(&j).iter().filter(|x| *x == "notify.sent").count(), 1);
+
+    refused(
+        &LADDER
+            .replace("WANT", "\"good\"")
+            .replace("escalate to senior", "escalate to nobody"),
+        "no agent of that name",
+    );
+    refused(
+        &LADDER.replace("WANT", "\"good\"").replace(
+            "retry 1 then escalate to senior then notify owner \"x\" then abort",
+            "retry 1 then notify owner \"x\" then escalate to senior then abort",
+        ),
+        "out of place",
+    );
+    refused(
+        &LADDER.replace("WANT", "\"good\"").replace(
+            "retry 1 then escalate to senior then notify owner \"x\" then abort",
+            "retry 1 then escalate to senior",
+        ),
+        "no failure is silent",
+    );
+}
+
+#[test]
+fn a_fix_is_the_engines_own_gesture_on_a_result_before_it_is_checked() {
+    let src = |fix: &str| {
+        program(&format!(
+            r#"  task t -> out: Text {{
+    goal: "A slogan"
+    tools: []
+    {fix}
+    ensure out.words <= 5
+    ensure !out.ends_with(" ")
+  }}
+  ensure out.exists
+  return out
+}}
+test "cut to five words" {{
+  run main() as owner
+  task t returns "  Tools that are repaired and never ever replaced  "
+  expect done
+  expect result == "Tools that are repaired and"
+  expect event output.fixed in t
+"#
+        ))
+    };
+    plays(&src("fix: out.trim\n    fix: out.first_words(5)"));
+    // Without it, the same result is refused.
+    test_fails(&src(""), "expected done");
+    // A fix reaches no tool, and gives back what the task hands in.
+    refused(&src("fix: check fetch(url: out)"), "calls a tool");
+    refused(&src("fix: out.words"), "`fix: out.words`");
+    refused(&src("fix: other.trim"), "other");
+}
+
+#[test]
+fn a_server_that_can_is_told_the_shape_and_one_that_cannot_is_asked_in_words() {
+    // The first request is refused as written: the engine says it another
+    // way, and remembers which way this server takes.
+    let (url, seen) = model_server(vec![
+        json!({"refuse": 500}),
+        said(r#"{"t": {"id": "T-1", "kind": "bug", "urgent": true}}"#),
+        said(r#"{"tool": "calc", "args": {"expression": "2 * 3"}}"#),
+        said(r#"{"tool": "submit", "args": {"n": "6"}}"#),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 3 }}
+use roles {{ owner }}
+use tools {{ calc }}
+type Kind = "billing" | "bug"
+type Ticket {{ id: Text, kind: Kind, urgent: Bool }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task sort -> t: Ticket {{ goal: "g" tools: [] ensure t.id.exists }}
+  task sum -> n: Text {{ goal: "g" tools: [calc] ensure n == "6" }}
+  ensure n.exists
+  return n
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("shape.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    // Asked the strict way first, with the type's choices in the shape.
+    assert_eq!(seen[0]["response_format"]["type"], "json_schema");
+    let shape = &seen[0]["response_format"]["json_schema"]["schema"];
+    assert_eq!(
+        shape["properties"]["t"]["properties"]["kind"]["enum"],
+        json!(["billing", "bug"])
+    );
+    assert_eq!(shape["additionalProperties"], false);
+    // Refused: the same shape, said the other way, from then on.
+    assert_eq!(seen[1]["response_format"]["type"], "json_object");
+    assert_eq!(seen[1]["response_format"]["schema"], *shape);
+    assert_eq!(seen[2]["response_format"]["type"], "json_object");
+    // With tools, the reply is one of the task's tools and no other.
+    let names: Vec<&Value> = seen[2]["response_format"]["schema"]["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| &t["properties"]["tool"]["const"])
+        .collect();
+    assert_eq!(names, [&json!("calc"), &json!("submit")]);
 }

@@ -861,6 +861,19 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.expect_kw("type")?;
         let name = self.ident()?;
+        // `type Kind = "bug" | "question"`: one of a few texts.
+        if self.eat_sym("=") {
+            let mut choices = vec![self.string()?];
+            while self.eat_sym("|") {
+                choices.push(self.string()?);
+            }
+            return Ok(TypeDecl {
+                name,
+                fields: vec![],
+                choices,
+                line,
+            });
+        }
         self.expect_sym("{")?;
         let mut fields = vec![];
         while !self.is_sym("}") {
@@ -870,7 +883,12 @@ impl<'s> Parser<'s> {
             self.eat_sym(",");
         }
         self.expect_sym("}")?;
-        Ok(TypeDecl { name, fields, line })
+        Ok(TypeDecl {
+            name,
+            fields,
+            choices: vec![],
+            line,
+        })
     }
 
     fn ty(&mut self) -> PResult<Type> {
@@ -1173,6 +1191,9 @@ impl<'s> Parser<'s> {
                 v.push(Action::Notify(role, msg));
             } else if self.eat_kw("retry") {
                 v.push(Action::Retry(self.int()? as u32));
+            } else if self.eat_kw("escalate") {
+                self.expect_kw("to")?;
+                v.push(Action::Escalate(self.ident()?));
             } else if self.eat_kw("ask") {
                 let role = self.ident()?;
                 let s = self.raw_string()?;
@@ -1207,7 +1228,9 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("call") {
                 v.push(Action::Call(self.ident()?));
             } else {
-                return self.err("expected `log`, `notify`, `call`, `retry`, `ask` or `abort`");
+                return self.err(
+                    "expected `log`, `notify`, `call`, `retry`, `escalate to`, `ask` or `abort`",
+                );
             }
         }
         Ok(v)
@@ -1698,6 +1721,7 @@ impl<'s> Parser<'s> {
             tools: vec![],
             reads: vec![list.clone()],
             autonomy: t.autonomy,
+            fixes: vec![],
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
@@ -1753,6 +1777,7 @@ impl<'s> Parser<'s> {
             tools: vec![],
             reads: vec![],
             autonomy: None,
+            fixes: vec![],
             ensures: vec![],
             on_fail: None,
             line,
@@ -1763,6 +1788,8 @@ impl<'s> Parser<'s> {
             let l = self.line();
             if self.setting("label")? {
                 t.label = Some(self.label()?);
+            } else if self.setting("fix")? {
+                t.fixes.push(self.expr_src()?);
             } else if self.setting("by")? {
                 t.by = Some(self.ident()?);
             } else if self.setting("system")? {
@@ -1787,7 +1814,7 @@ impl<'s> Parser<'s> {
                 t.on_fail = Some(self.actions_block()?);
             } else {
                 return self.err(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `reads`, `autonomy`, `ensure` and `on fail`",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `reads`, `autonomy`, `fix`, `ensure` and `on fail`",
                 );
             }
         }

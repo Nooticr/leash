@@ -1960,6 +1960,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(a) => a,
             None => return self.task_failed(&a, &p, "no agent for this task"),
         };
+        // Who takes the task once the one before is out of attempts: the
+        // task's agent, then each `escalate to`, in the order written.
+        let mut ladder: Vec<&'a AgentDecl> = vec![agent];
+        for act in policy {
+            if let Action::Escalate(name) = act {
+                if let Some(next) = self.file.agent(name) {
+                    ladder.push(next);
+                }
+            }
+        }
         let mut granted = 0u32;
         let mut asked = 0u32;
         let mut notified = false;
@@ -2005,11 +2015,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let last = self.journal.last_error(&a);
             let shut =
                 last.contains("blocked by gate") || last.contains("blocked: the policy allows");
-            let retries = if refused.is_empty() && !shut {
-                retries
+            // Nor will another agent get past a person's no or a shut gate.
+            let (retries, rungs) = if refused.is_empty() && !shut {
+                (retries, ladder.len() as u32)
             } else {
-                0
+                (0, 1)
             };
+            // Each agent has the same number of attempts. Which one is up is
+            // read from how many attempts have failed, so a run picked up
+            // again goes on with the same agent.
+            let per = retries + 1;
+            let agent: &'a AgentDecl = ladder[((failed / per) as usize)
+                .min(ladder.len() - 1)
+                .min(rungs as usize - 1)];
             // The answer came while the run waited: the task fails on it
             // without a model being called to hear the same no.
             if !refused.is_empty() && failed == 0 && granted == 0 {
@@ -2023,7 +2041,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 );
                 continue;
             }
-            if failed > retries + granted {
+            if failed >= per * rungs + granted {
                 // Out of attempts: from here a human hears about it.
                 if !notified {
                     notified = true;
@@ -2642,6 +2660,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 });
             }
             if let Some(output) = submitted {
+                let output = self.fixed(t, output, a, p, attempt);
                 return match self.validate(t, Some(agent), &output, a, p, attempt) {
                     Ok(()) => Ok((output, turns)),
                     Err(m) => Err(Fault::Attempt(m, turns)),
@@ -2754,6 +2773,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         None
+    }
+
+    /// The task's `fix` lines, applied to a result of the right type before
+    /// it is checked. A fix that cannot be worked out, or that gives
+    /// something of another type, changes nothing: the result is judged as
+    /// it was handed in.
+    fn fixed(&mut self, t: &'a Task, v: Value, a: &str, p: &str, n: u32) -> Value {
+        if t.fixes.is_empty() || conform(&v, &t.out_type, self.file).is_err() {
+            return v;
+        }
+        let mut now = v.clone();
+        for (fix, _) in &t.fixes {
+            self.scopes
+                .push(HashMap::from([(t.out_name.clone(), now.clone())]));
+            let next = self.eval(fix);
+            self.scopes.pop();
+            if let Ok(next) = next {
+                if conform(&next, &t.out_type, self.file).is_ok() {
+                    now = next;
+                }
+            }
+        }
+        if now != v {
+            // On record: what the agent handed in is not what went on.
+            self.emit(
+                a,
+                p,
+                "output.fixed",
+                n,
+                json!({"from": expr::short(&v, 400), "to": expr::short(&now, 400)}),
+            );
+        }
+        now
     }
 
     fn validate(

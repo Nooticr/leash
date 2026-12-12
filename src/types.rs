@@ -19,7 +19,28 @@ struct Typer<'a> {
     yields: Vec<Vec<Ty>>,
 }
 
+thread_local! {
+    /// The types of the program that are one of a few texts. `compatible`
+    /// and `plain` are asked from everywhere and are not handed the program.
+    static CHOICES: std::cell::RefCell<HashMap<String, Vec<String>>> = Default::default();
+}
+
+fn choices_of(t: &Type) -> Option<Vec<String>> {
+    match t {
+        Type::Named(n) => CHOICES.with(|c| c.borrow().get(n).cloned()),
+        _ => None,
+    }
+}
+
 pub fn check(f: &File) -> Vec<String> {
+    CHOICES.with(|c| {
+        *c.borrow_mut() = f
+            .types
+            .iter()
+            .filter(|t| !t.choices.is_empty())
+            .map(|t| (t.name.clone(), t.choices.clone()))
+            .collect()
+    });
     let mut t = Typer {
         f,
         errs: vec![],
@@ -78,6 +99,7 @@ pub fn check(f: &File) -> Vec<String> {
         let mut scopes: Scopes = vec![globals, HashMap::new()];
         for p in &w.params {
             if let Some(d) = &p.default {
+                t.member(d, &Some(p.ty.clone()), w.line);
                 let got = t.expr(d, &scopes, &mut vec![], w.line);
                 t.fits(&got, &p.ty, w.line, &format!("the default of `{}`", p.name));
             }
@@ -92,9 +114,11 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 fn plain(t: &Type) -> &Type {
-    // An approval is a yes or a no.
+    // An approval is a yes or a no; one of a few texts is a text.
     if *t == Type::Approval {
         &Type::Bool
+    } else if choices_of(t).is_some() {
+        &Type::Text
     } else {
         t
     }
@@ -142,6 +166,39 @@ impl Typer<'_> {
         }
     }
 
+    /// A text written out where one of a few texts is expected must be one
+    /// of them.
+    fn member(&mut self, e: &Expr, want: &Ty, line: usize) {
+        // A text written out, with nothing worked into it.
+        let written = match e {
+            Expr::Lit(serde_json::Value::String(s)) => Some(s.clone()),
+            Expr::Str(parts) => parts
+                .iter()
+                .map(|p| match p {
+                    Part::Lit(t) => Some(t.as_str()),
+                    Part::Expr(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|all| all.concat()),
+            _ => None,
+        };
+        let (Some(s), Some(t)) = (&written, want) else {
+            return;
+        };
+        if let Some(choices) = choices_of(t) {
+            if !choices.contains(s) {
+                self.err(
+                    line,
+                    format!(
+                        "{s:?} is not a {}: it is one of {}",
+                        type_name(t),
+                        crate::expr::one_of(&choices)
+                    ),
+                );
+            }
+        }
+    }
+
     fn boolean(&mut self, got: &Ty, line: usize, what: &str) {
         if let Some(g) = got {
             if *plain(g) != Type::Bool {
@@ -176,7 +233,7 @@ impl Typer<'_> {
     fn field(&mut self, of: &Ty, name: &str, line: usize) -> Ty {
         let Some(t) = of else { return None };
         if let Type::Named(n) = t {
-            if let Some(decl) = self.f.type_decl(n) {
+            if let Some(decl) = self.f.type_decl(n).filter(|d| d.choices.is_empty()) {
                 if let Some((_, ty)) = decl.fields.iter().find(|(f, _)| f == name) {
                     return Some(ty.clone());
                 }
@@ -353,6 +410,7 @@ impl Typer<'_> {
                             if let Some(d) = decl {
                                 match d.fields.iter().find(|(f, _)| f == fname) {
                                     Some((_, want)) => {
+                                        self.member(x, &Some(want.clone()), line);
                                         self.fits(&got, want, line, &format!("`{fname}` of {name}"))
                                     }
                                     None => {
@@ -400,6 +458,10 @@ impl Typer<'_> {
                         Some(Type::Bool)
                     }
                     "==" | "!=" => {
+                        // Compared with a text it can never be: a misspelt
+                        // choice would otherwise just be false, for ever.
+                        self.member(r, &a, line);
+                        self.member(l, &b, line);
                         if let (Some(x), Some(y)) = (&a, &b) {
                             if !compatible(x, y) {
                                 self.err(
@@ -442,7 +504,14 @@ impl Typer<'_> {
                 }
             }
             Expr::Call(o, method, args) => {
-                let of = self.expr(o, scopes, locals, line);
+                // One of a few texts has a text's methods.
+                let of = self.expr(o, scopes, locals, line).map(|t| {
+                    if choices_of(&t).is_some() {
+                        Type::Text
+                    } else {
+                        t
+                    }
+                });
                 match (method.as_str(), args.as_slice()) {
                     ("all" | "any", [Arg::Lambda(p, body)]) => {
                         let item = match &of {
@@ -567,6 +636,12 @@ impl Typer<'_> {
                                 ),
                             );
                         }
+                        return Some(Type::Text);
+                    }
+                    ("first_words", [Arg::Expr(x)]) => {
+                        let n = self.expr(x, scopes, locals, line);
+                        self.fits(&n, &Type::Int, line, "the number given to `.first_words`");
+                        self.fits(&of, &Type::Text, line, "what `.first_words` is asked of");
                         return Some(Type::Text);
                     }
                     ("take" | "skip", [Arg::Expr(x)]) => {
@@ -714,6 +789,15 @@ impl Typer<'_> {
                         t.out_name.clone(),
                         Some(t.out_type.clone()),
                     )]));
+                    for (fix, src) in &t.fixes {
+                        let got = self.expr(fix, scopes, &mut vec![], t.line);
+                        self.fits(
+                            &got,
+                            &t.out_type,
+                            t.line,
+                            &format!("`fix: {src}`, which stands for `{}`,", t.out_name),
+                        );
+                    }
                     for en in &t.ensures {
                         self.ensure(en, scopes, t.line);
                     }

@@ -16,6 +16,7 @@ fn spelled(t: &Type, file: &File) -> String {
     match t {
         Type::List(inner) => format!("List<{}>", spelled(inner, file)),
         Type::Named(n) => match file.type_decl(n) {
+            Some(d) if !d.choices.is_empty() => format!("{n}={:?}", d.choices),
             Some(d) => {
                 let fields: Vec<String> = d
                     .fields

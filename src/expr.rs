@@ -528,6 +528,16 @@ pub fn eval(
                         _ => return Err("`.replace` needs a text".into()),
                     }
                 }
+                // A text cut to its first words, as they were written.
+                ("first_words", [Arg::Expr(x)]) => {
+                    let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0).max(0) as usize;
+                    match &recv {
+                        Value::String(s) => Value::String(
+                            s.split_whitespace().take(n).collect::<Vec<_>>().join(" "),
+                        ),
+                        _ => return Err("`.first_words` needs a text".into()),
+                    }
+                }
                 ("take" | "skip", [Arg::Expr(x)]) => {
                     let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0).max(0) as usize;
                     match &recv {
@@ -597,6 +607,16 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
             let Some(decl) = f.type_decl(name) else {
                 return Ok(());
             };
+            if !decl.choices.is_empty() {
+                return match v.as_str() {
+                    Some(s) if decl.choices.iter().any(|c| c == s) => Ok(()),
+                    _ => Err(format!(
+                        "expected a {name}, one of {}, got {}",
+                        one_of(&decl.choices),
+                        short(v, 40)
+                    )),
+                };
+            }
             let Value::Object(m) = v else {
                 return Err(format!("expected a {name}, got {}", short(v, 40)));
             };
@@ -702,6 +722,12 @@ fn only_declared(v: Value, ty: &Type, f: &File) -> Value {
     }
 }
 
+/// `"bug", "question"`: the texts a type may be, as a person reads them.
+pub fn one_of(choices: &[String]) -> String {
+    let all: Vec<String> = choices.iter().map(|c| format!("{c:?}")).collect();
+    all.join(", ")
+}
+
 /// The JSON Schema a model is given for an output of this type.
 pub fn schema(t: &Type, f: &File) -> Value {
     use serde_json::json;
@@ -712,6 +738,9 @@ pub fn schema(t: &Type, f: &File) -> Value {
         Type::Url => json!({"type": "string", "description": "An http(s) URL"}),
         Type::List(inner) => json!({"type": "array", "items": schema(inner, f)}),
         Type::Named(name) => match f.type_decl(name) {
+            Some(decl) if !decl.choices.is_empty() => {
+                json!({"type": "string", "enum": decl.choices})
+            }
             Some(decl) => {
                 let props: Map<String, Value> = decl
                     .fields

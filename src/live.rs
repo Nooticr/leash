@@ -24,6 +24,9 @@ pub struct LiveHost {
     judged: (u64, u64),
     /// The program, for its lock.
     file: File,
+    /// For each model server, how far it goes in holding a reply to a
+    /// shape: found out once, by asking, and shared by every fork.
+    shapes: std::sync::Arc<std::sync::Mutex<HashMap<String, u8>>>,
 }
 
 struct Reply {
@@ -89,6 +92,7 @@ impl LiveHost {
             next_id: 0,
             judged: (0, 0),
             file: file.clone(),
+            shapes: Default::default(),
         }
     }
 
@@ -191,16 +195,39 @@ impl LiveHost {
         self.post_within(url, headers, body, None)
     }
 
-    /// `limit` bounds one try, connection and answer together. A tool server
-    /// that accepts a call and never answers must not hold a run for the ten
-    /// minutes a model is allowed: found on a real server, one call in 1143
-    /// runs, which kept its run from ending.
+    /// Asked once, with no waiting and asking again: for a request the
+    /// server may simply not understand.
+    fn post_json_once(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+    ) -> Result<Value, String> {
+        let r = self.post_tries(url, headers, body, None, 1)?;
+        serde_json::from_str(&r.body).map_err(|e| format!("{url}: not JSON ({e})"))
+    }
+
     fn post_within(
         &self,
         url: &str,
         headers: &[(&str, String)],
         body: &Value,
         limit: Option<Duration>,
+    ) -> Result<Reply, String> {
+        self.post_tries(url, headers, body, limit, 4)
+    }
+
+    /// `limit` bounds one try, connection and answer together. A tool server
+    /// that accepts a call and never answers must not hold a run for the ten
+    /// minutes a model is allowed: found on a real server, one call in 1143
+    /// runs, which kept its run from ending.
+    fn post_tries(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        limit: Option<Duration>,
+        most: u64,
     ) -> Result<Reply, String> {
         let host = url
             .split("://")
@@ -231,7 +258,7 @@ impl LiveHost {
                 Ok(r) => break r,
                 Err(ureq::Error::Status(code, r)) => {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
-                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 4 {
+                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < most {
                         wait.unwrap_or(tries * 2).min(20)
                     } else {
                         let text = r.into_string().unwrap_or_default();
@@ -239,7 +266,7 @@ impl LiveHost {
                         return Err(format!("HTTP {code} from {url}: {short}"));
                     }
                 }
-                Err(e) if tries < 3 => {
+                Err(e) if tries < most.saturating_sub(1) => {
                     let _ = e;
                     tries * 2
                 }
@@ -505,7 +532,26 @@ impl LiveHost {
                 }
             }
         }
-        let mut body = json!({"model": a.model, "messages": messages, "response_format": {"type": "json_object"}});
+        // The shape of the one object the model may write. A server that
+        // decodes under a schema cannot write anything else: no `{}` for a
+        // text, no tool that does not exist, no word outside a type's
+        // choices. Asking for JSON in the prompt only makes these less
+        // likely; this makes them impossible, where the server can do it.
+        let shape = match &alone {
+            Some((name, schema)) => json!({
+                "type": "object",
+                "properties": {name.clone(): schema},
+                "required": [name],
+                "additionalProperties": false,
+            }),
+            None => json!({"anyOf": req.tools.iter().map(|t| json!({
+                "type": "object",
+                "properties": {"tool": {"const": t.name}, "args": t.schema},
+                "required": ["tool", "args"],
+                "additionalProperties": false,
+            })).collect::<Vec<_>>()}),
+        };
+        let mut body = json!({"model": a.model, "messages": messages});
         if let Some(n) = a.max_tokens {
             body["max_tokens"] = json!(n);
         }
@@ -518,7 +564,60 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
-        let v = self.post_json(&format!("{base}/chat/completions"), &headers, &body)?;
+        // Servers say it three ways. The strictest the server takes is found
+        // by asking, once: a refusal of the request itself (not of the
+        // model's reply) steps down to the next, and the step is remembered.
+        //   0  `json_schema` (OpenAI, Ollama, llama.cpp's server)
+        //   1  `json_object` with a `schema` (llama-cpp-python)
+        //   2  `json_object` alone: the shape is only asked for in words
+        let mut level = self
+            .shapes
+            .lock()
+            .map(|m| m.get(base).copied().unwrap_or(0))
+            .unwrap_or(2);
+        let v = loop {
+            body["response_format"] = match level {
+                0 => {
+                    json!({"type": "json_schema", "json_schema": {"name": "reply", "strict": true, "schema": shape}})
+                }
+                1 => json!({"type": "json_object", "schema": shape}),
+                _ => json!({"type": "json_object"}),
+            };
+            let url = format!("{base}/chat/completions");
+            // While the server's way is not known, a refusal is an answer,
+            // not a busy moment to wait out.
+            let asked = if level < 2 {
+                self.post_json_once(&url, &headers, &body)
+            } else {
+                self.post_json(&url, &headers, &body)
+            };
+            match asked {
+                Ok(v) => break v,
+                // Only a refusal of the request: not a key that is wrong or a
+                // server that is busy.
+                Err(e)
+                    if level < 2
+                        && [
+                            "HTTP 400 ",
+                            "HTTP 404 ",
+                            "HTTP 415 ",
+                            "HTTP 422 ",
+                            "HTTP 500 ",
+                            "HTTP 501 ",
+                        ]
+                        .iter()
+                        .any(|c| e.contains(c)) =>
+                {
+                    level += 1;
+                    if let Ok(mut m) = self.shapes.lock() {
+                        m.insert(base.to_string(), level);
+                    }
+                }
+                // Busy, or not reached: the same request, asked patiently.
+                Err(_) if level < 2 => break self.post_json(&url, &headers, &body)?,
+                Err(e) => return Err(e),
+            }
+        };
         let text = v["choices"][0]["message"]["content"]
             .as_str()
             .unwrap_or("")

@@ -107,6 +107,9 @@ pub enum Action {
     Log(String),
     Notify(String, Vec<Part>),
     Retry(u32),
+    /// `escalate to senior`: once an agent is out of attempts, the task is
+    /// given to this one, with as many attempts and all that was refused.
+    Escalate(String),
     Ask(String, Vec<Part>, Vec<Choice>),
     Abort,
     /// Hands control to a Rust closure the host registered under this name.
@@ -381,6 +384,10 @@ pub struct Task {
     /// Values the agent is given besides those its text mentions.
     pub reads: Vec<String>,
     pub autonomy: Option<Autonomy>,
+    /// `fix: line.first_words(5)`: what the engine does to the result before
+    /// it is checked, each in turn. For what a program does exactly and an
+    /// agent does not: trimming, cutting to a length, lower case.
+    pub fixes: Vec<(Expr, String)>,
     pub ensures: Vec<Ensure>,
     pub on_fail: Option<Vec<Action>>,
     pub line: usize,
@@ -516,6 +523,9 @@ impl Step {
 pub struct TypeDecl {
     pub name: String,
     pub fields: Vec<(String, Type)>,
+    /// `type Kind = "bug" | "question"`: the type is one of these texts and
+    /// has no fields. Empty for a record.
+    pub choices: Vec<String>,
     pub line: usize,
 }
 
