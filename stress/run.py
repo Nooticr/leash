@@ -334,8 +334,8 @@ def one(args, job, i):
     elif program == "research" and state == "done":
         correct = isinstance(final, dict) and final.get("founded") == FACTS[company]["founded"]
     elif program == "triage" and state == "done":
-        sorts = [e["data"]["output"] for e in evs if e["kind"] == "task.done" and "/sort" in e["path"]]
-        correct = sorted((s["id"], s["urgent"]) for s in sorts) == [("T-1", False), ("T-2", True), ("T-3", False)]
+        urg = [e["data"]["output"] for e in evs if e["kind"] == "task.done" and "/urgency_of" in e["path"]]
+        correct = [u == "cannot use the product at all" for u in urg] == [False, True, False]
 
     turns = [e for e in evs if e["kind"] == "agent.turn"]
     result = {

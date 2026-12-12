@@ -17,7 +17,11 @@ use roles { owner }
 
 type Ticket { id: Text, text: Text }
 type Kind = "billing" | "bug" | "question"
-type Sorted { id: Text, kind: Kind, urgent: Bool }
+// Urgency is a choice between two plain descriptions, not a true/false: a
+// small model reads a description and picks the one that fits, where it
+// answered every yes/no question the same way whatever the ticket said.
+type Urgency = "cannot use the product at all" | "can still use the product"
+type Sorted { id: Text, kind: Kind, urgency: Urgency }
 
 workflow main(team: Text) -> Text {
   agent: worker
@@ -32,20 +36,29 @@ workflow main(team: Text) -> Text {
     ensure tickets.all(t => t.text.words > 3)
   }
 
+  // One question a task: a small model answers a single choice well, and
+  // loses the second one when it fills a whole record at once.
   sorted = for ticket in tickets {
-    task sort -> s: Sorted {
-      goal:  "Sort this ticket. kind is billing, bug or question. urgent is true only when the customer cannot use the product at all: {ticket.text}"
+    task kind_of -> kind: Kind {
+      goal:  "Ticket: {ticket.text}\nWhat is this ticket about?"
       reads: [ticket]
       tools: []
-      ensure s.id == ticket.id
+      ensure kind.exists
     }
-    yield s
+    task urgency_of -> urgency: Urgency {
+      goal:  "Ticket: {ticket.text}\nWhich is true of this customer?"
+      reads: [ticket]
+      tools: []
+      ensure urgency.exists
+    }
+    yield Sorted { id: ticket.id, kind: kind, urgency: urgency }
   }
 
   ensure sorted.len == 3
-  ensure sorted.any(s => s.urgent) && !sorted.all(s => s.urgent)
+  let urgent = sorted.filter(s => s.urgency == "cannot use the product at all")
+  ensure urgent.len > 0 && urgent.len < sorted.len
 
-  note = if sorted.any(s => s.urgent) {
+  note = if urgent.len > 0 {
     ask owner -> ok: Approval { label: "A ticket is urgent. Escalate it?" show: sorted }
 
     task escalate -> message: Text {
@@ -53,10 +66,10 @@ workflow main(team: Text) -> Text {
       reads: [sorted, tickets]
       tools: []
       ensure message.words <= 40
-      ensure message.contains("T-")
       ensure judge "The note is polite and says which ticket is urgent and why"
     }
-    yield message
+    // The engine names the ticket: an exact id is not left to the model.
+    yield "{urgent.first.id}: {message}"
   } else {
     yield "nothing urgent"
   }
