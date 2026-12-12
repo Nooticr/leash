@@ -271,6 +271,20 @@ receipt: Text = task save {
 }
 ```
 
+**The machine itself** (SPEC §3, [`examples/machine`](examples/machine/main.spina)).
+Files through the engine's own tools, kept to the program's directory;
+programs of the machine when they are listed, run without a shell; and a
+model fetched from Hugging Face and served on the machine by the engine.
+
+```
+use tools { read_file, write_file, find_files, grep }
+tools cli { allow: [git] }
+
+let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+
+agent here { provider: local  model: huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m") }
+```
+
 **Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
 counts, cutting a text to a length, finding a word: things a small model gets
 wrong and a program gets right. No server, no key, no lock.
@@ -417,6 +431,7 @@ SPEC §14 has the full list.
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
+| [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
 | [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |

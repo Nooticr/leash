@@ -1,0 +1,55 @@
+// The machine the engine runs on, from inside the language: its files,
+// through the engine's own tools; its programs, when one is allowed; and a
+// model fetched from the hub and served here.
+//
+//   spina test examples/machine
+//   spina run  examples/machine          # needs llama.cpp's llama-server
+
+agent here {
+  provider:  local
+  model:     huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+  max_turns: 4
+}
+
+use roles { owner }
+
+// Files: read, written, listed, found and searched, inside this directory.
+use tools { read_file, write_file, list_files, find_files, grep, file_exists }
+
+// A program of the machine, only if it is listed, run without a shell.
+tools cli { allow: [git] root: "." timeout: 20s }
+
+// A person's yes before any file is written: `policy { owner approves
+// spina.write_file }`. Left out here so that the test below stays short.
+
+workflow main() -> Text {
+  agent: here
+  on fail {
+    retry 2
+    notify owner "The notes were not written"
+    abort
+  }
+
+  // No model asked: the engine reads the files itself.
+  call find_files(pattern: "*.spina") -> programs: List<Text>
+  call grep(text: "TODO", path: ".") -> todos: Text
+
+  summary: Text = task summarise {
+    goal: "One sentence on what is left to do in these programs: {programs}. The TODO lines: {todos}"
+    ensure summary.words <= 40   else "at most forty words"
+  }
+
+  call write_file(path: "notes/summary.md", text: summary) -> saved: Text
+  ensure saved.exists
+  return summary
+}
+
+test "the files and the summary, with no model and no disk" {
+  run main() as owner
+  tool find_files returns ["main.spina"]
+  tool grep returns "main.spina:3: TODO write the README"
+  task summarise returns "Only the README is left to write."
+  tool write_file returns "wrote notes/summary.md (33 characters)"
+  expect done
+  expect result == "Only the README is left to write."
+}

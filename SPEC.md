@@ -326,6 +326,78 @@ Where the answer must be exact, a `call` is better than a task with a tool:
 `call calc(expression: "{order.quantity} * {order.unit_cents}") -> total: Text`
 asks no model anything.
 
+### The machine the engine runs on
+
+The engine is a program of the machine, and the language reaches the
+machine through it: its files, its programs, and models it can run.
+
+**Files**, as the engine's own tools, written in the engine and the same on
+every machine:
+
+```
+use tools { read_file, write_file, list_files, find_files, grep, file_exists }
+```
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `read_file` | `path` | the text of the file |
+| `write_file` | `path`, `text` | what was written; the file is replaced whole, or not at all |
+| `list_files` | `path` | its names, a folder's ending with `/` |
+| `find_files` | `pattern` | the paths that match (`*.md`, `src/*.rs`) |
+| `grep` | `text`, `path` | `path:line: text`, for each line that holds the text |
+| `file_exists` | `path` | true or false |
+
+Every path is given from the program's directory, and stays inside it: an
+absolute path, a `..`, or a link that leads out is refused before anything
+is read or written. A search does not go into `.git`, `target` or
+`node_modules`, and follows no link. What a file tool answers can be said in
+a test (`tool write_file returns "..."`), so that a test touches no file.
+The policy speaks of them as any tool: `owner approves spina.write_file`.
+
+**Programs of the machine**, only those listed:
+
+```
+tools cli { allow: [git, cargo] root: "." timeout: 30s }
+```
+
+Each one is a tool that takes `args: List<Text>` and answers what it
+printed. It is started directly, never through a shell, so an argument is
+an argument; it runs in `root` (from the program's directory), with only
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
+the call's key in `SPINA_CALL_KEY`; an argument that is an absolute path or
+holds a `..` is refused; it is stopped at its `timeout`. Ending with an
+error and something on its error output is a failure; ending with an error
+and nothing said (`grep` finding nothing) is an answer. This keeps mistakes
+inside the directory; it is not a sandbox: a program listed does what its
+options let it do. List `bash` and an agent can do anything the engine can.
+
+**Models from the hub.** A step fetches a model file, once, into a cache on
+this machine (`SPINA_MODELS`, or `~/.cache/spina/models`), and answers its
+path; the call is on record like any, so a run played again does not fetch
+it again:
+
+```
+let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+```
+
+The second text is a part of the file's name, or a pattern with `*`; it
+must name one file, and a refusal lists what there is. `HF_TOKEN`, when
+set, is sent for gated models. An agent can run such a model itself:
+
+```
+agent here {
+  provider: local
+  model:    huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")   // or a file: "models/x.gguf"
+  serve:    "llama-server -m {model} --port {port} --ctx-size 8192"   // the default
+}
+```
+
+The engine fetches the model, starts the server on a free port of this
+machine, waits until it answers, speaks to it one JSON object a turn with
+the reply held to its shape, and stops it when the run is over. Inference
+is the server's: llama.cpp's `llama-server` by default, or any command
+that serves an OpenAI-shaped API, written with `{model}` and `{port}`.
+
 ### The lock: the tool that was read is the tool that runs
 
 ```

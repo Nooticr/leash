@@ -105,3 +105,20 @@ fn the_small_model_example_passes_its_own_test() {
         );
     }
 }
+
+/// Files, a program of the machine and a model from the hub, played with
+/// no model, no disk and no network: the test says what each answers.
+#[test]
+fn the_machine_example_passes_its_own_test() {
+    let program =
+        spina::Program::load("examples/machine").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    for r in program.test() {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+    assert!(!std::path::Path::new("examples/machine/notes").exists());
+}

@@ -121,6 +121,14 @@ impl Host for TestHost<'_> {
         open_spec(full)
     }
 
+    fn answers_for(&self, full: &str) -> bool {
+        let short = full.rsplit('.').next().unwrap_or(full);
+        self.test
+            .steps
+            .iter()
+            .any(|s| matches!(s, TestStep::Tool(n, _) if n == short))
+    }
+
     fn tool(&mut self, full: &str, _: &Value) -> Result<Value, String> {
         let short = full.rsplit('.').next().unwrap_or(full);
         self.test

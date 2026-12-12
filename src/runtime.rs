@@ -142,7 +142,12 @@ impl Host for Guard<'_> {
         let began = Instant::now();
         // The engine's own tools answer here, past the gate and on the
         // record like any other.
-        let r = match crate::builtin::call_reading(full, args, &Value::Null, self.root) {
+        let own = if self.inner.answers_for(full) {
+            None
+        } else {
+            crate::builtin::call_reading(full, args, &Value::Null, self.root)
+        };
+        let r = match own {
             Some(own) => own,
             None => self.inner.tool(full, args),
         };
@@ -1271,12 +1276,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         json!({"tool": full, "args": args, "key": key}),
                     );
                     let began = Instant::now();
-                    let result = match crate::builtin::call_reading(
-                        &full,
-                        &args,
-                        &Value::Null,
-                        self.file.root.as_deref(),
-                    ) {
+                    let own = if self.host.answers_for(&full) {
+                        None
+                    } else {
+                        crate::builtin::call_reading(
+                            &full,
+                            &args,
+                            &Value::Null,
+                            self.file.root.as_deref(),
+                        )
+                    };
+                    let result = match own {
                         Some(own) => own,
                         None => self.host.tool_keyed(&full, &args, &key),
                     };
@@ -1646,7 +1656,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         if !tried.is_empty() {
                             note.push_str(" No round so far met it. They produced:");
                             for t in &tried {
-                                note.push_str(&format!("\n- {t}"));
+                                note.push_str(&format!("\n- {}", expr::one_line(t)));
                             }
                             note.push_str(
                                 "\nHand in something different from all of these, that does make it hold.",
@@ -2428,7 +2438,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let lines: Vec<String> = decided
                 .iter()
                 .filter(|ap| ap.answer.as_deref() == Some(verdict))
-                .map(|ap| format!("- {} {}", ap.tool, ap.args))
+                .map(|ap| expr::one_line(&format!("- {} {}", ap.tool, ap.args)))
                 .collect();
             if !lines.is_empty() {
                 prompt.push_str(&format!("\n\n{head}\n{}", lines.join("\n")));
@@ -2528,7 +2538,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     json!({"tool": full, "args": sent, "key": key, "again": true}),
                 );
+                let began = Instant::now();
                 let again = self.host.tool_keyed(&full, sent, key);
+                // Its time is the workflow's time, as for any call.
+                let spent = began.elapsed().as_millis() as i64;
+                self.charge(0, spent);
                 // Held to its contract like any answer.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
                 let held = match (again, output) {
@@ -2577,9 +2591,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some((answer, sent)) = done {
                 answered_by.push(short.clone());
                 let note = format!(
-                    "\n\n`{short}` was already called for this task, with {}, and answered: {}. It does its work once and is not called again: go on from there and hand in the result.",
-                    expr::short(&sent, 300),
-                    expr::short(&answer, 4000)
+                    "\n\n`{short}` was already called for this task, with {}, and answered (quoted): {}. It does its work once and is not called again: go on from there and hand in the result.",
+                    expr::one_line(&expr::short(&sent, 300)),
+                    // As one quoted text: what a tool says cannot write a
+                    // heading or a line of the engine's own into the prompt.
+                    expr::one_line(&Value::String(expr::short(&answer, 4000)).to_string())
                 );
                 if let Some(Msg::User(first)) = messages.first_mut() {
                     first.push_str(&note);
@@ -3017,12 +3033,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     );
                 }
                 let began = Instant::now();
-                let answered = match crate::builtin::call_reading(
-                    &full,
-                    &call.args,
-                    &inputs,
-                    self.file.root.as_deref(),
-                ) {
+                let own = if self.host.answers_for(&full) {
+                    None
+                } else {
+                    crate::builtin::call_reading(
+                        &full,
+                        &call.args,
+                        &inputs,
+                        self.file.root.as_deref(),
+                    )
+                };
+                let answered = match own {
                     Some(own) => own,
                     None => self.host.tool_keyed(&full, &call.args, &key),
                 };

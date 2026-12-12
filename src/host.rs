@@ -131,6 +131,12 @@ pub trait Host: Send {
     }
     /// The application's code behind a `call name`.
     fn handler(&mut self, call: &Call) -> Result<(), String>;
+    /// Whether this host says itself what one of the engine's own tools
+    /// answers: a test that writes `tool write_file returns ...`, so that a
+    /// test touches no file.
+    fn answers_for(&self, _full: &str) -> bool {
+        false
+    }
 }
 
 /// Evaluating an expression outside a run: no tool can be reached.

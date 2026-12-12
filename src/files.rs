@@ -10,6 +10,16 @@
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 
+/// The engine's tools that touch the machine's files.
+pub const NAMES: [&str; 6] = [
+    "read_file",
+    "write_file",
+    "list_files",
+    "find_files",
+    "grep",
+    "file_exists",
+];
+
 /// What is read or listed at most: an agent reads it all.
 const MOST_TEXT: usize = 200_000;
 const MOST_ITEMS: usize = 2_000;
@@ -91,10 +101,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The answer of a file tool, or None for a tool that is not one.
 pub fn call(name: &str, args: &Value, root: Option<&Path>) -> Option<Result<Value, String>> {
-    if !matches!(
-        name,
-        "read_file" | "write_file" | "list_files" | "find_files" | "grep" | "file_exists"
-    ) {
+    if !NAMES.contains(&name) {
         return None;
     }
     let Some(root) = root else {

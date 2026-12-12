@@ -596,7 +596,12 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "model_turns": count("agent.turn"),
         "input_tokens": sum("agent.turn", "input_tokens"),
         "output_tokens": sum("agent.turn", "output_tokens"),
-        "tool_calls": count("tool.called"),
+        // Calls, not sendings: a call the engine asked again is one.
+        "tool_calls": j
+            .events
+            .iter()
+            .filter(|e| e["kind"] == "tool.called" && e["data"]["again"] != true)
+            .count(),
         "attempts_refused": count("task.attempt_failed"),
         "busy_ms": sum("agent.turn", "ms") + sum("tool.returned", "ms"),
     });

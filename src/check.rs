@@ -1161,8 +1161,12 @@ impl<'a> Checker<'a> {
                     TestStep::Task(n, _) | TestStep::Judge(n, _) if !tasks.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
                     }
+                    // What the engine works out itself is not said for it.
+                    // What touches the machine's files may be: a test then
+                    // reads and writes nothing.
                     TestStep::Tool(n, _)
-                        if self.f.full_tool(n).is_some_and(|f| f.starts_with("spina.")) =>
+                        if self.f.full_tool(n).is_some_and(|f| f.starts_with("spina."))
+                            && !crate::files::NAMES.contains(&n.as_str()) =>
                     {
                         self.err(
                             t.line,
