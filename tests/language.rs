@@ -11567,6 +11567,31 @@ workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<K
         "test \"t\" {\n  run main() as owner\n  task t returns \"bug\"\n  task many returns [\"bug\"]\n  expect result != \"zzz\" && result == \"bug\"\n}",
         r#""zzz" is not a Kind"#,
     );
+    no(
+        "  let xs = [k, c]\n  let ys = xs + ks\n  let w: List<Kind> = ys",
+        "",
+        "",
+        "two kinds of choice",
+    );
+    no(
+        "  let xs = [k, c]\n  let ys = [xs]\n  let w: List<List<Kind>> = ys",
+        "",
+        "",
+        "two kinds of choice",
+    );
+    no(
+        "  for x in [k, c] {\n    let y: Kind = x\n  }",
+        "",
+        "",
+        "two kinds of choice",
+    );
+    // The mark goes with the name: rebound, shadowed or in another block,
+    // a clean value is not refused.
+    accepted(&program(
+        "  if free == \"a\" {\n    let xs = [k, c]\n    say \"{xs.join(\\\",\\\")}\"\n  }\n  let xs = ks\n  let w: List<Kind> = xs\n  let x = [k, c]\n  for x in ks {\n    let z: Kind = x\n  }\n  ensure w.len > 0",
+        "",
+        "",
+    ));
     // Two kinds of choice as texts, where texts will do: as before.
     accepted(&program(
         "  let xs: List<Text> = [k, c]\n  let s = [k, c].join(\",\")\n  x = if free == \"a\" { yield k } else { yield c }\n  say \"{x} {s}\"\n  ensure xs.len > 0",
