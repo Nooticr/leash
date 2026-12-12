@@ -17,6 +17,9 @@ struct Typer<'a> {
     errs: Vec<String>,
     /// What the `yield`s of each open block hand out.
     yields: Vec<Vec<Ty>>,
+    /// Beside each open `yields`: whether anything yielded there holds two
+    /// kinds of choice, so the name the block binds carries the mark.
+    yield_mix: Vec<bool>,
     /// The expression typed last, when it is a text written out (or a list
     /// of them): the one thing that can stand where one of a few texts is
     /// wanted without being of that type.
@@ -84,6 +87,7 @@ pub fn check(f: &File) -> Vec<String> {
         f,
         errs: vec![],
         yields: vec![],
+        yield_mix: vec![],
         lit: None,
         mixed: HashMap::new(),
     };
@@ -257,11 +261,13 @@ impl Typer<'_> {
 
     /// Whether an expression holds two kinds of choice: a list or `+` seen to,
     /// a name bound to one, or a list or `+` with one of those in it.
-    fn mixed_in(&self, e: &Expr, scopes: &Scopes) -> Option<String> {
+    fn mixed_in(&self, e: &Expr, scopes: &Scopes, locals: &[(String, Ty)]) -> Option<String> {
         if let Some(why) = self.mixed.get(&(e as *const Expr as usize)) {
             return Some(why.clone());
         }
         match e {
+            // A lambda's own parameter hides any name of the scopes.
+            Expr::Var(n) if locals.iter().any(|(l, _)| l == n) => None,
             Expr::Var(n) => {
                 // The scope that binds the name says whether it is mixed.
                 let scope = scopes.iter().rev().find(|s| s.contains_key(n))?;
@@ -270,9 +276,9 @@ impl Typer<'_> {
                     .then(|| format!("`{n}` holds two kinds of choice"))
             }
             Expr::Binary(l, "+", r) => self
-                .mixed_in(l, scopes)
-                .or_else(|| self.mixed_in(r, scopes)),
-            Expr::List(items) => items.iter().find_map(|i| self.mixed_in(i, scopes)),
+                .mixed_in(l, scopes, locals)
+                .or_else(|| self.mixed_in(r, scopes, locals)),
+            Expr::List(items) => items.iter().find_map(|i| self.mixed_in(i, scopes, locals)),
             _ => None,
         }
     }
@@ -280,7 +286,14 @@ impl Typer<'_> {
     /// Where one kind of choice is wanted (or a list of it): the texts
     /// written out in a list, or in lists joined with `+`, each held to the
     /// choices; and a list or a name that holds two kinds of choice refused.
-    fn written_in(&mut self, e: &Expr, want: &Type, scopes: &Scopes, line: usize) {
+    fn written_in(
+        &mut self,
+        e: &Expr,
+        want: &Type,
+        scopes: &Scopes,
+        locals: &[(String, Ty)],
+        line: usize,
+    ) {
         let mut base = want;
         while let Type::List(i) = base {
             base = i;
@@ -288,7 +301,7 @@ impl Typer<'_> {
         if choices_of(base).is_none() {
             return;
         }
-        if let Some(why) = self.mixed_in(e, scopes) {
+        if let Some(why) = self.mixed_in(e, scopes, locals) {
             self.err(
                 line,
                 format!("{why}: two kinds of choice are never {}", article(want)),
@@ -300,12 +313,12 @@ impl Typer<'_> {
             Expr::List(items) => {
                 for item in items {
                     self.member(item, &Some((**inner).clone()), line);
-                    self.written_in(item, inner, scopes, line);
+                    self.written_in(item, inner, scopes, locals, line);
                 }
             }
             Expr::Binary(l, "+", r) => {
-                self.written_in(l, want, scopes, line);
-                self.written_in(r, want, scopes, line);
+                self.written_in(l, want, scopes, locals, line);
+                self.written_in(r, want, scopes, locals, line);
             }
             _ => {}
         }
@@ -656,10 +669,10 @@ impl Typer<'_> {
                         // `ks == ["bug", "zzz"]`: each text written out in a
                         // list compared with a list of choices.
                         if let Some(t) = &a {
-                            self.written_in(r, t, scopes, line);
+                            self.written_in(r, t, scopes, locals, line);
                         }
                         if let Some(t) = &b {
-                            self.written_in(l, t, scopes, line);
+                            self.written_in(l, t, scopes, locals, line);
                         }
                         if let (Some(x), Some(y)) = (&a, &b) {
                             // Through lists too: a list of one is never a
@@ -1049,7 +1062,7 @@ impl Typer<'_> {
                         // written out is held now, and another kind of
                         // choice is never one of these.
                         self.member(fix, &Some(t.out_type.clone()), t.line);
-                        self.written_in(fix, &t.out_type, scopes, t.line);
+                        self.written_in(fix, &t.out_type, scopes, &[], t.line);
                         let want = match (&got, as_text(&t.out_type)) {
                             (Some(g), Some(text)) if !two_kinds_deep(g, &t.out_type) => text,
                             _ => t.out_type.clone(),
@@ -1122,29 +1135,32 @@ impl Typer<'_> {
                         }
                         None => None,
                     };
-                    let over_mix = self.mixed_in(&f.iter, scopes).is_some();
+                    let over_mix = self.mixed_in(&f.iter, scopes, &[]).is_some();
                     scopes.push(HashMap::new());
                     bind(scopes, &f.var, item, over_mix);
                     self.yields.push(vec![]);
+                    self.yield_mix.push(false);
                     self.steps(&f.steps, scopes, out, wf);
                     scopes.pop();
                     let made = Self::yielded(self.yields.pop().unwrap_or_default())
                         .map(|t| Type::List(Box::new(t)));
+                    let yielded_mix = self.yield_mix.pop().unwrap_or(false);
                     if let Some(b) = &f.bind {
-                        bind(scopes, b, made, false);
+                        bind(scopes, b, made, yielded_mix);
                     }
                 }
                 Step::If(i) => {
                     let cond = self.expr(&i.cond, scopes, &mut vec![], i.line);
                     self.boolean(&cond, i.line, &format!("`if {}`", i.src));
                     self.yields.push(vec![]);
+                    self.yield_mix.push(false);
                     for branch in [&i.then, &i.els] {
                         scopes.push(HashMap::new());
                         self.steps(branch, scopes, out, wf);
                         scopes.pop();
                     }
                     let types = self.yields.pop().unwrap_or_default();
-                    let mut mixed_bind = false;
+                    let mut mixed_bind = self.yield_mix.pop().unwrap_or(false);
                     // Both branches must hand out the same kind of thing.
                     let known: Vec<&Type> = types.iter().flatten().collect();
                     if let Some(first) = known.first() {
@@ -1168,13 +1184,15 @@ impl Typer<'_> {
                 Step::Repeat(r) => {
                     scopes.push(HashMap::from([("round".to_string(), Some(Type::Int))]));
                     self.yields.push(vec![]);
+                    self.yield_mix.push(false);
                     self.steps(&r.steps, scopes, out, wf);
                     let cond = self.expr(&r.until, scopes, &mut vec![], r.line);
                     self.boolean(&cond, r.line, &format!("`until {}`", r.src));
                     scopes.pop();
                     let made = Self::yielded(self.yields.pop().unwrap_or_default());
+                    let yielded_mix = self.yield_mix.pop().unwrap_or(false);
                     if let Some(b) = &r.bind {
-                        bind(scopes, b, made, false);
+                        bind(scopes, b, made, yielded_mix);
                     }
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
@@ -1183,9 +1201,9 @@ impl Typer<'_> {
                     if let Some(t) = ty {
                         // `[k, "zzz"]`, `ks + ["zzz"]`: what is written out
                         // in it is held now, whatever stands beside it.
-                        self.written_in(e, t, scopes, *line);
+                        self.written_in(e, t, scopes, &[], *line);
                     }
-                    let two = ty.is_none() && self.mixed_in(e, scopes).is_some();
+                    let two = ty.is_none() && self.mixed_in(e, scopes, &[]).is_some();
                     let got = match ty {
                         // Held to its type when the run gets there. For one
                         // of a few texts this is the way in from any text:
@@ -1304,6 +1322,11 @@ impl Typer<'_> {
                 }
                 Step::Yield(e, line) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
+                    if self.mixed_in(e, scopes, &[]).is_some() {
+                        if let Some(m) = self.yield_mix.last_mut() {
+                            *m = true;
+                        }
+                    }
                     if let Some(open) = self.yields.last_mut() {
                         open.push(got);
                     }

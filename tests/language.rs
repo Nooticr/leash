@@ -11549,6 +11549,21 @@ workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<K
         "",
         "two kinds of choice",
     );
+    // What a block yields carries the mix to the name it binds.
+    for body in [
+        "  let xs = [k, c]\n  zs = for x in xs { yield x }\n  let w: List<Kind> = zs",
+        "  zs = for x in [k, c] { yield x }\n  let w: List<Kind> = zs",
+        "  let xs = [k, c]\n  zs = repeat up to 2 until free.exists { yield xs }\n  let w: List<Kind> = zs",
+        "  x = if free == \"a\" { yield k } else { yield c }\n  y = if free == \"b\" { yield x } else { yield x }\n  let w: Kind = y",
+    ] {
+        no(body, "", "", "two kinds of choice");
+    }
+    // A lambda's own parameter is not the mixed name it shadows.
+    accepted(&program(
+        "  x = if free == \"a\" { yield k } else { yield c }\n  ensure ks.any(x => x == k)",
+        "",
+        "",
+    ));
     no(
         "  let xs: List<Kind> = ks + [c]",
         "",
