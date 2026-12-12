@@ -17,6 +17,34 @@ struct Typer<'a> {
     errs: Vec<String>,
     /// What the `yield`s of each open block hand out.
     yields: Vec<Vec<Ty>>,
+    /// The expression typed last, when it is a text written out (or a list
+    /// of them): the one thing that can stand where one of a few texts is
+    /// wanted without being of that type.
+    lit: Option<Vec<String>>,
+}
+
+/// The text an expression spells, when it spells one with nothing worked
+/// into it.
+fn spelled(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Lit(serde_json::Value::String(s)) => Some(s.clone()),
+        Expr::Str(parts) => parts
+            .iter()
+            .map(|p| match p {
+                Part::Lit(t) => Some(t.as_str()),
+                Part::Expr(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .map(|all| all.concat()),
+        _ => None,
+    }
+}
+
+fn written(e: &Expr) -> Option<Vec<String>> {
+    match e {
+        Expr::List(items) if !items.is_empty() => items.iter().map(spelled).collect(),
+        other => spelled(other).map(|s| vec![s]),
+    }
 }
 
 thread_local! {
@@ -45,6 +73,7 @@ pub fn check(f: &File) -> Vec<String> {
         f,
         errs: vec![],
         yields: vec![],
+        lit: None,
     };
     for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
         if let Hook::Gate(_, cond, src) = h {
@@ -153,6 +182,57 @@ impl Typer<'_> {
 
     fn fits(&mut self, got: &Ty, want: &Type, line: usize, what: &str) {
         if let Some(g) = got {
+            // Where one of a few texts is wanted (or a list of them), only
+            // that very type fits, or a text written out that is one of its
+            // choices. Any other text could be anything.
+            let (mut inner_g, mut inner_w) = (g, want);
+            while let (Type::List(a), Type::List(b)) = (inner_g, inner_w) {
+                (inner_g, inner_w) = (a, b);
+            }
+            if let Some(choices) = choices_of(inner_w) {
+                if inner_g == inner_w {
+                    return;
+                }
+                let name = type_name(inner_w);
+                match (&self.lit, choices_of(inner_g)) {
+                    (_, Some(_)) => self.err(
+                        line,
+                        format!(
+                            "{what} is {}, where {} is expected: they are two different types",
+                            article(inner_g),
+                            article(inner_w)
+                        ),
+                    ),
+                    (Some(texts), None) if matches!(plain(inner_g), Type::Text | Type::Url) => {
+                        if let Some(bad) = texts.iter().find(|t| !choices.contains(t)) {
+                            self.err(
+                                line,
+                                format!(
+                                    "{bad:?} is not a {name}: it is one of {}",
+                                    crate::expr::one_of(&choices)
+                                ),
+                            );
+                        }
+                    }
+                    (None, None) if matches!(plain(inner_g), Type::Text | Type::Url) => self.err(
+                        line,
+                        format!(
+                            "{what} is a text, where {} is expected: a {name} is one of {}, and a text could be anything",
+                            article(inner_w),
+                            crate::expr::one_of(&choices)
+                        ),
+                    ),
+                    _ => self.err(
+                        line,
+                        format!(
+                            "{what} is {}, where {} is expected",
+                            article(g),
+                            article(want)
+                        ),
+                    ),
+                }
+                return;
+            }
             if !compatible(g, want) {
                 self.err(
                     line,
@@ -267,6 +347,20 @@ impl Typer<'_> {
     }
 
     fn expr(
+        &mut self,
+        e: &Expr,
+        scopes: &Scopes,
+        locals: &mut Vec<(String, Ty)>,
+        line: usize,
+    ) -> Ty {
+        let t = self.typed(e, scopes, locals, line);
+        // Said last, so that it speaks of this expression and not of one
+        // inside it.
+        self.lit = written(e);
+        t
+    }
+
+    fn typed(
         &mut self,
         e: &Expr,
         scopes: &Scopes,
@@ -393,6 +487,7 @@ impl Typer<'_> {
                                             d.fields.iter().find(|(f, _)| f == fname)
                                         });
                                         if let (false, Some((_, want))) = (replaced, want) {
+                                            self.lit = None;
                                             self.fits(
                                                 &Some(got.clone()),
                                                 want,
@@ -467,6 +562,18 @@ impl Typer<'_> {
                         // choice would otherwise just be false, for ever.
                         self.member(r, &a, line);
                         self.member(l, &b, line);
+                        if let (Some(x), Some(y)) = (&a, &b) {
+                            if x != y && choices_of(x).is_some() && choices_of(y).is_some() {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`{op}` compares {} with {}: two different types, even where they share a word",
+                                        article(x),
+                                        article(y)
+                                    ),
+                                );
+                            }
+                        }
                         if let (Some(x), Some(y)) = (&a, &b) {
                             if !compatible(x, y) {
                                 self.err(
@@ -760,6 +867,7 @@ impl Typer<'_> {
         if let Some(name) = &w.out_name {
             if !w.body.steps.iter().any(|s| matches!(s, Step::Return(..))) {
                 let got = Self::lookup(scopes, &[], name);
+                self.lit = None;
                 self.fits(
                     &got,
                     &w.out_type,
@@ -799,9 +907,15 @@ impl Typer<'_> {
                     )]));
                     for (fix, src) in &t.fixes {
                         let got = self.expr(fix, scopes, &mut vec![], t.line);
+                        // A fix on one of a few texts works on it as a text
+                        // (`out.lower.trim`); the choices are held after it.
+                        let want = match choices_of(&t.out_type) {
+                            Some(_) => Type::Text,
+                            None => t.out_type.clone(),
+                        };
                         self.fits(
                             &got,
-                            &t.out_type,
+                            &want,
                             t.line,
                             &format!("`fix: {src}`, which stands for `{}`,", t.out_name),
                         );

@@ -8288,29 +8288,56 @@ workflow main(k: Text = "anything") -> Text {{
         "  let first = Ticket { kind: \"bug\" }\n  label = if k == \"x\" { yield first.kind } else { yield \"other\" }\n  ensure label == \"other\" || label == \"bug\"",
     ));
 
-    // Worked out at run time: held when it is used.
-    let p = accepted(&src("", "  call route(kind: k) -> l: Level"));
-    let mut host = script(vec![("submit", json!({"out": "bug"}))], vec![Ok(json!(2))]);
-    let r = Engine::new(&p, &mut host)
-        .run(None, &json!({}), &json!({}), "owner")
-        .unwrap();
-    assert!(
-        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("`call route` was not made")),
-        "{:?}",
-        r.outcome
+    // Any text is not one of the few: a text cannot stand for a Kind, and
+    // two such types are never compared, even where they share a word.
+    refused(
+        &src("", "  call route(kind: k) -> l: Level"),
+        "is a text, where a Kind is expected",
     );
-    assert!(host.keys.is_empty(), "the tool was not called");
-    // A tool that answers 2 has answered the choice "2"; and a fix makes
-    // " Bug " into one of the few before it is held to them.
+    refused(
+        &src(
+            "workflow sub(xs: List<Kind> = [\"bug\", \"zzz\"]) -> Text {\n  return \"x\"\n}",
+            "",
+        ),
+        r#""zzz" is not a Kind"#,
+    );
+    refused(
+        &src(
+            "",
+            "  let first = Ticket { kind: \"bug\" }\n  call route(kind: first.kind) -> l: Level\n  ensure l == first.kind",
+        ),
+        "two different types",
+    );
+    refused(
+        &src("", "  let first = Ticket { kind: \"bug\" }\n  let again = Ticket { kind: first.kind.upper }"),
+        "is a text, where a Kind is expected",
+    );
+
+    // What comes from outside is held when it arrives; a tool that answers
+    // 2 has answered the choice "2"; and a fix makes " Bug " into one of the
+    // few before it is held to them.
+    let p = accepted(&src(
+        "workflow sub(x: Kind) -> Text {\n  return \"{x}\"\n}",
+        "  let first = Ticket { kind: \"bug\" }\n  call route(kind: first.kind) -> l: Level",
+    ));
     let mut host = script(
         vec![("submit", json!({"out": " Bug "}))],
         vec![Ok(json!(2))],
     );
     let r = Engine::new(&p, &mut host)
-        .run(None, &json!({"k": "bug"}), &json!({}), "owner")
+        .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(
         matches!(r.outcome, Outcome::Done(ref v) if v == "bug"),
+        "{:?}",
+        r.outcome
+    );
+    let mut host = script(vec![("submit", json!({"x": "bug"}))], vec![Ok(json!(2))]);
+    let r = Engine::new(&p, &mut host)
+        .run(Some("sub"), &json!({"x": "refund"}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("input `x`")),
         "{:?}",
         r.outcome
     );
