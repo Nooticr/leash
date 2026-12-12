@@ -1,13 +1,56 @@
 # Spina for VS Code
 
-Colours `.spina` files and handles comments, brackets and indentation.
+Colours `.spina` files, handles comments, brackets and indentation, and
+starts the language server (`spina lsp`): what `spina analyze` says appears
+under the characters it is about as the text is typed, with hover, go to
+definition, the outline, formatting and completion.
 
-To try it: copy this directory to `~/.vscode/extensions/spina-language` and
-restart VS Code. The same grammar (`syntaxes/spina.tmLanguage.json`) loads in
-any editor that reads TextMate grammars.
+To try it:
 
-This directory has not yet been loaded in an editor: only its JSON files and
-its expressions have been checked.
+```bash
+cp -r editors/vscode ~/.vscode/extensions/spina-language
+cd ~/.vscode/extensions/spina-language && npm install
+```
+
+then restart VS Code. The `spina` command must be on the `PATH`, or named
+in the setting `spina.path`. Without `npm install` the colours still load;
+the server does not start.
+
+The grammar (`syntaxes/spina.tmLanguage.json`) loads in any editor that
+reads TextMate grammars, and the server in any editor that speaks the
+Language Server Protocol.
+
+**Neovim** (0.10 or later), in `init.lua`:
+
+```lua
+vim.filetype.add({ extension = { spina = "spina" } })
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "spina",
+  callback = function(ev)
+    vim.lsp.start({ name = "spina", cmd = { "spina", "lsp" }, root_dir = vim.fs.dirname(ev.file) })
+  end,
+})
+```
+
+**Helix**, in `languages.toml`:
+
+```toml
+[language-server.spina]
+command = "spina"
+args = ["lsp"]
+
+[[language]]
+name = "spina"
+scope = "source.spina"
+file-types = ["spina"]
+comment-token = "//"
+language-servers = ["spina"]
+```
+
+What has been checked: the JSON files and the grammar's expressions, and
+the server itself, which `tests/analyze.rs` drives over the protocol as an
+editor would. This directory has not yet been loaded in VS Code, nor the
+two snippets in their editors.
 
 ## The icon
 

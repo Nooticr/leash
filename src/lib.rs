@@ -5,6 +5,7 @@
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
 
+pub mod analyze;
 pub mod ast;
 pub mod audit;
 pub mod board;
@@ -22,6 +23,7 @@ pub mod journal;
 pub mod lexer;
 pub mod link;
 pub mod live;
+pub mod lsp;
 pub mod machine;
 pub mod migrate;
 pub mod parser;
@@ -46,7 +48,7 @@ use std::path::{Path, PathBuf};
 
 /// Lines of the n-th file of a program are numbered from n million, so one
 /// number says both which file and which line.
-const FILE_SPAN: usize = 1_000_000;
+pub(crate) const FILE_SPAN: usize = 1_000_000;
 
 /// A parsed and checked program. Holding one means the compiler's rules
 /// passed: every task has its `ensure`, every failure reaches a human.
@@ -98,6 +100,406 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     errs
 }
 
+/// The files of a program read and put together, before anything is checked.
+pub(crate) struct Merged {
+    pub file: ast::File,
+    /// The files it was read from, the entry first.
+    pub files: Vec<String>,
+    /// Their texts, in the same order.
+    pub sources: Vec<String>,
+    pub text_sources: Vec<String>,
+    pub root: PathBuf,
+}
+
+/// Texts that stand for files not saved yet: an editor's open documents.
+static OVERLAY: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Says what a file holds for as long as it is open in an editor: the
+/// loader reads this in place of the disk. `None` forgets it.
+pub fn overlay(path: &Path, text: Option<String>) {
+    let key = path.canonicalize().unwrap_or(path.to_path_buf());
+    let mut all = OVERLAY.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|(p, _)| p != &key);
+    if let Some(text) = text {
+        all.push((key, text));
+    }
+}
+
+pub(crate) fn read_source(p: &Path) -> std::io::Result<String> {
+    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    let held = OVERLAY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(o, _)| o == &key)
+        .map(|(_, t)| t.clone());
+    match held {
+        Some(t) => Ok(t),
+        None => std::fs::read_to_string(p),
+    }
+}
+
+thread_local! {
+    /// Whether the last `merge` stopped on a file that could not be read as
+    /// Spina at all, rather than on what the files say of each other.
+    static SYNTAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn stopped_on_syntax() -> bool {
+    SYNTAX.with(|s| s.get())
+}
+
+pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
+    SYNTAX.with(|s| s.set(false));
+    let entry = if Path::new(path).is_dir() {
+        Path::new(path).join("main.spina")
+    } else {
+        PathBuf::from(path)
+    };
+    // From the entry's full path: `main.spina` alone has the empty path
+    // for its folder, which names no folder at all.
+    let root = entry
+        .canonicalize()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|d| d.join(&entry))
+                .and_then(|e| e.parent().map(Path::to_path_buf))
+        })
+        .unwrap_or_default();
+    // First the files and the names they declare: the entry, what it
+    // imports, and every `.spina` under the program's directory (a
+    // folder with a `main.spina` of its own is another program).
+    // `workflows/email.spina` is the module `workflows::email`.
+    let mut order: Vec<(PathBuf, String, String)> = vec![];
+    let mut seen: Vec<PathBuf> = vec![];
+    let mut declared: std::collections::HashSet<String> = Default::default();
+    let mut found_files: Vec<String> = vec![];
+    let mut public: std::collections::HashSet<String> = Default::default();
+    // Each tool of a set that is not public: its name, its module, its set.
+    let mut private_tools: Vec<(String, String, String)> = vec![];
+    let mut queue = vec![(entry.clone(), String::new())];
+    let mut walked = false;
+    loop {
+        let Some((p, from)) = queue.pop() else {
+            if walked {
+                break;
+            }
+            walked = true;
+            let mut found = vec![];
+            spina_files(&root, &mut found);
+            found.sort();
+            for p in found.into_iter().rev() {
+                queue.push((p, String::new()));
+            }
+            continue;
+        };
+        let canon = p.canonicalize().unwrap_or(p.clone());
+        if seen.contains(&canon) {
+            continue;
+        }
+        seen.push(canon.clone());
+        let shown = p.to_string_lossy().to_string();
+        let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
+        let module = module_of(&root, &canon);
+        found_files.push(shown.clone());
+        let f = parser::parse_file_at(&src, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
+            SYNTAX.with(|s| s.set(true));
+            vec![locate(&e, &found_files)]
+        })?;
+        let full = |name: &str| {
+            if module.is_empty() {
+                name.to_string()
+            } else {
+                format!("{module}::{name}")
+            }
+        };
+        // In a module, a name says one thing: its `public` is then the
+        // declaration's, not the name's.
+        let list = parser::declared_list(&f);
+        if !module.is_empty() {
+            let mut sorted = list.clone();
+            sorted.sort();
+            if let Some(w) = sorted.windows(2).find(|w| w[0] == w[1]) {
+                return Err(vec![format!(
+                    "{shown}: two declarations are named `{}` in `{module}`: in a module, a name says one thing",
+                    w[0]
+                )]);
+            }
+            // A set of tools that is not public keeps its tools too.
+            for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
+                if !f.public.contains(&e.name) {
+                    for t in &e.names {
+                        private_tools.push((t.clone(), module.clone(), full(&e.name)));
+                    }
+                }
+            }
+        }
+        for n in list {
+            if f.public.contains(&n) {
+                public.insert(full(&n));
+            }
+            declared.insert(full(&n));
+        }
+        for import in f.imports.iter().rev() {
+            let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
+            let at = format!("{shown}:{}", import.line % FILE_SPAN);
+            // A program is its directory: it does not reach outside it.
+            let inside = target.canonicalize().is_ok_and(|t| t.starts_with(&root));
+            if target.exists() && !inside {
+                return Err(vec![format!(
+                    "{at}: import \"{}\" is outside the program's directory",
+                    import.path
+                )]);
+            }
+            if import.alias.is_none() && import.path.ends_with(".spina") {
+                queue.push((target, format!("{at}: import: ")));
+            }
+        }
+        order.push((p, src, module));
+    }
+
+    let mut files: Vec<String> = vec![];
+    let mut merged = ast::File::default();
+    let mut sources: Vec<String> = vec![];
+    let mut text_sources: Vec<String> = vec![];
+    for (p, src, module) in order {
+        let shown = p.to_string_lossy().to_string();
+        let idx = files.len();
+        files.push(shown.clone());
+        // A name is looked for in the file's own module, then in each
+        // folder above it, up to the program's top: a file deeper down
+        // reads what is declared higher up, and reaches deeper with a
+        // path (`workflows::email::Example`).
+        let parts: Vec<&str> = if module.is_empty() {
+            vec![]
+        } else {
+            module.split("::").collect()
+        };
+        // What is not `public` is seen by its own module and those below
+        // it only: reached from elsewhere, it is named in an error.
+        let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
+        let resolve = |name: &str, line: usize| -> Option<String> {
+            (0..=parts.len()).rev().find_map(|k| {
+                let cand = if k == 0 {
+                    name.to_string()
+                } else {
+                    format!("{}::{name}", parts[..k].join("::"))
+                };
+                if !declared.contains(&cand) {
+                    return None;
+                }
+                let home = cand.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
+                let below =
+                    home.is_empty() || module == home || module.starts_with(&format!("{home}::"));
+                if !below && !public.contains(&cand) {
+                    hidden.borrow_mut().push((line, cand.clone()));
+                }
+                Some(cand)
+            })
+        };
+        let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
+            SYNTAX.with(|s| s.set(true));
+            vec![locate(&e, &files)]
+        })?;
+        let mut hidden = hidden.into_inner();
+        hidden.sort();
+        hidden.dedup();
+        let here = if module.is_empty() {
+            "the program's top".to_string()
+        } else {
+            format!("`{module}`")
+        };
+        if let Some((line, name)) = hidden.first() {
+            let (home, _) = name.rsplit_once("::").unwrap_or(("", name));
+            return Err(vec![format!(
+                "{shown}:{line}: `{name}` is private to `{home}`: write `public` before its declaration to use it from {here}"
+            )]);
+        }
+        // The tools of a set that is not public, named from outside its
+        // module: the same refusal.
+        let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
+        // Only where a tool is named: after `call` and `check`, in a
+        // test's `calls` and `tool ... returns`, and in a list of tools
+        // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
+        // [...]`). An input or a field that shares its name is not it.
+        let toks = crate::lexer::lex(&src).unwrap_or_default();
+        let mut in_list = false;
+        for (i, t) in toks.iter().enumerate() {
+            let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
+                Some(lexer::Tok::Ident(w)) => Some(w.as_str()),
+                _ => None,
+            };
+            let is = |j: usize, s: &str| matches!(toks.get(j).map(|t| &t.tok), Some(lexer::Tok::Sym(x)) if *x == s);
+            if is(i, "[") {
+                in_list = i >= 2
+                    && is(i - 1, ":")
+                    && matches!(word(i - 2), Some("tools" | "requires" | "use" | "answer"));
+            } else if is(i, "]") {
+                in_list = false;
+            }
+            // A check written inside a string (`"{check page(...)}"`) is
+            // a check all the same. Only what is between braces is code,
+            // and it is read as code (comments and all); the words around
+            // it are words, whatever they say.
+            if let lexer::Tok::Str(text) = &t.tok {
+                for code in interpolations(text) {
+                    let inner = crate::lexer::lex(&code).unwrap_or_default();
+                    for w in inner.windows(2) {
+                        let (lexer::Tok::Ident(kw), lexer::Tok::Ident(name)) =
+                            (&w[0].tok, &w[1].tok)
+                        else {
+                            continue;
+                        };
+                        if kw != "check" {
+                            continue;
+                        }
+                        if let Some((_, home, set)) = private_tools
+                            .iter()
+                            .find(|(tool, home, _)| tool == name && !below(home))
+                        {
+                            return Err(vec![format!(
+                                "{shown}:{}: the tool `{name}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
+                                t.line
+                            )]);
+                        }
+                    }
+                }
+            }
+            // A test's `calls page(...)` and `tool page returns ...` stand
+            // in for the tool and reach nothing: a test may name any.
+            let named_as_tool = in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
+            if !named_as_tool {
+                continue;
+            }
+            if let lexer::Tok::Ident(n) = &t.tok {
+                if let Some((_, home, set)) = private_tools
+                    .iter()
+                    .find(|(tool, home, _)| tool == n && !below(home))
+                {
+                    return Err(vec![format!(
+                        "{shown}:{}: the tool `{n}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
+                        t.line
+                    )]);
+                }
+            }
+        }
+        for import in &f.imports {
+            let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
+            let at = format!("{shown}:{}", import.line % FILE_SPAN);
+            match &import.alias {
+                // A text file: its words, under a name.
+                Some(name) => {
+                    if import.path.ends_with(".spina") {
+                        return Err(vec![format!(
+                            "{at}: `as {name}` is for text files; an .spina file is imported whole"
+                        )]);
+                    }
+                    let content = std::fs::read_to_string(&target)
+                        .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+                    text_sources.push(content.clone());
+                    merged.texts.push(ast::TextFile {
+                        name: name.clone(),
+                        content: content.trim_end().to_string(),
+                        line: import.line,
+                    });
+                }
+                None if !import.path.ends_with(".spina") => {
+                    return Err(vec![format!(
+                        "{at}: a text file is imported under a name: import \"{}\" as some_name",
+                        import.path
+                    )]);
+                }
+                None => {}
+            }
+        }
+        sources.push(src.clone());
+        merged.models.extend(f.models);
+        merged.agents.extend(f.agents);
+        merged.tools.extend(f.tools);
+        merged.handler_sets.extend(f.handler_sets);
+        merged.handlers.extend(f.handlers);
+        merged.roles.extend(f.roles);
+        merged.context.extend(f.context);
+        merged.types.extend(f.types);
+        merged.rules.extend(f.rules);
+        merged.fns.extend(f.fns);
+        merged.policy.extend(f.policy);
+        merged.signals.extend(f.signals);
+        if f.team.is_some() {
+            if merged.team.is_some() {
+                return Err(vec![
+                    "a program has one `team`: two of its files declare one".to_string(),
+                ]);
+            }
+            merged.team = f.team;
+        }
+        merged.policy_gates.extend(f.policy_gates);
+        merged.policy_gate_lines.extend(f.policy_gate_lines);
+        merged.workflows.extend(f.workflows);
+        merged.tests.extend(f.tests);
+    }
+    // Each file may ask for some of the engine's own tools: one set.
+    let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
+    if own.len() > 1 {
+        let asked: Vec<String> = own.iter().flat_map(|e| e.names.clone()).collect();
+        merged.tools.retain(|e| !e.builtin);
+        merged
+            .tools
+            .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
+    }
+    merged.roles.sort();
+    merged.roles.dedup();
+    merged.context.sort();
+    merged.context.dedup();
+    // `model: qwen`: the model named at the top of a file, once.
+    let mut unknown = vec![];
+    for (i, m) in merged.models.iter().enumerate() {
+        if merged.models[..i].iter().any(|o| o.name == m.name) {
+            unknown.push(locate(
+                &format!("line {}: the model `{}` is named twice", m.line, m.name),
+                &files,
+            ));
+        }
+    }
+    for a in &mut merged.agents {
+        if let Some(name) = &a.model_ref {
+            match merged.models.iter().find(|m| &m.name == name) {
+                Some(m) => {
+                    a.model = m.file.clone();
+                    a.source = Some((m.repo.clone(), m.file.clone()));
+                }
+                None => unknown.push(locate(
+                    &format!(
+                        "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`",
+                        a.line, a.name
+                    ),
+                    &files,
+                )),
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(unknown);
+    }
+    merged.locking = locking;
+    // From here on `public` is the program's: every name opened to it,
+    // by its full path.
+    merged.public = public.into_iter().collect();
+    merged.public.sort();
+    merged.root = Some(root.clone());
+    merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
+    Ok(Merged {
+        file: merged,
+        files,
+        sources,
+        text_sources,
+        root,
+    })
+}
+
 impl Program {
     /// One source, no imports.
     pub fn parse(src: &str) -> Result<Program, Vec<String>> {
@@ -133,344 +535,13 @@ impl Program {
     }
 
     fn load_with(path: &str, locking: bool) -> Result<Program, Vec<String>> {
-        let entry = if Path::new(path).is_dir() {
-            Path::new(path).join("main.spina")
-        } else {
-            PathBuf::from(path)
-        };
-        // From the entry's full path: `main.spina` alone has the empty path
-        // for its folder, which names no folder at all.
-        let root = entry
-            .canonicalize()
-            .ok()
-            .and_then(|e| e.parent().map(Path::to_path_buf))
-            .or_else(|| {
-                std::env::current_dir()
-                    .ok()
-                    .map(|d| d.join(&entry))
-                    .and_then(|e| e.parent().map(Path::to_path_buf))
-            })
-            .unwrap_or_default();
-        // First the files and the names they declare: the entry, what it
-        // imports, and every `.spina` under the program's directory (a
-        // folder with a `main.spina` of its own is another program).
-        // `workflows/email.spina` is the module `workflows::email`.
-        let mut order: Vec<(PathBuf, String, String)> = vec![];
-        let mut seen: Vec<PathBuf> = vec![];
-        let mut declared: std::collections::HashSet<String> = Default::default();
-        let mut found_files: Vec<String> = vec![];
-        let mut public: std::collections::HashSet<String> = Default::default();
-        // Each tool of a set that is not public: its name, its module, its set.
-        let mut private_tools: Vec<(String, String, String)> = vec![];
-        let mut queue = vec![(entry.clone(), String::new())];
-        let mut walked = false;
-        loop {
-            let Some((p, from)) = queue.pop() else {
-                if walked {
-                    break;
-                }
-                walked = true;
-                let mut found = vec![];
-                spina_files(&root, &mut found);
-                found.sort();
-                for p in found.into_iter().rev() {
-                    queue.push((p, String::new()));
-                }
-                continue;
-            };
-            let canon = p.canonicalize().unwrap_or(p.clone());
-            if seen.contains(&canon) {
-                continue;
-            }
-            seen.push(canon.clone());
-            let shown = p.to_string_lossy().to_string();
-            let src =
-                std::fs::read_to_string(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
-            let module = module_of(&root, &canon);
-            found_files.push(shown.clone());
-            let f = parser::parse_file_at(&src, (found_files.len() - 1) * FILE_SPAN)
-                .map_err(|e| vec![locate(&e, &found_files)])?;
-            let full = |name: &str| {
-                if module.is_empty() {
-                    name.to_string()
-                } else {
-                    format!("{module}::{name}")
-                }
-            };
-            // In a module, a name says one thing: its `public` is then the
-            // declaration's, not the name's.
-            let list = parser::declared_list(&f);
-            if !module.is_empty() {
-                let mut sorted = list.clone();
-                sorted.sort();
-                if let Some(w) = sorted.windows(2).find(|w| w[0] == w[1]) {
-                    return Err(vec![format!(
-                        "{shown}: two declarations are named `{}` in `{module}`: in a module, a name says one thing",
-                        w[0]
-                    )]);
-                }
-                // A set of tools that is not public keeps its tools too.
-                for e in f.tools.iter().filter(|e| !e.builtin && !e.hub) {
-                    if !f.public.contains(&e.name) {
-                        for t in &e.names {
-                            private_tools.push((t.clone(), module.clone(), full(&e.name)));
-                        }
-                    }
-                }
-            }
-            for n in list {
-                if f.public.contains(&n) {
-                    public.insert(full(&n));
-                }
-                declared.insert(full(&n));
-            }
-            for import in f.imports.iter().rev() {
-                let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
-                let at = format!("{shown}:{}", import.line % FILE_SPAN);
-                // A program is its directory: it does not reach outside it.
-                let inside = target.canonicalize().is_ok_and(|t| t.starts_with(&root));
-                if target.exists() && !inside {
-                    return Err(vec![format!(
-                        "{at}: import \"{}\" is outside the program's directory",
-                        import.path
-                    )]);
-                }
-                if import.alias.is_none() && import.path.ends_with(".spina") {
-                    queue.push((target, format!("{at}: import: ")));
-                }
-            }
-            order.push((p, src, module));
-        }
-
-        let mut files: Vec<String> = vec![];
-        let mut merged = ast::File::default();
-        let mut sources: Vec<String> = vec![];
-        let mut text_sources: Vec<String> = vec![];
-        for (p, src, module) in order {
-            let shown = p.to_string_lossy().to_string();
-            let idx = files.len();
-            files.push(shown.clone());
-            // A name is looked for in the file's own module, then in each
-            // folder above it, up to the program's top: a file deeper down
-            // reads what is declared higher up, and reaches deeper with a
-            // path (`workflows::email::Example`).
-            let parts: Vec<&str> = if module.is_empty() {
-                vec![]
-            } else {
-                module.split("::").collect()
-            };
-            // What is not `public` is seen by its own module and those below
-            // it only: reached from elsewhere, it is named in an error.
-            let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
-            let resolve = |name: &str, line: usize| -> Option<String> {
-                (0..=parts.len()).rev().find_map(|k| {
-                    let cand = if k == 0 {
-                        name.to_string()
-                    } else {
-                        format!("{}::{name}", parts[..k].join("::"))
-                    };
-                    if !declared.contains(&cand) {
-                        return None;
-                    }
-                    let home = cand.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
-                    let below = home.is_empty()
-                        || module == home
-                        || module.starts_with(&format!("{home}::"));
-                    if !below && !public.contains(&cand) {
-                        hidden.borrow_mut().push((line, cand.clone()));
-                    }
-                    Some(cand)
-                })
-            };
-            let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve))
-                .map_err(|e| vec![locate(&e, &files)])?;
-            let mut hidden = hidden.into_inner();
-            hidden.sort();
-            hidden.dedup();
-            let here = if module.is_empty() {
-                "the program's top".to_string()
-            } else {
-                format!("`{module}`")
-            };
-            if let Some((line, name)) = hidden.first() {
-                let (home, _) = name.rsplit_once("::").unwrap_or(("", name));
-                return Err(vec![format!(
-                    "{shown}:{line}: `{name}` is private to `{home}`: write `public` before its declaration to use it from {here}"
-                )]);
-            }
-            // The tools of a set that is not public, named from outside its
-            // module: the same refusal.
-            let below = |home: &str| module == home || module.starts_with(&format!("{home}::"));
-            // Only where a tool is named: after `call` and `check`, in a
-            // test's `calls` and `tool ... returns`, and in a list of tools
-            // (`tools: [...]`, `requires: [...]`, `use: [...]`, `answer:
-            // [...]`). An input or a field that shares its name is not it.
-            let toks = crate::lexer::lex(&src).unwrap_or_default();
-            let mut in_list = false;
-            for (i, t) in toks.iter().enumerate() {
-                let word = |j: usize| match toks.get(j).map(|t| &t.tok) {
-                    Some(lexer::Tok::Ident(w)) => Some(w.as_str()),
-                    _ => None,
-                };
-                let is = |j: usize, s: &str| matches!(toks.get(j).map(|t| &t.tok), Some(lexer::Tok::Sym(x)) if *x == s);
-                if is(i, "[") {
-                    in_list = i >= 2
-                        && is(i - 1, ":")
-                        && matches!(word(i - 2), Some("tools" | "requires" | "use" | "answer"));
-                } else if is(i, "]") {
-                    in_list = false;
-                }
-                // A check written inside a string (`"{check page(...)}"`) is
-                // a check all the same. Only what is between braces is code,
-                // and it is read as code (comments and all); the words around
-                // it are words, whatever they say.
-                if let lexer::Tok::Str(text) = &t.tok {
-                    for code in interpolations(text) {
-                        let inner = crate::lexer::lex(&code).unwrap_or_default();
-                        for w in inner.windows(2) {
-                            let (lexer::Tok::Ident(kw), lexer::Tok::Ident(name)) =
-                                (&w[0].tok, &w[1].tok)
-                            else {
-                                continue;
-                            };
-                            if kw != "check" {
-                                continue;
-                            }
-                            if let Some((_, home, set)) = private_tools
-                                .iter()
-                                .find(|(tool, home, _)| tool == name && !below(home))
-                            {
-                                return Err(vec![format!(
-                                    "{shown}:{}: the tool `{name}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
-                                    t.line
-                                )]);
-                            }
-                        }
-                    }
-                }
-                // A test's `calls page(...)` and `tool page returns ...` stand
-                // in for the tool and reach nothing: a test may name any.
-                let named_as_tool =
-                    in_list || (i > 0 && matches!(word(i - 1), Some("call" | "check")));
-                if !named_as_tool {
-                    continue;
-                }
-                if let lexer::Tok::Ident(n) = &t.tok {
-                    if let Some((_, home, set)) = private_tools
-                        .iter()
-                        .find(|(tool, home, _)| tool == n && !below(home))
-                    {
-                        return Err(vec![format!(
-                            "{shown}:{}: the tool `{n}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
-                            t.line
-                        )]);
-                    }
-                }
-            }
-            for import in &f.imports {
-                let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
-                let at = format!("{shown}:{}", import.line % FILE_SPAN);
-                match &import.alias {
-                    // A text file: its words, under a name.
-                    Some(name) => {
-                        if import.path.ends_with(".spina") {
-                            return Err(vec![format!("{at}: `as {name}` is for text files; an .spina file is imported whole")]);
-                        }
-                        let content = std::fs::read_to_string(&target).map_err(|e| {
-                            vec![format!("{at}: import: {}: {e}", target.display())]
-                        })?;
-                        text_sources.push(content.clone());
-                        merged.texts.push(ast::TextFile {
-                            name: name.clone(),
-                            content: content.trim_end().to_string(),
-                            line: import.line,
-                        });
-                    }
-                    None if !import.path.ends_with(".spina") => {
-                        return Err(vec![format!(
-                            "{at}: a text file is imported under a name: import \"{}\" as some_name",
-                            import.path
-                        )]);
-                    }
-                    None => {}
-                }
-            }
-            sources.push(src.clone());
-            merged.models.extend(f.models);
-            merged.agents.extend(f.agents);
-            merged.tools.extend(f.tools);
-            merged.handler_sets.extend(f.handler_sets);
-            merged.handlers.extend(f.handlers);
-            merged.roles.extend(f.roles);
-            merged.context.extend(f.context);
-            merged.types.extend(f.types);
-            merged.rules.extend(f.rules);
-            merged.fns.extend(f.fns);
-            merged.policy.extend(f.policy);
-            merged.signals.extend(f.signals);
-            if f.team.is_some() {
-                if merged.team.is_some() {
-                    return Err(vec![
-                        "a program has one `team`: two of its files declare one".to_string(),
-                    ]);
-                }
-                merged.team = f.team;
-            }
-            merged.policy_gates.extend(f.policy_gates);
-            merged.policy_gate_lines.extend(f.policy_gate_lines);
-            merged.workflows.extend(f.workflows);
-            merged.tests.extend(f.tests);
-        }
-        // Each file may ask for some of the engine's own tools: one set.
-        let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
-        if own.len() > 1 {
-            let asked: Vec<String> = own.iter().flat_map(|e| e.names.clone()).collect();
-            merged.tools.retain(|e| !e.builtin);
-            merged
-                .tools
-                .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
-        }
-        merged.roles.sort();
-        merged.roles.dedup();
-        merged.context.sort();
-        merged.context.dedup();
-        // `model: qwen`: the model named at the top of a file, once.
-        let mut unknown = vec![];
-        for (i, m) in merged.models.iter().enumerate() {
-            if merged.models[..i].iter().any(|o| o.name == m.name) {
-                unknown.push(locate(
-                    &format!("line {}: the model `{}` is named twice", m.line, m.name),
-                    &files,
-                ));
-            }
-        }
-        for a in &mut merged.agents {
-            if let Some(name) = &a.model_ref {
-                match merged.models.iter().find(|m| &m.name == name) {
-                    Some(m) => {
-                        a.model = m.file.clone();
-                        a.source = Some((m.repo.clone(), m.file.clone()));
-                    }
-                    None => unknown.push(locate(
-                        &format!(
-                            "line {}: agent `{}`: no model `{name}`; name one at the top of a file: `let {name} = await huggingface::download(\"owner/name\", \"q4_k_m\")`",
-                            a.line, a.name
-                        ),
-                        &files,
-                    )),
-                }
-            }
-        }
-        if !unknown.is_empty() {
-            return Err(unknown);
-        }
-        merged.locking = locking;
-        // From here on `public` is the program's: every name opened to it,
-        // by its full path.
-        merged.public = public.into_iter().collect();
-        merged.public.sort();
-        merged.root = Some(root.clone());
-        merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
+        let Merged {
+            file: mut merged,
+            files,
+            sources,
+            text_sources,
+            root,
+        } = merge(path, locking)?;
         let errs = verify(&mut merged);
         if !errs.is_empty() {
             return Err(errs.iter().map(|e| locate(e, &files)).collect());

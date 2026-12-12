@@ -523,6 +523,8 @@ missing.
 | `spina emit <program> <signal> --as <role>` | a signal from outside |
 | `spina migrate <program> <journal>` | carries a run over to a changed program, when that is safe |
 | `spina fmt <program>` | one layout for every program |
+| `spina analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
+| `spina lsp` | the same, as a language server for an editor |
 | `spina doctor <program>` | the keys and addresses this machine must hold |
 | `spina tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
 | `spina tools check <program>` | whether a locked tool has changed on its server |
@@ -625,8 +627,34 @@ are the two sides.
 `spina::build_check("flows")` makes `cargo build` fail when a program is
 refused or one of its tests fails.
 
-**In the editor.** [`editors/vscode`](editors/vscode/) colours `.spina` files
-and gives them their icon.
+**The analyzer** (SPEC §13). `spina check` is the compiler's verdict and stops
+at its first pass that objects. `spina analyze` is for writing: every error
+the passes can still find, each with a code, the line and the characters it
+is about; then, on a program that compiles, what is probably a slip.
+
+```
+warning[unused]: `extra`, an input of fn `twice`, is never read
+  --> main.spina:16:18
+    16 | fn twice(n: Int, extra: Int = 0) -> Int = n * 2
+       |                  ^^^^^
+
+warning[open-door]: `/desk` is open to anyone and has no `limit`: nothing bounds what a caller may have workflow `main` begin
+  --> main.spina:20:11
+    20 |   expose "/desk" as visitor { open: yes }
+       |           ^^^^^
+```
+
+It finds what is declared and never used, inputs and `let`s nothing reads,
+conditions that are always the same, a key pasted into the program or sent
+over plain http, an open endpoint with no limit, and workflows no test
+plays. `--json yes` gives the same to a tool, and `--deny warnings` fails a
+build on them.
+
+**In the editor.** `spina lsp` is the analyzer as a language server: the
+remarks appear as the text is typed, with hover, go to definition, an
+outline, formatting and completion. [`editors/vscode`](editors/vscode/)
+colours `.spina` files, gives them their icon and starts the server; its
+README says how to do the same in Neovim and Helix.
 
 ## In a container
 
@@ -715,6 +743,7 @@ SPEC §14 has the full list.
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
 | `src/endpoint.rs` | what an exposed workflow answers: the card, OpenAPI, the socket's frames |
 | `src/flow.rs` | where each agent value goes, and whether its failure would be heard |
+| `src/analyze.rs`, `src/lsp.rs` | the analyzer, and the language server that speaks for it |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |

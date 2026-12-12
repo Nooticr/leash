@@ -1,8 +1,8 @@
 {
   "name": "spina-language",
   "displayName": "Spina",
-  "description": "Syntax colouring for Spina, the workflow language for agents",
-  "version": "0.2.0",
+  "description": "Spina, the workflow language for agents: colours, and the analyzer as you type",
+  "version": "0.3.0",
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -33,7 +33,24 @@
         "scopeName": "source.spina",
         "path": "./syntaxes/spina.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Spina",
+      "properties": {
+        "spina.path": {
+          "type": "string",
+          "default": "spina",
+          "description": "The `spina` command: its name when it is on the PATH, or its full path."
+        }
+      }
+    }
   },
-  "icon": "icons/extension.png"
+  "icon": "icons/extension.png",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:spina"
+  ],
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
 }

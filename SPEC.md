@@ -2090,6 +2090,8 @@ that holds the certificate.
 | Command | What it does |
 |---|---|
 | `spina check` | what the compiler refuses, with the line and the closest name |
+| `spina analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
+| `spina lsp` | the analyzer as a language server, for an editor |
 | `spina test` | plays the program's tests |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
 | `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing |
@@ -2111,7 +2113,88 @@ come, in order of authority, from:
 3. the `.env` file beside the program (lines of `NAME=value`), loaded on its
    own and not to be committed.
 
-`editors/vscode/` colours `.spina` files.
+### The analyzer
+
+`spina check` is the compiler's word: it stops at the first of its passes
+that has something to say, since each works on a program the one before
+accepted. `spina analyze` is for whoever is writing: it makes every pass it
+still can, says all of it at once, and on a program the compiler accepts it
+goes on to what is legal and probably not meant.
+
+```
+error[types]: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+  --> main.spina:8:15
+     8 |   let n = note.len
+       |               ^^^^
+
+warning[unused]: fn `never` is never called
+  --> main.spina:17:4
+    17 | fn never(n: Int) -> Int = n
+       |    ^^^^^
+
+1 error(s), 1 warning(s), 0 hint(s)
+```
+
+Each remark has a severity, a code, and a place: the file, the line, and the
+characters of the line it is about.
+
+| Severity | Code | What it found |
+|---|---|---|
+| error | `syntax` | a file that cannot be read as Spina |
+| error | `load` | files that do not fit together: an import that is not there, a name kept private |
+| error | `rules` | a rule of the language broken (§10) |
+| error | `types` | a value that is not of the type its place wants |
+| error | `flow` | an agent that could fail with nobody told |
+| warning | `unused` | an `fn`, a rule, a type, an agent or a task nothing names; an input or a `let` nothing reads |
+| warning | `constant` | an `if`, an `ensure` or an `until` with no name in it: always the same |
+| warning | `secret` | what looks like a key, written in the program |
+| warning | `open-door` | an endpoint that is `open` and has no `limit` |
+| warning | `clear-text` | an agent whose key goes over plain `http` to another network |
+| hint | `undescribed` | an endpoint with no `describe` |
+| hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
+
+A name that begins with `_` is never said to be unused. An error's code is
+the pass that spoke; when one pass refuses a program, the later ones are
+still made where they can be, and the warnings wait for a program with no
+error.
+
+`--json yes` prints the same as one JSON document, for a tool:
+
+```json
+{ "program": "desk", "files": ["desk/main.spina"],
+  "summary": { "errors": 0, "warnings": 1, "hints": 0 },
+  "diagnostics": [
+    { "file": "desk/main.spina", "line": 17, "column": 4, "end_column": 9,
+      "severity": "warning", "code": "unused", "message": "fn `never` is never called" } ] }
+```
+
+Lines and columns count from 1; a column is a character, and `end_column`
+is the first one past the remark. The command ends with 1 when there is an
+error, and with `--deny warnings` when there is a warning: the form for a
+build that should not pass with either.
+
+### In an editor
+
+`spina lsp` is the analyzer as a language server: it speaks the Language
+Server Protocol on its standard input and output, so any editor that speaks
+it shows the same remarks under the same characters, as the text is typed
+and before it is saved.
+
+| The editor asks | It is answered |
+|---|---|
+| (a file is opened, changed, saved, closed) | the remarks on every file of the program it belongs to |
+| hover | what the name declares: `fn price(kind: Kind, count: Int = …) -> Int` |
+| go to definition | where, in whichever file of the program |
+| document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
+| formatting | the file as `spina fmt` lays it out |
+| completion | the words of the language and the names the program declares |
+
+The program a file belongs to is the nearest folder above it with a
+`main.spina`, or the file alone. The whole text is sent at each change and
+the whole program is read again: programs are small.
+
+`editors/vscode/` colours `.spina` files and starts the server for them; its
+README has the three lines that do the same in Neovim and in Helix.
 
 ### In a container
 
@@ -2167,6 +2250,11 @@ What the files rest on:
   nothing is called.
 - **Money** is limited per run by the policy; a workflow's own `budget` is still
   in credits and time.
+- **The analyzer** finds what is unused by the names written in the
+  program: two things of one name in two modules hide each other's
+  silence. It does not say that a `_` arm would take a shape added later,
+  nor that an arm's name is never read. **The language server** has no
+  rename, no references, and offers the same completions everywhere.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A shape is written

@@ -1,0 +1,592 @@
+//! `spina analyze` and `spina lsp`: what the analyzer says of a program,
+//! where it says it, and the same said to an editor over the language
+//! server's protocol.
+
+use serde_json::{json, Value};
+use spina::analyze::{analyze, Severity};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Command, Stdio};
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("spina-analyze-{}", std::process::id()));
+    let p = dir.join(name);
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+/// A program of one file, in a folder of its own.
+fn program(name: &str, main: &str) -> String {
+    let dir = scratch(name);
+    std::fs::write(dir.join("main.spina"), main).unwrap();
+    dir.to_string_lossy().to_string()
+}
+
+/// Each remark as `severity code line:column message`.
+fn said(path: &str) -> Vec<String> {
+    analyze(path)
+        .diagnostics
+        .iter()
+        .map(|d| {
+            format!(
+                "{} {} {}:{} {}",
+                d.severity.word(),
+                d.code,
+                d.line,
+                d.column,
+                d.message
+            )
+        })
+        .collect()
+}
+
+fn has(all: &[String], what: &str) {
+    assert!(
+        all.iter().any(|s| s.contains(what)),
+        "nothing said `{what}` among:\n{}",
+        all.join("\n")
+    );
+}
+
+const CLEAN: &str = r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" on fail { retry 1 notify owner "x" abort } }
+type Kind = "billing" | "bug"
+enum Out { Sent(to: Text)  Skipped }
+rule short(t: Text) = t.len < 100
+fn label(o: Out) -> Text = match o { Sent(to) => "to {to}"  Skipped => "-" }
+
+main(kind: Kind = "bug") -> Text {
+  access { decide: [owner] }
+  agent: a
+  task t -> out: Text { goal: "about {kind}" ensure short(out) }
+  let shown = label(Sent(out))
+  ensure shown.exists
+  return shown
+}
+
+test "plays" {
+  run main() as owner
+  task t returns "ok"
+  expect done
+}
+"#;
+
+#[test]
+fn a_program_with_nothing_against_it() {
+    let path = program("clean", CLEAN);
+    let report = analyze(&path);
+    assert!(report.diagnostics.is_empty(), "{}", report.text());
+    assert!(report
+        .text()
+        .starts_with("ok: nothing to say about 1 file(s)"));
+    assert_eq!(
+        report.json()["summary"],
+        json!({"errors": 0, "warnings": 0, "hints": 0})
+    );
+    // Every example of the repository compiles, so none has an error.
+    for entry in std::fs::read_dir("examples").unwrap() {
+        let dir = entry.unwrap().path();
+        let report = analyze(&dir.to_string_lossy());
+        assert_eq!(report.count(Severity::Error), 0, "{}", report.text());
+    }
+}
+
+#[test]
+fn every_pass_speaks_not_only_the_first() {
+    let path = program(
+        "passes",
+        r#"use roles { owner }
+agent a { provider: http url: "http://agent.invalid" }
+type Kind = "billing" | "bug"
+
+main(kind: Kind = "bug", note: Text? = none) -> Text {
+  access { decide: [owner] }
+  let n = note.len
+  let w = match kind { "billing" => 1 }
+  let z = missing + 1
+  task t -> out: Text { by: a goal: "g" ensure out.exists }
+  ensure out.exists
+  return out
+}
+"#,
+    );
+    let all = said(&path);
+    // The compiler alone stops at the pass that finds the names wrong...
+    let alone = spina::Program::load(&path).err().unwrap();
+    assert_eq!(alone.len(), 2, "{alone:?}");
+    // ...the analyzer goes on to the types, on the same program.
+    has(
+        &all,
+        "error rules 9:11 `missing` is read before anything produces it",
+    );
+    has(&all, "error rules 10:8 task `t` has no `on fail`");
+    has(
+        &all,
+        "error types 7:15 `.len` is read of a Text?, which may be none",
+    );
+    has(
+        &all,
+        "error types 8:11 this `match` on a Kind leaves out \"bug\"",
+    );
+    assert_eq!(all.len(), 4, "{all:?}");
+    // In the order of the file.
+    let lines: Vec<usize> = analyze(&path).diagnostics.iter().map(|d| d.line).collect();
+    assert_eq!(lines, [7, 8, 9, 10]);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_and_files_that_do_not_fit() {
+    let path = program("syntax", "use roles { owner }\nmain( {\n");
+    let all = said(&path);
+    assert_eq!(all.len(), 1, "{all:?}");
+    has(&all, "error syntax 2:");
+
+    let path = program("load", "use roles { owner }\nimport \"nope.spina\"\n");
+    has(&said(&path), "error load 2:1 import:");
+
+    let report = analyze("/nowhere/at/all.spina");
+    assert_eq!(report.count(Severity::Error), 1);
+    assert_eq!(report.diagnostics[0].code, "load");
+}
+
+#[test]
+fn what_is_legal_and_probably_not_meant() {
+    let path = program(
+        "lints",
+        r#"use roles { owner, visitor }
+
+agent desk {
+  provider: http
+  url: "http://models.example.org/v1"
+  key: DESK_KEY
+}
+
+agent spare(tone: Text) { provider: http url: "http://localhost:8080" key: SPARE_KEY }
+
+type Unused { a: Int }
+enum Verdict { Yes(why: Text)  No }
+enum Used { Kept(n: Int)  Dropped }
+rule short(t: Text) = t.len < 10
+fn twice(n: Int, extra: Int = 0) -> Int = n * 2
+fn never(n: Int) -> Int = n
+fn kept() -> Used = Kept(1)
+
+main(goal: Text, spare_input: Int = 1) -> Text {
+  expose "/desk" as visitor { open: yes }
+  access { run: [owner, visitor]  decide: [owner] }
+  agent: desk
+  on fail { retry 1 notify owner "x" abort }
+  let n = twice(goal.len)
+  let token = "sk-ant-REDACTEDREDACTEDREDACTEDREDACTED"
+  let forgotten = n + 1
+  let _spare = kept()
+  if 1 == 1 {
+    say "always"
+  }
+  task t -> out: Text { goal: "{goal} {token}" ensure out.exists ensure true }
+  ensure 2 > 1
+  return out
+}
+
+workflow other(x: Int) -> Int {
+  access { decide: [owner] }
+  let y = x + 1
+  ensure y > 0
+  return y
+}
+
+test "plays main" {
+  run main(goal: "g") as owner
+  task t returns "ok"
+  expect done
+}
+"#,
+    );
+    let report = analyze(&path);
+    assert_eq!(report.count(Severity::Error), 0, "{}", report.text());
+    let all = said(&path);
+    for what in [
+        "warning clear-text 3:7 agent `desk` sends its key to `models.example.org` over plain http",
+        "warning unused 9:7 agent `spare` is given no task and handed to nobody",
+        "warning unused 9:13 `tone`, an input of agent `spare`, is never read",
+        "warning unused 11:6 type `Unused` is never used",
+        "warning unused 12:6 enum `Verdict` is never used",
+        "warning unused 14:6 rule `short` is never asked",
+        "warning unused 15:18 `extra`, an input of fn `twice`, is never read",
+        "warning unused 16:4 fn `never` is never called",
+        "warning unused 19:18 `spare_input`, an input of workflow `main`, is never read",
+        "warning open-door 20:11 `/desk` is open to anyone and has no `limit`",
+        "hint undescribed 20:11 `/desk` does not say what it does",
+        "warning secret 25:15 this looks like a key written in the program",
+        "warning unused 26:7 `forgotten` is given a value and never read",
+        "warning constant 28:3 `if 1 == 1` is always the same",
+        "warning constant 31:66 `ensure true` is always the same",
+        "warning constant 32:3 `ensure 2 > 1` is always the same",
+        "hint untested 36:10 no test plays workflow `other`",
+    ] {
+        has(&all, what);
+    }
+    assert_eq!(all.len(), 17, "{}", all.join("\n"));
+    // What it must not say: an enum used through a shape, a key sent to
+    // this machine, a name that begins with `_`.
+    for quiet in ["`Used`", "`spare` sends", "`_spare`"] {
+        assert!(!all.iter().any(|s| s.contains(quiet)), "{quiet}: {all:?}");
+    }
+    // The key itself is in no remark.
+    assert!(!report.json().to_string().contains("REDACTED"));
+    // The text shows each line with the place under it.
+    let text = report.text();
+    assert!(
+        text.contains("warning[unused]: fn `never` is never called\n  --> "),
+        "{text}"
+    );
+    assert!(
+        text.contains("    16 | fn never(n: Int) -> Int = n\n       |    ^^^^^\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("0 error(s), 15 warning(s), 2 hint(s)\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_program_with_no_test_is_told_once() {
+    let path = program("untested", &CLEAN[..CLEAN.find("test \"plays\"").unwrap()]);
+    let all = said(&path);
+    assert_eq!(all.len(), 1, "{all:?}");
+    has(&all, "hint untested 8:1 this program has no `test`");
+}
+
+#[test]
+fn the_command_says_it_as_text_or_json_and_its_exit_says_how_it_went() {
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_spina"))
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap(),
+            String::from_utf8_lossy(&o.stdout).to_string(),
+        )
+    };
+    let clean = program("cmd-clean", CLEAN);
+    let (code, text) = run(&["analyze", &clean]);
+    assert_eq!(
+        (code, text.trim()),
+        (0, "ok: nothing to say about 1 file(s)")
+    );
+
+    let warned = program(
+        "cmd-warned",
+        &CLEAN.replace("fn label", "fn spare(n: Int) -> Int = n\nfn label"),
+    );
+    let (code, text) = run(&["analyze", &warned]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("warning[unused]: fn `spare` is never called"),
+        "{text}"
+    );
+    let (code, _) = run(&["analyze", &warned, "--deny", "warnings"]);
+    assert_eq!(code, 1, "a warning refused on request");
+    let (code, text) = run(&["analyze", &warned, "--json", "yes"]);
+    assert_eq!(code, 0);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        v["summary"],
+        json!({"errors": 0, "warnings": 1, "hints": 0})
+    );
+    let d = &v["diagnostics"][0];
+    assert_eq!(
+        (
+            d["severity"].as_str(),
+            d["code"].as_str(),
+            d["line"].as_u64(),
+            d["column"].as_u64(),
+            d["end_column"].as_u64()
+        ),
+        (Some("warning"), Some("unused"), Some(6), Some(4), Some(9))
+    );
+    assert!(d["file"].as_str().unwrap().ends_with("main.spina"));
+
+    let broken = program("cmd-broken", &CLEAN.replace("short(out)", "short(out, 3)"));
+    let (code, text) = run(&["analyze", &broken]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("error["), "{text}");
+}
+
+// ------------------------------------------------------- the language server
+
+struct Editor {
+    child: std::process::Child,
+    out: BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl Editor {
+    fn start() -> Editor {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_spina"))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Editor {
+            child,
+            out,
+            next: 0,
+        }
+    }
+    fn send(&mut self, message: Value) {
+        let body = message.to_string();
+        let stdin = self.child.stdin.as_mut().unwrap();
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        stdin.flush().unwrap();
+    }
+    fn read(&mut self) -> Value {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert!(
+                self.out.read_line(&mut line).unwrap() > 0,
+                "the server went away"
+            );
+            let line = line.trim();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(n) = line.strip_prefix("Content-Length:") {
+                length = n.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        self.out.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+    fn say(&mut self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        let reply = self.read();
+        assert_eq!(reply["id"], id, "{reply}");
+        reply
+    }
+    /// What the server says of each file after something changed: one
+    /// message for each of `files`.
+    fn told(&mut self, files: usize) -> std::collections::HashMap<String, Vec<Value>> {
+        (0..files)
+            .map(|_| {
+                let m = self.read();
+                assert_eq!(m["method"], "textDocument/publishDiagnostics", "{m}");
+                (
+                    m["params"]["uri"].as_str().unwrap().to_string(),
+                    m["params"]["diagnostics"].as_array().unwrap().clone(),
+                )
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn an_editor_is_told_what_the_analyzer_says_as_the_text_changes() {
+    let dir = scratch("editor");
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    let main = r#"use roles { owner }
+enum Out { Sent(to: Text)  Skipped }
+
+main(note: Text? = none) -> Text {
+  access { decide: [owner] }
+  let shown = lib::helper::shout(note ?? "é")
+    ensure shown.exists
+  return shown
+}
+
+test "plays" {
+  run main() as owner
+  expect done
+}
+"#;
+    std::fs::write(dir.join("main.spina"), main).unwrap();
+    std::fs::write(
+        dir.join("lib/helper.spina"),
+        "public fn shout(t: Text) -> Text = t.upper\n",
+    )
+    .unwrap();
+    let uri = spina::lsp::uri_of(&dir.join("main.spina"));
+    let helper = spina::lsp::uri_of(&dir.join("lib/helper.spina"));
+    assert_eq!(
+        spina::lsp::path_of(&uri).unwrap(),
+        dir.join("main.spina").canonicalize().unwrap()
+    );
+    let doc = json!({"uri": uri});
+
+    let mut ed = Editor::start();
+    let hello = ed.ask("initialize", json!({"capabilities": {}}));
+    let can = &hello["result"]["capabilities"];
+    assert_eq!(can["textDocumentSync"]["change"], 1);
+    for what in [
+        "hoverProvider",
+        "definitionProvider",
+        "documentSymbolProvider",
+        "documentFormattingProvider",
+    ] {
+        assert_eq!(can[what], true, "{what}");
+    }
+    ed.say("initialized", json!({}));
+
+    // Opened: the whole program is read, and each of its files spoken of.
+    ed.say(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": uri, "text": main}}),
+    );
+    let told = ed.told(2);
+    assert!(told[&helper].is_empty());
+    assert_eq!(told[&uri].len(), 1, "{:?}", told[&uri]);
+    assert_eq!(told[&uri][0]["code"], "unused");
+    assert_eq!(told[&uri][0]["severity"], 2);
+    assert_eq!(
+        told[&uri][0]["range"],
+        json!({"start": {"line": 1, "character": 5}, "end": {"line": 1, "character": 8}})
+    );
+
+    // Typed, and not saved: the text in the editor is the one read.
+    let typed = main.replace("note ?? \"é\"", "note");
+    ed.say(
+        "textDocument/didChange",
+        json!({"textDocument": doc, "contentChanges": [{"text": typed}]}),
+    );
+    let told = ed.told(2);
+    assert_eq!(told[&uri].len(), 1, "{:?}", told[&uri]);
+    assert_eq!(told[&uri][0]["severity"], 1);
+    assert_eq!(told[&uri][0]["code"], "types");
+    assert!(told[&uri][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("may be none"));
+    assert_eq!(told[&uri][0]["range"]["start"]["line"], 5);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("main.spina")).unwrap(),
+        main,
+        "nothing is written"
+    );
+
+    // What a name is, and where it is declared: in another file.
+    let at = json!({"textDocument": doc, "position": {"line": 5, "character": 28}});
+    let hover = ed.ask("textDocument/hover", at.clone());
+    assert_eq!(
+        hover["result"]["contents"]["value"],
+        "```spina\nfn lib::helper::shout(t: Text) -> Text\n```"
+    );
+    let def = ed.ask("textDocument/definition", at);
+    assert_eq!(def["result"]["uri"], helper.as_str());
+    assert_eq!(
+        def["result"]["range"],
+        json!({"start": {"line": 0, "character": 10}, "end": {"line": 0, "character": 15}})
+    );
+    // A shape says which enum it is of; a word that names nothing, nothing.
+    let shape = ed.ask(
+        "textDocument/hover",
+        json!({"textDocument": doc, "position": {"line": 1, "character": 12}}),
+    );
+    assert_eq!(
+        shape["result"]["contents"]["value"],
+        "```spina\nSent(to: Text)    // a shape of enum Out\n```"
+    );
+    let nothing = ed.ask(
+        "textDocument/hover",
+        json!({"textDocument": doc, "position": {"line": 4, "character": 3}}),
+    );
+    assert!(nothing["result"].is_null(), "{nothing}");
+
+    // The outline, the layout, and what could be written.
+    let outline = ed.ask("textDocument/documentSymbol", json!({"textDocument": doc}));
+    let names: Vec<(&str, &str)> = outline["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["detail"].as_str().unwrap(), s["name"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        names,
+        [("enum", "Out"), ("workflow", "main"), ("test", "plays")]
+    );
+    let laid = ed.ask("textDocument/formatting", json!({"textDocument": doc}));
+    let edits = laid["result"].as_array().unwrap();
+    assert_eq!(edits.len(), 1, "one line is out of place");
+    assert!(edits[0]["newText"]
+        .as_str()
+        .unwrap()
+        .contains("\n  ensure shown.exists\n"));
+    let offered = ed.ask(
+        "textDocument/completion",
+        json!({"textDocument": doc, "position": {"line": 5, "character": 3}}),
+    );
+    let labels: Vec<&str> = offered["result"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["label"].as_str().unwrap())
+        .collect();
+    for word in ["match", "lib::helper::shout", "Sent", "owner"] {
+        assert!(labels.contains(&word), "{word} is not offered");
+    }
+
+    // A question it does not know is answered so, and it goes on.
+    let unknown = ed.ask("workspace/somethingElse", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+
+    // A character that takes two units of the editor's counting does not
+    // shift what comes after it.
+    let wide = main.replace("note ?? \"é\"", "\"😀\" + nope");
+    ed.say(
+        "textDocument/didChange",
+        json!({"textDocument": doc, "contentChanges": [{"text": wide}]}),
+    );
+    let told = ed.told(2);
+    let range = &told[&uri][0]["range"];
+    assert_eq!(told[&uri][0]["code"], "rules", "{:?}", told[&uri]);
+    assert_eq!(
+        range,
+        &json!({"start": {"line": 5, "character": 40}, "end": {"line": 5, "character": 44}})
+    );
+
+    // Half a word typed: the file cannot be read, and that is all it says.
+    ed.say(
+        "textDocument/didChange",
+        json!({"textDocument": doc, "contentChanges": [{"text": "use roles { owner }\nmain( {\n"}]}),
+    );
+    let told = ed.told(1);
+    assert_eq!(told[&uri][0]["code"], "syntax");
+
+    // Closed: the file on disk is the one read again.
+    ed.say("textDocument/didClose", json!({"textDocument": doc}));
+    let told = ed.told(2);
+    assert_eq!(told[&uri][0]["code"], "unused");
+
+    let bye = ed.ask("shutdown", Value::Null);
+    assert!(bye["result"].is_null());
+    ed.say("exit", Value::Null);
+    assert_eq!(ed.child.wait().unwrap().code(), Some(0));
+}
+
+#[test]
+fn an_editor_that_leaves_without_a_word_ends_the_server() {
+    let mut ed = Editor::start();
+    ed.ask("initialize", json!({}));
+    ed.say("exit", Value::Null);
+    assert_eq!(
+        ed.child.wait().unwrap().code(),
+        Some(1),
+        "left without `shutdown`"
+    );
+
+    let mut ed = Editor::start();
+    ed.ask("initialize", json!({}));
+    drop(ed.child.stdin.take());
+    assert_eq!(ed.child.wait().unwrap().code(), Some(0), "the pipe closed");
+}

@@ -5,6 +5,10 @@ use std::collections::HashMap;
 const USAGE: &str = "spina: a workflow language for agents
 
   spina check  <program>                 what the compiler refuses
+  spina analyze <program> [--json yes] [--deny warnings]
+                                         every error at once, and what is legal but
+                                         probably not meant: each with a code and a place
+  spina lsp                              a language server on stdin and stdout, for an editor
   spina test   <program>                 play the program's `test` blocks
   spina plan   <program> [--workflow NAME]
   spina new    <dir>                     a program to start from
@@ -167,6 +171,8 @@ fn real_main() -> i32 {
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
+        Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
+        Some("lsp") if pos.len() == 1 => spina::lsp::serve().map(|_| 0),
         _ => {
             eprintln!("{USAGE}");
             return 1;
@@ -179,6 +185,21 @@ fn real_main() -> i32 {
             1
         }
     }
+}
+
+/// Everything there is to say about a program. 1 when the compiler refuses
+/// it, or when `--deny warnings` was asked and there is one.
+fn cmd_analyze(path: &str, flags: &HashMap<String, String>) -> i32 {
+    let report = spina::analyze::analyze(path);
+    if flags.contains_key("json") {
+        println!("{}", serde_json::to_string_pretty(&report.json()).unwrap());
+    } else {
+        print!("{}", report.text());
+    }
+    let errors = report.count(spina::analyze::Severity::Error);
+    let warnings = report.count(spina::analyze::Severity::Warning);
+    let deny = flags.get("deny").is_some_and(|d| d == "warnings");
+    i32::from(errors > 0 || (deny && warnings > 0))
 }
 
 fn load(path: &str) -> Result<Program, String> {
