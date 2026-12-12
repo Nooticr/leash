@@ -92,7 +92,12 @@ fn declarations(file: &File) -> u32 {
                                         .as_ref()
                                         .map(|o| format!(" -> {}", spelled(o, file)))
                                         .unwrap_or_default(),
-                                    if t.once { " once" } else { "" }
+                                    match (t.once, t.has_input && t.inputs.is_empty()) {
+                                        (true, true) => " once input{}",
+                                        (true, false) => " once",
+                                        (false, true) => " input{}",
+                                        (false, false) => "",
+                                    }
                                 )
                             })
                             .collect();

@@ -650,10 +650,16 @@ impl LiveHost {
                 let (k, v) = m.iter().next()?;
                 (v.is_object() && req.tools.iter().any(|t| &t.name == k)).then_some((k, v))
             });
+            // What the result is made of, when it is a record: its fields.
+            let fields = submit
+                .and_then(|t| t.schema["properties"].as_object())
+                .and_then(|p| p.values().next())
+                .and_then(|out| out["properties"].as_object());
             if let Some((tool, given)) = keyed {
-                // Unless that one key is the result's own name: then it is
-                // the result, as asked for.
-                let is_out = alone.as_ref().is_some_and(|(n, _)| n == tool);
+                // Unless that one key is the result's own name, or one of
+                // its fields: then it is the result, as asked for.
+                let is_out = alone.as_ref().is_some_and(|(n, _)| n == tool)
+                    || fields.is_some_and(|f| f.contains_key(tool.as_str()));
                 if !is_out {
                     turn.calls.push(ToolCall {
                         id: format!("json_{}", req.turn),
@@ -669,7 +675,14 @@ impl LiveHost {
             // A call names a tool and gives it arguments. An object that
             // does not is the result itself, even when one of its fields is
             // called `name`: a record of a company has one.
-            let a_call = o["tool"].is_string() || (name.is_some() && args.is_some());
+            // In a task with no tool, an object made only of the result's own
+            // fields is the result: a record of a command has a `name` and
+            // `arguments` too.
+            let bare = alone.is_some()
+                && o.as_object().is_some_and(|m| {
+                    !m.is_empty() && fields.is_some_and(|f| m.keys().all(|k| f.contains_key(k)))
+                });
+            let a_call = !bare && (o["tool"].is_string() || (name.is_some() && args.is_some()));
             let is_result =
                 !a_call && (alone.is_some() || out.as_deref().is_some_and(|k| o.get(k).is_some()));
             let id = format!("json_{}", req.turn);
@@ -860,7 +873,7 @@ impl Host for LiveHost {
             return Ok(());
         }
         Err(format!(
-            "the run did not begin: {} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`spina tools check`), then `spina tools lock` to accept it.",
+            "{} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`spina tools check`), then `spina tools lock` to accept it.",
             drift.len(),
             drift.join("\n  ")
         ))

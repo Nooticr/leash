@@ -163,6 +163,17 @@ call around it. A result
 handed in without its name around it is read as the result, then judged like
 any other.
 
+**The reply is held to its shape by the server, where the server can.** With
+each request the engine sends the shape of the one object the model may
+write: the result's type for a task with no tool (a type's choices
+included), or one of the task's tools with its arguments. A server that
+decodes under a schema cannot then write anything else: no `{}` for a text,
+no tool that does not exist. Servers take this in different ways
+(`json_schema`; `json_object` with a schema; plain JSON): the engine asks the
+strictest first, steps down when the request itself is refused, and
+remembers. With a server that takes none, the shape is asked for in words
+only, as before.
+
 ## 3. Tools and the application's code
 
 ```
@@ -248,12 +259,15 @@ is new to both.
   not shown to the agent: it is told the tool answered something else, and
   the reason, which quotes the answer, goes on record for the people who
   follow the run. Of a record, only the fields its type names are passed on.
-  What a failing tool says is withheld the same way. Told a call failed, an
-  agent that makes it again makes the same call, with the same key: the tool
-  may have done its work.
-- **`once`** is for a tool that does a thing: in one attempt of a task, a
-  call the tool already answered is not made again with the same arguments.
-  The agent is told it is done, and nothing is sent. Without it, the same
+  What a failing tool says is withheld the same way. A tool that failed and
+  is asked again is asked the same call, with the same key: it may have done
+  its work. A tool that answered, with something its contract does not
+  allow, is not asked again in that attempt: it was called, and one yes from
+  a person, or one call of a limit, is one call.
+- **`once`** is for a tool that does a thing: in one attempt of a task, the
+  call the tool has just answered is not made again with the same arguments.
+  The agent is told it is done and given the answer it had, and nothing is
+  sent. (Open, close, open again is three calls.) Without it, the same
   call asked twice in an attempt is two calls, each with a key of its own,
   which is right for reading a page twice and wrong for writing an entry
   twice. Across attempts and after a crash, the call's key is what keeps a
@@ -280,7 +294,7 @@ with no server behind them:
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `calc` | `expression: Text` (numbers, `+ - * / %`, brackets) | `Text`: the result, whole when it is whole |
+| `calc` | `expression: Text` (numbers, `+ - * / %`, brackets) | `Text`: the result. Whole numbers are exact up to 38 digits, and an error beyond; a division that does not come out even is a decimal, as close as a machine holds it |
 | `sum` | `numbers: List<Int>` | `Int` |
 | `word_count` | `text: Text` | `Int` |
 | `char_count` | `text: Text` | `Int` |
@@ -358,7 +372,41 @@ is not handed everything that happens to exist around it.
 workflows around it (outermost first), its own.
 
 Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, and those declared
-with `type Name { field: Type }`.
+with `type Name { field: Type }` or `type Name = "one" | "other"`.
+
+```
+type Kind   = "billing" | "bug" | "question"
+type Ticket { id: Text, kind: Kind, urgent: Bool }
+```
+
+A type written with `=` is one of a few texts and nothing else. A result, an
+input or a tool's answer holding another word is of the wrong type: refused,
+with the choices. It is a text wherever a text goes (`kind.upper`,
+`"{kind}"`), and the compiler knows its choices: `kind == "bugg"`, or
+`Ticket { kind: "other" }`, is refused before anything runs. An agent is
+shown the choices as the shape of what it hands in.
+
+**`fix`.** What a program does exactly and an agent does not, done by the
+engine on the result before it is checked:
+
+```
+task slogan -> line: Text {
+  goal: "A slogan for {company}"
+  tools: []
+  fix: line.trim
+  fix: line.first_words(5)
+  ensure line.words <= 5
+}
+```
+
+Each `fix` is an expression over the result that gives a value of the same
+type; they are applied in turn, to a result of the right type, and reach no
+tool. What was handed in and what went on are both on record (`output.fixed`).
+A fix does not make a wrong answer right; it does what trimming, cutting and
+lower-casing can do.
+
+**`empty: ok`.** A text with nothing in it is not a result, unless the task
+says it may be.
 
 ### Open tasks: several candidates, one kept
 
@@ -583,8 +631,21 @@ on error    { notify owner "Failed" call alert_ops }   // this workflow ends fai
 on finalize { call archive_run }                       // this workflow ends, done or failed
 ```
 
-`on fail` is written in the order it is played: `retry` (one), then the
-`notify`s, then one `ask` or `abort`. Any other order is refused.
+`on fail` is written in the order it is played: `retry` (one), then any
+`escalate to`, then the `notify`s, then one `ask` or `abort`. Any other order
+is refused.
+
+```
+on fail { retry 2 then escalate to senior then notify owner "…" then abort }
+```
+
+**`escalate to agent`.** Once the task's agent is out of attempts, the task
+goes to the named agent, which has as many, and is given everything that was
+refused so far. Several can be written, each the next one up. It is how a
+small model does what it can and a larger one takes what it could not: the
+checks are the same for both, and a person hears only when the last has
+failed. A person's no to a call, or a shut gate, ends the task without going
+up: another agent would not get past them.
 
 `on event` listens to what happens inside the workflow. It does not see the run
 begin or end around it (`before workflow`, `on finalize` and `on error` are for
@@ -862,6 +923,11 @@ test "a spike begins the campaign, from where the team stands" {
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
 - `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
+- a text that is not one of a type's choices, a choice said twice;
+- `escalate to` an agent that is not declared, or out of its place;
+- a `fix` that calls a tool or gives another type than the result's;
+- a set of tools named `spina`, a test that says what one of the engine's own
+  tools answers, a task whose result is named like one of its tools;
 - a tool of an MCP server given a contract with no `describe` or no `input`,
   a contract on a handler, two inputs of one name; `use tools` naming a tool
   the engine does not bring;
@@ -1042,6 +1108,11 @@ come, in order of authority, from:
   that began it is not told.
 - **An open task** fails if one candidate cannot meet the task's checks: all N
   must get there for one to be picked.
+- **A run that was under way when a locked tool changed** stays as it was
+  and its people are told, but `spina status` still shows it running, and a
+  schedule whose last run is in that state waits for it.
+- **An empty text** is refused as a task's whole result, not inside a record
+  or a list.
 - **A tool's contract**: its types and the server's own schema are not
   compared when locking, only the names of the arguments. An `api` tool
   written with no `input` takes nothing: an agent's call that gives it

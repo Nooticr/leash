@@ -233,6 +233,19 @@ tools web {
 policy { tools verified only }
 ```
 
+**For small models** (SPEC §2, §4, §7). A type can be one of a few texts; the
+engine can fix a result before checking it; a task a small model cannot do
+goes up to a larger one; and where the model server can, the reply is held to
+its shape while it is written.
+
+```
+type Kind = "billing" | "bug" | "question"
+
+task slogan -> line: Text { goal: "…" tools: [] fix: line.first_words(5) ensure line.words <= 5 }
+
+on fail { retry 2 then escalate to senior then notify owner "…" then abort }
+```
+
 **Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
 counts, cutting a text to a length, finding a word: things a small model gets
 wrong and a program gets right. No server, no key, no lock.

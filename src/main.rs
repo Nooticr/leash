@@ -450,6 +450,10 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
         );
     }
     for e in program.file.tools.iter().chain(&program.file.handler_sets) {
+        if e.builtin {
+            println!("{:<24} the engine's own: {}", e.name, e.names.join(", "));
+            continue;
+        }
         println!(
             "{:<24} {}",
             e.name,

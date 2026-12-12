@@ -388,6 +388,9 @@ pub struct Task {
     /// it is checked, each in turn. For what a program does exactly and an
     /// agent does not: trimming, cutting to a length, lower case.
     pub fixes: Vec<(Expr, String)>,
+    /// `empty: ok`: a text with nothing in it is a result this task may
+    /// hand in. Without it, it is not.
+    pub allow_empty: bool,
     pub ensures: Vec<Ensure>,
     pub on_fail: Option<Vec<Action>>,
     pub line: usize,

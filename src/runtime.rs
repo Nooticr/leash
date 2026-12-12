@@ -139,7 +139,12 @@ impl Host for Guard<'_> {
             return Err(format!("`{full}` blocked by gate: {src}"));
         }
         let began = Instant::now();
-        let r = self.inner.tool(full, args);
+        // The engine's own tools answer here, past the gate and on the
+        // record like any other.
+        let r = match crate::builtin::call(full, args) {
+            Some(own) => own,
+            None => self.inner.tool(full, args),
+        };
         *self.ms += began.elapsed().as_millis() as i64;
         let shown = match &r {
             Ok(v) => Ok(expr::text(v)),
@@ -630,6 +635,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 r if r.is_empty() => vec![self.role.clone()],
                 r => r,
             };
+            // Told once for as long as the run stands still; told again if
+            // it has moved since (an answer came in) and is refused again.
+            let at = self.journal.with(|j| {
+                j.events
+                    .iter()
+                    .filter(|e| e["kind"] != "notify.sent")
+                    .count()
+            });
+            let was = self.trigger;
+            self.trigger ^= key_of(&[&at.to_string()]);
             for role in roles {
                 self.note(
                     "1",
@@ -638,6 +653,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     &format!("`{}` was not picked up: {why}", wf.name),
                 );
             }
+            self.trigger = was;
             return Outcome::Waiting;
         }
         let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
@@ -2303,6 +2319,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.
         let mut asked: HashMap<String, u32> = HashMap::new();
+        // For each tool, its last call that was answered, and what the agent
+        // was told of it: a `once` tool is not sent the same thing twice in
+        // a row. (Open, close, open again is three things.)
+        let mut last: HashMap<String, (String, String)> = HashMap::new();
+        // Calls the tool answered with something its contract does not
+        // allow. The tool was called and may have done its work; the agent
+        // is told it failed, so it asks again. It is not sent again: one
+        // yes from a person is one call, and so is one of a limit's.
+        let mut unfit_calls: HashMap<String, String> = HashMap::new();
         let max_turns = agent.max_turns.unwrap_or(12).max(1) as u32;
         let mut turns = 0i64;
 
@@ -2475,7 +2500,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // done. Nothing is sent, so nothing rests on the service
                     // telling the two calls apart.
                     let again = format!("{full} {}", canonical(&call.args));
-                    if c.once && asked.get(&again).is_some_and(|n| *n > 0) {
+                    if let Some(told) = unfit_calls.get(&again) {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": full, "answered": true}),
+                        );
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!(
+                                "{told} It was called, and is not called again with the same arguments."
+                            ),
+                            is_error: true,
+                        });
+                        continue;
+                    }
+                    if let Some((_, answer)) =
+                        last.get(&full).filter(|(args, _)| c.once && args == &again)
+                    {
                         self.emit(
                             a,
                             p,
@@ -2487,7 +2532,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             id: call.id.clone(),
                             name: call.name.clone(),
                             content: format!(
-                                "`{}` was already called with these arguments in this task, and it worked: it is not called twice. If the task is done, hand in the result with `submit`.",
+                                "`{}` was just called with these arguments, and it worked: it is not called twice. It answered: {answer}\nIf the task is done, hand in the result with `submit`.",
                                 call.name
                             ),
                             is_error: false,
@@ -2603,11 +2648,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // Why it did not fit quotes the answer: that goes on record for
                 // the people who follow the run, not back to the agent.
                 let mut unfit = None;
+                let mut answered_unfit = false;
                 let (content, is_error) = match (answered, output) {
                     (Ok(v), Some(ty)) => match expr::conform_answer(&v, ty, self.file) {
                         Ok(v) => (expr::text(&v), false),
                         Err(why) => {
                             unfit = Some(why);
+                            answered_unfit = true;
                             (
                                 format!(
                                     "`{}` answered something that is not a {}, as its contract says. The answer is not shown.",
@@ -2638,7 +2685,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // work, whether the tool said so or its answer did not fit:
                 // asked again, it is the same call, with the same key.
                 if !is_error {
-                    *asked.entry(same).or_insert(0) += 1;
+                    *asked.entry(same.clone()).or_insert(0) += 1;
+                    last.insert(full.clone(), (same, content.clone()));
+                } else if answered_unfit {
+                    unfit_calls.insert(same, content.clone());
                 }
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
@@ -2829,7 +2879,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A text with nothing in it is not a result: the task is tried again
         // here, where the agent can be told, and not found empty three steps
         // on by a check that can only fail the run.
-        if matches!(t.out_type, Type::Text | Type::Url)
+        if !t.allow_empty
+            && matches!(t.out_type, Type::Text | Type::Url)
             && v.as_str().is_some_and(|s| s.trim().is_empty())
         {
             let m = format!(

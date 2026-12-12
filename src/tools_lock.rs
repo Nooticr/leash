@@ -171,6 +171,10 @@ pub fn lock(program: &Program) -> Result<Vec<Seen>, String> {
     if !wrong.is_empty() {
         return Err(format!("nothing was locked:\n  {}", wrong.join("\n  ")));
     }
+    // Nothing to lock: no file is written that would say otherwise.
+    if seen.is_empty() {
+        return Ok(seen);
+    }
     let mut tools = serde_json::Map::new();
     let mut sorted: Vec<&Seen> = seen.iter().collect();
     sorted.sort_by(|a, b| a.full.cmp(&b.full));

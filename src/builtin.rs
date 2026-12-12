@@ -21,7 +21,7 @@ fn table() -> Vec<Entry> {
     vec![
         (
             "calc",
-            "Work out a sum exactly. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". Use it for every total, never your own arithmetic.",
+            "Work out a sum. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". Whole numbers are exact, whatever their size. Use it for every total, never your own arithmetic.",
             vec![("expression", text())],
             Type::Text,
         ),
@@ -136,107 +136,145 @@ pub fn call(full: &str, args: &Value) -> Option<Result<Value, String>> {
     })
 }
 
-/// Arithmetic on decimal numbers, exact where whole numbers stay whole.
+/// A number in a sum: whole and exact for as long as it can be, a decimal
+/// once a division does not come out even or a decimal was written.
+#[derive(Clone, Copy)]
+enum Num {
+    Whole(i128),
+    Dec(f64),
+}
+
+impl Num {
+    fn dec(self) -> f64 {
+        match self {
+            Num::Whole(n) => n as f64,
+            Num::Dec(d) => d,
+        }
+    }
+}
+
+const TOO_LARGE: &str = "the numbers are too large to work out exactly";
+
+fn apply(a: Num, op: char, b: Num) -> Result<Num, String> {
+    if let (Num::Whole(x), Num::Whole(y)) = (a, b) {
+        let exact = match op {
+            '+' => x.checked_add(y),
+            '-' => x.checked_sub(y),
+            '*' => x.checked_mul(y),
+            '/' | '%' if y == 0 => return Err("division by zero".into()),
+            '%' => x.checked_rem(y),
+            // A division that comes out even stays whole.
+            '/' if x % y == 0 => x.checked_div(y),
+            '/' => return Ok(Num::Dec(x as f64 / y as f64)),
+            _ => None,
+        };
+        // Never a rounded answer where an exact one was asked for.
+        return exact.map(Num::Whole).ok_or_else(|| TOO_LARGE.to_string());
+    }
+    let (x, y) = (a.dec(), b.dec());
+    if matches!(op, '/' | '%') && y == 0.0 {
+        return Err("division by zero".into());
+    }
+    Ok(Num::Dec(match op {
+        '+' => x + y,
+        '-' => x - y,
+        '*' => x * y,
+        '/' => x / y,
+        _ => x % y,
+    }))
+}
+
+/// Arithmetic on whole numbers, exact, and on decimals, as close as a
+/// machine holds them.
 fn calc(src: &str) -> Result<String, String> {
-    struct P<'a> {
-        s: &'a [u8],
+    struct P {
+        s: Vec<char>,
         i: usize,
     }
-    impl P<'_> {
+    impl P {
         fn ws(&mut self) {
-            // A thousands separator or a currency sign a model put in is not
-            // part of the sum.
-            while self.i < self.s.len() && matches!(self.s[self.i], b' ' | b'\t' | b'\n' | b'_') {
+            while self.s.get(self.i).is_some_and(|c| c.is_whitespace()) {
                 self.i += 1;
             }
         }
-        fn expr(&mut self, depth: u32) -> Result<f64, String> {
+        fn expr(&mut self, depth: u32) -> Result<Num, String> {
             let mut v = self.term(depth)?;
             loop {
                 self.ws();
                 match self.s.get(self.i) {
-                    Some(b'+') => {
+                    Some(&op @ ('+' | '-')) => {
                         self.i += 1;
-                        v += self.term(depth)?;
-                    }
-                    Some(b'-') => {
-                        self.i += 1;
-                        v -= self.term(depth)?;
+                        v = apply(v, op, self.term(depth)?)?;
                     }
                     _ => return Ok(v),
                 }
             }
         }
-        fn term(&mut self, depth: u32) -> Result<f64, String> {
+        fn term(&mut self, depth: u32) -> Result<Num, String> {
             let mut v = self.factor(depth)?;
             loop {
                 self.ws();
-                match self.s.get(self.i) {
-                    Some(b'*') | Some(b'x') | Some(b'X') => {
-                        self.i += 1;
-                        v *= self.factor(depth)?;
-                    }
-                    Some(b'/') => {
-                        self.i += 1;
-                        let d = self.factor(depth)?;
-                        if d == 0.0 {
-                            return Err("division by zero".into());
-                        }
-                        v /= d;
-                    }
-                    Some(b'%') => {
-                        self.i += 1;
-                        let d = self.factor(depth)?;
-                        if d == 0.0 {
-                            return Err("division by zero".into());
-                        }
-                        v %= d;
-                    }
+                let op = match self.s.get(self.i) {
+                    Some('*' | '×') => '*',
+                    Some('/' | '÷') => '/',
+                    Some('%') => '%',
+                    // "12 x 899", as people write it: only with a space
+                    // before it, so that `0x10` is not read as 0 times 10.
+                    Some('x' | 'X') if self.i > 0 && self.s[self.i - 1].is_whitespace() => '*',
                     _ => return Ok(v),
-                }
+                };
+                self.i += 1;
+                v = apply(v, op, self.factor(depth)?)?;
             }
         }
-        fn factor(&mut self, depth: u32) -> Result<f64, String> {
+        fn factor(&mut self, depth: u32) -> Result<Num, String> {
             self.ws();
             if depth > 50 {
                 return Err("too many brackets".into());
             }
-            match self.s.get(self.i) {
-                Some(b'-') => {
+            match self.s.get(self.i).copied() {
+                Some('-') => {
                     self.i += 1;
-                    Ok(-self.factor(depth + 1)?)
+                    apply(Num::Whole(0), '-', self.factor(depth + 1)?)
                 }
-                Some(b'+') => {
+                Some('+') => {
                     self.i += 1;
                     self.factor(depth + 1)
                 }
-                Some(b'(') => {
+                Some('(') => {
                     self.i += 1;
                     let v = self.expr(depth + 1)?;
                     self.ws();
-                    if self.s.get(self.i) != Some(&b')') {
+                    if self.s.get(self.i) != Some(&')') {
                         return Err("a bracket is never closed".into());
                     }
                     self.i += 1;
                     Ok(v)
                 }
-                Some(c) if c.is_ascii_digit() || *c == b'.' => {
+                Some(c) if c.is_ascii_digit() || c == '.' => {
                     let start = self.i;
                     while self
                         .s
                         .get(self.i)
-                        .is_some_and(|c| c.is_ascii_digit() || *c == b'.')
+                        .is_some_and(|c| c.is_ascii_digit() || *c == '.')
                     {
                         self.i += 1;
                     }
-                    std::str::from_utf8(&self.s[start..self.i])
-                        .ok()
-                        .and_then(|t| t.parse::<f64>().ok())
-                        .ok_or_else(|| "a number is not written right".to_string())
+                    let t: String = self.s[start..self.i].iter().collect();
+                    if t.contains('.') {
+                        t.parse::<f64>()
+                            .ok()
+                            .filter(|d| d.is_finite())
+                            .map(Num::Dec)
+                            .ok_or_else(|| format!("`{t}` is not a number"))
+                    } else {
+                        t.parse::<i128>()
+                            .map(Num::Whole)
+                            .map_err(|_| TOO_LARGE.to_string())
+                    }
                 }
                 Some(c) => Err(format!(
-                    "`{}` is not part of a sum: only numbers, + - * / % and brackets",
-                    *c as char
+                    "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
                 )),
                 None => Err("the expression stops too early".into()),
             }
@@ -246,25 +284,22 @@ fn calc(src: &str) -> Result<String, String> {
         return Err("the expression is too long".into());
     }
     let mut p = P {
-        s: src.as_bytes(),
+        s: src.chars().collect(),
         i: 0,
     };
     let v = p.expr(0)?;
     p.ws();
-    if p.i < p.s.len() {
+    if let Some(c) = p.s.get(p.i) {
         return Err(format!(
-            "`{}` is not part of a sum: only numbers, + - * / % and brackets",
-            src[p.i..].chars().next().unwrap_or(' ')
+            "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
         ));
     }
-    if !v.is_finite() {
-        return Err("the result is too large to hold".into());
-    }
-    // Whole numbers are written whole; the rest to six places at most.
-    if v.fract() == 0.0 && v.abs() < 9.0e15 {
-        Ok(format!("{}", v as i64))
-    } else {
-        let t = format!("{v:.6}");
-        Ok(t.trim_end_matches('0').trim_end_matches('.').to_string())
+    match v {
+        Num::Whole(n) => Ok(n.to_string()),
+        Num::Dec(d) if !d.is_finite() => Err(TOO_LARGE.into()),
+        // A decimal that is a whole number is written as one; any other is
+        // written in full, as the machine holds it, not cut to a few places.
+        Num::Dec(d) if d.fract() == 0.0 && d.abs() < 9.0e15 => Ok(format!("{}", d as i64)),
+        Num::Dec(d) => Ok(format!("{d}")),
     }
 }

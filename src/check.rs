@@ -398,6 +398,23 @@ impl<'a> Checker<'a> {
     /// What the program says of its tools, and, under `tools verified only`,
     /// that it says it of every one of them.
     fn contracts(&mut self) {
+        // `spina` is the set the engine's own tools live in: a set of the
+        // program's under that name would be answered by the engine.
+        let taken: Vec<usize> = self
+            .f
+            .tools
+            .iter()
+            .filter(|e| !e.builtin)
+            .chain(&self.f.handler_sets)
+            .filter(|e| e.name == crate::builtin::SET)
+            .map(|e| e.line)
+            .collect();
+        for line in taken {
+            self.err(
+                line,
+                "`spina` is the name of the engine's own tools (`use tools { ... }`): give this set another name".into(),
+            );
+        }
         // A handler is the application's code, called for a hook: it is not
         // a tool, and a contract on it would hold nothing.
         for h in &self.f.handler_sets {
@@ -1113,6 +1130,14 @@ impl<'a> Checker<'a> {
                 match s {
                     TestStep::Task(n, _) | TestStep::Judge(n, _) if !tasks.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
+                    }
+                    TestStep::Tool(n, _)
+                        if self.f.full_tool(n).is_some_and(|f| f.starts_with("spina.")) =>
+                    {
+                        self.err(
+                            t.line,
+                            format!("`tool {n} returns`: `{n}` is the engine's own tool and answers for itself, in a test too"),
+                        );
                     }
                     TestStep::Tool(n, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
@@ -1842,6 +1867,17 @@ impl<'a> Checker<'a> {
         self.parts(&t.goal, scopes, t.line);
         if let Some(s) = &t.system {
             self.parts(s, scopes, t.line);
+        }
+        // A result named like one of the task's tools could not be told from
+        // a call to it by a model that writes `{"name": {...}}`.
+        if t.tools.contains(&t.out_name) {
+            self.err(
+                t.line,
+                format!(
+                    "task `{}` hands in `{}`, which is also the name of one of its tools: give the result another name",
+                    t.name, t.out_name
+                ),
+            );
         }
         scopes.push(HashSet::from([t.out_name.clone()]));
         for (fix, src) in &t.fixes {

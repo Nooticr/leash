@@ -1722,6 +1722,7 @@ impl<'s> Parser<'s> {
             reads: vec![list.clone()],
             autonomy: t.autonomy,
             fixes: vec![],
+            allow_empty: false,
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
@@ -1778,6 +1779,7 @@ impl<'s> Parser<'s> {
             reads: vec![],
             autonomy: None,
             fixes: vec![],
+            allow_empty: false,
             ensures: vec![],
             on_fail: None,
             line,
@@ -1790,6 +1792,11 @@ impl<'s> Parser<'s> {
                 t.label = Some(self.label()?);
             } else if self.setting("fix")? {
                 t.fixes.push(self.expr_src()?);
+            } else if self.setting("empty")? {
+                if self.ident()? != "ok" {
+                    return self.err("`empty: ok` is the one thing to say of an empty result");
+                }
+                t.allow_empty = true;
             } else if self.setting("by")? {
                 t.by = Some(self.ident()?);
             } else if self.setting("system")? {
@@ -1814,7 +1821,7 @@ impl<'s> Parser<'s> {
                 t.on_fail = Some(self.actions_block()?);
             } else {
                 return self.err(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `reads`, `autonomy`, `fix`, `ensure` and `on fail`",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `reads`, `autonomy`, `fix`, `empty: ok`, `ensure` and `on fail`",
                 );
             }
         }

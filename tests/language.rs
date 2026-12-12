@@ -7076,10 +7076,11 @@ fn nothing_a_contract_does_not_name_reaches_the_agent_from_a_tool() {
 }
 
 #[test]
-fn a_call_told_as_failed_for_its_answer_is_the_same_call_when_made_again() {
+fn a_call_whose_answer_did_not_fit_is_not_made_again() {
     // The tool did its work and answered something its contract does not
-    // allow. The agent is told it failed and tries again: the same key, so
-    // a tool that writes does not write twice.
+    // allow. The agent is told it failed and asks again: it is not sent
+    // again, so a tool that writes wrote once, and one yes from a person or
+    // one call of a limit was one call.
     let u = json!({"url": "u"});
     let mut host = script(
         vec![
@@ -7093,8 +7094,13 @@ fn a_call_told_as_failed_for_its_answer_is_the_same_call_when_made_again() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
-    assert_eq!(host.keys.len(), 2);
-    assert_eq!(host.keys[0], host.keys[1]);
+    assert_eq!(host.keys.len(), 1);
+    assert!(
+        host.told[1].contains("is not called again"),
+        "{:?}",
+        host.told
+    );
+    assert!(!host.told[1].contains("note 17"), "{:?}", host.told);
 }
 
 #[test]
@@ -7887,4 +7893,182 @@ workflow main() -> Text {{
         .map(|t| &t["properties"]["tool"]["const"])
         .collect();
     assert_eq!(names, [&json!("calc"), &json!("submit")]);
+}
+
+// ------------------------------------- what the eighth review found
+
+#[test]
+fn once_is_about_the_same_call_twice_in_a_row() {
+    let p = accepted(
+        r#"
+agent a { provider: http url: "http://agent.invalid" }
+tools web { tool fetch { describe: "Set." input { url: Text } output: Text once } }
+use roles { owner }
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  task t -> out: Text { goal: "g" tools: [fetch] ensure out == "good" }
+  ensure out.exists
+  return out
+}"#,
+    );
+    let (open, closed) = (json!({"url": "open"}), json!({"url": "closed"}));
+    // Open, close, open again: three things, all done. Open twice running:
+    // done once, and the agent is given the answer it had.
+    let mut host = script(
+        vec![
+            ("fetch", open.clone()),
+            ("fetch", closed),
+            ("fetch", open.clone()),
+            ("fetch", open),
+            ("submit", json!({"out": "good"})),
+        ],
+        vec![Ok(json!("ticket 41 set"))],
+    );
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(host.keys.len(), 3);
+    assert!(host.told[3].contains("not called twice"), "{:?}", host.told);
+    assert!(host.told[3].contains("ticket 41 set"), "{:?}", host.told);
+}
+
+#[test]
+fn an_empty_text_can_be_a_result_where_the_task_says_so() {
+    let src = |empty: &str| {
+        program(&format!(
+            r#"  task t -> out: Text {{ goal: "A middle name, or nothing" tools: [] {empty} ensure out.len <= 40 }}
+  ensure out.len >= 0
+  return "[{{out}}]"
+}}
+test "none" {{
+  run main() as owner
+  task t returns ""
+  expect done
+  expect result == "[]"
+"#
+        ))
+    };
+    plays(&src("empty: ok"));
+    test_fails(&src(""), "expected done");
+}
+
+#[test]
+fn calc_is_exact_on_whole_numbers_and_says_so_when_it_cannot_be() {
+    let calc = |e: &str| spina::builtin::call("spina.calc", &json!({"expression": e})).unwrap();
+    assert_eq!(
+        calc("123456789 * 987654321"),
+        Ok(json!("121932631112635269"))
+    );
+    assert_eq!(calc("9007199254740992 + 1"), Ok(json!("9007199254740993")));
+    assert_eq!(
+        calc("99999999999999999999 + 1"),
+        Ok(json!("100000000000000000000"))
+    );
+    assert_eq!(calc("10 / 4"), Ok(json!("2.5")));
+    assert_eq!(calc("12 / 4"), Ok(json!("3")));
+    assert_eq!(calc("1 / 3"), Ok(json!("0.3333333333333333")));
+    assert_eq!(calc("1 / 1000000000"), Ok(json!("0.000000001")));
+    assert_eq!(calc("12 x 899"), Ok(json!("10788")));
+    assert_eq!(calc("6 × 7 ÷ 2"), Ok(json!("21")));
+    assert_eq!(calc("-7 % 3"), Ok(json!("-1")));
+    // Never 0 times 10, never a rounded total.
+    assert!(calc("0x10").is_err());
+    assert!(calc("1,000 * 2").is_err());
+    assert!(calc("$5 * 2").unwrap_err().contains("`$`"));
+    assert!(calc("é").unwrap_err().contains("`é`"));
+    assert!(calc(&format!("{} * {}", "9".repeat(30), "9".repeat(30)))
+        .unwrap_err()
+        .contains("too large"));
+}
+
+#[test]
+fn the_engines_tools_keep_their_name_their_answers_and_the_gates() {
+    refused(
+        &OWN.replace(
+            "use roles { owner }",
+            "use roles { owner }\ntools spina { use: [other] }",
+        ),
+        "`spina` is the name of the engine's own tools",
+    );
+    refused(
+        &OWN.replace(
+            "  task total calls",
+            "  tool calc returns \"5\"\n  task total calls",
+        ),
+        "answers for itself",
+    );
+    // A result named like a tool of its task could not be told from a call.
+    refused(
+        &OWN.replace("task total -> t: Int", "task total -> calc: Int")
+            .replace("\"{t}\" == exact", "calc > 0"),
+        "also the name of one of its tools",
+    );
+    // In a check, the engine's own tool is under the gates and on record.
+    let src = |gate: &str| {
+        format!(
+            r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+use roles {{ owner }}
+use context {{ n }}
+use tools {{ contains }}
+policy {{ {gate} }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> out: Text {{ goal: "g" tools: [] ensure check contains(text: out, part: "good") }}
+  ensure out.exists
+  return out
+}}"#
+        )
+    };
+    let play = |p: &Program, name: &str| {
+        let j = scratch(name);
+        let mut host = script(vec![("submit", json!({"out": "good"}))], vec![Ok(json!(1))]);
+        let r = Engine::new(p, &mut host)
+            .journal(&j)
+            .run(None, &json!({}), &json!({"n": 1}), "owner")
+            .unwrap();
+        (r.outcome, kinds(&j))
+    };
+    let (outcome, k) = play(&accepted(&src("limit turns 50")), "own-check.jsonl");
+    assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+    assert!(k.iter().any(|x| x == "tool.called"), "{k:?}");
+    let (outcome, k) = play(
+        &accepted(&src("gate tool_call spina.* { require n < 1 }")),
+        "own-check-gated.jsonl",
+    );
+    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+    assert!(k.iter().any(|x| x == "gate.blocked"), "{k:?}");
+}
+
+#[test]
+fn json_mode_reads_a_record_made_of_the_results_fields_as_the_result() {
+    let (url, _) = model_server(vec![
+        // A command has a `name` and `arguments`: here it is the result.
+        said(r#"{"name": "resize", "arguments": ["640", "480"]}"#),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 2 }}
+use roles {{ owner }}
+type Cmd {{ name: Text, arguments: List<Text> }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> c: Cmd {{ goal: "g" tools: [] ensure c.arguments.len == 2 }}
+  ensure c.name.exists
+  return c.name
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("json-cmd.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "resize"),
+        "{:?}",
+        r.outcome
+    );
 }

@@ -16,7 +16,8 @@ tools desk { url: "__TOOLS__" use: [list_tickets] }
 use roles { owner }
 
 type Ticket { id: Text, text: Text }
-type Sorted { id: Text, kind: Text, urgent: Bool }
+type Kind = "billing" | "bug" | "question"
+type Sorted { id: Text, kind: Kind, urgent: Bool }
 
 workflow main(team: Text) -> Text {
   agent: worker
@@ -37,7 +38,6 @@ workflow main(team: Text) -> Text {
       reads: [ticket]
       tools: []
       ensure s.id == ticket.id
-      ensure s.kind == "billing" || s.kind == "bug" || s.kind == "question"
     }
     yield s
   }
