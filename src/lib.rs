@@ -301,24 +301,24 @@ impl Program {
                     in_list = false;
                 }
                 // A check written inside a string (`"{check page(...)}"`) is
-                // a check all the same.
+                // a check all the same. Only what is between braces is code,
+                // and it is read as code (comments and all); the words around
+                // it are words, whatever they say.
                 if let lexer::Tok::Str(text) = &t.tok {
-                    let mut rest = text.as_str();
-                    while let Some(at) = rest.find("check") {
-                        let after = &rest[at + 5..];
-                        let before_ok = rest[..at]
-                            .chars()
-                            .last()
-                            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
-                        let name: String = after
-                            .trim_start()
-                            .chars()
-                            .take_while(|c| c.is_alphanumeric() || *c == '_')
-                            .collect();
-                        if before_ok && after.starts_with(char::is_whitespace) && !name.is_empty() {
+                    for code in interpolations(text) {
+                        let inner = crate::lexer::lex(&code).unwrap_or_default();
+                        for w in inner.windows(2) {
+                            let (lexer::Tok::Ident(kw), lexer::Tok::Ident(name)) =
+                                (&w[0].tok, &w[1].tok)
+                            else {
+                                continue;
+                            };
+                            if kw != "check" {
+                                continue;
+                            }
                             if let Some((_, home, set)) = private_tools
                                 .iter()
-                                .find(|(tool, home, _)| tool == &name && !below(home))
+                                .find(|(tool, home, _)| tool == name && !below(home))
                             {
                                 return Err(vec![format!(
                                     "{shown}:{}: the tool `{name}` is in `{set}`, which is private to `{home}`: write `public` before that set to use it from {here}",
@@ -326,7 +326,6 @@ impl Program {
                                 )]);
                             }
                         }
-                        rest = after;
                     }
                 }
                 // A test's `calls page(...)` and `tool page returns ...` stand
@@ -515,7 +514,7 @@ impl Program {
                     .workflows
                     .iter()
                     .find(|w| {
-                        !w.from_task
+                        w.not_startable().is_none()
                             && (!w.name.contains("::") || self.file.public.contains(&w.name))
                     })
                     .ok_or_else(|| {
@@ -1262,4 +1261,34 @@ fn module_of(root: &Path, file: &Path) -> String {
         parts.push(stem.to_string_lossy().to_string());
     }
     parts.join("::")
+}
+
+/// The code between the braces of a string, each piece whole: `"a {x} b
+/// {f(y)}"` is `x` and `f(y)`. A brace written `\{` is not one (the lexer
+/// has already turned it into another character).
+fn interpolations(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut depth = 0usize;
+    let mut piece = String::new();
+    for c in text.chars() {
+        match c {
+            '{' => {
+                if depth > 0 {
+                    piece.push(c);
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push(std::mem::take(&mut piece));
+                } else {
+                    piece.push(c);
+                }
+            }
+            _ if depth > 0 => piece.push(c),
+            _ => {}
+        }
+    }
+    out
 }

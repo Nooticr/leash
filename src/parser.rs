@@ -79,8 +79,11 @@ fn named(toks: Vec<Token>, resolve: Option<&Resolve<'_>>) -> Vec<Token> {
         // it binds stays with it.
         // Where an item can begin: outside any brace and bracket, not a
         // field (`e.signal`), not an input (`rule ok(n: Int, team: Int)`).
+        // An item begins a line: the same word further on is a value.
+        let starts_line = i == 0 || toks[i - 1].line != toks[i].line;
         if depth == 0
             && parens == 0
+            && starts_line
             && !(i > 0 && sym(toks.get(i - 1), "."))
             && !sym(toks.get(i + 1), ":")
             && matches!(

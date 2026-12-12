@@ -10658,6 +10658,116 @@ public workflow go(u: Text) -> Text {
         ],
         true,
     );
+    // What the review of #21's fixes found (#22). Words in a goal are words.
+    play(
+        "a_goal_that_says_check_page",
+        &[
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task t(u: Text) -> note: Text {
+  goal: "Please check page numbering of {u}"
+  ensure note.exists
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run t("home") -> n
+  ensure n.exists
+  return n
+}
+test "t" {
+  run main() as owner
+  task t returns "hello"
+  expect done
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+            ),
+        ],
+        true,
+    );
+    // Code between a string's braces is read as code, comments and all.
+    let text = play(
+        "a_check_after_a_comment_in_a_string",
+        &[
+            (
+                "main.spina",
+                r#"agent a { provider: anthropic  model: "m"  key: K }
+use roles { owner }
+task t(u: Text) -> note: Text {
+  goal: "x {u}"
+  ensure "{check // a comment
+page(slug: u)}".contains(note)
+}
+main {
+  agent: a
+  on fail { notify owner "x"  abort }
+  run t("home") -> n
+  ensure n.exists
+  return n
+}
+test "t" {
+  run main() as owner
+  tool page returns "bye"
+  task t returns "hello"
+  expect done
+}
+"#,
+            ),
+            (
+                "secret/t.spina",
+                r#"api web {
+  url: "https://example.com"
+  tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
+}
+"#,
+            ),
+        ],
+        false,
+    );
+    assert!(text.contains("private to `secret::t`"), "{text}");
+    // An item keyword in a rule's body is a value, not a new item.
+    play(
+        "a_rule_body_naming_team",
+        &[
+            (
+                "m/x.spina",
+                r#"rule crew(x: Int) = x > 0
+rule ok(n: Int, crew: Int) = n > crew
+public workflow go(v: Int) -> Int {
+  on fail { notify owner "x"  abort }
+  ensure ok(v, 100)
+  return v
+}
+"#,
+            ),
+            (
+                "main.spina",
+                r#"use roles { owner }
+main() -> Int {
+  on fail { notify owner "x"  abort }
+  run m::x::go(500) -> out
+  ensure out > 0
+  return out
+}
+test "t" {
+  run main() as owner
+  expect result == 500
+}
+"#,
+            ),
+        ],
+        true,
+    );
     let text = play(
         "a_private_tool_called_from_outside",
         &[
