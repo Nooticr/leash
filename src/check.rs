@@ -56,9 +56,8 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 42] = [
+pub const EVENT_KINDS: [&str; 41] = [
     "output.fixed",
-    "run.held",
     "run.migrated",
     "run.spawned",
     "said",
@@ -145,6 +144,18 @@ pub fn check(f: &File) -> Vec<String> {
     c.schedules();
     c.program_policy();
     for t in &f.types {
+        if matches!(
+            t.name.as_str(),
+            "Text" | "Int" | "Bool" | "Url" | "Approval" | "List"
+        ) {
+            c.err(
+                t.line,
+                format!(
+                    "`{}` is a type of the language: this one needs another name",
+                    t.name
+                ),
+            );
+        }
         if !c.types.insert(&t.name) {
             c.errs.push(format!(
                 "line {}: type `{}` is declared twice",
@@ -1229,11 +1240,11 @@ impl<'a> Checker<'a> {
                             ),
                         );
                     }
-                    (0, "escalate")
+                    (1, "escalate")
                 }
-                Action::Notify(..) => (1, "notify"),
-                Action::Ask(..) => (2, "ask"),
-                Action::Abort => (2, "abort"),
+                Action::Notify(..) => (2, "notify"),
+                Action::Ask(..) => (3, "ask"),
+                Action::Abort => (3, "abort"),
                 Action::Log(_) => {
                     self.err(line, "`log` does not belong in `on fail`".into());
                     continue;
@@ -1247,7 +1258,7 @@ impl<'a> Checker<'a> {
                     continue;
                 }
             };
-            if this < stage || (this == 2 && stage == 2) || (this == 0 && stage == 0 && heard) {
+            if this < stage || (this == 3 && stage == 3) || (this == 0 && stage == 0 && heard) {
                 self.err(
                     line,
                     format!("`on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),

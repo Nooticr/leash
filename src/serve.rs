@@ -136,11 +136,7 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
                             name.starts_with(&prefix)
                                 && name.ends_with(".jsonl")
                                 && crate::status(&e.path().to_string_lossy()).is_ok_and(|st| {
-                                    // A held run is not at work: it does not
-                                    // keep the next one from beginning.
-                                    st["state"] != "done"
-                                        && st["state"] != "failed"
-                                        && st["state"] != "held"
+                                    st["state"] != "done" && st["state"] != "failed"
                                 })
                         })
                     });

@@ -331,6 +331,18 @@ pub fn eval(
                     }
                 }
             }
+            // A field that is one of a few texts is one of them here too: a
+            // record built in the program is held to that like one an agent
+            // hands in.
+            if let Some(decl) = env.file.type_decl(name) {
+                for (field, ty) in &decl.fields {
+                    let chosen = matches!(ty, Type::Named(n)
+                        if env.file.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
+                    if let (true, Some(v)) = (chosen, m.get(field)) {
+                        conform(v, ty, env.file).map_err(|why| format!("{name}.{field}: {why}"))?;
+                    }
+                }
+            }
             // A spread may carry fields the type does not have: keep the type's.
             match env.file.type_decl(name) {
                 Some(decl) => Value::Object(
@@ -685,8 +697,12 @@ pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(
 /// A tool's answer, read as the type its contract gives it. A tool answers
 /// in text: held to another type, the text is read as the value it spells.
 pub fn conform_answer(answer: &Value, ty: &Type, f: &File) -> Result<Value, String> {
+    // One of a few texts is a text: `2` from a tool is the choice "2".
+    let chosen =
+        matches!(ty, Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
     let value = match (ty, answer) {
         (Type::Text | Type::Url, v) => Value::String(text(v)),
+        (_, v) if chosen => Value::String(text(v)),
         (_, Value::String(t)) => serde_json::from_str(t).unwrap_or_else(|_| answer.clone()),
         _ => answer.clone(),
     };

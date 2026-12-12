@@ -213,6 +213,7 @@ impl Program {
         merged.context.sort();
         merged.context.dedup();
         merged.locking = locking;
+        merged.root = Some(root.clone());
         merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
         let mut errs = check::check(&merged);
         // Types are worked out on a program whose names all resolve.
@@ -515,6 +516,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
+            "run.held" if ev["data"]["released"] == true => held = Value::Null,
             "run.held" => held = ev["data"]["reason"].clone(),
             "notify.sent" => {}
             _ => held = Value::Null,

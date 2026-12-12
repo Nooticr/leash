@@ -315,7 +315,12 @@ impl Typer<'_> {
                             .iter()
                             .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first))) =>
                     {
-                        Some(Type::List(Box::new(first)))
+                        let same = types.iter().all(|t| t.as_ref() == Some(&first));
+                        Some(Type::List(Box::new(if same {
+                            first
+                        } else {
+                            plain(&first).clone()
+                        })))
                     }
                     _ => None,
                 }
@@ -768,10 +773,13 @@ impl Typer<'_> {
     /// The one type a block's `yield`s agree on, if they do.
     fn yielded(types: Vec<Ty>) -> Ty {
         let first = types.first().cloned().flatten()?;
-        types
+        let agree = types
             .iter()
-            .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first)))
-            .then_some(first)
+            .all(|t| t.as_ref().is_some_and(|x| compatible(x, &first)));
+        // One of a few texts in one branch and any text in another: the
+        // value is a text, not one of the few.
+        let same = types.iter().all(|t| t.as_ref() == Some(&first));
+        agree.then(|| if same { first } else { plain(&first).clone() })
     }
 
     fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
@@ -823,6 +831,7 @@ impl Typer<'_> {
                     for (i, a) in r.args.iter().enumerate() {
                         let got = self.expr(a, scopes, &mut vec![], r.line);
                         if let Some(p) = target.and_then(|t| t.params.get(i)) {
+                            self.member(a, &Some(p.ty.clone()), r.line);
                             self.fits(
                                 &got,
                                 &p.ty,
@@ -952,6 +961,7 @@ impl Typer<'_> {
                         if let Some((_, want)) =
                             declared.and_then(|t| t.inputs.iter().find(|(n, _)| n == name))
                         {
+                            self.member(x, &Some(want.clone()), c.line);
                             self.fits(
                                 &got,
                                 want,
@@ -968,6 +978,7 @@ impl Typer<'_> {
                 Step::Emit(e) => {
                     let got = self.expr(&e.value, scopes, &mut vec![], e.line);
                     if let Some(sig) = self.f.signal(&e.signal) {
+                        self.member(&e.value, &Some(sig.ty.clone()), e.line);
                         self.fits(
                             &got,
                             &sig.ty,
@@ -1003,6 +1014,7 @@ impl Typer<'_> {
                 Step::Ensure(en, line, _, _) => self.ensure(en, scopes, *line),
                 Step::Return(e, line) => {
                     let got = self.expr(e, scopes, &mut vec![], *line);
+                    self.member(e, &Some(out.clone()), *line);
                     self.fits(&got, out, *line, &format!("what `{wf}` returns"));
                 }
                 Step::Yield(e, line) => {

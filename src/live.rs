@@ -564,58 +564,73 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
-        // Servers say it three ways. The strictest the server takes is found
-        // by asking, once: a refusal of the request itself (not of the
-        // model's reply) steps down to the next, and the step is remembered.
+        // Servers say it three ways. Which one this server takes, for this
+        // model, is found by asking, and settled by the first reply that
+        // comes back: from then on a refusal is an error like any other, not
+        // a reason to ask for less.
         //   0  `json_schema` (OpenAI, Ollama, llama.cpp's server)
         //   1  `json_object` with a `schema` (llama-cpp-python)
         //   2  `json_object` alone: the shape is only asked for in words
-        let mut level = self
+        let url = format!("{base}/chat/completions");
+        let server = format!("{base} {}", a.model);
+        let settled = self
             .shapes
             .lock()
-            .map(|m| m.get(base).copied().unwrap_or(0))
-            .unwrap_or(2);
-        let v = loop {
-            body["response_format"] = match level {
-                0 => {
-                    json!({"type": "json_schema", "json_schema": {"name": "reply", "strict": true, "schema": shape}})
-                }
-                1 => json!({"type": "json_object", "schema": shape}),
-                _ => json!({"type": "json_object"}),
-            };
-            let url = format!("{base}/chat/completions");
-            // While the server's way is not known, a refusal is an answer,
-            // not a busy moment to wait out.
-            let asked = if level < 2 {
-                self.post_json_once(&url, &headers, &body)
-            } else {
-                self.post_json(&url, &headers, &body)
-            };
-            match asked {
-                Ok(v) => break v,
-                // Only a refusal of the request: not a key that is wrong or a
-                // server that is busy.
-                Err(e)
-                    if level < 2
-                        && [
-                            "HTTP 400 ",
-                            "HTTP 404 ",
-                            "HTTP 415 ",
-                            "HTTP 422 ",
-                            "HTTP 500 ",
-                            "HTTP 501 ",
-                        ]
-                        .iter()
-                        .any(|c| e.contains(c)) =>
-                {
-                    level += 1;
-                    if let Ok(mut m) = self.shapes.lock() {
-                        m.insert(base.to_string(), level);
+            .ok()
+            .and_then(|m| m.get(&server).copied());
+        let said = |level: u8| match level {
+            0 => {
+                json!({"type": "json_schema", "json_schema": {"name": "reply", "strict": true, "schema": shape}})
+            }
+            1 => json!({"type": "json_object", "schema": shape}),
+            _ => json!({"type": "json_object"}),
+        };
+        // A refusal of the request as it is written: not a key that is
+        // wrong, not a server that is busy.
+        let refused = |e: &str| {
+            [
+                "HTTP 400 ",
+                "HTTP 404 ",
+                "HTTP 415 ",
+                "HTTP 422 ",
+                "HTTP 500 ",
+                "HTTP 501 ",
+            ]
+            .iter()
+            .any(|c| e.contains(c))
+        };
+        let v = match settled {
+            Some(level) => {
+                body["response_format"] = said(level);
+                self.post_json(&url, &headers, &body)?
+            }
+            None => {
+                let mut level = 0u8;
+                let mut first: Option<String> = None;
+                let v = loop {
+                    body["response_format"] = said(level);
+                    // Asked once: a refusal here is an answer. Anything
+                    // else (busy, not reached) is asked again patiently.
+                    let asked = match self.post_json_once(&url, &headers, &body) {
+                        Err(e) if !refused(&e) => self.post_json(&url, &headers, &body),
+                        other => other,
+                    };
+                    match asked {
+                        Ok(v) => break v,
+                        Err(e) if level < 2 && refused(&e) => {
+                            first.get_or_insert(e);
+                            level += 1;
+                        }
+                        // Refused however it is said: the trouble is not
+                        // the shape. Nothing is settled, and the first
+                        // refusal is the one worth reading.
+                        Err(e) => return Err(first.unwrap_or(e)),
                     }
+                };
+                if let Ok(mut m) = self.shapes.lock() {
+                    m.insert(server, level);
                 }
-                // Busy, or not reached: the same request, asked patiently.
-                Err(_) if level < 2 => break self.post_json(&url, &headers, &body)?,
-                Err(e) => return Err(e),
+                v
             }
         };
         let text = v["choices"][0]["message"]["content"]
@@ -658,8 +673,10 @@ impl LiveHost {
             if let Some((tool, given)) = keyed {
                 // Unless that one key is the result's own name, or one of
                 // its fields: then it is the result, as asked for.
+                // (A field only where the task has no tool: with tools, the
+                // result comes wrapped in its name, and this is a call.)
                 let is_out = alone.as_ref().is_some_and(|(n, _)| n == tool)
-                    || fields.is_some_and(|f| f.contains_key(tool.as_str()));
+                    || (alone.is_some() && fields.is_some_and(|f| f.contains_key(tool.as_str())));
                 if !is_out {
                     turn.calls.push(ToolCall {
                         id: format!("json_{}", req.turn),
@@ -864,6 +881,11 @@ impl Host for LiveHost {
     /// A program with a `tools.lock` does not run on tools that are no
     /// longer the ones that were locked.
     fn preflight(&mut self) -> Result<(), String> {
+        // The lock as it is on disk now: a person may have locked again
+        // since this program was read.
+        if let Some(root) = &self.file.root {
+            self.file.lock = crate::tools_lock::read(root)?;
+        }
         if self.file.lock.is_none() {
             return Ok(());
         }

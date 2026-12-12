@@ -706,6 +706,9 @@ pub struct File {
     pub lock: Option<std::collections::BTreeMap<String, String>>,
     /// The lock is being written: `tools verified only` does not ask for it.
     pub locking: bool,
+    /// The directory the program was read from, where its lock lives: a
+    /// server that has been running for a week reads the lock as it is now.
+    pub root: Option<std::path::PathBuf>,
     /// A fingerprint of everything declared outside workflows: agents, tools,
     /// handlers, roles, context, types and imported texts.
     pub decl: u32,

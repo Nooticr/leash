@@ -21,7 +21,7 @@ fn table() -> Vec<Entry> {
     vec![
         (
             "calc",
-            "Work out a sum. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". Whole numbers are exact, whatever their size. Use it for every total, never your own arithmetic.",
+            "Work out a sum. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". The answer is exact, decimals included. Use it for every total, never your own arithmetic.",
             vec![("expression", text())],
             Type::Text,
         ),
@@ -136,56 +136,106 @@ pub fn call(full: &str, args: &Value) -> Option<Result<Value, String>> {
     })
 }
 
-/// A number in a sum: whole and exact for as long as it can be, a decimal
-/// once a division does not come out even or a decimal was written.
+/// A number in a sum, held as a fraction of two whole numbers: every sum,
+/// difference, product and division is then exact, decimals included
+/// (`4.35 * 100` is 435, not 434.99999999999994).
 #[derive(Clone, Copy)]
-enum Num {
-    Whole(i128),
-    Dec(f64),
-}
-
-impl Num {
-    fn dec(self) -> f64 {
-        match self {
-            Num::Whole(n) => n as f64,
-            Num::Dec(d) => d,
-        }
-    }
+struct Num {
+    n: i128,
+    d: i128,
 }
 
 const TOO_LARGE: &str = "the numbers are too large to work out exactly";
 
-fn apply(a: Num, op: char, b: Num) -> Result<Num, String> {
-    if let (Num::Whole(x), Num::Whole(y)) = (a, b) {
-        let exact = match op {
-            '+' => x.checked_add(y),
-            '-' => x.checked_sub(y),
-            '*' => x.checked_mul(y),
-            '/' | '%' if y == 0 => return Err("division by zero".into()),
-            '%' => x.checked_rem(y),
-            // A division that comes out even stays whole.
-            '/' if x % y == 0 => x.checked_div(y),
-            '/' => return Ok(Num::Dec(x as f64 / y as f64)),
-            _ => None,
-        };
-        // Never a rounded answer where an exact one was asked for.
-        return exact.map(Num::Whole).ok_or_else(|| TOO_LARGE.to_string());
+fn gcd(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+    while b != 0 {
+        (a, b) = (b, a % b);
     }
-    let (x, y) = (a.dec(), b.dec());
-    if matches!(op, '/' | '%') && y == 0.0 {
-        return Err("division by zero".into());
-    }
-    Ok(Num::Dec(match op {
-        '+' => x + y,
-        '-' => x - y,
-        '*' => x * y,
-        '/' => x / y,
-        _ => x % y,
-    }))
+    a.max(1) as i128
 }
 
-/// Arithmetic on whole numbers, exact, and on decimals, as close as a
-/// machine holds them.
+/// The fraction in lowest terms, its lower part above zero.
+fn num(n: i128, d: i128) -> Option<Num> {
+    if d == 0 {
+        return None;
+    }
+    let g = gcd(n, d);
+    let (n, d) = (n.checked_div(g)?, d.checked_div(g)?);
+    if d < 0 {
+        Some(Num {
+            n: n.checked_neg()?,
+            d: d.checked_neg()?,
+        })
+    } else {
+        Some(Num { n, d })
+    }
+}
+
+fn apply(a: Num, op: char, b: Num) -> Result<Num, String> {
+    if matches!(op, '/' | '%') && b.n == 0 {
+        return Err("division by zero".into());
+    }
+    let out = match op {
+        '+' | '-' => {
+            let right = if op == '+' {
+                Some(b.n)
+            } else {
+                b.n.checked_neg()
+            };
+            right.and_then(|bn| {
+                let top = a.n.checked_mul(b.d)?.checked_add(bn.checked_mul(a.d)?)?;
+                num(top, a.d.checked_mul(b.d)?)
+            })
+        }
+        '*' => {
+            a.n.checked_mul(b.n)
+                .and_then(|n| num(n, a.d.checked_mul(b.d)?))
+        }
+        '/' => {
+            a.n.checked_mul(b.d)
+                .and_then(|n| num(n, a.d.checked_mul(b.n)?))
+        }
+        // What is left once `b` has been taken out a whole number of times,
+        // counted towards zero: -7 % 3 is -1.
+        _ => (|| {
+            let q = apply(a, '/', b).ok()?;
+            let whole = num(q.n.checked_div(q.d)?, 1)?;
+            apply(a, '-', apply(whole, '*', b).ok()?).ok()
+        })(),
+    };
+    out.ok_or_else(|| TOO_LARGE.to_string())
+}
+
+/// Written out: whole when it is whole, an exact decimal when it has one,
+/// and otherwise cut after twelve places, with `...` to say it goes on.
+fn written(v: Num) -> String {
+    if v.d == 1 {
+        return v.n.to_string();
+    }
+    let sign = if v.n < 0 { "-" } else { "" };
+    let (n, d) = (v.n.unsigned_abs(), v.d.unsigned_abs());
+    let mut out = format!("{sign}{}.", n / d);
+    let mut rest = n % d;
+    for _ in 0..12 {
+        if rest == 0 {
+            return out;
+        }
+        // `rest` is below `d`, which is below 2^127: ten times it fits.
+        rest = match rest.checked_mul(10) {
+            Some(r) => r,
+            None => break,
+        };
+        out.push(char::from(b'0' + (rest / d) as u8));
+        rest %= d;
+    }
+    if rest != 0 {
+        out.push_str("...");
+    }
+    out
+}
+
+/// Arithmetic that is exact: on whole numbers and on decimals alike.
 fn calc(src: &str) -> Result<String, String> {
     struct P {
         s: Vec<char>,
@@ -235,7 +285,7 @@ fn calc(src: &str) -> Result<String, String> {
             match self.s.get(self.i).copied() {
                 Some('-') => {
                     self.i += 1;
-                    apply(Num::Whole(0), '-', self.factor(depth + 1)?)
+                    apply(Num { n: 0, d: 1 }, '-', self.factor(depth + 1)?)
                 }
                 Some('+') => {
                     self.i += 1;
@@ -261,17 +311,21 @@ fn calc(src: &str) -> Result<String, String> {
                         self.i += 1;
                     }
                     let t: String = self.s[start..self.i].iter().collect();
-                    if t.contains('.') {
-                        t.parse::<f64>()
-                            .ok()
-                            .filter(|d| d.is_finite())
-                            .map(Num::Dec)
-                            .ok_or_else(|| format!("`{t}` is not a number"))
-                    } else {
-                        t.parse::<i128>()
-                            .map(Num::Whole)
-                            .map_err(|_| TOO_LARGE.to_string())
+                    let (whole, part) = t.split_once('.').unwrap_or((&t, ""));
+                    if part.contains('.') || (whole.is_empty() && part.is_empty()) {
+                        return Err(format!("`{t}` is not a number"));
                     }
+                    // 4.35 is 435 over 100.
+                    let digits = format!("{whole}{part}");
+                    let top = if digits.is_empty() {
+                        Some(0)
+                    } else {
+                        digits.parse::<i128>().ok()
+                    };
+                    let under = 10i128.checked_pow(part.len() as u32);
+                    top.zip(under)
+                        .and_then(|(n, d)| num(n, d))
+                        .ok_or_else(|| TOO_LARGE.to_string())
                 }
                 Some(c) => Err(format!(
                     "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
@@ -294,12 +348,5 @@ fn calc(src: &str) -> Result<String, String> {
             "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
         ));
     }
-    match v {
-        Num::Whole(n) => Ok(n.to_string()),
-        Num::Dec(d) if !d.is_finite() => Err(TOO_LARGE.into()),
-        // A decimal that is a whole number is written as one; any other is
-        // written in full, as the machine holds it, not cut to a few places.
-        Num::Dec(d) if d.fract() == 0.0 && d.abs() < 9.0e15 => Ok(format!("{}", d as i64)),
-        Num::Dec(d) => Ok(format!("{d}")),
-    }
+    Ok(written(v))
 }

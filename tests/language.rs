@@ -7619,14 +7619,13 @@ workflow main() -> Text {{
         "{st}"
     );
 
-    // A person reads what changed and locks again: the run goes on to its end.
+    // A person reads what changed and locks again: the run goes on to its
+    // end, on the program as it was read before the lock was written (a
+    // server does not read its program again).
     spina::tools_lock::lock(&p).unwrap();
-    let p = Program::load(&dir).unwrap();
-    let r = Engine::live(&p)
-        .journal(&j)
-        .run(None, &json!({}), &json!({}), "owner")
-        .unwrap();
+    let r = go().unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(spina::status(&j).unwrap()["state"], "done");
 }
 
 // ------------------------------------------------ for small models
@@ -7975,7 +7974,7 @@ fn calc_is_exact_on_whole_numbers_and_says_so_when_it_cannot_be() {
     );
     assert_eq!(calc("10 / 4"), Ok(json!("2.5")));
     assert_eq!(calc("12 / 4"), Ok(json!("3")));
-    assert_eq!(calc("1 / 3"), Ok(json!("0.3333333333333333")));
+    assert_eq!(calc("1 / 3"), Ok(json!("0.333333333333...")));
     assert_eq!(calc("1 / 1000000000"), Ok(json!("0.000000001")));
     assert_eq!(calc("12 x 899"), Ok(json!("10788")));
     assert_eq!(calc("6 × 7 ÷ 2"), Ok(json!("21")));
@@ -8210,5 +8209,219 @@ fn the_same_program_in_the_words_a_person_would_use() {
                 r#"tool fetch_page(url: Text) -> Text   "Read one page of a site.""#,
                 r#"tool fetch_page { describe: "Read one page of a site." input { url: Text } output: Text }"#,
             ),
+    );
+}
+
+// -------------------------------------- what the ninth review found
+
+#[test]
+fn calc_is_exact_with_decimals_too_and_never_panics() {
+    let calc = |e: &str| spina::builtin::call("spina.calc", &json!({"expression": e})).unwrap();
+    assert_eq!(calc("4.35 * 100"), Ok(json!("435")));
+    assert_eq!(calc("1.10 + 2.20"), Ok(json!("3.3")));
+    assert_eq!(calc("100 * 1.1"), Ok(json!("110")));
+    assert_eq!(
+        calc("99999999999999999999 + 0.5"),
+        Ok(json!("99999999999999999999.5"))
+    );
+    assert_eq!(
+        calc("10000000000000001 / 2 * 2"),
+        Ok(json!("10000000000000001"))
+    );
+    assert_eq!(calc("2 / 3 * 3"), Ok(json!("2")));
+    assert_eq!(calc("-7.5 % 2"), Ok(json!("-1.5")));
+    assert_eq!(calc(".5 + .25"), Ok(json!("0.75")));
+    // The largest number it holds, pushed over: an error, not a crash.
+    assert!(calc("(-170141183460469231731687303715884105727 - 1) / -1").is_err());
+    assert!(calc("(-170141183460469231731687303715884105727 - 1) % -1").is_err());
+    assert!(calc("1.2.3").is_err());
+    assert!(calc(".").is_err());
+}
+
+#[test]
+fn one_of_a_few_texts_is_held_wherever_a_value_goes() {
+    let src = |extra: &str, body: &str| {
+        format!(
+            r#"
+agent a {{ provider: http url: "http://agent.invalid" }}
+use roles {{ owner }}
+type Kind = "billing" | "bug"
+type Level = "1" | "2" | "3"
+type Ticket {{ kind: Kind }}
+tools web {{
+  tool route(kind: Kind) -> Level "Route a ticket."
+}}
+{extra}
+workflow main(k: Text = "anything") -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+{body}
+  task t -> out: Kind {{ goal: "g" fix: out.lower.trim ensure out.exists }}
+  ensure out.exists
+  return "{{out}}"
+}}"#
+        )
+    };
+    // Written out where a Kind is wanted: seen before anything runs.
+    refused(
+        &src("", "  call route(kind: \"zzz\") -> l: Level"),
+        r#""zzz" is not a Kind"#,
+    );
+    refused(
+        &src("workflow sub(x: Kind) -> Kind {\n  return \"zzz\"\n}", ""),
+        r#""zzz" is not a Kind"#,
+    );
+    refused(
+        &src(
+            "workflow sub(x: Kind) -> Text {\n  return \"{x}\"\n}",
+            "  run sub(\"nope\") -> s",
+        ),
+        r#""nope" is not a Kind"#,
+    );
+    refused(
+        &src("type Text = \"a\" | \"b\"", ""),
+        "is a type of the language",
+    );
+    // A text in one branch, one of the few in the other: a text.
+    accepted(&src(
+        "",
+        "  let first = Ticket { kind: \"bug\" }\n  label = if k == \"x\" { yield first.kind } else { yield \"other\" }\n  ensure label == \"other\" || label == \"bug\"",
+    ));
+
+    // Worked out at run time: held when it is used.
+    let p = accepted(&src("", "  call route(kind: k) -> l: Level"));
+    let mut host = script(vec![("submit", json!({"out": "bug"}))], vec![Ok(json!(2))]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Failed(ref m) if m.contains("`call route` was not made")),
+        "{:?}",
+        r.outcome
+    );
+    assert!(host.keys.is_empty(), "the tool was not called");
+    // A tool that answers 2 has answered the choice "2"; and a fix makes
+    // " Bug " into one of the few before it is held to them.
+    let mut host = script(
+        vec![("submit", json!({"out": " Bug "}))],
+        vec![Ok(json!(2))],
+    );
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({"k": "bug"}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "bug"),
+        "{:?}",
+        r.outcome
+    );
+}
+
+#[test]
+fn an_agent_is_told_of_its_fixes_and_a_person_is_fixed_the_same() {
+    let p = accepted(&program(
+        r#"  task t -> out: Text {
+    goal: "g"
+    tools: []
+    fix: out.first_words(2)
+    ensure out.words <= 2
+    ensure out.ends_with(".")
+  }
+  ensure out.exists
+  return out"#,
+    ));
+    // Cut to two words, the full stop is gone: the agent is told what its
+    // text became, not only that a check it had met has failed.
+    let mut host = script(
+        vec![("submit", json!({"out": "one two three."}))],
+        vec![Ok(json!(1))],
+    );
+    let j = scratch("fix-told.jsonl");
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    let record = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        record.contains("the task's `fix` had made `out` into one two"),
+        "{record}"
+    );
+    // What a person provides goes through the same fix: four words in,
+    // two kept, and those two end with a full stop.
+    spina::answer(
+        &j,
+        "1.1",
+        "provide",
+        Some(json!("done now. and more")),
+        "owner",
+    )
+    .unwrap();
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "done now."),
+        "{:?}",
+        r.outcome
+    );
+}
+
+#[test]
+fn a_request_refused_for_another_reason_does_not_cost_a_server_its_shape() {
+    // Refused however the shape is said (a prompt too long, say): nothing
+    // is settled, the attempt fails, and the next asks the strict way again.
+    let (url, seen) = model_server(vec![
+        json!({"refuse": 400}),
+        json!({"refuse": 400}),
+        json!({"refuse": 400}),
+        said(r#"{"note": "a note"}"#),
+        said(r#"{"note2": "a note"}"#),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent small {{ provider: openai url: "{url}" model: "tiny" tool_calls: json max_turns: 1 }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 1 then notify owner "x" then abort }}
+  task t -> note: Text {{ goal: "g" ensure note.exists }}
+  task u -> note2: Text {{ goal: "g" ensure note2.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("shape-kept.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let seen = seen.lock().unwrap();
+    let kinds: Vec<&str> = seen
+        .iter()
+        .map(|r| r["response_format"]["type"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "json_schema",
+            "json_object",
+            "json_object",
+            "json_schema",
+            "json_schema"
+        ]
+    );
+    assert!(seen[1]["response_format"]["schema"].is_object());
+    assert!(seen[2]["response_format"]["schema"].is_null());
+}
+
+#[test]
+fn a_failure_policy_is_written_in_the_order_it_is_played() {
+    refused(
+        &LADDER.replace("WANT", "\"good\"").replace(
+            "retry 1 then escalate to senior then notify",
+            "escalate to senior then retry 1 then notify",
+        ),
+        "out of place",
     );
 }

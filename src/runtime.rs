@@ -655,15 +655,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             // On record too: whoever looks at the run sees that it is held
             // and why, not a run that seems to be going on.
+            let held = self.trigger ^ key_of(&[&why]);
+            self.emit("1", &wf.name, "run.held", held, json!({"reason": why}));
+            self.trigger = was;
+            return Outcome::Waiting;
+        }
+        // Held the last time it was looked at, and going on now: on record,
+        // so that whoever looks sees a run that waits or works, not one that
+        // is still held.
+        let was_held = self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .find(|e| e["kind"] != "notify.sent")
+                .is_some_and(|e| e["kind"] == "run.held" && e["data"]["released"] != true)
+        });
+        if was_held {
+            let at = self.journal.with(|j| j.events.len());
             self.emit(
                 "1",
                 &wf.name,
                 "run.held",
-                self.trigger,
-                json!({"reason": why}),
+                self.trigger ^ key_of(&["released", &at.to_string()]),
+                json!({"released": true}),
             );
-            self.trigger = was;
-            return Outcome::Waiting;
         }
         let result = self.workflow(wf, "1", &wf.name).and_then(|v| {
             // "Done" is claimed only once the journal shows the whole plan played.
@@ -1162,6 +1177,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         args.insert(name.clone(), self.ev(x)?);
                     }
                     let args = Value::Object(args);
+                    // Held to the tool's contract like an agent's call: a
+                    // value worked out at run time may not be what the tool
+                    // takes (a text that is not one of a type's choices).
+                    if let Some(contract) = self.file.contract(&full) {
+                        if let Err(why) = expr::conform_args(&args, contract, self.file) {
+                            return Err(Stop::Failed(format!(
+                                "`call {}` was not made: {why}",
+                                c.tool
+                            )));
+                        }
+                    }
                     // Under the same gates, limits and approvals as a call
                     // an agent makes: the policy speaks of tools, not of
                     // who calls them.
@@ -2105,6 +2131,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // A human's answer is held to the same `ensure` as an agent's.
                     Some("provide") => {
                         let v = ans["value"].clone();
+                        let v = self.fixed(t, v, &a, &p, 1000 + asked);
                         if self
                             .validate(t, Some(agent), &v, &a, &p, 1000 + asked)
                             .is_ok()
@@ -2273,6 +2300,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 "\n\n`{}` is accepted only if every one of these holds:",
                 t.out_name
             ));
+            if !t.fixes.is_empty() {
+                let all: Vec<String> = t.fixes.iter().map(|(_, src)| format!("`{src}`")).collect();
+                prompt.push_str(&format!(
+                    "\n(Before these are looked at, `{}` is replaced by {}.)",
+                    t.out_name,
+                    all.join(", then ")
+                ));
+            }
             let mut asked = vec![];
             for en in &t.ensures {
                 // In the program's own words where it gave some: a small
@@ -2720,10 +2755,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     is_error,
                 });
             }
-            if let Some(output) = submitted {
-                let output = self.fixed(t, output, a, p, attempt);
+            if let Some(handed) = submitted {
+                let output = self.fixed(t, handed.clone(), a, p, attempt);
                 return match self.validate(t, Some(agent), &output, a, p, attempt) {
                     Ok(()) => Ok((output, turns)),
+                    // Refused for what it became, not for what was written:
+                    // the agent is told which.
+                    Err(m) if output != handed => Err(Fault::Attempt(
+                        format!(
+                            "{m} (the task's `fix` had made `{}` into {})",
+                            t.out_name,
+                            expr::short(&output, 200)
+                        ),
+                        turns,
+                    )),
                     Err(m) => Err(Fault::Attempt(m, turns)),
                 };
             }
@@ -2841,7 +2886,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// something of another type, changes nothing: the result is judged as
     /// it was handed in.
     fn fixed(&mut self, t: &'a Task, v: Value, a: &str, p: &str, n: u32) -> Value {
-        if t.fixes.is_empty() || conform(&v, &t.out_type, self.file).is_err() {
+        // One of a few texts handed in as " Bug " is a text a fix can make
+        // into one of them: it is fixed first and held to its choices after.
+        let chosen = matches!(&t.out_type, Type::Named(n)
+            if self.file.type_decl(n).is_some_and(|d| !d.choices.is_empty()))
+            && v.is_string();
+        if t.fixes.is_empty() || (!chosen && conform(&v, &t.out_type, self.file).is_err()) {
             return v;
         }
         let mut now = v.clone();
@@ -2851,20 +2901,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let next = self.eval(fix);
             self.scopes.pop();
             if let Ok(next) = next {
-                if conform(&next, &t.out_type, self.file).is_ok() {
+                if conform(&next, &t.out_type, self.file).is_ok() || (chosen && next.is_string()) {
                     now = next;
                 }
             }
         }
         if now != v {
             // On record: what the agent handed in is not what went on.
-            self.emit(
-                a,
-                p,
-                "output.fixed",
-                n,
-                json!({"from": expr::short(&v, 400), "to": expr::short(&now, 400)}),
-            );
+            self.emit(a, p, "output.fixed", n, json!({"from": v, "to": now}));
         }
         now
     }
