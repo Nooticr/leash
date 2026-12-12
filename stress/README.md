@@ -307,3 +307,28 @@ the 26 runs (18 clean, 8 with the engine killed) ended 15 done, 11 failed, no
 rule broken. `research` ended done once, for the first time. In these 26
 runs the model never asked for the same entry twice, so `once` was not
 called on: it rests on its test.
+
+### With the engine's own tools (12 December 2026)
+
+`use tools { calc }` in `ledger` and `governed` (the total is worked out with
+`calc`), `use tools { word_count }` in `research` (the slogan), and an empty
+text refused at its task. The same 26 runs on Qwen2.5 1.5B: 16 done, 10
+failed, no rule broken.
+
+| Program | Before | With the tools |
+|---|---|---|
+| `ledger` | 3 of 5 | 5 of 5 |
+| `governed` | 3 of 5 | 5 of 5 |
+| `research` | 1 of 5 | 0 of 5 |
+| `desk`, `triage`, `team` (unchanged programs) | 8 of 11 | 6 of 11 |
+
+`calc` was called 33 times and no total was wrong: every run that needs
+arithmetic ended done. `word_count` was called 15 times and changed nothing:
+the model counts, is told 22, and hands in the 22 words. Knowing the number
+is not being able to write five words. An empty receipt was refused at its
+task 22 times; the model then handed in `{}` or another empty text, and the
+task failed there, told, where it used to fail the whole run at its last
+check. `once` was never called on.
+
+What this says: a tool that does the work for the model helps; a tool that
+only measures the model's work does not help a model this small.
