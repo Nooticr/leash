@@ -9396,3 +9396,41 @@ fn a_value_put_into_a_check_cannot_write_checks_of_its_own() {
     // Before there is a result, its measure is not made up.
     assert!(checks[0].contains("… words so far"), "{}", host.prompt);
 }
+
+// ---------------------------------- what the fourteenth review found
+
+#[test]
+fn a_required_write_whose_answer_cannot_be_passed_on_is_never_followed_by_another() {
+    // Unfit, or failed: the attempt ends there, and the next one asks the
+    // very same call again before any agent. Never another note.
+    for (first, src) in [
+        (
+            Ok(json!("not a number")),
+            NOTE.replace(
+                r#"tool fetch(url: Text) -> Text once "Write a note.""#,
+                r#"tool fetch(url: Text) -> Int once "Write a note.""#,
+            ),
+        ),
+        (Err("timed out".to_string()), NOTE.to_string()),
+    ] {
+        let p = accepted(&src);
+        let mut host = script(
+            vec![
+                ("fetch", json!({"url": "note v1"})),
+                ("fetch", json!({"url": "note v2"})),
+                ("submit", json!({"out": "good"})),
+            ],
+            vec![first, Ok(json!(41))],
+        );
+        let j = scratch("doubt-same-attempt.jsonl");
+        let r = Engine::new(&p, &mut host)
+            .journal(&j)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+        assert_eq!(host.keys.len(), 2, "the first call, then the same again");
+        assert_eq!(host.keys[0], host.keys[1], "and never another one");
+        let record = std::fs::read_to_string(&j).unwrap();
+        assert!(!record.contains("note v2"), "{record}");
+    }
+}
