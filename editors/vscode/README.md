@@ -3,7 +3,8 @@
 Colours `.spina` files, handles comments, brackets and indentation, and
 starts the language server (`spina lsp`): what `spina analyze` says appears
 under the characters it is about as the text is typed, with hover, go to
-definition, the outline, formatting and completion.
+definition, find references, rename (F2), the outline, formatting and
+completion.
 
 To try it:
 

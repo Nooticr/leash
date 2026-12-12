@@ -62,10 +62,102 @@ fn named(
     resolve: Option<&Resolve<'_>>,
     hidden: &std::collections::HashSet<String>,
 ) -> (Vec<Token>, StrLocals) {
+    named_seen(toks, resolve, hidden, None)
+}
+
+/// What the naming of a file made of one of its tokens: for an editor,
+/// which asks what a name stands for and where else it is written.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    /// The token as it is written.
+    pub tok: Token,
+    /// The declaration it names, by its full path (`m::Outcome::Sent` when
+    /// a shape is said with its enum).
+    pub full: Option<String>,
+    /// The item of the file it is part of.
+    pub block: usize,
+    /// It is the name a declaration gives.
+    pub declares: bool,
+    /// It is where its item binds a name (`let x`, `for x in`, `x =>`).
+    pub binds: bool,
+    /// It reads a name its item binds.
+    pub local: bool,
+    /// Inside a string: the name is bound by the item around the string.
+    pub outer: bool,
+}
+
+/// A run of tokens read together: a file, or the code between the braces
+/// of one of its strings (`within`: which token of the file that string is).
+#[derive(Debug, Clone)]
+pub struct Stretch {
+    pub toks: Vec<Seen>,
+    pub within: Option<usize>,
+}
+
+/// Every name of a file and what it stands for, the code inside its
+/// strings included, placed where it is written.
+pub fn mentions(src: &str, resolve: &Resolve<'_>) -> Vec<Stretch> {
+    let Ok(lexed) = lex(src) else {
+        return vec![];
+    };
+    let mut seen = vec![];
+    let (_, strs) = named_seen(lexed, Some(resolve), &Default::default(), Some(&mut seen));
+    let mut out = vec![Stretch {
+        toks: seen.clone(),
+        within: None,
+    }];
+    for (i, s) in seen.iter().enumerate() {
+        if !matches!(s.tok.tok, Tok::Str(_)) || s.tok.end < s.tok.start + 2 {
+            continue;
+        }
+        let hidden = strs.get(&s.tok.start).cloned().unwrap_or_default();
+        let base = s.tok.start + 1;
+        let body = &src[base..s.tok.end - 1];
+        let b = body.as_bytes();
+        let mut k = 0;
+        while k < b.len() {
+            match b[k] {
+                b'\\' => k += 2,
+                b'{' => {
+                    let Some(j) = closing(&body[k..]) else {
+                        break;
+                    };
+                    let at = base + k + 1;
+                    if let Ok(toks) = lex(&body[k + 1..k + j]) {
+                        let mut inner = vec![];
+                        named_seen(toks, Some(resolve), &hidden, Some(&mut inner));
+                        let lines = src[s.tok.start..at].matches('\n').count();
+                        for t in &mut inner {
+                            t.tok.start += at;
+                            t.tok.end += at;
+                            t.tok.line += s.tok.line + lines - 1;
+                        }
+                        out.push(Stretch {
+                            toks: inner,
+                            within: Some(i),
+                        });
+                    }
+                    k += j + 1;
+                }
+                _ => k += 1,
+            }
+        }
+    }
+    out
+}
+
+fn named_seen(
+    toks: Vec<Token>,
+    resolve: Option<&Resolve<'_>>,
+    hidden: &std::collections::HashSet<String>,
+    mut seen: Option<&mut Vec<Seen>>,
+) -> (Vec<Token>, StrLocals) {
     let mut toks = crate::lexer::join_paths(toks);
     let Some(resolve) = resolve else {
         return (toks, Default::default());
     };
+    let written = if seen.is_some() { toks.clone() } else { vec![] };
+    let mut binds = vec![false; toks.len()];
     let ident = |t: Option<&Token>| match t.map(|t| &t.tok) {
         Some(Tok::Ident(n)) => Some(n.clone()),
         _ => None,
@@ -83,6 +175,7 @@ fn named(
     let mut locals: std::collections::HashSet<(usize, String)> = Default::default();
     let mut depth = 0i32;
     let mut parens = 0i32;
+    let mut squares = 0i32;
     let mut current = 0usize;
     for (i, slot) in declares.iter_mut().enumerate() {
         block[i] = current;
@@ -91,11 +184,23 @@ fn named(
         } else if sym(toks.get(i), ")") {
             parens -= 1;
         }
+        if sym(toks.get(i), "[") {
+            squares += 1;
+        } else if sym(toks.get(i), "]") {
+            squares -= 1;
+        }
         if sym(toks.get(i), "{") {
             depth += 1;
         } else if sym(toks.get(i), "}") {
             depth -= 1;
-            if depth == 0 {
+            // An item written after `=` goes on past a brace that closes
+            // inside it: `= if n > 0 { a } else { b }`, `= [Lead { ... },
+            // other]`, `= Lead { ... }.label()`.
+            let goes_on = parens > 0
+                || squares > 0
+                || ident(toks.get(i + 1)).as_deref() == Some("else")
+                || matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym(s)) if *s != "}");
+            if depth == 0 && !goes_on {
                 current += 1;
             }
         }
@@ -120,6 +225,7 @@ fn named(
                 k += 1;
             }
             if taken || (!called && arm_follows(&toks, k + 1)) {
+                #[allow(clippy::needless_range_loop)]
                 for j in i + 1..k {
                     if let Some(n) = ident(toks.get(j)) {
                         let small = n.chars().next().is_some_and(|c| !c.is_uppercase());
@@ -129,6 +235,7 @@ fn named(
                             && !sym(toks.get(j + 1), "(")
                         {
                             locals.insert((block[i], n));
+                            binds[j] = true;
                         }
                     }
                 }
@@ -274,6 +381,7 @@ fn named(
                 k += 1;
             }
             if arm_follows(&toks, k + 1) {
+                #[allow(clippy::needless_range_loop)]
                 for j in i + 2..k {
                     if let Some(n) = ident(toks.get(j)) {
                         let small = n.chars().next().is_some_and(|c| !c.is_uppercase());
@@ -283,27 +391,28 @@ fn named(
                             && !sym(toks.get(j + 1), "(")
                         {
                             locals.insert((block[i], n));
+                            binds[j] = true;
                         }
                     }
                 }
             }
         }
-        if sym(toks.get(i + 1), ":")
-            // (`impl Describe for Lead`, outside any brace, names a type.)
-            || kw == "let"
+        // (`impl Describe for Lead`, outside any brace, names a type.)
+        let binder = kw == "let"
             || (kw == "for" && depth > 0)
             || (sym(toks.get(i + 1), "=>") && !shape)
             || (!shape && guarded(&toks, i + 1))
-            || bound_by_step
-            || name == "result"
-        {
+            || bound_by_step;
+        if sym(toks.get(i + 1), ":") || binder || name == "result" {
             locals.insert((block[i], name));
+            binds[i] = binder && !sym(toks.get(i + 1), ":");
         }
     }
     // `agents: [small(company), senior]`: inside the list, and outside what
     // each agent is given, a name is an agent's.
     let mut in_agents = false;
     let mut inner = 0i32;
+    let mut resolved = vec![false; toks.len()];
     for i in 0..toks.len() {
         if sym(toks.get(i), "[")
             && i >= 2
@@ -328,13 +437,34 @@ fn named(
         let Tok::Ident(name) = &toks[i].tok else {
             continue;
         };
+        // A field, a method, or the key of a setting or an argument is not
+        // a name of the program.
+        let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("." | "?."));
+        let a_key = sym(toks.get(i + 1), ":");
+        // For an editor: the name is one its item binds, read here.
+        if let Some(seen) = seen.as_deref_mut() {
+            let method = i > 0 && ident(toks.get(i - 1)).as_deref() == Some("fn") && !declares[i];
+            let own = locals.contains(&(block[i], name.clone()));
+            if !declares[i] && !after_dot && !a_key && !method && (own || hidden.contains(name)) {
+                while seen.len() <= i {
+                    let k = seen.len();
+                    seen.push(Seen {
+                        tok: written[k].clone(),
+                        full: None,
+                        block: block[k],
+                        declares: declares[k],
+                        binds: binds[k],
+                        local: false,
+                        outer: false,
+                    });
+                }
+                seen[i].local = true;
+                seen[i].outer = !own;
+            }
+        }
         if hidden.contains(name) && !wants_call(&toks, i) {
             continue;
         }
-        // A field, a method, or the key of a setting or an argument is not
-        // a name of the program.
-        let after_dot = i > 0 && matches!(toks[i - 1].tok, Tok::Sym("."));
-        let a_key = sym(toks.get(i + 1), ":");
         if !declares[i] && (after_dot || a_key) {
             continue;
         }
@@ -363,12 +493,14 @@ fn named(
         }
         if let Some(full) = resolve(name, toks[i].line) {
             toks[i].tok = Tok::Ident(full);
+            resolved[i] = true;
         } else if let Some((of, shape)) = name.rsplit_once("::") {
             // `Outcome::Sent`: a shape said with its enum before it. The
             // enum is the name that resolves; the shape goes with it.
             if shape.chars().next().is_some_and(|c| c.is_uppercase()) {
                 if let Some(full) = resolve(of, toks[i].line) {
                     toks[i].tok = Tok::Ident(format!("{full}::{shape}"));
+                    resolved[i] = true;
                 }
             }
         }
@@ -394,6 +526,28 @@ fn named(
                 strs.insert(t.start, set.clone());
             } else if !hidden.is_empty() {
                 strs.insert(t.start, std::rc::Rc::new(hidden.clone()));
+            }
+        }
+    }
+    if let Some(seen) = seen {
+        for (k, w) in written.into_iter().enumerate() {
+            if seen.len() <= k {
+                seen.push(Seen {
+                    tok: w.clone(),
+                    full: None,
+                    block: block[k],
+                    declares: declares[k],
+                    binds: binds[k],
+                    local: false,
+                    outer: false,
+                });
+            }
+            // What the token was made to say, when it was given a path.
+            if w.tok != toks[k].tok || resolved[k] {
+                if let Tok::Ident(full) = &toks[k].tok {
+                    seen[k].full = Some(full.clone());
+                    seen[k].local = false;
+                }
             }
         }
     }
@@ -4635,7 +4789,13 @@ impl<'s> Parser<'s> {
                     return Ok(Expr::Rule(name, args));
                 }
                 // A capitalised name followed by `{` builds a value of that type.
-                let upper = name.chars().next().is_some_and(|c| c.is_uppercase());
+                // (By the last of its path: in a module `Lead` is
+                // `model::Lead`.)
+                let upper = name
+                    .rsplit("::")
+                    .next()
+                    .and_then(|n| n.chars().next())
+                    .is_some_and(|c| c.is_uppercase());
                 if upper && self.is_sym("{") {
                     self.bump();
                     let mut items = vec![];

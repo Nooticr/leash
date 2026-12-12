@@ -1,0 +1,1110 @@
+//! Find references and rename, as an editor asks for them: every kind of
+//! name, across the files of a program. A rename is applied to the files
+//! and the program's own `test` blocks are played again: the program says
+//! the same thing under its new names.
+
+use serde_json::{json, Value};
+use spina::names::{references, renamable, rename, Edit};
+use spina::Program;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const MODEL: &str = r##"// What a report is made of.
+public type Section { title: Text, parts: List<Section> }
+
+public type Source { name: Text, year: Int }
+
+public type Page<T> { items: List<T>, more: Int }
+
+public enum Checked<T> {
+  Fine(value: T)
+  Off(why: Text)
+}
+
+public trait Summary {
+  fn line(self) -> Text
+  fn bullet(self) -> Text = "- {self.line()}"
+}
+
+impl Section {
+  fn size(self) -> Int = 1 + self.parts.map(p => p.size()).sum
+  fn deeper(self, by: Int) -> Int = self.size() + by
+}
+
+impl Summary for Section {
+  fn line(self) -> Text = "{self.title} ({self.size() - 1} below)"
+}
+
+impl Summary for Source {
+  fn line(self) -> Text = "{self.name}, {self.year}"
+}
+
+public fn listed<T: Summary>(items: List<T>) -> Text = items.map(i => i.bullet()).join("\n")
+
+public fn first_page<T>(all: List<T>, n: Int) -> Page<T> = Page { items: all.take(n), more: max(all.len - n, 0) }
+
+public fn checked(s: Section, least: Int = 2) -> Checked<Section> {
+  if s.parts.len < least {
+    Off(why: "fewer than {least} parts")
+  } else {
+    Checked::Fine(s)
+  }
+}
+
+public rule long(s: Section, least: Int) = s.parts.len >= least
+"##;
+
+const MAIN: &str = r##"use roles { owner }
+
+agent writer(tone: Text = "plain") {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  key: ANTHROPIC_API_KEY
+  system: "Write in a {tone} tone."
+  on fail {
+    retry 2
+    notify owner "The outline could not be written"
+    abort
+  }
+}
+
+workflow titled(section: report::parts::Section, mark: Text = "") -> text: Text {
+  access { decide: [owner] }
+  let text = "{mark}{section.title}"
+  ensure text.exists
+  return text
+}
+
+main(topic: Text, sources: List<report::parts::Source> = []) -> Text {
+  agent: writer(tone: "dry")
+  access { run: [owner]  decide: [owner] }
+
+  task draft -> outline: report::parts::Section {
+    goal: "Write the outline of a short report on {topic}.\nSources:\n{report::parts::listed(sources)}"
+    ensure outline.parts.len >= 2 else "it has at least two parts"
+    ensure report::parts::long(outline, 2)
+  }
+
+  let page = report::parts::first_page(outline.parts, 2)
+  let title = outline.title
+  let first = report::parts::Source { name: "none", year: 0 }
+  let named = report::parts::Section { title, parts: [] }
+  let verdict = match report::parts::checked(outline, least: 2) {
+    report::parts::Fine(s) => "{s.size()} sections, {s.deeper(1)}"
+    report::parts::Checked::Off(why) => why
+  }
+  run titled(section: named, mark: "# ") -> head
+  ensure page.items.len > 0 else "there is something to show"
+
+  return "{head}: {verdict}\n{report::parts::listed(page.items)}\n({page.more} more) {first.name} {sources.map(s => s.line()).join("; ")}"
+}
+
+test "an outline is measured" {
+  run main(topic: "Heat pumps", sources: [report::parts::Source { name: "IEA", year: 2024 }, { name: "ADEME", year: 2023 }]) as owner
+  task draft returns { title: "Thin", parts: [{ title: "Only", parts: [] }] }
+    then returns {
+      title: "Heat pumps",
+      parts: [
+        { title: "Why", parts: [] },
+        { title: "How", parts: [{ title: "Air", parts: [] }] }
+      ]
+    }
+  expect done
+  expect result == "# Heat pumps: 4 sections, 5\n- Why (0 below)\n- How (1 below)\n(0 more) none IEA, 2024; ADEME, 2023"
+  expect event task.attempt_failed in draft
+}
+"##;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    std::fs::create_dir_all(p.join("report")).unwrap();
+    std::fs::write(p.join("report/parts.spina"), MODEL).unwrap();
+    std::fs::write(p.join("main.spina"), MAIN).unwrap();
+    p
+}
+
+/// Where `needle` is written for the `nth` time in a file (from 0), and
+/// `into` characters further: a line and a column as an editor counts.
+fn at(dir: &Path, file: &str, needle: &str, nth: usize, into: usize) -> (PathBuf, usize, usize) {
+    let path = dir.join(file);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (off, _) = text
+        .match_indices(needle)
+        .nth(nth)
+        .unwrap_or_else(|| panic!("`{needle}` is not written {} time(s) in {file}", nth + 1));
+    let off = off + into;
+    let line = text[..off].matches('\n').count();
+    let start = text[..off].rfind('\n').map_or(0, |n| n + 1);
+    let character = text[start..off].chars().map(char::len_utf16).sum();
+    (path, line, character)
+}
+
+fn apply(edits: &[Edit]) {
+    let mut files: Vec<&str> = edits.iter().map(|e| e.at.file.as_str()).collect();
+    files.sort();
+    files.dedup();
+    for f in files {
+        let mut text = std::fs::read_to_string(f).unwrap();
+        let mut mine: Vec<&Edit> = edits.iter().filter(|e| e.at.file == f).collect();
+        mine.sort_by_key(|e| std::cmp::Reverse(e.at.start));
+        for e in mine {
+            text.replace_range(e.at.start..e.at.end, &e.text);
+        }
+        std::fs::write(f, text).unwrap();
+    }
+}
+
+fn plays(dir: &Path) {
+    let p = Program::load(&dir.to_string_lossy())
+        .unwrap_or_else(|e| panic!("refused:\n{}", e.join("\n")));
+    let reports = p.test();
+    assert!(!reports.is_empty());
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+fn read(dir: &Path, file: &str) -> String {
+    std::fs::read_to_string(dir.join(file)).unwrap()
+}
+
+/// Renames what is written at a place, applies it, and plays the program.
+fn renamed(dir: &Path, file: &str, needle: &str, nth: usize, into: usize, new: &str) -> usize {
+    let (path, line, character) = at(dir, file, needle, nth, into);
+    let edits = rename(&path, line, character, new)
+        .unwrap_or_else(|why| panic!("`{needle}` -> `{new}` refused: {why}"));
+    apply(&edits);
+    plays(dir);
+    edits.len()
+}
+
+fn refused(dir: &Path, file: &str, needle: &str, nth: usize, into: usize, new: &str, why: &str) {
+    let (path, line, character) = at(dir, file, needle, nth, into);
+    match rename(&path, line, character, new) {
+        Ok(edits) => panic!(
+            "`{needle}` -> `{new}` was given ({} changes), but: {why}",
+            edits.len()
+        ),
+        Err(said) => assert!(said.contains(why), "refused, but not for `{why}`: {said}"),
+    }
+}
+
+#[test]
+fn the_program_plays_as_written() {
+    plays(&scratch("as-written"));
+}
+
+#[test]
+fn a_declaration_is_renamed_in_every_file() {
+    let dir = scratch("declarations");
+    let parts = "report/parts.spina";
+    // A type, from where another file uses it by its path.
+    assert_eq!(
+        renamed(&dir, "main.spina", "parts::Section,", 0, 7, "Chapter"),
+        10
+    );
+    assert!(read(&dir, parts).contains("public type Chapter { title: Text, parts: List<Chapter> }"));
+    assert!(read(&dir, parts).contains("impl Summary for Chapter {"));
+    assert!(read(&dir, "main.spina").contains("report::parts::Chapter { title, parts: [] }"));
+    // An `fn`, a workflow, an agent, a rule, a trait.
+    renamed(&dir, parts, "fn listed", 0, 3, "bulleted");
+    assert!(read(&dir, "main.spina").contains("{report::parts::bulleted(sources)}"));
+    renamed(&dir, "main.spina", "run titled", 0, 4, "headed");
+    assert!(read(&dir, "main.spina").contains("workflow headed(section:"));
+    renamed(&dir, "main.spina", "agent writer", 0, 6, "author");
+    assert!(read(&dir, "main.spina").contains("agent: author(tone: \"dry\")"));
+    renamed(&dir, parts, "rule long", 0, 5, "lengthy");
+    assert!(read(&dir, "main.spina").contains("ensure report::parts::lengthy(outline, 2)"));
+    renamed(&dir, parts, "trait Summary", 0, 6, "Brief");
+    assert!(read(&dir, parts).contains("fn bulleted<T: Brief>(items: List<T>)"));
+    assert!(read(&dir, parts).contains("impl Brief for Source {"));
+    // An enum, from the middle of a path; then one of its shapes.
+    renamed(&dir, "main.spina", "Checked::Off", 0, 0, "Verdict");
+    assert!(read(&dir, parts).contains("-> Verdict<Chapter> {"));
+    assert!(read(&dir, parts).contains("Verdict::Fine(s)"));
+    renamed(&dir, "main.spina", "Verdict::Off", 0, 9, "Refused");
+    assert!(read(&dir, parts).contains("  Refused(why: Text)"));
+    assert!(read(&dir, parts).contains("Refused(why: \"fewer than {least} parts\")"));
+    assert!(read(&dir, "main.spina").contains("report::parts::Verdict::Refused(why) => why"));
+}
+
+#[test]
+fn an_input_is_renamed_where_it_is_given_by_name() {
+    let dir = scratch("inputs");
+    let parts = "report/parts.spina";
+    // In its header, in its body, in a string, and where a caller gives it.
+    assert_eq!(renamed(&dir, parts, "least: Int = 2", 0, 0, "fewest"), 4);
+    assert!(read(&dir, parts).contains("\"fewer than {fewest} parts\""));
+    assert!(read(&dir, "main.spina").contains("checked(outline, fewest: 2)"));
+    // Another declaration's input of the same name is another name.
+    assert!(read(&dir, parts)
+        .contains("public rule long(s: Section, least: Int) = s.parts.len >= least"));
+    // From where a caller gives it.
+    renamed(&dir, "main.spina", "tone: \"dry\"", 0, 0, "voice");
+    assert!(read(&dir, "main.spina").contains("agent writer(voice: Text = \"plain\") {"));
+    assert!(read(&dir, "main.spina").contains("system: \"Write in a {voice} tone.\""));
+    renamed(&dir, "main.spina", "sources: List", 0, 0, "cited");
+    assert!(read(&dir, "main.spina").contains("run main(topic: \"Heat pumps\", cited: ["));
+    assert!(read(&dir, "main.spina").contains("{cited.map(s => s.line()).join(\"; \")}"));
+    renamed(&dir, "main.spina", "section: named", 0, 0, "part");
+    assert!(read(&dir, "main.spina").contains("workflow titled(part: report::parts::Section,"));
+    assert!(read(&dir, "main.spina").contains("\"{mark}{part.title}\""));
+    // A part of a shape.
+    assert_eq!(renamed(&dir, parts, "Off(why: Text)", 0, 4, "reason"), 2);
+    assert!(read(&dir, parts).contains("Off(reason: \"fewer than {fewest} parts\")"));
+    // What an arm calls it is the arm's own.
+    assert!(read(&dir, "main.spina").contains("Off(why) => why"));
+}
+
+#[test]
+fn a_local_name_is_renamed_inside_its_item_only() {
+    let dir = scratch("locals");
+    let main = || read(&dir, "main.spina");
+    // What a task gives: where it is named and where it is read. The same
+    // word in a text is a word.
+    assert_eq!(renamed(&dir, "main.spina", "-> outline", 0, 3, "sketch"), 6);
+    assert!(main().contains("task draft -> sketch: report::parts::Section {"));
+    assert!(main().contains("The outline could not be written"));
+    assert!(main().contains("Write the outline of a short report"));
+    // A field given the value of the same name keeps its own.
+    assert_eq!(renamed(&dir, "main.spina", "let title", 0, 4, "heading"), 2);
+    assert!(main().contains("let heading = sketch.title"));
+    assert!(main().contains("Section { title: heading, parts: [] }"));
+    // What a run gives, what an arm takes, what a workflow gives back.
+    renamed(&dir, "main.spina", "-> head", 0, 3, "top");
+    assert!(main().contains("return \"{top}: {verdict}"));
+    renamed(&dir, "main.spina", "Fine(s)", 0, 5, "found");
+    assert!(main().contains("Fine(found) => \"{found.size()} sections, {found.deeper(1)}\""));
+    // (The `s` of a function written inside a text is that function's.)
+    assert!(main().contains("sources.map(s => s.line())"));
+    renamed(&dir, "main.spina", "s => s.line()", 0, 0, "source");
+    assert!(main().contains("sources.map(source => source.line())"));
+    assert_eq!(renamed(&dir, "main.spina", "-> text", 0, 3, "shown"), 4);
+    assert!(main().contains("let shown = \"{mark}{section.title}\""));
+    // In a method: the same name in the method beside it is another.
+    renamed(&dir, "report/parts.spina", "p => p.size()", 0, 0, "each");
+    assert!(read(&dir, "report/parts.spina").contains("self.parts.map(each => each.size())"));
+    renamed(&dir, "report/parts.spina", "by: Int", 0, 0, "more");
+    assert!(read(&dir, "report/parts.spina")
+        .contains("fn deeper(self, more: Int) -> Int = self.size() + more"));
+}
+
+#[test]
+fn a_method_is_renamed_where_it_is_said_and_called() {
+    let dir = scratch("methods");
+    let parts = "report/parts.spina";
+    assert_eq!(renamed(&dir, "main.spina", "s.size()", 0, 2, "sections"), 5);
+    assert!(read(&dir, parts)
+        .contains("fn sections(self) -> Int = 1 + self.parts.map(p => p.sections()).sum"));
+    // A method of a trait: said by the trait, written by each type.
+    assert_eq!(renamed(&dir, parts, "fn line", 0, 3, "one_line"), 5);
+    assert!(read(&dir, parts).contains("\"- {self.one_line()}\""));
+    assert!(read(&dir, "main.spina").contains("sources.map(s => s.one_line())"));
+    refused(
+        &dir,
+        "main.spina",
+        ".map(s",
+        0,
+        1,
+        "each",
+        "the language's own",
+    );
+    refused(&dir, parts, "fn bullet", 0, 3, "join", "the language's own");
+    refused(
+        &dir,
+        parts,
+        "fn bullet",
+        0,
+        3,
+        "deeper",
+        "already has a method",
+    );
+}
+
+#[test]
+fn a_field_is_renamed_for_its_type() {
+    let dir = scratch("fields");
+    let parts = "report/parts.spina";
+    let main = || read(&dir, "main.spina");
+    // Where it is declared, read, given, and handed in by a test.
+    assert_eq!(renamed(&dir, parts, "title: Text", 0, 0, "heading"), 11);
+    assert!(read(&dir, parts).contains("\"{self.heading} ({self.size() - 1} below)\""));
+    assert!(main().contains("let text = \"{mark}{section.heading}\""));
+    assert!(main().contains("Section { heading: title, parts: [] }"));
+    assert!(
+        main().contains("returns { heading: \"Thin\", parts: [{ heading: \"Only\", parts: [] }] }")
+    );
+    assert!(main().contains("{ heading: \"How\", parts: [{ heading: \"Air\", parts: [] }] }"));
+    // From where it is read; a value written without its type's name is
+    // known by what it is given to.
+    renamed(&dir, "main.spina", "first.name", 0, 6, "label");
+    assert!(read(&dir, parts).contains("public type Source { label: Text, year: Int }"));
+    assert!(
+        main().contains("Source { label: \"IEA\", year: 2024 }, { label: \"ADEME\", year: 2023 }")
+    );
+    // Of a type that takes a type.
+    renamed(&dir, "main.spina", "page.more", 0, 5, "left");
+    assert!(read(&dir, parts).contains("public type Page<T> { items: List<T>, left: Int }"));
+    assert!(read(&dir, parts).contains("Page { items: all.take(n), left: max(all.len - n, 0) }"));
+    // A field named as a folder is: the folder keeps its name.
+    renamed(&dir, parts, "parts: List<Section>", 0, 0, "below");
+    assert!(main().contains("report::parts::first_page(outline.below, 2)"));
+    assert!(main().contains("{ heading: \"Why\", below: [] }"));
+}
+
+#[test]
+fn a_rename_that_would_confuse_two_names_is_refused() {
+    let dir = scratch("refused");
+    let parts = "report/parts.spina";
+    refused(
+        &dir,
+        parts,
+        "type Section",
+        0,
+        5,
+        "Source",
+        "already declares",
+    );
+    refused(
+        &dir,
+        parts,
+        "type Section",
+        0,
+        5,
+        "section",
+        "begins with a capital",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "let title",
+        0,
+        4,
+        "Title",
+        "begins with a small letter",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "let title",
+        0,
+        4,
+        "page",
+        "already a name",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "let title",
+        0,
+        4,
+        "task",
+        "a word of the language",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "let title",
+        0,
+        4,
+        "two words",
+        "is not a name",
+    );
+    // `page` is a name of `main`, where `listed` is called.
+    refused(
+        &dir,
+        parts,
+        "fn listed",
+        0,
+        3,
+        "page",
+        "already a name where",
+    );
+    refused(
+        &dir,
+        parts,
+        "title: Text",
+        0,
+        0,
+        "parts",
+        "already has a field",
+    );
+    refused(&dir, parts, "least: Int = 2", 0, 0, "s", "already a name");
+    // What is not a name of the program.
+    refused(
+        &dir,
+        "main.spina",
+        "provider",
+        0,
+        0,
+        "x",
+        "a setting of the language",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "report::parts",
+        0,
+        0,
+        "x",
+        "a folder or a file",
+    );
+    refused(&dir, "main.spina", "Heat pumps", 0, 0, "x", "no name here");
+    refused(
+        &dir,
+        "main.spina",
+        "ensure",
+        0,
+        0,
+        "x",
+        "a word of the language",
+    );
+    // Nothing was written.
+    assert_eq!(read(&dir, "main.spina"), MAIN);
+    assert_eq!(read(&dir, parts), MODEL);
+}
+
+#[test]
+fn a_field_the_server_cannot_place_is_not_renamed() {
+    // One step reads `.name` of two types.
+    let dir = scratch("two-types");
+    let parts = "report/parts.spina";
+    let model = format!("{MODEL}\npublic type Person {{ name: Text }}\n");
+    std::fs::write(dir.join(parts), &model).unwrap();
+    let both = MAIN.replace(
+        "  let title = outline.title\n",
+        "  let title = outline.title\n  let ana = report::parts::Person { name: \"Ana\" }\n  let both = \"{ana.name} {sources.first.name}\"\n  ensure both.exists\n",
+    );
+    std::fs::write(dir.join("main.spina"), &both).unwrap();
+    plays(&dir);
+    refused(
+        &dir,
+        parts,
+        "name: Text, year",
+        0,
+        0,
+        "label",
+        "more than one type",
+    );
+    // Named apart, each is told from the other.
+    let apart = both.replace(
+        "  let both = \"{ana.name} {sources.first.name}\"\n",
+        "  let hers = ana.name\n  let both = \"{hers} {sources.first.name}\"\n",
+    );
+    std::fs::write(dir.join("main.spina"), &apart).unwrap();
+    renamed(&dir, parts, "name: Text, year", 0, 0, "label");
+    assert!(read(&dir, "main.spina").contains("let hers = ana.name\n"));
+    assert!(read(&dir, "main.spina").contains("{sources.first.label}"));
+    assert!(read(&dir, parts).contains("public type Person { name: Text }"));
+
+    // A value with no type named, given to nothing that says its type.
+    let dir = scratch("loose");
+    let loose = MAIN.replace(
+        "  let title = outline.title\n",
+        "  let title = outline.title\n  let loose = { name: \"x\" }\n  ensure loose.exists\n",
+    );
+    std::fs::write(dir.join("main.spina"), &loose).unwrap();
+    plays(&dir);
+    refused(
+        &dir,
+        parts,
+        "name: Text, year",
+        0,
+        0,
+        "label",
+        "with no type named",
+    );
+}
+
+#[test]
+fn a_program_with_errors_says_where_a_name_is_and_keeps_it() {
+    let dir = scratch("errors");
+    let broken = MAIN.replace("let title = outline.title", "let title = outline.titel");
+    std::fs::write(dir.join("main.spina"), &broken).unwrap();
+    let (path, line, character) = at(&dir, "report/parts.spina", "type Section", 0, 5);
+    assert_eq!(references(&path, line, character).len(), 10);
+    let why = renamable(&path, line, character).unwrap_err();
+    assert!(why.contains("the program has errors"), "{why}");
+    let why = rename(&path, line, character, "Chapter").unwrap_err();
+    assert!(why.contains("the program has errors"), "{why}");
+}
+
+/// A column is counted as an editor counts it, in the units of UTF-16:
+/// `é` is one and two bytes, `🎉` is two and four bytes.
+#[test]
+fn a_name_in_any_alphabet_is_placed_as_an_editor_counts() {
+    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = dir.join("accents");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = "use roles { owner }\nfn salut(rédacteur: Text) -> Text = \"🎉 é {rédacteur}\"\nworkflow main(nom: Text = \"Zoé\") -> Text {\n  access { decide: [owner] }\n  let dit = salut(rédacteur: nom)\n  ensure dit.exists\n  return dit\n}\ntest \"salut\" {\n  run main() as owner\n  expect done\n  expect result == \"🎉 é Zoé\"\n}\n";
+    std::fs::write(dir.join("main.spina"), src).unwrap();
+    plays(&dir);
+    let (path, line, character) = at(&dir, "main.spina", "{rédacteur}", 0, 1);
+    assert_eq!((line, character), (1, 43));
+    let found = references(&path, line, character);
+    let places: Vec<(usize, usize, usize, bool)> = found
+        .iter()
+        .map(|s| (s.line, s.from, s.to, s.declares))
+        .collect();
+    assert_eq!(
+        places,
+        vec![(1, 9, 18, true), (1, 43, 52, false), (4, 18, 27, false)]
+    );
+    let spot = renamable(&path, line, character).unwrap();
+    assert_eq!((spot.line, spot.from, spot.to), (1, 43, 52));
+    let edits = rename(&path, line, character, "auteur").unwrap();
+    apply(&edits);
+    plays(&dir);
+    assert!(read(&dir, "main.spina").contains("fn salut(auteur: Text) -> Text = \"🎉 é {auteur}\""));
+    assert!(read(&dir, "main.spina").contains("salut(auteur: nom)"));
+}
+
+// ------------------------------------------------------------- an editor
+
+struct Editor {
+    child: std::process::Child,
+    out: BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl Editor {
+    fn start() -> Editor {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_spina"))
+            .arg("lsp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        Editor {
+            child,
+            out,
+            next: 0,
+        }
+    }
+    fn send(&mut self, message: Value) {
+        let body = message.to_string();
+        let stdin = self.child.stdin.as_mut().unwrap();
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        stdin.flush().unwrap();
+    }
+    fn read(&mut self) -> Value {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert!(
+                self.out.read_line(&mut line).unwrap() > 0,
+                "the server went away"
+            );
+            let line = line.trim();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(n) = line.strip_prefix("Content-Length:") {
+                length = n.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        self.out.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+    fn say(&mut self, method: &str, params: Value) {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}));
+    }
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        loop {
+            let reply = self.read();
+            // What the server says of the files on the way is not the answer.
+            if reply.get("id").is_some_and(|i| *i == json!(id)) {
+                return reply;
+            }
+        }
+    }
+}
+
+#[test]
+fn an_editor_asks_where_a_name_is_and_gives_it_another() {
+    let dir = scratch("editor");
+    let main_uri = spina::lsp::uri_of(&dir.join("main.spina"));
+    let parts_uri = spina::lsp::uri_of(&dir.join("report/parts.spina"));
+    let mut ed = Editor::start();
+    let hello = ed.ask("initialize", json!({"capabilities": {}}));
+    let can = &hello["result"]["capabilities"];
+    assert_eq!(can["referencesProvider"], true, "{hello}");
+    assert_eq!(can["renameProvider"]["prepareProvider"], true, "{hello}");
+    ed.say("initialized", json!({}));
+    ed.say(
+        "textDocument/didOpen",
+        json!({"textDocument": {"uri": main_uri, "languageId": "spina", "version": 1, "text": MAIN}}),
+    );
+    let (_, line, character) = at(&dir, "main.spina", "parts::Section,", 0, 7);
+    let here = json!({"textDocument": {"uri": main_uri}, "position": {"line": line, "character": character}});
+
+    // Where the name is written: with the declaration, then without.
+    let mut asked = here.clone();
+    asked["context"] = json!({"includeDeclaration": true});
+    let all = ed.ask("textDocument/references", asked.clone());
+    let all = all["result"].as_array().unwrap().clone();
+    assert_eq!(all.len(), 10, "{all:?}");
+    assert_eq!(
+        all.iter().filter(|l| l["uri"] == main_uri.as_str()).count(),
+        3
+    );
+    assert_eq!(
+        all.iter()
+            .filter(|l| l["uri"] == parts_uri.as_str())
+            .count(),
+        7
+    );
+    asked["context"] = json!({"includeDeclaration": false});
+    let used = ed.ask("textDocument/references", asked);
+    assert_eq!(used["result"].as_array().unwrap().len(), 9, "{used}");
+
+    // Where a name that is not a declaration's is given: an input, from
+    // where a text reads it.
+    let (_, l, c) = at(&dir, "main.spina", "{tone}", 0, 1);
+    let home = ed.ask(
+        "textDocument/definition",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": l, "character": c}}),
+    );
+    assert_eq!(home["result"]["uri"], main_uri.as_str(), "{home}");
+    assert_eq!(
+        home["result"]["range"]["start"],
+        json!({"line": 2, "character": 13})
+    );
+
+    // Whether it can be given another name: where it stands, and as what.
+    let ready = ed.ask("textDocument/prepareRename", here.clone());
+    assert_eq!(ready["result"]["placeholder"], "Section", "{ready}");
+    assert_eq!(
+        ready["result"]["range"],
+        json!({"start": {"line": line, "character": character}, "end": {"line": line, "character": character + 7}})
+    );
+    // A word of the language cannot: the editor is told why.
+    let (_, l, c) = at(&dir, "main.spina", "ensure", 0, 0);
+    let no = ed.ask(
+        "textDocument/prepareRename",
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": l, "character": c}}),
+    );
+    assert!(
+        no["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("a word of the language"),
+        "{no}"
+    );
+
+    // The changes, for each file: applied, the program plays as before.
+    let mut asked = here.clone();
+    asked["newName"] = json!("Chapter");
+    let reply = ed.ask("textDocument/rename", asked);
+    let changes = reply["result"]["changes"].as_object().unwrap().clone();
+    assert_eq!(changes.len(), 2, "{reply}");
+    for (uri, edits) in &changes {
+        let path = spina::lsp::path_of(uri).unwrap();
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        let mut edits = edits.as_array().unwrap().clone();
+        edits.sort_by_key(|e| {
+            let at = &e["range"]["start"];
+            std::cmp::Reverse((
+                at["line"].as_u64().unwrap(),
+                at["character"].as_u64().unwrap(),
+            ))
+        });
+        for e in edits {
+            let (l, from, to) = (
+                e["range"]["start"]["line"].as_u64().unwrap() as usize,
+                e["range"]["start"]["character"].as_u64().unwrap() as usize,
+                e["range"]["end"]["character"].as_u64().unwrap() as usize,
+            );
+            let begin: usize = text.split_inclusive('\n').take(l).map(str::len).sum();
+            text.replace_range(begin + from..begin + to, e["newText"].as_str().unwrap());
+        }
+        std::fs::write(&path, text).unwrap();
+    }
+    assert!(read(&dir, "report/parts.spina").contains("public type Chapter {"));
+    assert!(!read(&dir, "main.spina").contains("Section"));
+    plays(&dir);
+
+    // A rename that cannot be made is an error with its reason, and what
+    // the editor holds unsaved is what is renamed.
+    let held = read(&dir, "main.spina")
+        .replace("let title", "let heading")
+        .replace("{ title, parts: [] }", "{ title: heading, parts: [] }");
+    ed.say(
+        "textDocument/didChange",
+        json!({"textDocument": {"uri": main_uri, "version": 2}, "contentChanges": [{"text": held}]}),
+    );
+    let line = held
+        .lines()
+        .position(|l| l.contains("let heading"))
+        .unwrap();
+    let mut asked =
+        json!({"textDocument": {"uri": main_uri}, "position": {"line": line, "character": 7}});
+    asked["newName"] = json!("page");
+    let no = ed.ask("textDocument/rename", asked.clone());
+    assert!(
+        no["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already a name"),
+        "{no}"
+    );
+    asked["newName"] = json!("top_title");
+    let yes = ed.ask("textDocument/rename", asked);
+    let edits = yes["result"]["changes"][main_uri.as_str()]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(edits.len(), 2, "{yes}");
+
+    assert!(ed.ask("shutdown", json!(null))["result"].is_null());
+    ed.say("exit", json!(null));
+    assert!(ed.child.wait().unwrap().success());
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let (p, t) = (e.path(), to.join(e.file_name()));
+        if p.is_dir() {
+            copy(&p, &t);
+        } else {
+            std::fs::copy(&p, &t).unwrap();
+        }
+    }
+}
+
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "spina") {
+            out.push(p);
+        }
+    }
+}
+
+fn passing(dir: &Path) -> Result<usize, String> {
+    let p = Program::load(&dir.to_string_lossy()).map_err(|e| e.join("\n"))?;
+    let reports = p.test();
+    for r in &reports {
+        if !r.failures.is_empty() {
+            return Err(format!("test \"{}\": {}", r.name, r.failures.join("; ")));
+        }
+    }
+    Ok(reports.len())
+}
+
+/// Every name of an example that the server says it can rename is given
+/// another, one at a time, in a copy of the example: the copy still
+/// passes the example's own tests. Returns how many names were renamed.
+fn every_name(example: &str) -> usize {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("examples")
+        .join(example);
+    let base = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let seed = base.join(format!("every-{example}"));
+    let _ = std::fs::remove_dir_all(&seed);
+    copy(&from, &seed);
+    let tests = passing(&seed).unwrap_or_else(|e| panic!("{example} as written: {e}"));
+    let mut files = vec![];
+    sources(&seed, &mut files);
+    files.sort();
+    let mut seen: std::collections::HashSet<Vec<(String, usize)>> = Default::default();
+    let mut done = 0;
+    for file in &files {
+        let text = std::fs::read_to_string(file).unwrap();
+        let mut places = vec![];
+        let mut start = None;
+        for (k, c) in text.char_indices().chain([(text.len(), ' ')]) {
+            let part = c.is_alphanumeric() || c == '_';
+            match (part, start) {
+                (true, None) => start = Some(k),
+                (false, Some(a)) => {
+                    places.push(a);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        for off in places {
+            let line = text[..off].matches('\n').count();
+            let begin = text[..off].rfind('\n').map_or(0, |n| n + 1);
+            let character: usize = text[begin..off].chars().map(char::len_utf16).sum();
+            let Ok(spot) = renamable(file, line, character) else {
+                continue;
+            };
+            let found = references(file, line, character);
+            assert!(
+                !found.is_empty(),
+                "{example}: {}:{}: can be renamed, but is written nowhere",
+                file.display(),
+                line + 1
+            );
+            let mut key: Vec<(String, usize)> =
+                found.iter().map(|s| (s.file.clone(), s.start)).collect();
+            key.sort();
+            if !seen.insert(key) {
+                continue;
+            }
+            let old = &text[spot.start..spot.end];
+            let capital = old.chars().next().is_some_and(char::is_uppercase);
+            let new = if capital { "Zzrenamed" } else { "zz_renamed" };
+            let work = base.join(format!("every-{example}-work"));
+            let _ = std::fs::remove_dir_all(&work);
+            copy(&seed, &work);
+            let there = work.join(file.strip_prefix(&seed).unwrap());
+            let edits = match rename(&there, line, character, new) {
+                Ok(edits) => edits,
+                Err(why) => {
+                    if std::env::var("WHY").is_ok() {
+                        println!(
+                            "ZZ   refused `{old}` {}:{}: {}",
+                            file.file_name().unwrap().to_string_lossy(),
+                            line + 1,
+                            why
+                        );
+                    }
+                    continue;
+                }
+            };
+            apply(&edits);
+            match passing(&work) {
+                Ok(n) if n == tests => done += 1,
+                Ok(n) => panic!(
+                    "{example}: `{old}` at {}:{}: {n} tests where there were {tests}",
+                    file.display(),
+                    line + 1
+                ),
+                Err(why) => panic!(
+                    "{example}: `{old}` at {}:{} renamed ({} changes), and then: {why}",
+                    file.display(),
+                    line + 1,
+                    edits.len()
+                ),
+            }
+        }
+    }
+    done
+}
+
+/// The examples are the widest programs at hand: whatever the server
+/// says can be renamed in them is renamed, and each still passes its tests.
+#[test]
+fn every_name_of_the_examples_can_be_given_another() {
+    let mut renamed = 0;
+    for example in ["outline", "triage", "hello"] {
+        renamed += every_name(example);
+    }
+    assert!(renamed > 80, "only {renamed} names were renamed");
+}
+
+const DESK: &str = r##"use roles { owner }
+
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int)
+}
+
+type Sorted { kind: Text, verdict: Verdict }
+
+agent desk {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  key: ANTHROPIC_API_KEY
+  on fail {
+    retry 2
+    notify owner "The message could not be sorted"
+    abort
+  }
+}
+
+workflow main(message: Text) -> Text {
+  agent: desk
+  access { run: [owner]  decide: [owner] }
+
+  task sort -> sorted: Sorted {
+    goal: "Sort this message: {message}"
+    ensure sorted.kind.exists
+  }
+  task echo -> said: Text {
+    goal: "Say it again: {message}"
+    ensure said.exists
+  }
+
+  let answered = if sorted.verdict.is == "Answer" { "answered" } else { "not answered" }
+  let out = match sorted.verdict {
+    Answer(reply) => "answer: {reply}"
+    Refund(amount) => "refund: {amount}"
+  }
+  ensure out.exists
+  return "{out} / {said} / {answered}"
+}
+
+test "a question" {
+  run main(message: "When are you open?") as owner
+  task sort returns { kind: "question", verdict: { is: "Answer", reply: "Nine to five" } }
+  task echo returns message
+  expect done
+  expect result == "answer: Nine to five / When are you open? / answered"
+}
+"##;
+
+fn desk(name: &str, src: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = dir.join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.spina"), src).unwrap();
+    plays(&dir);
+    dir
+}
+
+/// A test names the values of the run it plays, and says a shape by its
+/// name in a text: neither is checked by the compiler, both are followed.
+#[test]
+fn what_a_test_says_of_a_run_follows_a_rename() {
+    let dir = desk("desk", DESK);
+    let main = || read(&dir, "main.spina");
+    // An input: where the test gives it, and where the test reads it back.
+    assert_eq!(
+        renamed(&dir, "main.spina", "message: Text", 0, 0, "letter"),
+        5
+    );
+    assert!(main().contains("run main(letter: \"When are you open?\") as owner"));
+    assert!(main().contains("task echo returns letter"));
+    // A shape: where it is declared, taken, and said as a text.
+    assert_eq!(
+        renamed(&dir, "main.spina", "Answer(reply)", 0, 0, "Reply"),
+        4
+    );
+    assert!(main().contains("  Reply(reply: Text)"));
+    assert!(main().contains("if sorted.verdict.is == \"Reply\" {"));
+    assert!(main().contains("verdict: { is: \"Reply\", reply: \"Nine to five\" }"));
+    // A part of a shape, from where a test hands it in.
+    assert_eq!(
+        renamed(&dir, "main.spina", "reply: \"Nine", 0, 0, "words"),
+        2
+    );
+    assert!(main().contains("  Reply(words: Text)"));
+    assert!(main().contains("Reply(reply) => \"answer: {reply}\""));
+    // A field, from where a test hands it in.
+    assert_eq!(
+        renamed(&dir, "main.spina", "kind: \"question\"", 0, 0, "sort"),
+        3
+    );
+    assert!(main().contains("ensure sorted.sort.exists"));
+}
+
+#[test]
+fn what_only_a_run_could_tell_is_not_renamed() {
+    // A text that is the shape's name, where nothing says it is the shape.
+    let src = DESK.replace(
+        "  ensure out.exists\n",
+        "  let label = \"Answer\"\n  ensure out.exists && label.exists\n",
+    );
+    let dir = desk("desk-text", &src);
+    refused(
+        &dir,
+        "main.spina",
+        "Answer(reply)",
+        0,
+        0,
+        "Reply",
+        "may say this shape by its name",
+    );
+    // Where the program starts.
+    refused(
+        &dir,
+        "main.spina",
+        "workflow main",
+        0,
+        9,
+        "start",
+        "where the program starts",
+    );
+    refused(
+        &dir,
+        "main.spina",
+        "run main",
+        0,
+        4,
+        "start",
+        "where the program starts",
+    );
+    // A rename is tried before it is given: a spread that brings a field
+    // under its name no longer would.
+    let src = DESK
+        .replace("type Sorted {", "type Kept { kind: Text }\ntype Sorted {")
+        .replace("  ensure out.exists\n", "  let kept = Kept { kind: \"k\" }\n  let again = Sorted { ...kept, verdict: sorted.verdict }\n  ensure out.exists && again.kind.exists\n");
+    let dir = desk("desk-spread", &src);
+    refused(
+        &dir,
+        "main.spina",
+        "type Kept { kind",
+        0,
+        12,
+        "sort",
+        "the program would be refused",
+    );
+    assert_eq!(read(&dir, "main.spina"), src);
+}
+
+/// What the naming of a module must not take for one of its declarations:
+/// a field read with `?.`, an input read past a brace of its `fn`, and a
+/// type built by its path.
+#[test]
+fn a_declaration_is_not_taken_for_a_field_or_an_input_of_the_same_name() {
+    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = dir.join("same-name");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("m")).unwrap();
+    let a = r##"public type Lead { name: Text, company: Text? }
+public rule company(l: Lead) = l.company != none
+public fn firm(l: Lead?) -> Text = l?.company ?? "none"
+public fn shown(company: Text, long: Bool) -> Text = if long { "at {company}" } else { company }
+public fn pick(n: Int) -> Lead = if n > 0 { Lead { name: "a", company: "b" } } else { Lead { name: "z", company: none } }
+"##;
+    let main = r##"use roles { owner }
+workflow main(n: Int = 1) -> Text {
+  access { decide: [owner] }
+  let lead = m::a::pick(n)
+  let other = m::a::Lead { name: "o", company: none }
+  let out = "{m::a::firm(lead)} {m::a::firm(other)} {m::a::shown("x", false)} {m::a::company(lead)}"
+  ensure out.exists
+  return out
+}
+test "names" {
+  run main() as owner
+  expect done
+  expect result == "b none x true"
+}
+"##;
+    std::fs::write(dir.join("m/a.spina"), a).unwrap();
+    std::fs::write(dir.join("main.spina"), main).unwrap();
+    plays(&dir);
+    // And each is renamed apart from the other.
+    renamed(&dir, "m/a.spina", "rule company", 0, 5, "has_company");
+    assert!(read(&dir, "m/a.spina").contains("l?.company ?? \"none\""));
+    assert!(read(&dir, "m/a.spina").contains("{ \"at {company}\" } else { company }"));
+    renamed(&dir, "m/a.spina", "shown(company", 0, 6, "firm_name");
+    assert!(read(&dir, "m/a.spina").contains("{ \"at {firm_name}\" } else { firm_name }"));
+    assert!(read(&dir, "m/a.spina").contains("public type Lead { name: Text, company: Text? }"));
+}

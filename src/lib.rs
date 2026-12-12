@@ -27,6 +27,7 @@ pub mod live;
 pub mod lsp;
 pub mod machine;
 pub mod migrate;
+pub mod names;
 pub mod parser;
 pub mod plan;
 pub mod runtime;
@@ -161,6 +162,35 @@ thread_local! {
     static SYNTAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// For an editor: what each name of each file stands for, kept by the
+    /// `merge` that runs while someone asks for it.
+    static TRACE: std::cell::RefCell<Option<Vec<Vec<parser::Stretch>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, and gives with its answer what the last program it read says
+/// of each name: one list for each file, in the order of the files.
+pub(crate) fn traced<T>(f: impl FnOnce() -> T) -> (T, Vec<Vec<parser::Stretch>>) {
+    TRACE.with(|t| *t.borrow_mut() = Some(vec![]));
+    let out = f();
+    (
+        out,
+        TRACE.with(|t| t.borrow_mut().take()).unwrap_or_default(),
+    )
+}
+
+/// The text an editor holds for a file, when it holds one.
+pub(crate) fn overlaid(p: &Path) -> Option<String> {
+    let key = p.canonicalize().unwrap_or(p.to_path_buf());
+    OVERLAY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(o, _)| o == &key)
+        .map(|(_, t)| t.clone())
+}
+
 pub(crate) fn stopped_on_syntax() -> bool {
     SYNTAX.with(|s| s.get())
 }
@@ -281,6 +311,13 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
     let mut merged = ast::File::default();
     let mut sources: Vec<String> = vec![];
     let mut text_sources: Vec<String> = vec![];
+    let tracing = TRACE.with(|t| {
+        let mut t = t.borrow_mut();
+        if let Some(kept) = t.as_mut() {
+            kept.clear();
+        }
+        t.is_some()
+    });
     for (p, src, module) in order {
         let shown = p.to_string_lossy().to_string();
         let idx = files.len();
@@ -297,6 +334,24 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         // What is not `public` is seen by its own module and those below
         // it only: reached from elsewhere, it is named in an error.
         let hidden = std::cell::RefCell::new(Vec::<(usize, String)>::new());
+        if tracing {
+            let plain = |name: &str, _: usize| -> Option<String> {
+                (0..=parts.len()).rev().find_map(|k| {
+                    let cand = if k == 0 {
+                        name.to_string()
+                    } else {
+                        format!("{}::{name}", parts[..k].join("::"))
+                    };
+                    declared.contains(&cand).then_some(cand)
+                })
+            };
+            let seen = parser::mentions(&src, &plain);
+            TRACE.with(|t| {
+                if let Some(kept) = t.borrow_mut().as_mut() {
+                    kept.push(seen);
+                }
+            });
+        }
         let resolve = |name: &str, line: usize| -> Option<String> {
             (0..=parts.len()).rev().find_map(|k| {
                 let cand = if k == 0 {

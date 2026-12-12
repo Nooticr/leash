@@ -1,8 +1,10 @@
 //! `spina lsp`: the analyzer as a language server, on stdin and stdout.
 //! An editor sends the files as they are typed; it is sent back what
 //! `spina analyze` would say of them, and is answered when it asks what a
-//! name is, where it is declared, what a file holds, what could be written
-//! here, and how the file should be laid out.
+//! name is, where it is declared, where else it is written, what a file
+//! holds, what could be written here, and how the file should be laid out.
+//! Asked to give a name another one, it answers with the changes to make
+//! in every file of the program (`names.rs`).
 //!
 //! The protocol is the Language Server Protocol: JSON-RPC messages, each
 //! behind a `Content-Length` header.
@@ -301,6 +303,14 @@ fn declared(f: &ast::File, word: &str) -> Option<(String, usize)> {
     None
 }
 
+/// A place of a file, as an editor is told of it.
+fn range(s: &crate::names::Spot) -> Value {
+    json!({
+        "start": {"line": s.line, "character": s.from},
+        "end": {"line": s.line, "character": s.to},
+    })
+}
+
 struct Server {
     /// What the editor holds open, by path.
     open: HashMap<PathBuf, String>,
@@ -409,6 +419,8 @@ impl Server {
                     "documentSymbolProvider": true,
                     "documentFormattingProvider": true,
                     "completionProvider": {},
+                    "referencesProvider": true,
+                    "renameProvider": {"prepareProvider": true},
                 },
                 "serverInfo": {"name": "spina", "version": env!("CARGO_PKG_VERSION")},
             })),
@@ -432,6 +444,18 @@ impl Server {
                     return Ok(Value::Null);
                 };
                 let Some((shown, n)) = declared(file, &word) else {
+                    // Not a declaration by its name alone: an input, a
+                    // `let`, a method, a field. It is where its name is
+                    // given.
+                    if method == "textDocument/definition" {
+                        let found = crate::names::references(&path, line, character);
+                        if let Some(s) = found.iter().find(|s| s.declares) {
+                            return Ok(json!({
+                                "uri": uri_of(Path::new(&s.file)),
+                                "range": range(s),
+                            }));
+                        }
+                    }
                     return Ok(Value::Null);
                 };
                 if method == "textDocument/hover" {
@@ -459,6 +483,57 @@ impl Server {
                         "end": {"line": row, "character": utf16(row_text, to)},
                     },
                 }))
+            }
+            "textDocument/references" => {
+                let Some(path) = path else {
+                    return Ok(json!([]));
+                };
+                let (line, character) = place(params);
+                // Unless the editor says otherwise, where the name is
+                // declared is one of the places it is written.
+                let all = params["context"]["includeDeclaration"]
+                    .as_bool()
+                    .unwrap_or(true);
+                let found: Vec<Value> = crate::names::references(&path, line, character)
+                    .iter()
+                    .filter(|s| all || !s.declares)
+                    .map(|s| json!({"uri": uri_of(Path::new(&s.file)), "range": range(s)}))
+                    .collect();
+                Ok(json!(found))
+            }
+            "textDocument/prepareRename" => {
+                let Some(path) = path else {
+                    return Ok(Value::Null);
+                };
+                let (line, character) = place(params);
+                // A name that cannot be changed is answered with why not:
+                // the editor shows it in place of asking for a new name.
+                let spot =
+                    crate::names::renamable(&path, line, character).map_err(|why| (-32803, why))?;
+                let text = self.text_of(&path).unwrap_or_default();
+                let name = text.get(spot.start..spot.end).unwrap_or("");
+                Ok(json!({"range": range(&spot), "placeholder": name}))
+            }
+            "textDocument/rename" => {
+                let Some(path) = path else {
+                    return Ok(Value::Null);
+                };
+                let (line, character) = place(params);
+                let new = params["newName"].as_str().unwrap_or("");
+                let edits = crate::names::rename(&path, line, character, new)
+                    .map_err(|why| (-32803, why))?;
+                let mut changes = serde_json::Map::new();
+                for e in &edits {
+                    let uri = uri_of(Path::new(&e.at.file));
+                    if let Some(list) = changes
+                        .entry(uri)
+                        .or_insert_with(|| json!([]))
+                        .as_array_mut()
+                    {
+                        list.push(json!({"range": range(&e.at), "newText": e.text}));
+                    }
+                }
+                Ok(json!({"changes": changes}))
             }
             "textDocument/documentSymbol" => {
                 let Some(text) = path.and_then(|p| self.text_of(&p)) else {

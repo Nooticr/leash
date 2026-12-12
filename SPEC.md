@@ -2491,7 +2491,9 @@ and before it is saved.
 |---|---|
 | (a file is opened, changed, saved, closed) | the remarks on every file of the program it belongs to |
 | hover | what the name declares: `fn price(kind: Kind, count: Int = …) -> Int` |
-| go to definition | where, in whichever file of the program |
+| go to definition | where, in whichever file of the program: a declaration, or where an input, a `let`, a method or a field is given its name |
+| find references | every place the name is written, in every file of the program |
+| rename | the changes that write another name in all those places, or why the name keeps the one it has |
 | document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
 | formatting | the file as `spina fmt` lays it out |
 | completion | the words of the language and the names the program declares |
@@ -2499,6 +2501,54 @@ and before it is saved.
 The program a file belongs to is the nearest folder above it with a
 `main.spina`, or the file alone. The whole text is sent at each change and
 the whole program is read again: programs are small.
+
+**A name is found the way the compiler finds it**, not by its letters. The
+pass that gives every name of a module its full path says which
+declaration each one stands for, and which names an item binds for itself;
+the places of a name are those the compiler takes for the same thing. So
+`title` the field, `title` the `let` and the word "title" in a prompt are
+three things, and a rename of one leaves the other two.
+
+| What is renamed | Where it is followed |
+|---|---|
+| a workflow, task, agent, type, enum, shape, `fn`, rule, trait, signal, model or set of tools | every file, said by its name or by a path (`report::parts::Section`), in code and in the `{...}` of a text |
+| an input | its header, its body, and every caller that gives it by name (`checked(outline, least: 2)`, a test's `run main(topic: ...)`) |
+| a `let`, a result (`-> outline: Section`, `run ... -> head`), what a `for`, an arm or `x => ...` names | its own item only; the same name in another workflow, another method or a function written inside a text is another name |
+| a method | where it is said (`fn size(self)` in every `impl` and `trait`) and where it is called; for every type that has a method of that name |
+| a field | its type's declaration, where a value of the type is built, and each `.field` the compiler read of that type |
+| a part of a shape (`Sent(to: Text)`) | the enum, and where the shape is built with the part named |
+
+`Lead { name }` gives a field the value of the same name: renaming the
+value writes `Lead { name: full_name }`, renaming the field `Lead {
+full_name: name }`.
+
+A test says things of a run that the compiler does not hold it to, and a
+rename follows them too. The values a test hands in without the name of
+their type (`task draft returns { title: "Why", parts: [] }`, `run
+main(sources: [{ name: "IEA" }])`) are read as the task's result or the
+workflow's input is typed, keys and all. A value of the run read by its name
+(`task merge returns contacts`) is the input or the `let` of the workflow
+that holds the task. A shape said as a text is renamed with its shape
+(`{ is: "Answer", ... }`, `verdict.is == "Answer"`).
+
+**A rename is tried before it is given.** The program is read again with
+the new name written in, and what the compiler would refuse is not offered:
+the editor is told why, with the compiler's own words, and nothing changes.
+A rename is also refused, with the reason, when:
+
+- the program has errors (a name is changed once the program reads whole);
+- the new name is a word of the language, begins with a capital where the
+  old one did not (or the reverse), or is already said where the old one is
+  written: one would be taken for the other;
+- one step reads the field of two types (`"{ana.name} {source.name}"`):
+  name one of the values with `let` first;
+- a value with no type named, given to nothing that says its type, has a key
+  of the field's name (`let loose = { name: "x" }`);
+- a text is the shape's name where nothing says it is the shape, or a test
+  reads the name of a run and nothing says of which workflow;
+- it is `main`, a word of the language, the language's own method
+  (`.map`), or the folder or file in a path (those are renamed by renaming
+  the folder or the file).
 
 `editors/vscode/` colours `.spina` files and starts the server for them; its
 README has the three lines that do the same in Neovim and in Helix.
@@ -2565,8 +2615,18 @@ What the files rest on:
 - **The analyzer** finds what is unused by the names written in the
   program: two things of one name in two modules hide each other's
   silence. It does not say that a `_` arm would take a shape added later,
-  nor that an arm's name is never read. **The language server** has no
-  rename, no references, and offers the same completions everywhere.
+  nor that an arm's name is never read.
+- **The language server** offers the same completions everywhere. Its
+  rename does not reach what only a run could tell: a step's name (`task
+  draft`, `ask ok`: a test says it by name, and so does the journal of a run
+  already begun), a metric of the team, a set of tools named in
+  `tools.lock`, and a shape's name inside a longer text (`"it was
+  {verdict.is}"` compared with `"it was Answer"`). The first three are
+  refused, with the reason; the last cannot be seen. A method is
+  renamed for every type that has one of its name, and a field a test reads
+  of a run's value (`"{lead.company}"`) is taken for the one type with a
+  field of that name. A run begun under the old names is resumed under them:
+  rename between runs.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:

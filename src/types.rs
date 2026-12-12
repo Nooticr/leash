@@ -99,6 +99,50 @@ thread_local! {
     static CHOICES: std::cell::RefCell<HashMap<String, Vec<String>>> = Default::default();
 }
 
+/// A field the compiler read: the line of the step it is read in, its
+/// name, and the type it was read of when that is a type by name.
+#[derive(Debug, Clone)]
+pub struct Read {
+    pub line: usize,
+    pub name: String,
+    pub of: Option<String>,
+}
+
+thread_local! {
+    /// For an editor: each field read, kept while someone asks for them.
+    static READS: std::cell::RefCell<Option<Vec<Read>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, and gives with its answer every field the compiler read on
+/// the way.
+pub(crate) fn reading<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
+    READS.with(|r| *r.borrow_mut() = Some(vec![]));
+    let out = f();
+    (
+        out,
+        READS.with(|r| r.borrow_mut().take()).unwrap_or_default(),
+    )
+}
+
+fn recording() -> bool {
+    READS.with(|r| r.borrow().is_some())
+}
+
+fn note_read(of: &Ty, name: &str, line: usize) {
+    READS.with(|r| {
+        if let Some(kept) = r.borrow_mut().as_mut() {
+            kept.push(Read {
+                line,
+                name: name.to_string(),
+                of: match of {
+                    Some(Type::Named(n)) if !n.is_empty() => Some(n.clone()),
+                    _ => None,
+                },
+            });
+        }
+    });
+}
+
 thread_local! {
     /// The types made from a type that takes types: those the program
     /// writes, and those worked out along the way (`Ok(3)` is a
@@ -365,6 +409,11 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         let read = |e: &Expr, line: usize, t: &mut Typer| {
             if holds_site(e) {
                 t.expr(e, &scopes, &mut vec![], line);
+            } else if recording() {
+                // For an editor, which asks what each field is read of.
+                let said = t.errs.len();
+                t.expr(e, &scopes, &mut vec![], line);
+                t.errs.truncate(said);
             }
         };
         for (_, e) in &test.args {
@@ -1406,6 +1455,7 @@ impl<'a> Typer<'a> {
     }
 
     fn field(&mut self, of: &Ty, name: &str, line: usize) -> Ty {
+        note_read(of, name, line);
         let Some(t) = of else { return None };
         if t.is_hole() {
             return None;
@@ -1625,10 +1675,11 @@ impl<'a> Typer<'a> {
                 // `lead.note`, after `lead.note != none` was asked.
                 if let Some((names, key)) = self.path(e) {
                     if let Some(t) = Self::settled(scopes, locals, &names, &key) {
-                        if holds_site(o) {
+                        if holds_site(o) || recording() {
                             let said = self.errs.len();
-                            self.expr(o, scopes, locals, line);
+                            let of = self.expr(o, scopes, locals, line);
                             self.errs.truncate(said);
+                            note_read(&of, name, line);
                         }
                         return t;
                     }
