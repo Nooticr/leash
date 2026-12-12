@@ -2486,7 +2486,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.
         let mut asked: HashMap<String, u32> = HashMap::new();
-        // Whether a reached call limit has already been told to the agent.
+        // Whether a reached call limit has already been told to the agent in
+        // this attempt.
         let mut limit_told = false;
         // For each tool, its last call that was answered, and what the agent
         // was told of it: a `once` tool is not sent the same thing twice in
@@ -3004,8 +3005,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         attempt,
                         json!({"tool": full, "require": why}),
                     );
-                    let had_its_call = asked.keys().any(|k| k.starts_with(&format!("{full} ")));
-                    if !had_its_call || limit_told {
+                    if !self.answered_here(a, &full) || limit_told {
                         return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
                     }
                     limit_told = true;
@@ -3074,6 +3074,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // by side cannot both make the last call allowed.
                     let till = self.till.clone();
                     let _till = till.lock().unwrap_or_else(|e| e.into_inner());
+                    // Checked again under the lock, told the same way: a task
+                    // beside this one may have made the last call meanwhile.
                     if let Some(why) = self.over_calls(&full, &key) {
                         self.emit(
                             a,
@@ -3082,7 +3084,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             attempt,
                             json!({"tool": full, "require": why}),
                         );
-                        return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
+                        if !self.answered_here(a, &full) || limit_told {
+                            return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
+                        }
+                        limit_told = true;
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!(
+                                "`{}` was not called: {why}. If the task is done, hand in the result with `submit`.",
+                                call.name
+                            ),
+                            is_error: true,
+                        });
+                        continue;
                     }
                     self.emit(
                         a,
@@ -3350,6 +3365,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
             )
             .map(|_| ())
             .map_err(|m| format!("the day's spending could not be written down: {m}"))
+    }
+
+    /// Whether this step has a call of its own to `full` that came back,
+    /// in any attempt: read from the journal, so a retry or a resume still
+    /// knows the work may be done.
+    fn answered_here(&self, a: &str, full: &str) -> bool {
+        self.journal.with(|j| {
+            j.events.iter().any(|e| {
+                e["addr"] == a
+                    && e["kind"] == "tool.returned"
+                    && e["data"]["tool"] == full
+                    && e["data"]["by"].is_null()
+                    && e["data"]["ok"] == true
+            })
+        })
     }
 
     /// Whether one more call to a tool would pass a `limit tool_call`.
