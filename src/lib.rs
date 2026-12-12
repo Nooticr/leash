@@ -131,6 +131,7 @@ impl Program {
         let mut seen: Vec<PathBuf> = vec![];
         let mut declared: std::collections::HashSet<String> = Default::default();
         let mut found_files: Vec<String> = vec![];
+        let mut public: std::collections::HashSet<String> = Default::default();
         let mut queue = vec![(entry.clone(), String::new())];
         let mut walked = false;
         loop {
@@ -140,7 +141,7 @@ impl Program {
                 }
                 walked = true;
                 let mut found = vec![];
-                spina_files(&root, &root, &mut found);
+                spina_files(&root, &mut found);
                 found.sort();
                 for p in found.into_iter().rev() {
                     queue.push((p, String::new()));
@@ -166,24 +167,11 @@ impl Program {
                     format!("{module}::{name}")
                 }
             };
-            let names = f
-                .workflows
-                .iter()
-                .map(|w| &w.name)
-                .chain(f.agents.iter().map(|a| &a.name))
-                .chain(f.types.iter().map(|t| &t.name))
-                .chain(f.rules.iter().map(|r| &r.name))
-                .chain(f.signals.iter().map(|x| &x.name))
-                .chain(f.models.iter().map(|m| &m.name))
-                .chain(
-                    f.tools
-                        .iter()
-                        .chain(f.handler_sets.iter())
-                        .filter(|e| !e.builtin && !e.hub)
-                        .map(|e| &e.name),
-                );
-            for n in names {
-                declared.insert(full(n));
+            for n in parser::declared_names(&f) {
+                if f.public.contains(&n) {
+                    public.insert(full(&n));
+                }
+                declared.insert(full(&n));
             }
             for import in f.imports.iter().rev() {
                 let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
@@ -220,6 +208,9 @@ impl Program {
             } else {
                 module.split("::").collect()
             };
+            // What is not `public` is seen by its own module and those below
+            // it only: reached from elsewhere, it is named in an error.
+            let hidden = std::cell::RefCell::new(Vec::<String>::new());
             let resolve = |name: &str| -> Option<String> {
                 (0..=parts.len()).rev().find_map(|k| {
                     let cand = if k == 0 {
@@ -227,11 +218,31 @@ impl Program {
                     } else {
                         format!("{}::{name}", parts[..k].join("::"))
                     };
-                    declared.contains(&cand).then_some(cand)
+                    if !declared.contains(&cand) {
+                        return None;
+                    }
+                    let home = cand.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
+                    let below = home.is_empty()
+                        || module == home
+                        || module.starts_with(&format!("{home}::"));
+                    if !below && !public.contains(&cand) {
+                        hidden.borrow_mut().push(cand.clone());
+                    }
+                    Some(cand)
                 })
             };
             let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve))
                 .map_err(|e| vec![locate(&e, &files)])?;
+            let mut hidden = hidden.into_inner();
+            hidden.sort();
+            hidden.dedup();
+            if let Some(name) = hidden.first() {
+                let (home, last) = name.rsplit_once("::").unwrap_or(("", name));
+                return Err(vec![format!(
+                    "{shown}: `{name}` is private to `{home}`: write `public` before its declaration to use it from `{}`",
+                    if module.is_empty() { "the program's top".to_string() } else { module.clone() }
+                ) + &format!(" (`public ... {last}`)")]);
+            }
             for import in &f.imports {
                 let target = p.parent().unwrap_or(Path::new(".")).join(&import.path);
                 let at = format!("{shown}:{}", import.line % FILE_SPAN);
@@ -1055,7 +1066,7 @@ pub fn signal_from_outside(
 
 /// Every `.spina` file under `dir`, but not in a folder that is a program of
 /// its own (it has a `main.spina`), nor in hidden or build folders.
-fn spina_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
+fn spina_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1070,7 +1081,7 @@ fn spina_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
             {
                 continue;
             }
-            spina_files(root, &p, out);
+            spina_files(&p, out);
         } else if t.is_file() && name.ends_with(".spina") {
             out.push(p);
         }

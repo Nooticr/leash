@@ -267,7 +267,27 @@ impl<'s> Parser<'s> {
 
     fn file(&mut self) -> PResult<File> {
         let mut f = File::default();
-        while !matches!(self.peek(), Tok::Eof) {
+        // A `public` just read, and the names there were before it: what the
+        // next declaration adds is public.
+        // The mark is looked at once the declaration after it has been read:
+        // on the second turn of the loop after `public`.
+        let mut mark: Option<(bool, std::collections::HashSet<String>, bool)> = None;
+        loop {
+            match mark.take() {
+                Some((public, before, false)) => mark = Some((public, before, true)),
+                Some((public, before, true)) if public => {
+                    let mut new: Vec<String> = declared_names(&f)
+                        .into_iter()
+                        .filter(|n| !before.contains(n))
+                        .collect();
+                    new.sort();
+                    f.public.extend(new);
+                }
+                _ => {}
+            }
+            if matches!(self.peek(), Tok::Eof) {
+                break;
+            }
             if self.eat_kw("use") {
                 let what = self.ident()?;
                 match what.as_str() {
@@ -570,6 +590,22 @@ impl<'s> Parser<'s> {
                     src,
                     line,
                 });
+            } else if self.is_kw("public") || self.is_kw("private") {
+                // `public workflow send(...)`: what comes next may be reached
+                // from outside its module. `private` says the default aloud.
+                let public = self.is_kw("public");
+                let line = self.line();
+                self.bump();
+                let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
+                    "workflow" | "task" | "agent" | "type" | "rule" | "tools" | "api" | "let" | "signal" | "handlers"));
+                if !declares {
+                    return Err(format!(
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `rule`, `tools`, `api`, `signal` or a model's `let`",
+                        if public { "public" } else { "private" }
+                    ));
+                }
+                mark = Some((public, declared_names(&f), false));
+                continue;
             } else if self.is_kw("workflow") {
                 f.workflows.push(self.workflow(true)?);
             } else if self.is_kw("main") && matches!(self.peek_n(1), Tok::Sym("{") | Tok::Sym("("))
@@ -2629,4 +2665,24 @@ impl<'s> Parser<'s> {
         }
         Ok(out)
     }
+}
+
+/// Every name a file declares: what `public` can open.
+pub fn declared_names(f: &File) -> std::collections::HashSet<String> {
+    f.workflows
+        .iter()
+        .map(|w| w.name.clone())
+        .chain(f.agents.iter().map(|a| a.name.clone()))
+        .chain(f.types.iter().map(|t| t.name.clone()))
+        .chain(f.rules.iter().map(|r| r.name.clone()))
+        .chain(f.signals.iter().map(|x| x.name.clone()))
+        .chain(f.models.iter().map(|m| m.name.clone()))
+        .chain(
+            f.tools
+                .iter()
+                .chain(f.handler_sets.iter())
+                .filter(|e| !e.builtin && !e.hub)
+                .map(|e| e.name.clone()),
+        )
+        .collect()
 }

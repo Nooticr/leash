@@ -17,13 +17,29 @@ checks written beside it pass. The agent does the work inside a step. It cannot
 choose the next step, drop one, or declare itself done.
 
 ```
-// A small open model, fetched once from Hugging Face and run on this machine.
-// No account, no key.
-agent here { provider: local  model: huggingface("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m") }
+// 1. The model: fetched once, then read from a cache on this machine.
+let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
 
+// 2. The agent that runs it. The engine starts the model's server, and
+//    stops it when the run is over.
+agent here { provider: local  model: model }
+
+// 3. A tool and a task. The task says what "done" means; the engine refuses
+//    anything else and asks again.
+use tools { word_count }
 use roles { owner }
 
-workflow main(name: Text = "Ana", company: Text = "Atelier Nord") -> Text {
+task welcome(name: Text, company: Text) -> note: Text {
+  goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
+  tools: [word_count]
+  ensure note.contains(name)               else "the note names the person"
+  ensure note.contains(company)            else "it names the company"
+  ensure note.words <= 30                  else "at most thirty words"
+  ensure note.lower.contains("welcome")    else "it welcomes them"
+}
+
+// 4. What `spina run` plays.
+main(name: Text = "Ana", company: Text = "Atelier Nord") {
   agent: here
   on fail {
     retry 2
@@ -31,25 +47,18 @@ workflow main(name: Text = "Ana", company: Text = "Atelier Nord") -> Text {
     abort
   }
 
-  let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
-  say "Model ready: {model}"
-
-  note: Text = task draft {
-    goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
-    ensure note.contains(name)   else "the note names the person"   // "done" is the engine's
-    ensure note.words <= 30      else "at most thirty words"        // verdict, not the agent's
-    ensure note.lower.contains("welcome")   else "it welcomes them"
-  }
-
+  run welcome(name, company) -> note
   ensure note.exists
   return note
 }
 ```
 
-The engine downloads the model once, starts it on this machine, and asks it
-for the note. If the note runs to 60 words, the engine refuses it, tells the
-model what it measured, and the model tries again. After two more refusals
-the owner is told. Nothing ends in silence.
+Four parts, in the order you read them: the model, the agent that runs it, a
+tool and a task, and `main`, which `spina run` plays. The engine downloads the
+model once, starts it on this machine, and asks it for the note. If the note
+runs to 60 words, the engine refuses it, tells the model what it measured, and
+the model tries again. After two more refusals the owner is told. Nothing ends
+in silence.
 
 ## Contents
 
@@ -57,6 +66,7 @@ the owner is told. Nothing ends in silence.
 - [A first agent](#a-first-agent)
 - [What the language promises](#what-the-language-promises)
 - [The language at a glance](#the-language-at-a-glance)
+- [A program over folders](#a-program-over-folders)
 - [Running for real](#running-for-real)
 - [How far it has been pushed](#how-far-it-has-been-pushed)
 - [What it does not do yet](#what-it-does-not-do-yet)
@@ -347,6 +357,46 @@ if count > 100 { emit signup_spike(Spike { day: day, signups: count }) }
 on signal signup_spike as marketing                     // in another
 ```
 
+## A program over folders
+
+Every `.spina` file under a program's directory is part of it; nothing is
+imported. A file in a folder is a module, named by its path:
+
+```
+main.spina                    the program's top: model, agents, roles, main
+workflows/email.spina         workflows::email
+tasks/writing.spina           tasks::writing
+tools/search/web.spina        tools::search::web
+```
+
+A file reads by its plain name what is declared in its own module or in any
+folder above it, so everything in `main.spina` is visible everywhere. It
+reaches anything else by its path. What a module declares is its own, and so
+are the modules below it, unless it says `public`:
+
+```
+// tasks/writing.spina
+public task welcome(name: Text, company: Text) -> note: Text {
+  goal: "Write one friendly sentence to {name}, who just joined {company}"
+  ensure note.contains(name)
+}
+
+task polish(t: Text) -> better: Text { ... }      // only tasks::writing and below
+
+// workflows/email.spina
+public workflow welcome_mail(name: Text, company: Text) -> Text {
+  agent: here                                     // from main.spina, by its plain name
+  on fail { notify owner "The welcome mail failed"  abort }
+  run tasks::writing::welcome(name, company) -> note
+  ...
+}
+```
+
+Reaching `tasks::writing::polish` from `workflows::email` is refused, and the
+error says to mark it `public`. A folder with a `main.spina` of its own is
+another program and is not read. [`examples/project`](examples/project/) is
+laid out this way.
+
 ## Running for real
 
 **Keys** live in a `.env` file beside the program, never in the program.
@@ -453,6 +503,7 @@ SPEC §14 has the full list.
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
+| [`examples/project`](examples/project/) | a program over folders: workflows, tasks and tools as modules |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
 | [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |

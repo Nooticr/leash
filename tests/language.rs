@@ -9929,7 +9929,7 @@ test "a mail written two folders away" {
 "#;
 
 const MODULES_EMAIL: &str = r#"
-workflow send(name: Text) -> Text {
+public workflow send(name: Text) -> Text {
   agent: here
   on fail { notify owner "x"  abort }
   run tasks::writing::draft(name) -> note
@@ -9947,12 +9947,12 @@ fn every_file_of_the_folders_is_a_module_reached_by_its_path() {
         // found from the program's top.
         (
             "workflows/greeting.spina",
-            "rule polite(t: Text) = t.words >= 1\n",
+            "public rule polite(t: Text) = t.words >= 1\n",
         ),
         (
             "tasks/writing.spina",
             r#"
-task draft(name: Text) -> note: Text {
+public task draft(name: Text) -> note: Text {
   goal: "Welcome {name}"
   ensure note.contains(name)
 }
@@ -10012,6 +10012,38 @@ task draft(name: Text) -> note: Text {
     assert!(
         errs.iter().any(|e| e.contains("no model `big`")),
         "{errs:?}"
+    );
+
+    // What a module does not open is its own: reached from elsewhere, it
+    // is refused, and the error says how to open it.
+    let mut closed = files.clone();
+    let rule = "rule polite(t: Text) = t.words >= 1\n";
+    closed[2] = ("workflows/greeting.spina", rule);
+    let errs = Program::load(&project("modules-private", &closed))
+        .err()
+        .expect("refused");
+    assert!(
+        errs.iter().any(
+            |e| e.contains("`workflows::greeting::polite` is private to `workflows::greeting`")
+        ),
+        "{errs:?}"
+    );
+    // A module below it sees it without `public`.
+    let mut below = closed.clone();
+    let email = MODULES_EMAIL.replace("greeting::polite(note)", "polite(note)");
+    below[1] = ("workflows/greeting/email.spina", &email);
+    let main = MODULES_MAIN.replace("workflows::email::send", "workflows::greeting::email::send");
+    below[0] = ("main.spina", &main);
+    let p = Program::load(&project("modules-below", &below))
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert!(p
+        .file
+        .workflow("workflows::greeting::email::send")
+        .is_some());
+    // `public` goes before a declaration, and nothing else.
+    refused(
+        "public use roles { owner }",
+        "`public` goes before a declaration",
     );
 }
 

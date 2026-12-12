@@ -69,9 +69,65 @@ Five steps need no agent:
 | `wait 30s` | nothing happens for that long (an hour at most); a run killed while it waits waits only what is left |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
-A program is a directory with an entry file, `main.spina`, that imports as many
-files as it likes. Everything declared, in any file, is visible everywhere:
-there is one namespace.
+A program is a directory with an entry file, `main.spina`. Every `.spina` file
+under that directory is part of it, imported or not; a folder that has a
+`main.spina` of its own is another program and is not read, nor are hidden
+folders, `target` or `node_modules`.
+
+**Modules.** A file at the top of the directory shares the program's top
+namespace. A file in a folder is a module named by its path:
+`workflows/email.spina` is `workflows::email`, `tools/search/web.spina` is
+`tools::search::web`. A name written in a module is looked for in that module,
+then in each folder above it, up to the top; anything else is reached by its
+path, `workflows::email::welcome_mail`, which is also looked for from the
+module outwards. So a file deeper down reads by plain name what is declared
+higher up, and the top's agents, roles and models are visible everywhere.
+Tools are found by their own name, whatever set holds them.
+
+**`public` and `private`.** What a module declares (`workflow`, `task`, `agent`,
+`type`, `rule`, `tools`, `api`, `signal`, a model's `let`) is seen by that
+module and the modules below it. `public` before the declaration lets any
+module reach it by its path; `private` says the default aloud. Reaching a
+private name from elsewhere is refused, with the name, its module and the word
+to add. What is declared at the top of the program is seen everywhere.
+
+```
+public workflow welcome_mail(name: Text) -> Text { ... }
+private rule polite(t: Text) = t.words >= 1
+```
+
+**The top of a file** holds declarations, and three short forms:
+
+```
+let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
+agent here { provider: local  model: model }      // the model named above
+
+task welcome(name: Text, company: Text) -> note: Text {
+  goal: "Write one friendly sentence to {name}, who just joined {company}"
+  ensure note.contains(name)
+}
+
+main(name: Text = "Ana", company: Text = "Atelier Nord") {
+  agent: here
+  on fail { retry 2  notify owner "The note did not get there"  abort }
+  run welcome(name, company) -> note
+  ensure note.exists
+  return note
+}
+```
+
+- `let name = await huggingface::download(repo, file)` names a model, for an
+  agent's `model:`. No other value is named at the top: values live inside
+  workflows.
+- `task name(inputs) -> result: Type { ... }` is a task written once and run by
+  name, `run welcome(name, company) -> note`, from any workflow. Its agent and
+  its failure policy are those of the workflow that runs it, unless it says
+  `by:` and `on fail` itself; the compiler checks each place it is run.
+- `main(inputs) -> Type { ... }` is `workflow main`, which `spina run` plays.
+  Without `->` it hands back a `Text`; without inputs, `main { ... }`.
+
+An `import` still brings in a file by its path (a text file under a name, as
+below); a `.spina` file needs none.
 
 ```
 // main.spina
@@ -97,8 +153,8 @@ fingerprint.
 Names accept every alphabet (`rédacteur`, `société`). In a string, `{name}`
 inserts a value; `\{` and `\}` write a brace.
 
-By convention `main.spina` holds what everyone shares (agents, tools, roles)
-and each workflow lives in its own file. Starting a program without naming a
+By convention `main.spina` holds what everyone shares (models, agents, roles)
+and each workflow, task or set of tools lives in a folder of its own. Starting a program without naming a
 workflow starts the one called `main`, otherwise the first.
 
 ## 2. Agents

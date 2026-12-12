@@ -7,7 +7,8 @@
 //
 // A file reads by its plain name what is declared in its own folder or any
 // folder above it (here, `here` and `owner` from this file), and reaches
-// deeper with a path: `workflows::email::welcome_mail`.
+// elsewhere with a path: `workflows::email::welcome_mail`. What a module
+// declares is its own unless it says `public`.
 //
 //   spina test examples/project
 //   spina run  examples/project name=Ana

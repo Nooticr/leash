@@ -710,6 +710,9 @@ pub struct File {
     /// `let qwen = await huggingface::download("owner/name", "q4_k_m")`, at
     /// the top of a file: a model, named for the agents that run it.
     pub models: Vec<ModelDecl>,
+    /// The names this file declares `public`: reachable by their path from
+    /// anywhere. The rest is seen only by its own module and those below it.
+    pub public: Vec<String>,
     /// Text files brought in by `import "x.md" as name`: a value like any other.
     pub texts: Vec<TextFile>,
     pub agents: Vec<AgentDecl>,

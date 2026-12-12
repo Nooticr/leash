@@ -1,5 +1,5 @@
 // tools::search::web: a plain HTTP API, used by its path.
-api web {
+public api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text   get "/companies/{slug}"   "The page a company has about itself."
 }

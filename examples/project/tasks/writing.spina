@@ -2,7 +2,7 @@
 // Its agent and its failure policy are those of the workflow that runs it.
 use tools { word_count }
 
-task welcome(name: Text, company: Text) -> note: Text {
+public task welcome(name: Text, company: Text) -> note: Text {
   goal: "Write one friendly sentence to {name}, who just joined {company}, welcoming them"
   tools: [word_count]
   ensure note.contains(name)               else "the note names the person"
