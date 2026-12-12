@@ -313,6 +313,11 @@ with no server behind them:
 | `first_words` | `text: Text, words: Int` | `Text`: the text cut to that many words |
 | `contains` | `text: Text, part: Text` | `Bool`, letter for letter |
 
+In a task, `calc` takes the names of the numbers the task can read as well
+as numbers: `order.quantity * order.unit_cents`. A name that is no number
+is refused with the names that are. And when one of these tools cannot do
+what it is asked, the agent is told why in the engine's words.
+
 They are tools like any other: a task is offered them in its `tools:`, a
 `call` or a `check` uses them with no model at all, and the policy speaks of
 them as `spina.calc`. Each has its contract, is the same on every machine and
@@ -441,6 +446,36 @@ lower-casing can do.
 
 **`empty: ok`.** A text with nothing in it is not a result, unless the task
 says it may be.
+
+**`requires`.** Tools the agent must have called, and been answered by,
+before it may hand in:
+
+```
+receipt: Text = task save {
+  goal: "Save this line as a note on contact {who.id}: {line}"
+  tools: [add_note]
+  requires: [add_note]
+}
+```
+
+Until `add_note` has answered there is no `submit` among what the agent is
+offered, so a model held to the shape of its reply cannot hand in first; one
+that does so all the same is told what comes first, and the attempt goes on.
+A required tool marked `once` is no longer offered once it has answered:
+what is left is to hand in.
+
+**`example`.** One result of the right form, shown to the agent as form and
+not as the answer: `example: "Tools that last!"`, or a record. It is a value
+of the task's type, checked as such. A small model follows one example
+better than a paragraph of rules, and sometimes copies it: give an example
+that could not be the answer.
+
+**What a check says, said in the shape.** Some of what a task's checks ask
+can be said in the shape of its result, and is: a text that may not be
+empty, `out.len <= N`, the bounds of a number (`y > 1900 && y < 2026`), the
+size of a list (`tags.len == 3`), a type's choices. A model server that
+writes under the shape cannot then hand in what these would refuse. The
+checks are made all the same: the shape is a help, the check is the rule.
 
 ### Open tasks: several candidates, one kept
 
@@ -978,7 +1013,12 @@ test "a spike begins the campaign, from where the team stands" {
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
 - `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
-- a text that is not one of a type's choices, a choice said twice;
+- a text that is not one of a type's choices, a choice said twice; any text
+  given where one of a few texts is wanted, unless it is written out and is
+  one of them; two such types compared with each other; a type named like
+  one of the language's own;
+- a task that `requires` a tool it does not list; an `example` of another
+  type than the result's;
 - `escalate to` an agent that is not declared, or out of its place;
 - a `fix` that calls a tool or gives another type than the result's;
 - a set of tools named `spina`, a test that says what one of the engine's own

@@ -257,6 +257,20 @@ task slogan -> line: Text { goal: "…" tools: [] fix: line.first_words(5) ensur
 on fail { retry 2 then escalate to senior then notify owner "…" then abort }
 ```
 
+[`examples/small`](examples/small/main.spina) is a workflow written for the
+smallest models: one small question a task, every shape held by the server,
+the arithmetic done by the engine. A 0.5B model served on a laptop plays it
+end to end. Three more aids for such models:
+
+```
+receipt: Text = task save {
+  goal: "Save this line as a note on contact {who.id}: {line}"
+  tools: [add_note]
+  requires: [add_note]        // no handing in before the tool has answered
+  example: "saved"            // the form, shown once
+}
+```
+
 **Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
 counts, cutting a text to a length, finding a word: things a small model gets
 wrong and a program gets right. No server, no key, no lock.
@@ -402,6 +416,7 @@ SPEC §14 has the full list.
 | [`examples/welcome`](examples/welcome/) | a first agent, with its test |
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
+| [`examples/small`](examples/small/) | a workflow written for the smallest models |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
 | [`examples/company`](examples/company/) | a team: signals, shared figures, a goal |
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |

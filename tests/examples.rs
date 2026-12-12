@@ -88,3 +88,20 @@ fn the_verified_tools_example_passes_its_own_test() {
         );
     }
 }
+
+/// The workflow written for the smallest models, played with no model.
+#[test]
+fn the_small_model_example_passes_its_own_test() {
+    let program =
+        spina::Program::load("examples/small").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 1);
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
