@@ -11558,6 +11558,19 @@ workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<K
     ] {
         no(body, "", "", "two kinds of choice");
     }
+    // The refusal of a name still says which two kinds it holds.
+    no(
+        "  x = if free == \"a\" { yield k } else { yield c }\n  let w: Kind = x",
+        "",
+        "",
+        "one branch of `x` yields a Kind, another a Colour",
+    );
+    no(
+        "  let xs = [k, c]\n  zs = for x in xs { yield x }\n  let w: List<Kind> = zs",
+        "",
+        "",
+        "Kind and a Colour",
+    );
     // A lambda's own parameter is not the mixed name it shadows.
     accepted(&program(
         "  x = if free == \"a\" { yield k } else { yield c }\n  ensure ks.any(x => x == k)",
