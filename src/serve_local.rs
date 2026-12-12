@@ -71,8 +71,13 @@ extern "C" fn on_signal(sig: libc::c_int) {
             }
         }
     }
-    // Then the engine ends as the signal meant it to.
+    // Then the engine ends as the signal meant it to. As the first process
+    // of a container, a signal with no handler is never delivered: there the
+    // engine ends itself.
     unsafe {
+        if libc::getpid() == 1 {
+            libc::_exit(128 + sig);
+        }
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);
     }

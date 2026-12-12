@@ -130,6 +130,51 @@ pub fn check(f: &File) -> Vec<String> {
         let got = t.expr(&r.body, &scopes, &mut vec![], r.line);
         t.boolean(&got, r.line, &format!("the rule `{}`", r.name));
     }
+    // An agent reads what it is given and the imported texts, nothing else.
+    for a in &f.agents {
+        let mut scope: HashMap<String, Ty> = f
+            .texts
+            .iter()
+            .map(|x| (x.name.clone(), Some(Type::Text)))
+            .collect();
+        let mut scopes: Scopes = vec![scope.clone()];
+        for p in &a.params {
+            if let Some(d) = &p.default {
+                t.member(d, &Some(p.ty.clone()), a.line);
+                let got = t.expr(d, &scopes, &mut vec![], a.line);
+                t.fits(
+                    &got,
+                    &p.ty,
+                    a.line,
+                    &format!(
+                        "the default of `{}`, an input of agent `{}`,",
+                        p.name, a.name
+                    ),
+                );
+            }
+            scope.insert(p.name.clone(), Some(p.ty.clone()));
+        }
+        scopes = vec![scope];
+        if let Some(parts) = &a.system_parts {
+            t.parts(parts, &scopes, a.line);
+        }
+        for (setting, input) in &a.given {
+            let want = match setting.as_str() {
+                "max_tokens" | "max_turns" => Type::Int,
+                _ => Type::Text,
+            };
+            let got = Typer::lookup(&scopes, &[], input);
+            t.fits(
+                &got,
+                &want,
+                a.line,
+                &format!("`{input}`, which gives agent `{}` its `{setting}`,", a.name),
+            );
+        }
+        if let Some((acts, line)) = &a.on_fail {
+            t.actions(acts, &scopes, *line);
+        }
+    }
     for w in &f.workflows {
         let mut globals: HashMap<String, Ty> =
             f.context.iter().map(|c| (c.clone(), None)).collect();
@@ -991,7 +1036,27 @@ impl Typer<'_> {
         }
     }
 
+    /// What an agent is given, where it is named, is of the types it takes.
+    fn agent_ref(&mut self, r: &AgentRef, scopes: &Scopes) {
+        let agent = self.f.agent(&r.name);
+        for (i, x) in r.args.iter().enumerate() {
+            let got = self.expr(x, scopes, &mut vec![], r.line);
+            if let Some(p) = agent.and_then(|a| a.params.get(i)) {
+                self.member(x, &Some(p.ty.clone()), r.line);
+                self.fits(
+                    &got,
+                    &p.ty,
+                    r.line,
+                    &format!("`{}`, given to agent `{}`,", p.name, r.name),
+                );
+            }
+        }
+    }
+
     fn workflow(&mut self, w: &Workflow, scopes: &mut Scopes) {
+        for r in &w.body.agents {
+            self.agent_ref(r, scopes);
+        }
         if let Some(s) = &w.body.system {
             self.parts(s, scopes, w.line);
         }
@@ -1041,6 +1106,9 @@ impl Typer<'_> {
         for s in steps {
             match s {
                 Step::Task(t) => {
+                    if let Some(by) = &t.by {
+                        self.agent_ref(by, scopes);
+                    }
                     self.parts(&t.goal, scopes, t.line);
                     if let Some(sys) = &t.system {
                         self.parts(sys, scopes, t.line);

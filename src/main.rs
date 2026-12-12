@@ -21,7 +21,10 @@ const USAGE: &str = "spina: a workflow language for agents
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
-  spina doctor <program>                 the keys this machine must hold
+  spina doctor <program>                 the keys and addresses this machine must hold
+  spina docker <program> [--name NAME] [--port 7700] [--force yes]
+                                         write a Dockerfile, a .dockerignore and a compose.yaml
+                                         beside the program: its image, served in a container
   spina tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
   spina tools check <program>            has a locked tool changed on its server?
   spina schedule <program>               when each scheduled workflow begins next
@@ -30,8 +33,9 @@ const USAGE: &str = "spina: a workflow language for agents
                                          say from outside that something happened
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
-Keys come from the environment, from a `.env` beside the program (lines of
-NAME=value), or from --env-file FILE, which wins over both.
+Keys and addresses kept in variables come from the environment, from a `.env`
+beside the program (lines of NAME=value), or from --env-file FILE, which wins
+over both.
 
 <program> is a .spina file, or a directory holding a main.spina.
 Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
@@ -39,6 +43,15 @@ Exit code: 0 done, 2 waiting for a human, 1 failed or refused.";
 #[cfg(unix)]
 extern "C" {
     fn signal(signum: i32, handler: usize) -> usize;
+    fn _exit(code: i32) -> !;
+}
+
+/// Ends the engine at once, as the signal meant it to. Nothing is lost: a
+/// run is on record line by line and is picked up where it stood.
+#[cfg(unix)]
+extern "C" fn leave(sig: i32) {
+    // SAFETY: `_exit` is safe to call from a signal handler.
+    unsafe { _exit(128 + sig) }
 }
 
 fn main() {
@@ -49,6 +62,16 @@ fn main() {
     // thread exists or anything is written.
     unsafe {
         signal(13, 0);
+    }
+    // As the first process of a container, a signal with no handler is not
+    // delivered at all: `docker stop` would wait its ten seconds, then kill.
+    // SAFETY: set before any thread exists; the handler only calls `_exit`.
+    #[cfg(unix)]
+    if std::process::id() == 1 {
+        unsafe {
+            signal(15, leave as *const () as usize);
+            signal(2, leave as *const () as usize);
+        }
     }
     std::process::exit(real_main());
 }
@@ -98,6 +121,7 @@ fn real_main() -> i32 {
                 | "run"
                 | "serve"
                 | "doctor"
+                | "docker"
                 | "migrate"
                 | "audit"
                 | "schedule"
@@ -136,6 +160,7 @@ fn real_main() -> i32 {
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
@@ -426,7 +451,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     let program = load(path)?;
     let needs = program.needs();
     if needs.is_empty() {
-        println!("this program names no key");
+        println!("this program names no key and no variable");
     }
     for n in &needs {
         let from = n.from.as_ref().map(|f| format!("set, from {f}"));
@@ -446,6 +471,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             a.url
                 .as_deref()
                 .map(|u| format!(" at {u}"))
+                .or(a.url_var.as_ref().map(|v| format!(" at ${v}")))
                 .unwrap_or_default()
         );
     }
@@ -454,17 +480,84 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             println!("{:<24} the engine's own: {}", e.name, e.names.join(", "));
             continue;
         }
-        println!(
-            "{:<24} {}",
-            e.name,
-            e.url.as_deref().unwrap_or("(no url: usable in tests only)")
-        );
+        let at = match (&e.url, &e.url_var) {
+            (Some(u), _) => u.clone(),
+            (None, Some(v)) => format!("${v}"),
+            (None, None) => "(no url: usable in tests only)".to_string(),
+        };
+        println!("{:<24} {at}", e.name);
     }
     Ok(if program.missing_keys().is_some() {
         1
     } else {
         0
     })
+}
+
+/// `spina docker <program>`: what Docker needs to build an image of the
+/// program and serve it, written beside it.
+fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    // Beside the program: its directory is what the image is built from.
+    let dir = program.root.clone();
+    let port: u16 = match flags.get("port") {
+        Some(p) => p
+            .parse()
+            .map_err(|_| format!("--port {p}: a port is a number from 1 to 65535"))?,
+        None => 7700,
+    };
+    // Named after the program's folder, unless told otherwise.
+    let name = match flags.get("name") {
+        Some(n) => {
+            let clean = spina::container::image_name(n);
+            if &clean != n {
+                return Err(format!(
+                    "--name {n}: an image is named in lower-case letters, digits and `-` (`{clean}`)"
+                ));
+            }
+            clean
+        }
+        None => spina::container::image_name(
+            &program
+                .root
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
+        ),
+    };
+    let made = spina::container::container(&program, &name, port);
+    // What a person wrote or changed is theirs: nothing is replaced unasked.
+    let force = flags.contains_key("force");
+    let there: Vec<&str> = made
+        .files
+        .iter()
+        .map(|(file, _)| *file)
+        .filter(|file| dir.join(file).exists())
+        .collect();
+    if !there.is_empty() && !force {
+        return Err(format!(
+            "{}: {} already there: nothing was written. `--force yes` replaces them.",
+            dir.display(),
+            there.join(", ")
+        ));
+    }
+    for (file, text) in &made.files {
+        let to = dir.join(file);
+        std::fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
+        println!("wrote {}", to.display());
+    }
+    println!();
+    println!("  docker build -t spina <the spina repository>    the engine's image, once");
+    println!(
+        "  docker compose up --build                       in {}",
+        dir.display()
+    );
+    println!("  then: GET http://127.0.0.1:{port}/workflows");
+    for note in &made.notes {
+        println!();
+        println!("note: {note}");
+    }
+    Ok(0)
 }
 
 fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {

@@ -140,3 +140,20 @@ fn the_start_example_passes_its_own_test() {
         );
     }
 }
+
+/// Several agents, each given its inputs, each with its own `on fail`.
+#[test]
+fn the_agents_example_passes_its_own_tests() {
+    let program =
+        spina::Program::load("examples/agents").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 3, "the example lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}

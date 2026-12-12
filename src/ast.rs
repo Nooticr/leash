@@ -159,11 +159,23 @@ pub struct Access {
     pub line: usize,
 }
 
+/// `writer`, or `writer(company, "warm")`: an agent, and what it is given.
+/// Written with nothing, it is the agent as a workflow above gave it its
+/// inputs, or else the agent with the defaults it declares.
+#[derive(Debug, Clone, Default)]
+pub struct AgentRef {
+    pub name: String,
+    pub args: Vec<Expr>,
+    pub line: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Body {
     pub label: Option<String>,
-    /// The agent that performs the tasks below, unless a task names its own.
-    pub agent: Option<String>,
+    /// The agents that work in this workflow, each with what it is given:
+    /// `agent: writer(company)`, or `agents: [small(company), senior]`. The
+    /// first performs the tasks below, unless a task names another (`by:`).
+    pub agents: Vec<AgentRef>,
     /// The system prompt every task below receives, outermost first.
     pub system: Option<Vec<Part>>,
     pub budget: Option<Budget>,
@@ -380,6 +392,9 @@ pub struct Workflow {
     /// Written as a `task` of its own (`task welcome(name: Text) -> note:
     /// Text { ... }`): its agent and failure policy come from where it is run.
     pub from_task: bool,
+    /// For such a task: the agent it names with `by:` has an `on fail` of
+    /// its own. Set once the whole program is read.
+    pub by_has_policy: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -388,8 +403,8 @@ pub struct Task {
     pub out_name: String,
     pub out_type: Type,
     pub label: Option<String>,
-    /// `by: name`: the agent for this task.
-    pub by: Option<String>,
+    /// `by: name`, or `by: name(value)`: the agent for this task.
+    pub by: Option<AgentRef>,
     pub system: Option<Vec<Part>>,
     pub goal: Vec<Part>,
     pub tools: Vec<String>,
@@ -581,6 +596,26 @@ pub struct TextFile {
 #[derive(Debug, Clone, Default)]
 pub struct AgentDecl {
     pub name: String,
+    /// `agent writer(company: Text, tone: Text = "warm")`: what the agent is
+    /// given by the workflow or the task that names it. Read in its `system`
+    /// text, in what its `on fail` tells people, and by the settings below
+    /// that are written as the name of an input.
+    pub params: Vec<Param>,
+    /// `system: "You write for {company}"`: the text, when values are
+    /// written into it. `system` then holds it once the agent has been given
+    /// its inputs.
+    pub system_parts: Option<Vec<Part>>,
+    /// The settings given by an input (`model: model`), as (setting, input):
+    /// `model`, `url`, `thinking`, `max_tokens` or `max_turns`.
+    pub given: Vec<(String, String)>,
+    /// `url: MODEL_URL`: the NAME of a variable that holds the address, as
+    /// for a key: what changes from one machine to the next (a laptop, a
+    /// container) stays out of the file.
+    pub url_var: Option<String>,
+    /// `on fail { retry 2  notify owner "..."  abort }`: what happens when a
+    /// task this agent performs is out of attempts, unless the task says so
+    /// itself. With the line it is written on.
+    pub on_fail: Option<(Vec<Action>, usize)>,
     /// `anthropic`, `openai` (any compatible endpoint) or `http` (any agent
     /// behind a URL that speaks Spina's turn contract).
     pub provider: String,
@@ -619,6 +654,8 @@ pub struct AgentDecl {
 pub struct Endpoint {
     pub name: String,
     pub url: Option<String>,
+    /// `url: PLATFORM_URL`: the NAME of a variable that holds the address.
+    pub url_var: Option<String>,
     pub key: Option<String>,
     pub names: Vec<String>,
     /// How long one call may take, as written (`30s`). 60 seconds if unset.
@@ -784,6 +821,14 @@ impl File {
     pub fn agent(&self, name: &str) -> Option<&AgentDecl> {
         self.agents.iter().find(|a| a.name == name)
     }
+    /// What a failed task does when it says nothing itself and its agent
+    /// does: the agent's own `on fail`.
+    pub fn agent_policy(&self, name: &str) -> Option<&[Action]> {
+        self.agent(name)?
+            .on_fail
+            .as_ref()
+            .map(|(acts, _)| acts.as_slice())
+    }
     /// `search_people` -> `linkedin.search_people`.
     /// What the program says of a tool, by its short or full name: an api's
     /// tool, or an MCP tool held to a contract.
@@ -828,12 +873,35 @@ impl Workflow {
         let Some(Step::Task(t)) = self.body.steps.first() else {
             return None;
         };
-        if t.by.is_some() && t.on_fail.is_some() {
+        if t.by.is_some() && (t.on_fail.is_some() || self.by_has_policy) {
             return None;
         }
         Some(format!(
             "`{}` is a task written on its own: a workflow runs it (`run {}(...) -> x`) and gives it its agent and failure policy; to start it by itself, give it `by:` and `on fail`",
             self.name, self.name
         ))
+    }
+}
+
+impl AgentDecl {
+    /// The inputs a reference must give: those with no default.
+    pub fn required(&self) -> usize {
+        self.params.iter().filter(|p| p.default.is_none()).count()
+    }
+    /// `writer(company: Text, tone: Text = "warm")`, for an error.
+    pub fn signature(&self) -> String {
+        let inputs: Vec<String> = self
+            .params
+            .iter()
+            .map(|p| {
+                format!(
+                    "{}: {}{}",
+                    p.name,
+                    crate::expr::type_name(&p.ty),
+                    if p.default.is_some() { " = ..." } else { "" }
+                )
+            })
+            .collect();
+        format!("{}({})", self.name, inputs.join(", "))
     }
 }

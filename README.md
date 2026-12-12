@@ -21,8 +21,18 @@ choose the next step, drop one, or declare itself done.
 let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
 
 // 2. The agent that runs it. The engine starts the model's server, and
-//    stops it when the run is over.
-agent here { provider: local  model: model }
+//    stops it when the run is over. An agent takes inputs, as a workflow
+//    does, and says itself what happens when its work fails.
+agent here(company: Text) {
+  provider: local
+  model: model
+  system: "You write for {company}: short, warm, and never more than asked."
+  on fail {
+    retry 2
+    notify owner "The note for {company} did not get there"
+    abort
+  }
+}
 
 // 3. A tool and a task. The task says what "done" means; the engine refuses
 //    anything else and asks again.
@@ -38,14 +48,9 @@ task welcome(name: Text, company: Text) -> note: Text {
   ensure note.lower.contains("welcome")    else "it welcomes them"
 }
 
-// 4. What `spina run` plays.
+// 4. What `spina run` plays. It hands the agent what the agent asks for.
 main(name: Text = "Ana", company: Text = "Atelier Nord") {
-  agent: here
-  on fail {
-    retry 2
-    notify owner "The note did not get there"
-    abort
-  }
+  agent: here(company)
 
   run welcome(name, company) -> note
   ensure note.exists
@@ -54,7 +59,8 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 ```
 
 Four parts, in the order you read them: the model, the agent that runs it, a
-tool and a task, and `main`, which `spina run` plays. The engine downloads the
+tool and a task, and `main`, which `spina run` plays and which hands the
+agent its `company`. The engine downloads the
 model once, starts it on this machine, and asks it for the note. If the note
 runs to 60 words, the engine refuses it, tells the model what it measured, and
 the model tries again. After two more refusals the owner is told. Nothing ends
@@ -68,6 +74,7 @@ in silence.
 - [The language at a glance](#the-language-at-a-glance)
 - [A program over folders](#a-program-over-folders)
 - [Running for real](#running-for-real)
+- [In a container](#in-a-container)
 - [How far it has been pushed](#how-far-it-has-been-pushed)
 - [What it does not do yet](#what-it-does-not-do-yet)
 - [In this repository](#in-this-repository)
@@ -196,6 +203,40 @@ api crm {
 }
 
 type Contact { id: Int, name: Text, company: Text }
+```
+
+**What an agent is given** (SPEC §2). An agent takes inputs, as a workflow
+does: the workflow that names it hands them over, and a task may hand its
+own. A workflow names as many agents as it needs; the first does every task
+that names nobody. Each agent can carry its own `on fail`, which a task
+plays unless it wrote one itself. An address can be the name of a variable
+of the machine. These lines are from [`examples/agents`](examples/agents/main.spina):
+
+```
+agent junior(company: Text, tone: Text = "plain") {
+  provider:   openai
+  url:        MODEL_URL              // the NAME of a variable, as a key is
+  model:      "qwen2.5:1.5b"
+  tool_calls: json
+  system:     "You answer the customers of {company}. Your tone is {tone}."
+  on fail {
+    retry 1
+    escalate to senior
+    notify lead "A reply for {company} got past both agents"
+    abort
+  }
+}
+
+agent expert(kind: Kind) { … }
+
+workflow main(message: Text, company: Text, tone: Text = "warm") -> Text {
+  agents: [junior(company, tone), senior(company, "high"), expert("question")]
+
+  kind: Kind = task sort { … }                       // by junior, the first
+  advice: Text = task advise { by: expert(kind) … }  // given what `sort` found
+  verdict: Text = task check { by: senior … }        // as bound above
+  …
+}
 ```
 
 **Tasks and what "done" means** (SPEC §4, §5). A task gets a goal, the tools it
@@ -421,9 +462,10 @@ missing.
 | `spina emit <program> <signal> --as <role>` | a signal from outside |
 | `spina migrate <program> <journal>` | carries a run over to a changed program, when that is safe |
 | `spina fmt <program>` | one layout for every program |
-| `spina doctor <program>` | the keys this machine must hold |
+| `spina doctor <program>` | the keys and addresses this machine must hold |
 | `spina tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
 | `spina tools check <program>` | whether a locked tool has changed on its server |
+| `spina docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 **The server** (SPEC §12). An application starts runs, follows them and answers
 their questions over HTTP. Set `SPINA_TOKEN` to require a token.
@@ -455,6 +497,32 @@ refused or one of its tests fails.
 
 **In the editor.** [`editors/vscode`](editors/vscode/) colours `.spina` files
 and gives them their icon.
+
+## In a container
+
+The engine is one image, a program is another on top of it (SPEC §13).
+
+```bash
+docker build -t spina .                    # the engine, once, from this repository
+docker run --rm -v "$PWD/examples/hello:/app" spina run /app name=Ana
+
+spina docker my-program/                   # writes Dockerfile, .dockerignore, compose.yaml
+cd my-program && docker compose up --build # serves it on :7700, runs kept in a volume
+```
+
+The program's image is not built if the compiler refuses the program or one
+of its tests fails: both are played during the build, with no model and no
+network. Keys and addresses are given to the container when it starts and
+never copied into the image; `.env` stays out of it. Runs live in a volume,
+so a container that replaces another resumes what was in progress and keeps
+the questions people have yet to answer. Two things to know:
+
+- What a program reaches on `127.0.0.1` is not there inside a container.
+  Write the address as a variable (`url: MODEL_URL`) and give it to the
+  container; `spina docker` names the addresses that are in that case.
+- Set `SPINA_TOKEN`: the server listens beyond the container.
+
+One run and no server: `docker run --rm -e ANTHROPIC_API_KEY my-program run /app name=Ana`.
 
 ## How far it has been pushed
 
@@ -502,6 +570,7 @@ SPEC §14 has the full list.
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
+| [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
 | [`examples/project`](examples/project/) | a program over folders: workflows, tasks and tools as modules |
 | [`examples/outreach`](examples/outreach/) | a complete program in several files |
@@ -509,6 +578,7 @@ SPEC §14 has the full list.
 | `src/parser.rs`, `src/check.rs`, `src/types.rs` | from text to a checked program |
 | `src/plan.rs`, `src/runtime.rs`, `src/journal.rs`, `src/audit.rs` | the plan, the engine, the journal, the proof |
 | `src/live.rs` | real models, MCP servers, HTTP APIs |
+| `Dockerfile`, `src/container.rs` | the engine's image, and what `spina docker` writes for a program |
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |

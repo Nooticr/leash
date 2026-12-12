@@ -10,6 +10,7 @@ pub mod audit;
 pub mod board;
 pub mod builtin;
 pub mod check;
+pub mod container;
 pub mod expr;
 pub mod files;
 pub mod format;
@@ -84,6 +85,7 @@ impl Program {
                 i.line
             )]);
         }
+        link(&mut file);
         let mut errs = check::check(&file);
         // Types are worked out on a program whose names all resolve.
         if errs.is_empty() {
@@ -450,6 +452,7 @@ impl Program {
         merged.public.sort();
         merged.root = Some(root.clone());
         merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
+        link(&mut merged);
         let mut errs = check::check(&merged);
         // Types are worked out on a program whose names all resolve.
         if errs.is_empty() {
@@ -1015,10 +1018,13 @@ impl Program {
                 _ => None,
             };
             // A model on this very machine may well ask for no key at all.
-            let local = a
-                .url
-                .as_deref()
-                .is_some_and(|u| u.contains("://127.0.0.1") || u.contains("://localhost"));
+            // Where it is may be a variable's to say: until that is set,
+            // only the address is known to be missing.
+            let here = |u: &str| u.contains("://127.0.0.1") || u.contains("://localhost");
+            let local = match &a.url_var {
+                Some(var) => std::env::var(var).map_or(true, |u| u.is_empty() || here(&u)),
+                None => a.url.as_deref().is_some_and(here),
+            };
             if let Some(var) = a.key.as_deref().or(default) {
                 out.push(Need {
                     what: format!("agent {}", a.name),
@@ -1026,6 +1032,16 @@ impl Program {
                     set: has(var),
                     from: from(var),
                     required: a.key.is_some() || !local,
+                });
+            }
+            // An address kept in a variable: where the agent is, here.
+            if let Some(var) = &a.url_var {
+                out.push(Need {
+                    what: format!("agent {} (its address)", a.name),
+                    var: var.clone(),
+                    set: has(var),
+                    from: from(var),
+                    required: true,
                 });
             }
         }
@@ -1037,6 +1053,15 @@ impl Program {
                 if let Some(var) = &e.key {
                     out.push(Need {
                         what: format!("{kind} {}", e.name),
+                        var: var.clone(),
+                        set: has(var),
+                        from: from(var),
+                        required: true,
+                    });
+                }
+                if let Some(var) = &e.url_var {
+                    out.push(Need {
+                        what: format!("{kind} {} (its address)", e.name),
                         var: var.clone(),
                         set: has(var),
                         from: from(var),
@@ -1057,8 +1082,24 @@ impl Program {
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
         (!missing.is_empty()).then(|| {
-            format!("this machine is missing {} key(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
+            format!("this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
         })
+    }
+}
+
+/// What is only known once every file of a program is read: whether the
+/// agent a task of its own names has a failure policy of its own.
+fn link(file: &mut ast::File) {
+    let with_policy: Vec<String> = file
+        .agents
+        .iter()
+        .filter(|a| a.on_fail.is_some())
+        .map(|a| a.name.clone())
+        .collect();
+    for w in file.workflows.iter_mut().filter(|w| w.from_task) {
+        if let Some(ast::Step::Task(t)) = w.body.steps.first() {
+            w.by_has_policy = t.by.as_ref().is_some_and(|b| with_policy.contains(&b.name));
+        }
     }
 }
 

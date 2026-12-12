@@ -8,6 +8,15 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone)]
 struct Inherited<'a> {
     has_agent: bool,
+    /// The agent that performs the tasks that name none: the first a
+    /// workflow above names.
+    agent: Option<&'a str>,
+    /// Every agent the workflows above name, each with what it is given: a
+    /// task or an `escalate to` reaches them by name alone.
+    bound: Vec<&'a str>,
+    /// A task written on its own: its agents are those of whoever runs it,
+    /// and are looked at there.
+    open: bool,
     has_fail: bool,
     can_decide: bool,
     autonomy: Autonomy,
@@ -139,10 +148,7 @@ pub fn check(f: &File) -> Vec<String> {
             );
         }
     }
-    c.agents();
-    c.tests();
-    c.schedules();
-    c.program_policy();
+    // Before the agents: an input of one may be of a declared type.
     for t in &f.types {
         if matches!(
             t.name.as_str(),
@@ -163,6 +169,10 @@ pub fn check(f: &File) -> Vec<String> {
             ));
         }
     }
+    c.agents();
+    c.tests();
+    c.schedules();
+    c.program_policy();
     for t in &f.types {
         // A type that is one of a few texts: each said once, none of them empty.
         let mut said = HashSet::new();
@@ -231,7 +241,9 @@ pub fn check(f: &File) -> Vec<String> {
             }
         }
         let hears = w.body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)))
-            || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty());
+            || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty())
+            // An agent's own `on fail` says who hears of what it could not do.
+            || w.body.agents.iter().any(|r| f.agent_policy(&r.name).is_some());
         // A workflow that hands nothing to an agent and asks nobody is plain
         // computing: whoever started it sees it end, as with any program.
         if !hears && works(&w.body.steps) && !w.from_task {
@@ -244,6 +256,9 @@ pub fn check(f: &File) -> Vec<String> {
         // workflow that runs it: that is checked where it is run.
         let inh = Inherited {
             has_agent: w.from_task,
+            agent: None,
+            bound: vec![],
+            open: w.from_task,
             has_fail: w.from_task,
             can_decide: w.from_task,
             autonomy: Autonomy::Auto,
@@ -594,7 +609,7 @@ impl<'a> Checker<'a> {
             .iter()
             .filter(|e| !e.apis.is_empty() || e.header.is_some())
         {
-            if e.url.is_none() {
+            if e.url.is_none() && e.url_var.is_none() {
                 self.err(
                     e.line,
                     format!("api `{}` has no `url`: where its requests go", e.name),
@@ -978,10 +993,58 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn agent_ref(&mut self, name: &str, line: usize) {
-        if self.f.agent(name).is_none() {
-            let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
-            self.err(line, format!("agent `{name}` is not declared{hint}"));
+    /// An agent named where it works (`agent:`, `agents:`, `by:`): it
+    /// exists, and it is given what it takes. Named with nothing, it is the
+    /// agent as a workflow above gave it its inputs, or with its defaults.
+    fn agent_use(&mut self, r: &AgentRef, scopes: &Scopes, inh: &Inherited<'a>) {
+        let Some(a) = self.f.agent(&r.name) else {
+            let hint = near(&r.name, self.f.agents.iter().map(|a| a.name.as_str()));
+            self.err(r.line, format!("agent `{}` is not declared{hint}", r.name));
+            return;
+        };
+        for x in &r.args {
+            self.names(x, scopes, &mut vec![], r.line);
+        }
+        if r.args.is_empty() {
+            self.agent_ready(&r.name, inh, r.line, &format!("`{}`", r.name));
+        } else if r.args.len() < a.required() || r.args.len() > a.params.len() {
+            self.err(
+                r.line,
+                format!(
+                    "agent `{}` takes {} input(s), got {}: it is `{}`",
+                    r.name,
+                    a.params.len(),
+                    r.args.len(),
+                    a.signature()
+                ),
+            );
+        }
+    }
+
+    /// An agent named with nothing in brackets has what it needs: a workflow
+    /// above gave it its inputs, or every one of them has a default.
+    fn agent_ready(&mut self, name: &str, inh: &Inherited<'a>, line: usize, what: &str) {
+        let Some(a) = self.f.agent(name) else {
+            return;
+        };
+        if a.required() > 0 && !inh.bound.contains(&name) && !inh.open {
+            self.err(
+                line,
+                format!(
+                    "{what}: agent `{name}` takes inputs and nothing here gives them: write `{}`, or name it with its inputs on a workflow above (`agents: [...]`)",
+                    a.signature()
+                ),
+            );
+        }
+    }
+
+    /// Whoever a failed task is handed up to has what it needs, where the
+    /// task stands.
+    fn escalations(&mut self, acts: &[Action], inh: &Inherited<'a>, line: usize) {
+        for act in acts {
+            if let Action::Escalate(name) = act {
+                self.agent_ready(name, inh, line, &format!("`escalate to {name}`"));
+            }
         }
     }
 
@@ -991,12 +1054,76 @@ impl<'a> Checker<'a> {
             if !seen.insert(&a.name) {
                 self.err(a.line, format!("agent `{}` is declared twice", a.name));
             }
+            // What it is given: each input once, of a type that exists, with
+            // a plain value for a default.
+            let mut inputs = HashSet::new();
+            for p in &a.params {
+                self.ty(&p.ty, a.line);
+                self.not_a_global(&p.name, a.line);
+                if !inputs.insert(&p.name) {
+                    self.err(
+                        a.line,
+                        format!("agent `{}` has two inputs named `{}`", a.name, p.name),
+                    );
+                }
+                if let Some(d) = &p.default {
+                    self.names(d, &vec![], &mut vec![], a.line);
+                }
+            }
+            // Its text reads its inputs and the imported texts: an agent is
+            // declared outside every workflow and sees none of their values.
+            if let Some(parts) = &a.system_parts {
+                let scope: Scopes = vec![a
+                    .params
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .chain(self.f.texts.iter().map(|t| t.name.clone()))
+                    .collect()];
+                let before = self.errs.len();
+                self.parts(parts, &scope, a.line);
+                if self.errs.len() > before {
+                    let inputs = if a.params.is_empty() {
+                        format!("give it an input, `agent {}(name: Text) {{ ... }}`", a.name)
+                    } else {
+                        format!("its inputs are `{}`", a.signature())
+                    };
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: its `system` text reads only what the agent is given: {inputs}; write `\\{{` for a brace that is not a value",
+                            a.name
+                        ),
+                    );
+                }
+            }
+            if let Some((acts, line)) = &a.on_fail {
+                self.policy(acts, *line);
+                if acts
+                    .iter()
+                    .any(|x| matches!(x, Action::Escalate(n) if n == &a.name))
+                {
+                    self.err(
+                        *line,
+                        format!("agent `{}` escalates to itself: name the agent that takes what it could not do", a.name),
+                    );
+                }
+            }
+            let gives = |setting: &str| a.given.iter().any(|(k, _)| k == setting);
+            if a.provider == "local" && gives("model") {
+                self.err(
+                    a.line,
+                    format!(
+                        "agent `{}` is `local`: its model is fetched and served before a run begins, so it is written out, not given by an input",
+                        a.name
+                    ),
+                );
+            }
             match a.provider.as_str() {
-                "anthropic" | "openai" if a.model.is_empty() => {
+                "anthropic" | "openai" if a.model.is_empty() && !gives("model") => {
                     self.err(a.line, format!("agent `{}` needs a `model`", a.name))
                 }
                 "anthropic" | "openai" => {}
-                "http" if a.url.is_none() => self.err(
+                "http" if a.url.is_none() && a.url_var.is_none() && !gives("url") => self.err(
                     a.line,
                     format!("agent `{}` is `http`: it needs a `url`", a.name),
                 ),
@@ -1009,7 +1136,7 @@ impl<'a> Checker<'a> {
                         a.name
                     ),
                 ),
-                "local" if a.url.is_some() => self.err(
+                "local" if a.url.is_some() || a.url_var.is_some() || gives("url") => self.err(
                     a.line,
                     format!(
                         "agent `{}` is `local`: the engine starts its server, so it has no `url` (an `openai` agent does)",
@@ -1437,14 +1564,28 @@ impl<'a> Checker<'a> {
         if let Some(s) = &b.system {
             self.parts(s, scopes, w.line);
         }
-        if let Some(a) = &b.agent {
-            self.agent_ref(a, w.line);
+        // The agents that work here, each given what it takes from what
+        // the workflow can read as it begins.
+        let mut named = HashSet::new();
+        for r in &b.agents {
+            self.agent_use(r, scopes, &inh);
+            if !named.insert(&r.name) {
+                self.err(
+                    r.line,
+                    format!("`{}` names agent `{}` twice", w.name, r.name),
+                );
+            }
+        }
+        if let Some(first) = b.agents.first() {
             inh.has_agent = true;
+            inh.agent = Some(&first.name);
+            inh.bound.extend(b.agents.iter().map(|r| r.name.as_str()));
         }
         for h in &b.hooks {
             match h {
                 Hook::OnFail(acts, line) => {
                     self.policy(acts, *line);
+                    self.escalations(acts, &inh, *line);
                     inh.has_fail = true;
                 }
                 Hook::Before(_, acts) => self.observers(acts, "before"),
@@ -1582,7 +1723,32 @@ impl<'a> Checker<'a> {
                                         ),
                                     );
                                 }
-                                if t.on_fail.is_none() && !inh.has_fail {
+                                // Its agent is the one it names, or this
+                                // workflow's: what that agent does on a
+                                // failure is the task's, unless it says.
+                                let performer =
+                                    t.by.as_ref().map(|b| b.name.as_str()).or(inh.agent);
+                                let theirs = performer.and_then(|n| self.f.agent_policy(n));
+                                if let (None, Some(acts)) = (&t.on_fail, theirs) {
+                                    self.escalations(acts, inh, r.line);
+                                }
+                                if let Some(acts) = &t.on_fail {
+                                    self.escalations(acts, inh, r.line);
+                                }
+                                // Named with nothing, an agent that takes
+                                // inputs is the one this workflow names.
+                                if let Some(b) = t.by.as_ref().filter(|b| b.args.is_empty()) {
+                                    self.agent_ready(
+                                        &b.name,
+                                        inh,
+                                        r.line,
+                                        &format!(
+                                            "`run {}`, whose task is `by: {}`",
+                                            r.target, b.name
+                                        ),
+                                    );
+                                }
+                                if t.on_fail.is_none() && theirs.is_none() && !inh.has_fail {
                                     self.err(
                                         r.line,
                                         format!(
@@ -1912,16 +2078,24 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        match &t.on_fail {
-            Some(acts) => self.policy(acts, t.line),
-            None if !inh.has_fail => self.err(
+        // What a failed task does: what it says itself, else what its agent
+        // says, else what the workflows around it say, from the inside out.
+        let performer = t.by.as_ref().map(|b| b.name.as_str()).or(inh.agent);
+        let theirs = performer.and_then(|n| self.f.agent_policy(n));
+        match (&t.on_fail, theirs) {
+            (Some(acts), _) => {
+                self.policy(acts, t.line);
+                self.escalations(acts, inh, t.line);
+            }
+            (None, Some(acts)) => self.escalations(acts, inh, t.line),
+            (None, None) if !inh.has_fail => self.err(
                 t.line,
                 format!(
-                    "task `{}` has no `on fail`, here or above: a failure would go unheard",
+                    "task `{}` has no `on fail`, on it, on its agent or above: a failure would go unheard",
                     t.name
                 ),
             ),
-            None => {}
+            (None, None) => {}
         }
         if let Some(a) = t.autonomy {
             if a < inh.autonomy {
@@ -1946,7 +2120,7 @@ impl<'a> Checker<'a> {
             }
         }
         match &t.by {
-            Some(a) => self.agent_ref(a, t.line),
+            Some(a) => self.agent_use(a, scopes, inh),
             None if !inh.has_agent => self.err(
                 t.line,
                 format!(

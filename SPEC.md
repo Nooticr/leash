@@ -105,7 +105,13 @@ private rule polite(t: Text) = t.words >= 1
 
 ```
 let model = await huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "q4_k_m")
-agent here { provider: local  model: model }      // the model named above
+
+agent here(company: Text) {                        // what it is given
+  provider: local
+  model:    model                                  // the model named above
+  system:   "You write for {company}."
+  on fail { retry 2  notify owner "The note for {company} did not get there"  abort }
+}
 
 task welcome(name: Text, company: Text) -> note: Text {
   goal: "Write one friendly sentence to {name}, who just joined {company}"
@@ -113,8 +119,7 @@ task welcome(name: Text, company: Text) -> note: Text {
 }
 
 main(name: Text = "Ana", company: Text = "Atelier Nord") {
-  agent: here
-  on fail { retry 2  notify owner "The note did not get there"  abort }
+  agent: here(company)                             // the workflow hands it over
   run welcome(name, company) -> note
   ensure note.exists
   return note
@@ -125,11 +130,12 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
   agent's `model:`, once in the whole program. No other value is named at the
   top: values live inside workflows.
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
-  name, `run welcome(name, company) -> note`, from any workflow. Its agent and
-  its failure policy are those of the workflow that runs it, unless it says
-  `by:` and `on fail` itself; the compiler checks each place it is run. Without
-  both, it is not the first workflow of a run: not from the command line, a
-  test or a `spawn`.
+  name, `run welcome(name, company) -> note`, from any workflow. Its agent is
+  the one of the workflow that runs it, unless it says `by:` itself; its
+  failure policy is its own `on fail`, else its agent's, else that workflow's.
+  The compiler checks each place it is run. Without an agent and a policy of
+  its own, it is not the first workflow of a run: not from the command line,
+  a test or a `spawn`.
 - `main(inputs) -> Type { ... }` is `workflow main`, which `spina run` plays.
   Without `->` it hands back a `Text`; without inputs, `main { ... }`.
 
@@ -199,6 +205,95 @@ Any agent plugs in through one of three doors:
 
 A workflow names its agent (`agent: writer`), which holds for everything it
 contains; a task may name another (`by: researcher`).
+
+### What an agent is given
+
+An agent takes inputs, written as a workflow's are, and the workflow or the
+task that names it hands them over, in order:
+
+```
+agent writer(company: Text, tone: Text = "plain", effort: Text = "medium") {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  thinking: effort                                 // an input as a setting
+  system:   "You write for {company}. Your tone is {tone}."
+  on fail { retry 2  notify owner "Nothing written for {company}"  abort }
+}
+
+workflow main(company: Text, tone: Text = "warm") -> Text {
+  agent: writer(company, tone)                     // `effort` keeps its default
+  …
+}
+```
+
+- An input is read in the `system` text, as `{company}`, and may be the whole
+  of one of five settings: `model`, `url`, `thinking`, `max_tokens`,
+  `max_turns` (the last two take an `Int`). Nothing else is: the provider,
+  the key's name and the price are the program's, not a run's. A value that
+  is not a setting (`thinking: "enormous"`) fails the workflow where the
+  agent is named, before any model is asked.
+- The `system` text reads the agent's inputs and imported texts, and nothing
+  else: an agent does not see into the workflows that use it. A brace that
+  is not a name is written `\{`.
+- What is handed over is worked out where it is written: in the workflow for
+  `agent:` and `agents:`, in the task for `by:`, so a task can hand its
+  agent what the task before it found (`by: expert(kind)`).
+- A name without parentheses (`by: writer`) is the agent as an enclosing
+  workflow bound it; if none did, the agent with its defaults. An agent with
+  an input that has no default, named bare where nothing binds it, is
+  refused by the compiler.
+- Values are given in order, never by name. The types are checked as a
+  workflow's are.
+
+### Several agents
+
+A workflow names as many agents as it needs, once, each with what it is
+given. The first does every task that names nobody; the others are reached by
+name, from a task's `by:` or an `escalate to`, in this workflow and in those
+it contains.
+
+```
+workflow main(company: Text) -> Text {
+  agents: [junior(company), senior(company, "high"), expert("billing")]
+
+  draft: Text = task write { goal: "…"  ensure … }              // by junior
+  note:  Text = task check { by: senior  goal: "…"  ensure … }  // as bound above
+  …
+}
+```
+
+`agent: junior(company)` is the same list with one name in it. A workflow
+says `agent:` or `agents:` once; naming one agent twice is refused.
+
+### An agent's own `on fail`
+
+An agent may say itself what happens when its work fails, with the same
+steps in the same order as a workflow's `on fail` (§7). It holds for every
+task the agent is first given, wherever that task is. The messages of its
+`notify` and `ask` read the agent's inputs, and whatever the task could
+read.
+
+For one task, the policy played is the first of: the task's own `on fail`;
+its agent's; the `on fail` of the workflows around it, the nearest first. A
+task that finds none is refused by the compiler. The policy of the task's
+first agent holds for the whole climb: an agent reached by `escalate to` has
+the same number of attempts, and its own `on fail` is not read there.
+`escalate to` names an agent and gives it nothing: one that takes inputs
+must be bound by a workflow around the task, or have a default for each.
+
+### An address the machine holds
+
+`url:` takes the address, or the NAME of a variable that holds it, in
+capitals, as `key:` does:
+
+```
+agent small { provider: openai  url: MODEL_URL  model: "qwen2.5:1.5b" }
+```
+
+The same program then runs against `127.0.0.1` on a laptop and against
+another host in a container, with nothing rewritten. `spina doctor` lists
+the variable; `run` and `serve` refuse to start without it. The same holds
+for the `url:` of `tools`, `api` and `handlers` (§3).
 
 ### Local and small models
 
@@ -279,6 +374,11 @@ use context { quota }                 // values given when a run starts
 
 A `call` to an `api` tool is checked before anything runs: every input the
 tool declares, of its type, and nothing else.
+
+A `url:` is the address, or the NAME of a variable of the machine that holds
+it (`url: CRM_URL`), for a server that is not at the same place on every
+machine: a container, a staging copy. It is listed by `spina doctor` and
+needed by `run` and `serve`, as a key is.
 
 A tool of an `api` is one HTTP request, and a tool like any other: an agent is
 offered it in a task's `tools:`, the engine uses it in a `check` or a `call`,
@@ -943,6 +1043,9 @@ on fail {
 
 (`then` between the steps is optional: one line, or one step a line.)
 
+`on fail` is written in a workflow, in a task, or in an agent (§2). A task
+plays the nearest: its own, else its agent's, else the workflow's around it.
+
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
 goes to the named agent, which has as many, and is given everything that was
 refused so far. Several can be written, each the next one up. It is how a
@@ -1214,7 +1317,14 @@ test "a spike begins the campaign, from where the team stands" {
 ## 10. What the compiler refuses
 
 - a task or a workflow with no `ensure`; a task resting on `judge` alone;
-- a task with no agent, or with no failure policy, on it or above it;
+- a task with no agent, or with no failure policy on it, on its agent or
+  above it;
+- an agent given too many values, too few, or one of the wrong type; one
+  named bare that takes an input nothing gives; a workflow that names its
+  agents twice, or one agent twice; an agent whose `system` text reads
+  anything but its inputs and imported texts; an input used for a setting
+  that takes none (`key: secret`); an agent whose `on fail` escalates to
+  itself;
 - an `on fail` that neither tells nor asks anyone;
 - an agent, tool, role, type, handler or imported text that is not declared;
 - a name read before it is produced;
@@ -1394,7 +1504,7 @@ the one the calling application announces: it is the one that knows its users.
 | `spina check` | what the compiler refuses, with the line and the closest name |
 | `spina test` | plays the program's tests |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
-| `spina doctor` | the keys the machine must hold, where each comes from, which are missing |
+| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina migrate` | carries a waiting run over to a changed program |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
@@ -1403,6 +1513,7 @@ the one the calling application announces: it is the one that knows its users.
 | `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
 | `spina emit <signal>` | says from outside that something happened |
 | `spina tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
+| `spina docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:
@@ -1413,6 +1524,43 @@ come, in order of authority, from:
    own and not to be committed.
 
 `editors/vscode/` colours `.spina` files.
+
+### In a container
+
+The repository's `Dockerfile` builds the engine's image, the `spina` command
+and nothing else: `docker build -t spina .`. A program gets an image of its
+own on top of it. `spina docker my-program/` writes three files beside
+`main.spina`, and refuses to replace any that is there unless `--force yes`:
+
+- **`Dockerfile`**: the program is copied in, then `spina check` and `spina
+  test` are played, so an image of a program the compiler refuses, or whose
+  tests fail, is not built. It serves the program (`spina serve /app --host
+  0.0.0.0 --runs /runs`); `docker run … <image> run /app name=value` plays
+  one run and no server.
+- **`.dockerignore`**: `.env`, journals and `.git` stay out of the image.
+- **`compose.yaml`**: the port, the variables the program names (keys and
+  addresses, passed through from the shell or a `.env`, never built in), a
+  volume for the runs, and a fixed `hostname`.
+
+What the files rest on:
+
+- **Runs live in a volume**, `/runs`. A container that replaces another
+  resumes the runs that were in progress and keeps the questions people have
+  yet to answer.
+- **A run is held by the machine that plays it**, by its name. A container
+  given a new name each time would wait out the old one's hold on its runs;
+  the fixed `hostname` lets the new one take them over at once.
+- **Keys and addresses are the container's**, given when it starts. What a
+  program reaches on `127.0.0.1` is not there in a container: write such an
+  address as a variable (`url: MODEL_URL`). `spina docker` says which
+  addresses of the program are in that case.
+- **The engine stops when asked**, as the first process of a container or
+  under `--init`.
+- **The server listens beyond the container**: set `SPINA_TOKEN`.
+- An agent with `provider: local` needs `llama-server` in the image and a
+  place to keep its model (`/models`, a volume): the engine's image holds
+  neither, and `spina docker` says so when the program has one. Programs a
+  `tools … { allow }` set lists must be installed in the image too.
 
 ## 14. What this version does not do yet
 
@@ -1445,3 +1593,10 @@ come, in order of authority, from:
   in an `ensure`.
 - **In a test**, a workflow begun by a `spawn` or a signal is put on record and
   not played.
+- **Giving values.** `run`, `spawn`, an agent's inputs and a nested workflow
+  take values in order, not by name. A `schedule` gives none: every input of
+  its workflow needs a default. `escalate to` gives none either. An agent is
+  not itself a value: a workflow is not handed one by the workflow that
+  runs it, it names its own from what it is given.
+- **An agent's `on fail`** holds for the tasks it is first given, not for
+  those that climb to it by `escalate to`.

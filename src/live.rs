@@ -47,13 +47,22 @@ fn key_of(name: &Option<String>, default: &str) -> Option<String> {
 
 impl LiveHost {
     pub fn new(file: &File) -> LiveHost {
+        // An address kept in a variable of the machine (`url: SERVICE_URL`)
+        // is read here, once: where a service lives is the machine's to say.
+        let placed = |e: &Endpoint| {
+            let mut e = e.clone();
+            if let Some(var) = &e.url_var {
+                e.url = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+            }
+            e
+        };
         LiveHost {
             tools: file
                 .tools
                 .iter()
-                .map(|e| (e.name.clone(), e.clone()))
+                .map(|e| (e.name.clone(), placed(e)))
                 .collect(),
-            handlers: file.handler_sets.clone(),
+            handlers: file.handler_sets.iter().map(placed).collect(),
             // An api's tools are described in the program, not asked for.
             specs: file
                 .tools

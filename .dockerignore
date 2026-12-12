@@ -1,0 +1,10 @@
+# The engine's image is built from Cargo.toml, Cargo.lock and src/ alone.
+target/
+.git/
+.env
+*.jsonl
+runs/
+stress/
+editors/
+assets/
+**/__pycache__/

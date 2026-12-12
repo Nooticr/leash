@@ -57,9 +57,37 @@ fn declarations(file: &File) -> u32 {
                 .map(|p| format!(" price {p:?}"))
                 .unwrap_or_default(),
         ));
+        // What an agent is given, what its text reads, where its address is
+        // kept and what it does on a failure: only when there is any, so a
+        // program written before agents took inputs reads as it did.
+        if !a.params.is_empty()
+            || a.system_parts.is_some()
+            || !a.given.is_empty()
+            || a.url_var.is_some()
+            || a.on_fail.is_some()
+        {
+            let inputs: Vec<String> = a
+                .params
+                .iter()
+                .map(|p| format!("{}:{} {:?}", p.name, spelled(&p.ty, file), p.default))
+                .collect();
+            all.push_str(&format!(
+                " takes [{}] system {:?} given {:?} at {:?} on fail {:?}\n",
+                inputs.join(","),
+                a.system_parts,
+                a.given,
+                a.url_var,
+                a.on_fail.as_ref().map(|(acts, _)| acts),
+            ));
+        }
     }
     for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {
         for e in sets {
+            // The name of the variable an address is kept in, like a key's:
+            // where it points on this machine is not the program's.
+            if let Some(var) = &e.url_var {
+                all.push_str(&format!("{kind} {} at {var}\n", e.name));
+            }
             all.push_str(&format!(
                 "{kind} {} {:?} {:?} {:?}{}\n",
                 e.name,

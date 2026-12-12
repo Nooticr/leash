@@ -223,24 +223,42 @@ pub fn preflight(
     Ok(())
 }
 
-/// Who is told when a run fails and nothing on the way told anyone.
-fn heard_roles(wf: &Workflow) -> Vec<String> {
+/// Who is told when a run fails and nothing on the way told anyone: those
+/// who decide, else those the workflow's `on fail` names, else those the
+/// `on fail` of its agents name.
+fn heard_roles(file: &File, wf: &Workflow) -> Vec<String> {
     if let Some(acc) = wf.body.access.as_ref().filter(|a| !a.decide.is_empty()) {
         return acc.decide.clone();
     }
     let mut roles = vec![];
-    for h in &wf.body.hooks {
-        if let Hook::OnFail(acts, _) = h {
-            for a in acts {
-                if let Action::Notify(r, _) | Action::Ask(r, _, _) = a {
-                    if !roles.contains(r) {
-                        roles.push(r.clone());
-                    }
+    let own = wf.body.hooks.iter().filter_map(|h| match h {
+        Hook::OnFail(acts, _) => Some(acts.as_slice()),
+        _ => None,
+    });
+    let agents = wf
+        .body
+        .agents
+        .iter()
+        .filter_map(|r| file.agent_policy(&r.name));
+    for acts in own.chain(agents) {
+        for a in acts {
+            if let Action::Notify(r, _) | Action::Ask(r, _, _) = a {
+                if !roles.contains(r) {
+                    roles.push(r.clone());
                 }
             }
         }
     }
     roles
+}
+
+/// An agent as a workflow or a task named it: with what it was given written
+/// into its text and its settings, and the values themselves, for what its
+/// `on fail` tells people.
+#[derive(Debug)]
+pub struct Bound {
+    agent: AgentDecl,
+    values: HashMap<String, Value>,
 }
 
 enum Flow {
@@ -279,8 +297,12 @@ pub struct Runtime<'a, 'h> {
     observers: Arc<Mutex<Vec<Observer<'a>>>>,
     /// System prompts of every enclosing workflow, outermost first.
     system: Vec<String>,
-    /// The `agent:` of every enclosing workflow that names one.
-    agents: Vec<&'a AgentDecl>,
+    /// The first agent of every enclosing workflow that names one: who
+    /// performs a task that names none.
+    agents: Vec<Arc<Bound>>,
+    /// Every agent the enclosing workflows name, innermost last: a task or
+    /// an `escalate to` reaches them by name.
+    bound: Vec<Arc<Bound>>,
     globals: HashMap<String, Value>,
     scopes: Vec<HashMap<String, Value>>,
     /// Hooks of every enclosing workflow, outermost first.
@@ -349,6 +371,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             observers: Arc::new(Mutex::new(observers)),
             system: vec![],
             agents: vec![],
+            bound: vec![],
             // Imported texts are values every step can read.
             globals: file
                 .texts
@@ -488,6 +511,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             observers: self.observers.clone(),
             system: self.system.clone(),
             agents: self.agents.clone(),
+            bound: self.bound.clone(),
             globals: self.globals.clone(),
             scopes: self.scopes.clone(),
             hooks: self.hooks.clone(),
@@ -641,7 +665,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // has looked: but they are told now, not when someone reads a log.
         if let Some(why) = self.refused.clone() {
             if self.fresh {
-                let roles = match heard_roles(wf) {
+                let roles = match heard_roles(self.file, wf) {
                     r if r.is_empty() => vec![self.role.clone()],
                     r => r,
                 };
@@ -656,7 +680,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.emit("1", &wf.name, "run.failed", 0, json!({"reason": why}));
                 return Outcome::Failed(why);
             }
-            let roles = match heard_roles(wf) {
+            let roles = match heard_roles(self.file, wf) {
                 r if r.is_empty() => vec![self.role.clone()],
                 r => r,
             };
@@ -745,7 +769,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // No failure is silent: if no hook or question reached a
                 // person on the way, the run tells one now.
                 if !self.told.load(Ordering::SeqCst) {
-                    let mut roles = heard_roles(wf);
+                    let mut roles = heard_roles(self.file, wf);
                     // A workflow that names nobody (plain computing needs no
                     // failure policy) was still started as someone: a
                     // schedule's role, a spawn's, a caller's. With no one at
@@ -839,8 +863,119 @@ impl<'a, 'h> Runtime<'a, 'h> {
         s
     }
 
+    /// The same, with an agent's inputs readable beside what is around:
+    /// what an agent's own `on fail` tells people.
+    fn render_with(&mut self, parts: &[Part], values: Option<&HashMap<String, Value>>) -> String {
+        match values {
+            Some(v) => {
+                self.scopes.push(v.clone());
+                let s = self.render(parts);
+                self.scopes.pop();
+                s
+            }
+            None => self.render(parts),
+        }
+    }
+
     fn bind(&mut self, name: &str, v: Value) {
         self.scopes.last_mut().unwrap().insert(name.to_string(), v);
+    }
+
+    /// An agent as it is named here. With nothing in brackets it is the one
+    /// a workflow above named, with what that workflow gave it; else it is
+    /// given its inputs now, from what can be read where it is named, and
+    /// its defaults for the rest. Its `system` text and the settings an
+    /// input gives are worked out once, here.
+    fn bind_agent(&mut self, r: &AgentRef) -> Result<Arc<Bound>, String> {
+        let file: &'a File = self.file;
+        let decl = file
+            .agent(&r.name)
+            .ok_or_else(|| format!("no agent `{}`", r.name))?;
+        if r.args.is_empty() {
+            if let Some(b) = self.bound.iter().rev().find(|b| b.agent.name == r.name) {
+                return Ok(b.clone());
+            }
+        }
+        let mut values = HashMap::new();
+        for (i, p) in decl.params.iter().enumerate() {
+            let v = match (r.args.get(i), &p.default) {
+                (Some(e), _) => self.eval(e)?,
+                (None, Some(d)) => self.eval(d)?,
+                (None, None) => {
+                    return Err(format!(
+                        "agent `{}` takes `{}` and nothing here gives it: it is `{}`",
+                        decl.name,
+                        p.name,
+                        decl.signature()
+                    ))
+                }
+            };
+            conform(&v, &p.ty, file)
+                .map_err(|m| format!("agent `{}`, `{}`: {m}", decl.name, p.name))?;
+            values.insert(p.name.clone(), v);
+        }
+        let mut agent = decl.clone();
+        // Read with its inputs alone (and the imported texts): an agent
+        // sees nothing of the workflow that names it but what it is given.
+        if let Some(parts) = &decl.system_parts {
+            let around = std::mem::replace(&mut self.scopes, vec![values.clone()]);
+            let mut text = String::new();
+            let mut unread = None;
+            for part in parts {
+                match part {
+                    Part::Lit(t) => text.push_str(t),
+                    Part::Expr(e) => match self.eval(e) {
+                        Ok(v) => text.push_str(&expr::text(&v)),
+                        Err(m) => unread = Some(m),
+                    },
+                }
+            }
+            self.scopes = around;
+            if let Some(m) = unread {
+                return Err(format!("agent `{}`, its `system` text: {m}", decl.name));
+            }
+            agent.system = Some(text);
+        }
+        for (setting, input) in &decl.given {
+            let v = values.get(input).cloned().unwrap_or(Value::Null);
+            let whole = |least: i64| {
+                match v.as_i64() {
+                Some(n) if n >= least => Ok(n),
+                _ => Err(format!(
+                    "agent `{}`: `{setting}` is a whole number of {least} or more, and `{input}` is {v}",
+                    decl.name
+                )),
+            }
+            };
+            match setting.as_str() {
+                "model" => agent.model = expr::text(&v),
+                "url" => agent.url = Some(expr::text(&v)),
+                "thinking" => {
+                    let level = expr::text(&v);
+                    if !["off", "low", "medium", "high", "xhigh", "max"].contains(&level.as_str()) {
+                        return Err(format!(
+                            "agent `{}`: thinking is off, low, medium, high, xhigh or max, and `{input}` is \"{level}\"",
+                            decl.name
+                        ));
+                    }
+                    agent.thinking = Some(level);
+                }
+                "max_tokens" => agent.max_tokens = Some(whole(1)?),
+                "max_turns" => agent.max_turns = Some(whole(1)?),
+                _ => {}
+            }
+        }
+        if agent.model.trim().is_empty() && decl.given.iter().any(|(k, _)| k == "model") {
+            return Err(format!(
+                "agent `{}`: the model it is given is empty",
+                decl.name
+            ));
+        }
+        // An address kept in a variable of the machine, like a key.
+        if let Some(var) = &decl.url_var {
+            agent.url = std::env::var(var).ok().filter(|v| !v.trim().is_empty());
+        }
+        Ok(Arc::new(Bound { agent, values }))
     }
 
     fn snapshot(&self) -> Value {
@@ -1052,6 +1187,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Runs a workflow whose scope the caller has already pushed.
     fn workflow(&mut self, wf: &'a Workflow, addr: &str, path: &str) -> R<Value> {
         let b = &wf.body;
+        // Its agents first, each given what it takes from what the workflow
+        // reads as it begins: nothing is under way if one cannot be.
+        let mut named = vec![];
+        for r in &b.agents {
+            match self.bind_agent(r) {
+                Ok(agent) => named.push(agent),
+                Err(why) => {
+                    let why = format!("`{}`: {why}", wf.name);
+                    self.emit(addr, path, "workflow.failed", 0, json!({"reason": why}));
+                    return Err(Stop::Failed(why));
+                }
+            }
+        }
+        let bound_len = self.bound.len();
         let hooks_len = self.hooks.len();
         self.hooks.extend(b.hooks.iter());
         self.autonomy
@@ -1076,9 +1225,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 used_ms,
             })));
         }
-        if let Some(a) = b.agent.as_deref().and_then(|n| self.file.agent(n)) {
-            self.agents.push(a);
+        if let Some(first) = named.first() {
+            self.agents.push(first.clone());
         }
+        self.bound.extend(named);
         let own_system = match &b.system {
             Some(parts) => {
                 let s = self.render(parts);
@@ -1145,9 +1295,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if own_system {
             self.system.pop();
         }
-        if b.agent.is_some() {
+        if !b.agents.is_empty() {
             self.agents.pop();
         }
+        self.bound.truncate(bound_len);
 
         self.hooks.truncate(hooks_len);
         self.autonomy.pop();
@@ -2053,27 +2204,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Hook::OnFail(acts, _) => Some(acts.as_slice()),
             _ => None,
         });
-        let policy: &'a [Action] = t.on_fail.as_deref().or(inherited).unwrap_or(&[]);
+        // The agent the task names, given what the task gives it, or the
+        // one its workflow names.
+        let first: Arc<Bound> = match &t.by {
+            Some(r) => match self.bind_agent(r) {
+                Ok(agent) => agent,
+                Err(why) => return self.task_failed(&a, &p, &why),
+            },
+            None => match self.agents.last() {
+                Some(agent) => agent.clone(),
+                None => return self.task_failed(&a, &p, "no agent for this task"),
+            },
+        };
+        // What happens when it fails: what the task says, else what its
+        // agent says, else what the workflows around it say, innermost first.
+        let file: &'a File = self.file;
+        let theirs: Option<&'a [Action]> = file.agent_policy(&first.agent.name);
+        let policy: &'a [Action] = t.on_fail.as_deref().or(theirs).or(inherited).unwrap_or(&[]);
+        // An agent's own words to people read what the agent was given.
+        let told_with: Option<HashMap<String, Value>> =
+            (t.on_fail.is_none() && theirs.is_some()).then(|| first.values.clone());
         let retries: u32 = policy
             .iter()
             .map(|x| if let Action::Retry(n) = x { *n } else { 0 })
             .sum();
-        let agent: &'a AgentDecl = match t
-            .by
-            .as_deref()
-            .and_then(|n| self.file.agent(n))
-            .or(self.agents.last().copied())
-        {
-            Some(a) => a,
-            None => return self.task_failed(&a, &p, "no agent for this task"),
-        };
         // Who takes the task once the one before is out of attempts: the
         // task's agent, then each `escalate to`, in the order written.
-        let mut ladder: Vec<&'a AgentDecl> = vec![agent];
+        let mut ladder: Vec<Arc<Bound>> = vec![first];
         for act in policy {
             if let Action::Escalate(name) = act {
-                if let Some(next) = self.file.agent(name) {
-                    ladder.push(next);
+                let next = AgentRef {
+                    name: name.clone(),
+                    args: vec![],
+                    line: t.line,
+                };
+                match self.bind_agent(&next) {
+                    Ok(agent) => ladder.push(agent),
+                    Err(why) => {
+                        return self.task_failed(&a, &p, &format!("`escalate to {name}`: {why}"))
+                    }
                 }
             }
         }
@@ -2132,9 +2301,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // read from how many attempts have failed, so a run picked up
             // again goes on with the same agent.
             let per = retries + 1;
-            let agent: &'a AgentDecl = ladder[((failed / per) as usize)
+            let up = ladder[((failed / per) as usize)
                 .min(ladder.len() - 1)
-                .min(rungs as usize - 1)];
+                .min(rungs as usize - 1)]
+            .clone();
+            let agent: &AgentDecl = &up.agent;
             // The answer came while the run waited: the task fails on it
             // without a model being called to hear the same no.
             if !refused.is_empty() && failed == 0 && granted == 0 {
@@ -2154,7 +2325,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     notified = true;
                     for act in policy {
                         if let Action::Notify(role, msg) = act {
-                            let m = self.render(msg);
+                            let m = self.render_with(msg, told_with.as_ref());
                             self.note(&a, &p, role, &m);
                             self.heard();
                         }
@@ -2166,7 +2337,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }) else {
                     return self.task_failed(&a, &p, &self.journal.last_error(&a));
                 };
-                let message = self.render(msg);
+                let message = self.render_with(msg, told_with.as_ref());
                 let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
                 let context = json!({"task": t.name, "last_error": self.journal.last_error(&a)});
                 // Asked about the failure, a person knows of it.
@@ -2256,7 +2427,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn attempt(
         &mut self,
         t: &'a Task,
-        agent: &'a AgentDecl,
+        agent: &AgentDecl,
         a: &str,
         p: &str,
         attempt: u32,

@@ -197,7 +197,31 @@ fn named(
             locals.insert((block[i], name));
         }
     }
+    // `agents: [small(company), senior]`: inside the list, and outside what
+    // each agent is given, a name is an agent's.
+    let mut in_agents = false;
+    let mut inner = 0i32;
     for i in 0..toks.len() {
+        if sym(toks.get(i), "[")
+            && i >= 2
+            && sym(toks.get(i - 1), ":")
+            && ident(toks.get(i - 2)).as_deref() == Some("agents")
+        {
+            in_agents = true;
+            inner = 0;
+        } else if in_agents {
+            if sym(toks.get(i), "(") || sym(toks.get(i), "[") {
+                inner += 1;
+            } else if sym(toks.get(i), ")") {
+                inner -= 1;
+            } else if sym(toks.get(i), "]") {
+                if inner == 0 {
+                    in_agents = false;
+                } else {
+                    inner -= 1;
+                }
+            }
+        }
         let Tok::Ident(name) = &toks[i].tok else {
             continue;
         };
@@ -224,6 +248,7 @@ fn named(
             before.as_deref(),
             Some("run" | "spawn" | "start" | "emit" | "to")
         ) || matches!(setting.as_deref(), Some("by" | "agent" | "model"))
+            || (in_agents && inner == 0)
             || wants_call(&toks, i);
         if !declares[i] && !wants_declaration && locals.contains(&(block[i], name.clone())) {
             continue;
@@ -878,6 +903,70 @@ impl<'s> Parser<'s> {
         Ok(f)
     }
 
+    /// `(name: Type, other: Type = value)`: the inputs of a workflow, a task
+    /// of its own or an agent, the opening bracket already read.
+    fn params(&mut self) -> PResult<Vec<Param>> {
+        let mut params = vec![];
+        while !self.is_sym(")") {
+            let pname = self.ident()?;
+            self.expect_sym(":")?;
+            let ty = self.ty()?;
+            let default = if self.eat_sym("=") {
+                Some(self.expr()?)
+            } else {
+                None
+            };
+            params.push(Param {
+                name: pname,
+                ty,
+                default,
+            });
+            self.eat_sym(",");
+        }
+        self.expect_sym(")")?;
+        Ok(params)
+    }
+
+    /// `writer`, or `writer(company, "warm")`: an agent and what it is given.
+    fn agent_ref(&mut self) -> PResult<AgentRef> {
+        let line = self.line();
+        let name = self.ident()?;
+        let mut args = vec![];
+        if self.eat_sym("(") {
+            while !self.is_sym(")") {
+                // `writer(company: x)` reads like a call to a tool; an agent
+                // is given its inputs in the order it declares them.
+                if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
+                    return Err(format!(
+                        "line {line}: an agent is given its inputs in order, without their names: `{name}(value, other)`"
+                    ));
+                }
+                args.push(self.expr()?);
+                self.eat_sym(",");
+            }
+            self.expect_sym(")")?;
+        }
+        Ok(AgentRef { name, args, line })
+    }
+
+    /// An address: written out, or the NAME of a variable that holds it.
+    fn address(&mut self, what: &str) -> PResult<(Option<String>, Option<String>)> {
+        let line = self.line();
+        match self.peek().clone() {
+            Tok::Str(_) => Ok((Some(self.string()?), None)),
+            Tok::Ident(var)
+                if var.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+                    && var.chars().next().is_some_and(|c| c.is_ascii_uppercase()) =>
+            {
+                self.bump();
+                Ok((None, Some(var)))
+            }
+            _ => Err(format!(
+                "line {line}: {what}: `url` is an address (\"https://...\"), or the NAME of a variable that holds one, in capitals (`url: SERVICE_URL`)"
+            )),
+        }
+    }
+
     fn agent(&mut self) -> PResult<AgentDecl> {
         let mut a = AgentDecl {
             line: self.line(),
@@ -885,8 +974,13 @@ impl<'s> Parser<'s> {
         };
         self.bump();
         a.name = self.ident()?;
+        // `agent writer(company: Text, tone: Text = "warm")`: what it is given.
+        if self.eat_sym("(") {
+            a.params = self.params()?;
+        }
         self.expect_sym("{")?;
         while !self.is_sym("}") {
+            let line = self.line();
             let key = self.ident()?;
             if key == "price" && self.is_sym("{") {
                 if a.price.is_some() {
@@ -899,7 +993,44 @@ impl<'s> Parser<'s> {
                 a.price = Some(self.price()?);
                 continue;
             }
+            // `on fail { retry 2  notify owner "..."  abort }`: what happens
+            // when a task this agent performs is out of attempts.
+            if key == "on" && self.is_kw("fail") {
+                self.bump();
+                if a.on_fail.is_some() {
+                    return Err(format!("line {line}: agent `{}` has two `on fail`", a.name));
+                }
+                a.on_fail = Some((self.actions_block()?, line));
+                continue;
+            }
             self.expect_sym(":")?;
+            // A setting written as the name of one of the agent's inputs is
+            // given by whoever names the agent.
+            let input = match self.peek() {
+                Tok::Ident(n) if a.params.iter().any(|p| &p.name == n) => Some(n.clone()),
+                _ => None,
+            };
+            if let Some(input) = input {
+                match key.as_str() {
+                    "system" => {
+                        self.bump();
+                        a.system_parts = Some(vec![Part::Expr(Expr::Var(input))]);
+                    }
+                    "model" | "url" | "thinking" | "max_tokens" | "max_turns" => {
+                        self.bump();
+                        a.given.retain(|(k, _)| k != &key);
+                        a.given.push((key, input));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `{key}` is written out: an input can give `system`, `model`, `url`, `thinking`, `max_tokens` and `max_turns`",
+                            a.name
+                        ))
+                    }
+                }
+                self.eat_sym(",");
+                continue;
+            }
             match key.as_str() {
                 "provider" => a.provider = self.ident()?,
                 // `huggingface("owner/name", "q4_k_m")`: fetched once.
@@ -922,18 +1053,33 @@ impl<'s> Parser<'s> {
                 }
                 "model" => a.model = self.string()?,
                 "serve" => a.serve = Some(self.string()?),
-                "url" => a.url = Some(self.string()?),
+                "url" => {
+                    let what = format!("agent `{}`", a.name);
+                    (a.url, a.url_var) = self.address(&what)?;
+                }
                 "key" => a.key = Some(self.ident()?),
                 // The text itself, or the name of an imported file.
                 "system" if matches!(self.peek(), Tok::Ident(_)) => a.system_ref = Some(self.ident()?),
-                "system" => a.system = Some(self.string()?),
+                // Values are written into it as into any text: the agent's
+                // inputs and the imported texts. With none, it is the text.
+                "system" => {
+                    let raw = self.raw_string()?;
+                    let parts = self.parts(&raw, line)?;
+                    if parts.iter().any(|p| matches!(p, Part::Expr(_))) {
+                        a.system_parts = Some(parts);
+                        a.system = None;
+                    } else {
+                        a.system_parts = None;
+                        a.system = Some(plain(&raw));
+                    }
+                }
                 "thinking" => a.thinking = Some(self.ident()?),
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens` and `max_turns`, not `{key}`",
+                        "line {}: an agent takes `provider`, `model`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `price` and `on fail`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -998,7 +1144,8 @@ impl<'s> Parser<'s> {
         while !self.is_sym("}") {
             let line = self.line();
             if self.setting("url")? {
-                e.url = Some(self.string()?);
+                let what = format!("api `{}`", e.name);
+                (e.url, e.url_var) = self.address(&what)?;
             } else if self.setting("key")? {
                 e.key = Some(self.ident()?);
             } else if self.setting("header")? {
@@ -1160,7 +1307,8 @@ impl<'s> Parser<'s> {
             match key.as_str() {
                 "url" => {
                     served = true;
-                    e.url = Some(self.string()?)
+                    let what = format!("`{}`", e.name);
+                    (e.url, e.url_var) = self.address(&what)?;
                 }
                 // Programs of this machine: each one a tool.
                 "allow" => {
@@ -1494,6 +1642,7 @@ impl<'s> Parser<'s> {
             def,
             frame: crate::journal::key_of(&[&header.to_string(), &body_frame.to_string()]),
             from_task: false,
+            by_has_policy: false,
         })
     }
 
@@ -1641,6 +1790,7 @@ impl<'s> Parser<'s> {
             def,
             frame: def,
             from_task: true,
+            by_has_policy: false,
         })
     }
 
@@ -1732,8 +1882,38 @@ impl<'s> Parser<'s> {
             let (at, steps_before) = (self.pos, b.steps.len());
             if self.setting("label")? {
                 b.label = Some(self.label()?);
-            } else if self.setting("agent")? {
-                b.agent = Some(self.ident()?);
+            } else if self.is_kw("agent") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                let line = self.line();
+                self.bump();
+                self.bump();
+                if !b.agents.is_empty() {
+                    return Err(format!(
+                        "line {line}: a workflow names its agents once: `agent: name`, or `agents: [first, other]` for several"
+                    ));
+                }
+                b.agents.push(self.agent_ref()?);
+            } else if self.is_kw("agents") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                // `agents: [small(company), senior]`: several, each with what
+                // it is given. The first performs the tasks that name none.
+                let line = self.line();
+                self.bump();
+                self.bump();
+                if !b.agents.is_empty() {
+                    return Err(format!(
+                        "line {line}: a workflow names its agents once: `agent: name`, or `agents: [first, other]` for several"
+                    ));
+                }
+                self.expect_sym("[")?;
+                while !self.is_sym("]") {
+                    b.agents.push(self.agent_ref()?);
+                    self.eat_sym(",");
+                }
+                self.expect_sym("]")?;
+                if b.agents.is_empty() {
+                    return Err(format!(
+                        "line {line}: `agents: []` names nobody: list the agents that work here, the first being the one tasks get unless they say `by:`"
+                    ));
+                }
             } else if self.setting("system")? {
                 let l = self.line();
                 b.system = Some(self.system_text(l)?);
@@ -2598,7 +2778,7 @@ impl<'s> Parser<'s> {
                 }
                 t.allow_empty = true;
             } else if self.setting("by")? {
-                t.by = Some(self.ident()?);
+                t.by = Some(self.agent_ref()?);
             } else if self.setting("system")? {
                 t.system = Some(self.system_text(l)?);
             } else if self.setting("goal")? {
