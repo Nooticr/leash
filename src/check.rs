@@ -413,6 +413,7 @@ impl<'a> Checker<'a> {
             let scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
             self.names(&r.body, &scopes, &mut vec![], r.line);
         }
+        self.fns_and_enums();
         fn asks<'b>(e: &'b Expr, out: &mut Vec<&'b str>) {
             match e {
                 Expr::Rule(n, args) => {
@@ -1102,7 +1103,11 @@ impl<'a> Checker<'a> {
 
     fn ty(&mut self, t: &Type, line: usize) {
         match t {
-            Type::List(inner) => self.ty(inner, line),
+            Type::Optional(inner) if matches!(**inner, Type::Approval) => self.err(
+                line,
+                "an Approval is a person's yes or no: there is always one".into(),
+            ),
+            Type::List(inner) | Type::Optional(inner) => self.ty(inner, line),
             Type::Named(n) if !self.types.contains(n.as_str()) => {
                 let hint = near(n, self.types.iter().copied());
                 self.err(line, format!("type `{n}` is not declared{hint}"))
@@ -1194,7 +1199,7 @@ impl<'a> Checker<'a> {
     fn recursive_types(&mut self) {
         fn named<'t>(t: &'t Type, out: &mut Vec<&'t str>) {
             match t {
-                Type::List(inner) => named(inner, out),
+                Type::List(inner) | Type::Optional(inner) => named(inner, out),
                 Type::Named(n) => out.push(n),
                 _ => {}
             }
@@ -1204,7 +1209,11 @@ impl<'a> Checker<'a> {
                 return false;
             };
             let mut next = vec![];
-            for (_, ty) in &decl.fields {
+            for (_, ty) in decl
+                .fields
+                .iter()
+                .chain(decl.variants.iter().flat_map(|v| v.fields.iter()))
+            {
                 named(ty, &mut next);
             }
             next.iter()
@@ -1238,7 +1247,15 @@ impl<'a> Checker<'a> {
     /// value that holds one. It exists here, and is named alone: the agent
     /// comes with what it was given where it was made.
     fn held(&mut self, r: &AgentRef, scopes: &Scopes, what: &str) {
-        if !scopes.iter().any(|s| s.contains(&r.name)) {
+        if !scopes.iter().any(|s| s.contains(&r.name)) && self.f.func(&r.name).is_some() {
+            self.err(
+                r.line,
+                format!(
+                    "`{0}` is an `fn`: where an agent works, name the agent or a value that holds one. Give what `{0}` works out a name first (`let who = {0}(...)`), then name `who`",
+                    r.name
+                ),
+            );
+        } else if !scopes.iter().any(|s| s.contains(&r.name)) {
             let known: Vec<&str> = self
                 .f
                 .agents
@@ -1318,6 +1335,16 @@ impl<'a> Checker<'a> {
     /// many values as it takes. Whether it is declared.
     fn agent_given(&mut self, r: &AgentRef, scopes: &Scopes) -> bool {
         let Some(a) = self.f.agent(&r.name) else {
+            if self.f.func(&r.name).is_some() {
+                self.err(
+                    r.line,
+                    format!(
+                        "`{0}` is an `fn`: where an agent works, name the agent or a value that holds one. Give what `{0}` works out a name first (`let who = {0}(...)`), then name `who`",
+                        r.name
+                    ),
+                );
+                return false;
+            }
             let hint = near(&r.name, self.f.agents.iter().map(|a| a.name.as_str()));
             self.err(r.line, format!("agent `{}` is not declared{hint}", r.name));
             return false;
@@ -2913,10 +2940,356 @@ impl<'a> Checker<'a> {
         })
     }
 
+    /// The names of a block: each `let` reads those before it.
+    fn block_names(&mut self, b: &Block, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
+        let before = locals.len();
+        for (name, e) in &b.lets {
+            self.names(e, scopes, locals, line);
+            if locals[before..].contains(name) {
+                self.err(
+                    line,
+                    format!("`{name}` is named twice between these braces: a name says one thing"),
+                );
+            }
+            locals.push(name.clone());
+        }
+        self.names(&b.value, scopes, locals, line);
+        locals.truncate(before);
+    }
+
+    /// What a call gives is what the declaration takes: no value too many,
+    /// each name one of its inputs and given once, none left out that has
+    /// no default. `fields`: what is given are the parts of a shape, of
+    /// which one that may be none may be left out.
+    fn call_given(
+        &mut self,
+        what: &str,
+        params: &[Param],
+        args: &[Expr],
+        names: &[Option<String>],
+        fields: bool,
+        line: usize,
+    ) {
+        let takes = || -> String {
+            if params.is_empty() {
+                "nothing".into()
+            } else {
+                params
+                    .iter()
+                    .map(|p| format!("{}: {}", p.name, crate::expr::type_name(&p.ty)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let mut given: Vec<&str> = vec![];
+        for (i, _) in args.iter().enumerate() {
+            match names.get(i).cloned().flatten() {
+                Some(n) => match params.iter().find(|p| p.name == n) {
+                    Some(p) if given.contains(&p.name.as_str()) => {
+                        self.err(line, format!("{what} is given `{n}` twice"))
+                    }
+                    Some(p) => given.push(&p.name),
+                    None => self.err(
+                        line,
+                        format!("{what} takes no `{n}` (it takes {})", takes()),
+                    ),
+                },
+                None => match params.get(i) {
+                    Some(p) => given.push(&p.name),
+                    None => {
+                        self.err(
+                            line,
+                            format!(
+                                "{what} takes {} value(s) ({}), got {}",
+                                params.len(),
+                                takes(),
+                                args.len()
+                            ),
+                        );
+                        return;
+                    }
+                },
+            }
+        }
+        for p in params {
+            let optional = fields && matches!(p.ty, Type::Optional(_));
+            if !given.contains(&p.name.as_str()) && p.default.is_none() && !optional {
+                self.err(
+                    line,
+                    format!("{what} is not given `{}` (it takes {})", p.name, takes()),
+                );
+            }
+        }
+    }
+
+    /// `Sent(to: "ana", at: 3)`, or `Skipped`: a shape, given what it carries.
+    fn shape_given(&mut self, name: &str, args: &[Expr], names: &[Option<String>], line: usize) {
+        let Some((_, shape)) = self.f.variant(name) else {
+            return;
+        };
+        let what = format!("`{}`", shape.tag());
+        self.call_given(&what, &shape.params(), args, names, true, line);
+    }
+
+    /// What an arm takes names shapes that exist, and their parts.
+    fn pattern(&mut self, p: &Pattern, line: usize) {
+        let Pattern::Variant(name, parts) = p else {
+            return;
+        };
+        let Some((decl, shape)) = self.f.variant(name) else {
+            let hint = near(
+                name,
+                self.f
+                    .types
+                    .iter()
+                    .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
+            );
+            self.err(
+                line,
+                format!("`{name}` is not a shape of any enum{hint}. (A name an arm gives to what it takes begins with a small letter.)"),
+            );
+            return;
+        };
+        let carries: Vec<&str> = shape.fields.iter().map(|(f, _)| f.as_str()).collect();
+        let in_order = parts.iter().filter(|(n, _)| n.is_none()).count();
+        if in_order > 0
+            && in_order + parts.iter().filter(|(n, _)| n.is_some()).count() > carries.len()
+            || (in_order > 0 && in_order != carries.len() && parts.iter().all(|(n, _)| n.is_none()))
+        {
+            self.err(
+                line,
+                format!(
+                    "`{}` of {} carries {}: take each in order (`_` for one that does not matter), or by name",
+                    shape.tag(),
+                    decl.name,
+                    if carries.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        carries.join(", ")
+                    }
+                ),
+            );
+        }
+        let mut seen: Vec<&str> = vec![];
+        for (i, (by_name, sub)) in parts.iter().enumerate() {
+            let field = match by_name {
+                Some(n) => {
+                    if !carries.contains(&n.as_str()) {
+                        self.err(
+                            line,
+                            format!(
+                                "`{}` carries no `{n}` (it carries: {})",
+                                shape.tag(),
+                                carries.join(", ")
+                            ),
+                        );
+                    }
+                    Some(n.as_str())
+                }
+                None => carries.get(i).copied(),
+            };
+            if let Some(f) = field {
+                if seen.contains(&f) {
+                    self.err(
+                        line,
+                        format!("this arm takes `{f}` of `{}` twice", shape.tag()),
+                    );
+                }
+                seen.push(f);
+            }
+            self.pattern(sub, line);
+        }
+    }
+
+    /// An `fn` works a value out from what it is given: its inputs and
+    /// their defaults, its `let`s, and nothing from around it. An `enum`
+    /// names its shapes, each once in the program.
+    fn fns_and_enums(&mut self) {
+        let own = |f: &File, name: &str, but: &str| -> Option<&'static str> {
+            if but != "rule" && f.rule(name).is_some() {
+                Some("a rule")
+            } else if but != "agent" && f.agent(name).is_some() {
+                Some("an agent")
+            } else if but != "fn" && f.func(name).is_some() {
+                Some("an `fn`")
+            } else if but != "type" && f.type_decl(name).is_some() {
+                Some("a type")
+            } else if f.workflow(name).is_some() {
+                Some("a workflow")
+            } else {
+                None
+            }
+        };
+        let mut seen = HashSet::new();
+        for d in &self.f.fns {
+            if !seen.insert(&d.name) {
+                self.err(d.line, format!("fn `{}` is declared twice", d.name));
+            }
+            if crate::expr::BUILT_IN.contains(&d.name.as_str()) {
+                self.err(
+                    d.line,
+                    format!(
+                        "`{}` is a function of the language: choose another name",
+                        d.name
+                    ),
+                );
+            }
+            if let Some(what) = own(self.f, &d.name, "fn") {
+                self.err(
+                    d.line,
+                    format!("fn `{}`: {what} has that name already", d.name),
+                );
+            }
+            if self.f.variant(&d.name).is_some() {
+                self.err(
+                    d.line,
+                    format!("fn `{}`: a shape of an enum has that name already", d.name),
+                );
+            }
+            let mut inputs: HashSet<String> = HashSet::new();
+            for p in &d.params {
+                self.ty(&p.ty, d.line);
+                if let Some(x) = &p.default {
+                    self.names(x, &vec![inputs.clone()], &mut vec![], d.line);
+                }
+                if !inputs.insert(p.name.clone()) {
+                    self.err(
+                        d.line,
+                        format!("fn `{}` has two inputs named `{}`", d.name, p.name),
+                    );
+                }
+            }
+            self.ty(&d.out, d.line);
+            if d.name
+                .rsplit("::")
+                .next()
+                .and_then(|n| n.chars().next())
+                .is_some_and(|c| c.is_uppercase())
+            {
+                self.err(
+                    d.line,
+                    format!(
+                        "fn `{}`: an `fn` begins with a small letter; a capital begins a type or the shape of an enum",
+                        d.name
+                    ),
+                );
+            }
+            for (name, _) in &d.body.lets {
+                if inputs.contains(name) {
+                    self.err(
+                        d.line,
+                        format!(
+                            "`{name}` is an input of fn `{}`: give what the `let` names another name",
+                            d.name
+                        ),
+                    );
+                }
+            }
+            self.block_names(&d.body, &vec![inputs], &mut vec![], d.line);
+        }
+        let mut shapes: HashMap<&str, &str> = HashMap::new();
+        for t in self.f.types.iter().filter(|t| !t.variants.is_empty()) {
+            for v in &t.variants {
+                let tag = v.tag();
+                if !tag.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    self.err(
+                        v.line,
+                        format!("`{tag}` of enum `{}`: a shape begins with a capital letter, so that an arm can tell it from a name it gives", t.name),
+                    );
+                }
+                match shapes.insert(v.name.as_str(), t.name.as_str()) {
+                    Some(other) if other == t.name => self.err(
+                        v.line,
+                        format!("enum `{}` has two shapes named `{tag}`", t.name),
+                    ),
+                    Some(other) => self.err(
+                        v.line,
+                        format!("`{tag}` is a shape of `{other}` and of `{}`: a shape is named once in a program, since it is written with no enum before it", t.name),
+                    ),
+                    None => {}
+                }
+                if let Some(what) = own(self.f, &v.name, "") {
+                    self.err(
+                        v.line,
+                        format!("`{tag}` of enum `{}`: {what} has that name already", t.name),
+                    );
+                }
+                let mut fields = HashSet::new();
+                for (f, ty) in &v.fields {
+                    if f == "is" {
+                        self.err(
+                            v.line,
+                            format!("`{tag}` cannot carry an `is`: that is where a value says which shape it is"),
+                        );
+                    }
+                    if !fields.insert(f) {
+                        self.err(v.line, format!("`{tag}` carries `{f}` twice"));
+                    }
+                    self.ty(ty, v.line);
+                }
+            }
+        }
+    }
+
     /// Every name an expression reads was produced above it.
     fn names(&mut self, e: &Expr, scopes: &Scopes, locals: &mut Vec<String>, line: usize) {
         match e {
             Expr::Lit(_) => {}
+            // `none`, where nothing was given that name.
+            Expr::Var(n)
+                if n == "none" && !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) => {}
+            Expr::Var(n)
+                if !locals.contains(n)
+                    && !scopes.iter().any(|s| s.contains(n))
+                    && self.f.variant(n).is_some() =>
+            {
+                self.shape_given(n, &[], &[], line);
+            }
+            Expr::If(cond, then, els) => {
+                self.names(cond, scopes, locals, line);
+                self.block_names(then, scopes, locals, line);
+                self.block_names(els, scopes, locals, line);
+            }
+            Expr::Match(of, arms, _) => {
+                self.names(of, scopes, locals, line);
+                for arm in arms {
+                    let at = if arm.line > 0 { arm.line } else { line };
+                    for p in &arm.pats {
+                        self.pattern(p, at);
+                    }
+                    let before = locals.len();
+                    locals.extend(arm.binds());
+                    if let Some(g) = &arm.guard {
+                        self.names(g, scopes, locals, at);
+                    }
+                    self.block_names(&arm.body, scopes, locals, at);
+                    locals.truncate(before);
+                }
+            }
+            Expr::Agent(AgentRef {
+                name, args, names, ..
+            }) if self.f.func(name).is_some() || self.f.variant(name).is_some() => {
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+                match self.f.func(name) {
+                    Some(d) => {
+                        self.call_given(&format!("`{name}`"), &d.params, args, names, false, line)
+                    }
+                    None => self.shape_given(name, args, names, line),
+                }
+            }
+            Expr::Rule(name, args)
+                if self.f.func(name).is_some() || self.f.variant(name).is_some() =>
+            {
+                args.iter()
+                    .for_each(|x| self.names(x, scopes, locals, line));
+                match self.f.func(name) {
+                    Some(d) => {
+                        self.call_given(&format!("`{name}`"), &d.params, args, &[], false, line)
+                    }
+                    None => self.shape_given(name, args, &[], line),
+                }
+            }
             Expr::Var(n) => {
                 if !locals.contains(n) && !scopes.iter().any(|s| s.contains(n)) {
                     let known: Vec<&str> = scopes
@@ -2970,8 +3343,24 @@ impl<'a> Checker<'a> {
             Expr::Rule(name, args) => {
                 match self.f.rule(name) {
                     None => {
-                        let hint = near(name, self.f.rules.iter().map(|r| r.name.as_str()));
-                        self.err(line, format!("`{name}(...)`: no rule of that name{hint}"));
+                        let hint = near(
+                            name,
+                            self.f
+                                .rules
+                                .iter()
+                                .map(|r| r.name.as_str())
+                                .chain(self.f.fns.iter().map(|d| d.name.as_str()))
+                                .chain(
+                                    self.f
+                                        .types
+                                        .iter()
+                                        .flat_map(|t| t.variants.iter().map(|v| v.name.as_str())),
+                                ),
+                        );
+                        self.err(
+                            line,
+                            format!("`{name}(...)`: no rule, `fn` or shape of an enum has that name{hint}"),
+                        );
                     }
                     Some(r) if r.params.len() != args.len() => self.err(
                         line,

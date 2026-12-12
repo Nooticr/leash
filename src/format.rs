@@ -3,7 +3,7 @@
 //! blank ones; it never touches what a line says, and it refuses to write
 //! anything that would change the program.
 
-use crate::lexer::lex;
+use crate::lexer::{lex, text_close};
 
 /// Words that continue the step above them, in a test's script.
 const CONTINUES: [&str; 3] = ["calls", "returns", "then"];
@@ -78,14 +78,18 @@ pub fn format(src: &str) -> Result<String, String> {
 
 /// The line without its trailing comment.
 fn code_part(line: &str) -> &str {
-    let mut in_str = false;
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => return &line[..i],
+            b'"' => match text_close(b, i + 1) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => return line,
+            },
+            b'/' if b.get(i + 1) == Some(&b'/') => return &line[..i],
             _ => {}
         }
         i += 1;
@@ -95,19 +99,30 @@ fn code_part(line: &str) -> &str {
 
 /// Follows braces and strings along a line. Returns whether the line ends
 /// inside a string.
-fn scan(line: &str, depth: &mut usize, mut in_str: bool) -> bool {
+fn scan(line: &str, depth: &mut usize, in_str: bool) -> bool {
     let b = line.as_bytes();
     let mut i = 0;
+    if in_str {
+        match text_close(b, 0) {
+            Some(end) => i = end,
+            None => return true,
+        }
+    }
     while i < b.len() {
         match b[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'/' if !in_str && b.get(i + 1) == Some(&b'/') => break,
-            b'{' | b'[' | b'(' if !in_str => *depth += 1,
-            b'}' | b']' | b')' if !in_str => *depth = depth.saturating_sub(1),
+            b'"' => match text_close(b, i + 1) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => return true,
+            },
+            b'/' if b.get(i + 1) == Some(&b'/') => break,
+            b'{' | b'[' | b'(' => *depth += 1,
+            b'}' | b']' | b')' => *depth = depth.saturating_sub(1),
             _ => {}
         }
         i += 1;
     }
-    in_str
+    false
 }

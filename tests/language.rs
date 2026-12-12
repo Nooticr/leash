@@ -4374,7 +4374,7 @@ test "a rule refuses, then lets through" {
         (
             "signed(note)",
             "sined(note)",
-            "no rule of that name (did you mean `signed`?)",
+            "no rule, `fn` or shape of an enum has that name (did you mean `signed`?)",
         ),
         (
             "signed(note)",

@@ -20,9 +20,9 @@ pub struct Token {
 }
 
 // Longest first, so `...` and `->` win over `.` and `-`.
-const SYMS: [&str; 30] = [
-    "...", "::", "->", "=>", "+=", "==", "!=", ">=", "<=", "&&", "||", "{", "}", "(", ")", "[",
-    "]", ",", ":", ".", "<", ">", "=", "!", "+", "-", "*", "/", "%", "|",
+const SYMS: [&str; 33] = [
+    "...", "::", "->", "=>", "+=", "==", "!=", ">=", "<=", "&&", "||", "??", "?.", "{", "}", "(",
+    ")", "[", "]", ",", ":", ".", "<", ">", "=", "!", "+", "-", "*", "/", "%", "|", "?",
 ];
 
 /// Stand-ins for `\{` and `\}` inside a string, so the parser can tell a
@@ -136,6 +136,13 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                         }
                         i += 2;
                     }
+                    // `"{note ?? "-"}"`: what stands between the braces is
+                    // a value, and a text inside it is its own.
+                    b'{' if value_end(b, i).is_some() => {
+                        let end = value_end(b, i).unwrap();
+                        s.push_str(&src[i..end]);
+                        i = end;
+                    }
                     _ => {
                         let ch = src[i..].chars().next().unwrap();
                         if ch == '\n' {
@@ -175,6 +182,81 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         end: src.len(),
     });
     Ok(out)
+}
+
+/// From inside a string at `from`, where the string ends: just after its
+/// closing quote, read as the lexer reads it. None when it is still open at
+/// the end of `b`.
+pub fn text_close(b: &[u8], from: usize) -> Option<usize> {
+    let mut k = from;
+    while k < b.len() {
+        match b[k] {
+            b'"' => return Some(k + 1),
+            b'\\' => k += 2,
+            b'{' => match value_end(b, k) {
+                Some(end) => k = end,
+                None => k += 1,
+            },
+            _ => k += 1,
+        }
+    }
+    None
+}
+
+/// Where the value begun by the `{` at `i` ends, just after its `}`, when
+/// it holds a text of its own and stays on its line. Without a text inside
+/// there is nothing to protect, and the string is read as it always was.
+fn value_end(b: &[u8], i: usize) -> Option<usize> {
+    let mut k = i + 1;
+    let mut depth = 1usize;
+    let mut texts = false;
+    while k < b.len() {
+        match b[k] {
+            b'\n' | b'\\' => return None,
+            b'/' if b.get(k + 1) == Some(&b'/') => return None,
+            b'"' => {
+                texts = true;
+                k = text_end(b, k, false)?;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return texts.then_some(k + 1);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Where the text begun by the `"` at `i` ends, just after its closing
+/// quote: a value inside it may hold a text again.
+pub fn text_end(b: &[u8], i: usize, lines: bool) -> Option<usize> {
+    let mut k = i + 1;
+    let mut depth = 0usize;
+    while k < b.len() {
+        match b[k] {
+            b'\n' if !lines => return None,
+            b'\\' => {
+                k += 2;
+                continue;
+            }
+            b'"' if depth == 0 => return Some(k + 1),
+            b'"' => {
+                k = text_end(b, k, lines)?;
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        k += 1;
+    }
+    None
 }
 
 /// `workflows::email::Example`: a path is one name, written with `::`.

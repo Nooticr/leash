@@ -33,6 +33,10 @@ pub struct Parser<'s> {
     last_str: Option<std::rc::Rc<std::collections::HashSet<String>>>,
 }
 
+/// The name `lead?.company` gives the lead while it reads its field: one
+/// no program can write.
+pub const MAYBE: &str = "\u{b7}it";
+
 /// What a name in a module stands for: its full path, when it has one.
 pub type Resolve<'r> = dyn Fn(&str, usize) -> Option<String> + 'r;
 
@@ -119,6 +123,8 @@ fn named(
                     | "agent"
                     | "type"
                     | "rule"
+                    | "fn"
+                    | "enum"
                     | "tools"
                     | "api"
                     | "signal"
@@ -149,7 +155,16 @@ fn named(
             sym(toks.get(i + 1), "{") || sym(toks.get(i + 1), "(") || sym(toks.get(i + 1), "->");
         let declared = matches!(
             kw,
-            "workflow" | "agent" | "type" | "rule" | "tools" | "api" | "signal" | "handlers"
+            "workflow"
+                | "agent"
+                | "type"
+                | "rule"
+                | "fn"
+                | "enum"
+                | "tools"
+                | "api"
+                | "signal"
+                | "handlers"
         ) || (depth == 0 && matches!(kw, "task" | "let"))
             || (depth == 0
                 && (name == "main" || name.ends_with("::main"))
@@ -188,9 +203,48 @@ fn named(
                     Some("run" | "call" | "spawn" | "start")
                 )
         };
+        // The shape of an enum begins with a capital: before `=>` it is
+        // what an arm takes, not a name the arm gives.
+        let shape = name
+            .rsplit("::")
+            .next()
+            .and_then(|n| n.chars().next())
+            .is_some_and(|c| c.is_uppercase());
+        // `Sent(to, at) =>`, `Sent(to) | Kept(to) =>`, `Sent(to) if to != "" =>`:
+        // the names inside a shape an arm takes are the arm's own.
+        if shape && sym(toks.get(i + 1), "(") {
+            let mut k = i + 1;
+            let mut d = 0i32;
+            while k < toks.len() {
+                if sym(toks.get(k), "(") {
+                    d += 1;
+                } else if sym(toks.get(k), ")") {
+                    d -= 1;
+                    if d == 0 {
+                        break;
+                    }
+                }
+                k += 1;
+            }
+            if arm_follows(&toks, k + 1) {
+                for j in i + 2..k {
+                    if let Some(n) = ident(toks.get(j)) {
+                        let small = n.chars().next().is_some_and(|c| !c.is_uppercase());
+                        if small
+                            && !n.contains("::")
+                            && !sym(toks.get(j + 1), ":")
+                            && !sym(toks.get(j + 1), "(")
+                        {
+                            locals.insert((block[i], n));
+                        }
+                    }
+                }
+            }
+        }
         if sym(toks.get(i + 1), ":")
             || matches!(kw, "let" | "for")
-            || sym(toks.get(i + 1), "=>")
+            || (sym(toks.get(i + 1), "=>") && !shape)
+            || (!shape && guarded(&toks, i + 1))
             || bound_by_step
             || name == "result"
         {
@@ -289,6 +343,37 @@ fn named(
 fn wants_call(toks: &[Token], i: usize) -> bool {
     matches!(toks.get(i + 1).map(|t| &t.tok), Some(Tok::Sym("(")))
         && !(i > 0 && matches!(toks[i - 1].tok, Tok::Sym(".")))
+}
+
+/// Whether the head of an arm goes on at `at`: `=>`, another pattern after
+/// `|`, or `if` and its condition before the `=>`.
+fn arm_follows(toks: &[Token], at: usize) -> bool {
+    match toks.get(at).map(|t| &t.tok) {
+        Some(Tok::Sym("=>")) | Some(Tok::Sym("|")) => true,
+        _ => guarded(toks, at),
+    }
+}
+
+/// `if` at `at`, with `=>` after its condition and before any brace: the
+/// condition of an arm, not the `if` of a step.
+fn guarded(toks: &[Token], at: usize) -> bool {
+    if !matches!(toks.get(at).map(|t| &t.tok), Some(Tok::Ident(n)) if n == "if") {
+        return false;
+    }
+    let mut d = 0i32;
+    for t in &toks[at + 1..] {
+        match &t.tok {
+            Tok::Sym("(") | Tok::Sym("[") => d += 1,
+            Tok::Sym(")") | Tok::Sym("]") => d -= 1,
+            Tok::Sym("{") | Tok::Sym("}") => return false,
+            Tok::Sym("=>") if d == 0 => return true,
+            _ => {}
+        }
+        if d < 0 {
+            return false;
+        }
+    }
+    false
 }
 
 pub fn parse_file(src: &str) -> PResult<File> {
@@ -565,6 +650,10 @@ impl<'s> Parser<'s> {
                 f.imports.push(Import { path, alias, line });
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
+            } else if self.is_kw("enum") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                f.types.push(self.enum_decl()?);
+            } else if self.is_kw("fn") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                f.fns.push(self.fn_decl()?);
             } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 let line = self.line();
                 self.bump();
@@ -842,11 +931,11 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "rule" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "fn" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if !declares {
                     return Err(format!(
-                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `rule`, `tools`, `api`, `signal` or a model's `let`",
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`, `tools`, `api`, `signal` or a model's `let`",
                         if public { "public" } else { "private" }
                     ));
                 }
@@ -880,7 +969,7 @@ impl<'s> Parser<'s> {
                 f.tests.push(self.test()?);
             } else {
                 return self.err(
-                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `task`, `workflow`, `main` or `test`",
+                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `task`, `workflow`, `main` or `test`",
                 );
             }
         }
@@ -1589,6 +1678,7 @@ impl<'s> Parser<'s> {
                 name,
                 fields: vec![],
                 choices,
+                variants: vec![],
                 line,
             });
         }
@@ -1605,11 +1695,629 @@ impl<'s> Parser<'s> {
             name,
             fields,
             choices: vec![],
+            variants: vec![],
             line,
         })
     }
 
+    /// `enum Outcome { Sent(to: Text, at: Int)  Bounced(reason: Text)  Skipped }`
+    fn enum_decl(&mut self) -> PResult<TypeDecl> {
+        let line = self.line();
+        self.expect_kw("enum")?;
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        let mut variants = vec![];
+        while !self.is_sym("}") {
+            let vline = self.line();
+            let vname = self.ident()?;
+            let mut fields = vec![];
+            if self.eat_sym("(") {
+                while !self.is_sym(")") {
+                    if !matches!(self.peek_n(1), Tok::Sym(":")) {
+                        return Err(format!(
+                            "line {}: what `{vname}` carries has a name: `{vname}(reason: Text)`",
+                            self.line()
+                        ));
+                    }
+                    let f = self.ident()?;
+                    self.expect_sym(":")?;
+                    fields.push((f, self.ty()?));
+                    self.eat_sym(",");
+                }
+                self.expect_sym(")")?;
+            } else if self.is_sym("{") {
+                return Err(format!(
+                    "line {}: what `{vname}` carries goes in brackets: `{vname}(reason: Text)`",
+                    self.line()
+                ));
+            }
+            variants.push(Variant {
+                name: vname,
+                fields,
+                line: vline,
+            });
+            if !self.eat_sym(",") {
+                self.eat_sym("|");
+            }
+        }
+        self.expect_sym("}")?;
+        if variants.is_empty() {
+            return Err(format!(
+                "line {line}: enum `{name}` has no shape: a value of it could be nothing"
+            ));
+        }
+        Ok(TypeDecl {
+            name,
+            fields: vec![],
+            choices: vec![],
+            variants,
+            line,
+        })
+    }
+
+    /// `fn total(count: Int, price: Int = 7) -> Int { count * price }`, or
+    /// on one line, `fn double(n: Int) -> Int = n * 2`.
+    fn fn_decl(&mut self) -> PResult<FnDecl> {
+        let line = self.line();
+        self.expect_kw("fn")?;
+        let name = self.ident()?;
+        if !self.is_sym("(") {
+            return Err(format!(
+                "line {line}: `fn {name}` says what it is given, in brackets: `fn {name}(n: Int) -> Int {{ ... }}`"
+            ));
+        }
+        self.bump();
+        let params = self.params()?;
+        if !self.eat_sym("->") {
+            return Err(format!(
+                "line {line}: `fn {name}` says what it gives: `fn {name}(...) -> Type {{ ... }}`"
+            ));
+        }
+        let out = self.ty()?;
+        let body = if self.eat_sym("=") {
+            Block {
+                lets: vec![],
+                value: self.expr()?,
+            }
+        } else if self.is_sym("{") {
+            self.block_expr("an `fn`")?
+        } else {
+            return Err(format!(
+                "line {}: after its type, `fn {name}` has its value: `{{ ... }}`, or `= ...` on one line",
+                self.line()
+            ));
+        };
+        Ok(FnDecl {
+            name,
+            params,
+            out,
+            body,
+            line,
+        })
+    }
+
+    /// Whether the `if` or the `match` that begins at this word holds
+    /// steps: somewhere in its branches a `yield` hands a value out.
+    fn holds_steps(&self, from: usize) -> bool {
+        let mut depth = 0i32;
+        let mut i = from;
+        while let Some(t) = self.toks.get(i) {
+            match &t.tok {
+                Tok::Sym("{") => depth += 1,
+                Tok::Sym("}") => {
+                    depth -= 1;
+                    let goes_on = matches!(
+                        self.toks.get(i + 1).map(|t| &t.tok),
+                        Some(Tok::Ident(k)) if k == "else"
+                    );
+                    if depth <= 0 && !goes_on {
+                        return false;
+                    }
+                }
+                Tok::Ident(k) if k == "yield" && depth >= 1 => return true,
+                Tok::Eof => return false,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// After `if` or `match`: whether a value begins here. A program may
+    /// have given either word to a name of its own (`match.score`).
+    fn value_follows(&self) -> bool {
+        matches!(
+            self.peek(),
+            Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::Sym("(" | "[" | "-" | "!")
+        )
+    }
+
+    /// `{ let half = n / 2  half + 1 }`: names, then the value.
+    fn block_expr(&mut self, of: &str) -> PResult<Block> {
+        self.expect_sym("{")?;
+        let mut lets = vec![];
+        while self.is_kw("let")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym("="))
+        {
+            self.bump();
+            let name = self.ident()?;
+            self.bump();
+            lets.push((name, self.expr()?));
+        }
+        if self.is_sym("}") {
+            return Err(format!(
+                "line {}: {of} ends on the value it gives: after its `let`s, one expression",
+                self.line()
+            ));
+        }
+        if matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(), "task" | "run" | "call" | "ask" | "spawn" | "emit" | "say" | "wait" | "return" | "yield" | "fail" | "ensure" | "post" | "start"))
+            && matches!(self.peek_n(1), Tok::Ident(_) | Tok::Str(_) | Tok::Dur(_))
+        {
+            let Tok::Ident(k) = self.peek().clone() else {
+                unreachable!()
+            };
+            return Err(format!(
+                "line {}: `{k}` is a step, and {of} works a value out without one: steps go in a workflow (`name = if ... {{ ... yield ... }}`, `match ... {{ ... => {{ ... }} }}`)",
+                self.line()
+            ));
+        }
+        let value = self.expr()?;
+        if !self.is_sym("}") {
+            return Err(format!(
+                "line {}: {of} ends on the value it gives: one expression, then `}}` (found {})",
+                self.line(),
+                describe(self.peek())
+            ));
+        }
+        self.bump();
+        Ok(Block { lets, value })
+    }
+
+    /// `if n > 10 { "many" } else { "few" }`, the `if` already read.
+    fn if_expr(&mut self) -> PResult<Expr> {
+        let line = self.line();
+        let cond = self.expr()?;
+        let then = self.block_expr("a branch of an `if`")?;
+        if !self.eat_kw("else") {
+            return Err(format!(
+                "line {line}: an `if` that gives a value has an `else`: there is a value either way"
+            ));
+        }
+        let els = if self.eat_kw("if") {
+            Block {
+                lets: vec![],
+                value: self.if_expr()?,
+            }
+        } else {
+            self.block_expr("a branch of an `if`")?
+        };
+        Ok(Expr::If(Box::new(cond), Box::new(then), Box::new(els)))
+    }
+
+    /// One thing an arm of a `match` takes.
+    fn pattern(&mut self) -> PResult<Pattern> {
+        let line = self.line();
+        Ok(match self.peek().clone() {
+            Tok::Str(raw) => {
+                self.bump();
+                if raw.contains('{') {
+                    return Err(format!(
+                        "line {line}: an arm takes a text written out: nothing is worked into it"
+                    ));
+                }
+                Pattern::Lit(Value::String(plain(&raw)))
+            }
+            Tok::Int(n) => {
+                self.bump();
+                Pattern::Lit(Value::from(n))
+            }
+            Tok::Sym("-") if matches!(self.peek_n(1), Tok::Int(_)) => {
+                self.bump();
+                Pattern::Lit(Value::from(-self.int()?))
+            }
+            Tok::Ident(name) => {
+                self.bump();
+                match name.as_str() {
+                    "_" => return Ok(Pattern::Wild),
+                    "true" => return Ok(Pattern::Lit(Value::Bool(true))),
+                    "false" => return Ok(Pattern::Lit(Value::Bool(false))),
+                    "none" => return Ok(Pattern::Lit(Value::Null)),
+                    _ => {}
+                }
+                if self.eat_sym("(") {
+                    let mut parts = vec![];
+                    while !self.is_sym(")") {
+                        let by_name = matches!(self.peek(), Tok::Ident(_))
+                            && matches!(self.peek_n(1), Tok::Sym(":"));
+                        if by_name {
+                            let f = self.ident()?;
+                            self.bump();
+                            parts.push((Some(f), self.pattern()?));
+                        } else {
+                            parts.push((None, self.pattern()?));
+                        }
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym(")")?;
+                    return Ok(Pattern::Variant(name, parts));
+                }
+                let last = name.rsplit("::").next().unwrap_or(&name);
+                if last.chars().next().is_some_and(|c| c.is_uppercase()) {
+                    Pattern::Variant(name, vec![])
+                } else {
+                    Pattern::Bind(name)
+                }
+            }
+            other => {
+                return Err(format!(
+                    "line {line}: an arm takes a text, a number, `true`, `false`, `none`, a shape of an enum, a name or `_`, found {}",
+                    describe(&other)
+                ))
+            }
+        })
+    }
+
+    /// `"bug" | "question" if urgent =>`: what an arm takes, up to its arrow.
+    fn arm_head(&mut self) -> PResult<(Vec<Pattern>, Option<Expr>)> {
+        let line = self.line();
+        let mut pats = vec![self.pattern()?];
+        while self.eat_sym("|") {
+            pats.push(self.pattern()?);
+        }
+        // Whichever of them takes the value, the arm reads the same names.
+        let names = |p: &Pattern| {
+            let mut out = vec![];
+            p.binds(&mut out);
+            out.sort();
+            out
+        };
+        let first = names(&pats[0]);
+        if let Some(dup) = first.windows(2).find(|w| w[0] == w[1]) {
+            return Err(format!(
+                "line {line}: this arm gives the name `{}` to two things",
+                dup[0]
+            ));
+        }
+        if pats.iter().any(|p| names(p) != first) {
+            return Err(format!(
+                "line {line}: every side of a `|` gives the same names: the arm reads them whichever side took the value"
+            ));
+        }
+        let guard = if self.eat_kw("if") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        if !self.eat_sym("=>") {
+            return Err(format!(
+                "line {}: after what an arm takes comes `=>` and what it gives (found {})",
+                self.line(),
+                describe(self.peek())
+            ));
+        }
+        Ok((pats, guard))
+    }
+
+    /// `match kind { "bug" => 2  _ => 1 }`, the `match` already read.
+    fn match_expr(&mut self) -> PResult<Expr> {
+        let line = self.line();
+        let of = self.expr()?;
+        self.expect_sym("{")?;
+        let mut arms = vec![];
+        while !self.is_sym("}") {
+            let aline = self.line();
+            let (pats, guard) = self.arm_head()?;
+            // `{ week: 120 }` is a value; `{ let x = ...  x }` and `{ x }`
+            // are a block.
+            let record = self.is_sym("{")
+                && (matches!(self.peek_n(1), Tok::Sym("}"))
+                    || (matches!(self.peek_n(1), Tok::Ident(_))
+                        && matches!(self.peek_n(2), Tok::Sym(":"))));
+            let body = if self.is_sym("{") && !record {
+                self.block_expr("an arm of a `match`")?
+            } else {
+                Block {
+                    lets: vec![],
+                    value: self.expr()?,
+                }
+            };
+            arms.push(Arm {
+                pats,
+                guard,
+                body,
+                line: aline,
+            });
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if arms.is_empty() {
+            return Err(format!("line {line}: a `match` has at least one arm"));
+        }
+        Ok(Expr::Match(Box::new(of), arms, None))
+    }
+
+    /// `match kind { "bug" => { task ... }  _ => { ... } }` among the steps
+    /// of a workflow: the arms hold steps. It is read as the chain of `if`s
+    /// it stands for, so that a run goes through it, is put on record and
+    /// taken up again exactly as one.
+    fn match_step(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Step> {
+        let line = self.line();
+        let start = self.pos - if bind.is_some() { 2 } else { 0 };
+        self.expect_kw("match")?;
+        let (of, of_src) = self.expr_src()?;
+        let head = self.fingerprint(start);
+        self.expect_sym("{")?;
+        // The value looked at, under a name no program can write.
+        let held = format!("match\u{b7}{}", self.blocks + 1);
+        struct Read {
+            pats: Vec<Pattern>,
+            guard: Option<Expr>,
+            steps: Vec<Step>,
+            line: usize,
+            seq: usize,
+            from: usize,
+            arrow: usize,
+            to: usize,
+        }
+        let mut arms: Vec<Read> = vec![];
+        while !self.is_sym("}") {
+            let aline = self.line();
+            let from = self.pos;
+            let (pats, guard) = self.arm_head()?;
+            let arrow = self.pos;
+            if !self.is_sym("{") {
+                return Err(format!(
+                    "line {}: among the steps of a workflow, an arm holds steps: `=> {{ ... }}`. To work a value out with no step, write `let name = match ...`",
+                    self.line()
+                ));
+            }
+            let seq = self.next_block();
+            let steps = self.block(n)?;
+            self.eat_sym(",");
+            arms.push(Read {
+                pats,
+                guard,
+                steps,
+                line: aline,
+                seq,
+                from,
+                arrow,
+                to: self.pos,
+            });
+        }
+        self.expect_sym("}")?;
+        let Some(last) = arms.last() else {
+            return Err(format!("line {line}: a `match` has at least one arm"));
+        };
+        if last.guard.is_some() {
+            return Err(format!(
+                "line {}: the last arm of a `match` has no `if`: it takes what the others left",
+                last.line
+            ));
+        }
+        // Said once for the whole `match`: that the arms take every value,
+        // and that each can be reached.
+        let whole = Expr::Match(
+            Box::new(Expr::Var(held.clone())),
+            arms.iter()
+                .map(|a| Arm {
+                    pats: a.pats.clone(),
+                    guard: a.guard.clone(),
+                    body: Block {
+                        lets: vec![],
+                        value: Expr::Lit(Value::Bool(true)),
+                    },
+                    line: a.line,
+                })
+                .collect(),
+            None,
+        );
+        // The arms before this one that took all they were shown: a value
+        // that got this far is none of theirs.
+        let before: Vec<Vec<Arm>> = (0..arms.len())
+            .map(|upto| {
+                arms[..upto]
+                    .iter()
+                    .filter(|a| a.guard.is_none())
+                    .map(|a| Arm {
+                        pats: a.pats.clone(),
+                        guard: None,
+                        body: Block {
+                            lets: vec![],
+                            value: Expr::Lit(Value::Null),
+                        },
+                        line: a.line,
+                    })
+                    .collect()
+            })
+            .collect();
+        let ruled_out = |upto: usize| -> Vec<Arm> { before[upto].clone() };
+        let mut chain: Option<IfStep> = None;
+        let count = arms.len();
+        let ends: Vec<usize> = arms.iter().map(|a| a.to).collect();
+        let finish = *ends.last().unwrap_or(&self.pos);
+        let mut lets_of: Vec<Vec<Step>> = vec![];
+        for (i, a) in arms.iter().enumerate() {
+            let mut names = vec![];
+            a.pats[0].binds(&mut names);
+            lets_of.push(
+                names
+                    .into_iter()
+                    .map(|name| {
+                        let mut list = ruled_out(i);
+                        let ruled = list.len();
+                        list.push(Arm {
+                            pats: a.pats.clone(),
+                            guard: None,
+                            body: Block {
+                                lets: vec![],
+                                value: Expr::Var(name.clone()),
+                            },
+                            line: a.line,
+                        });
+                        Step::Let(
+                            name,
+                            Expr::Match(Box::new(Expr::Var(held.clone())), list, Some(ruled)),
+                            a.line,
+                            None,
+                        )
+                    })
+                    .collect(),
+            );
+        }
+        for (i, a) in arms.into_iter().enumerate().rev() {
+            let mut then = std::mem::take(&mut lets_of[i]);
+            then.extend(a.steps);
+            if i + 1 == count {
+                // The last arm is what is left: the `else` of the one before.
+                if count == 1 {
+                    return Ok(Step::Seq({
+                        let mut all = vec![
+                            Step::Let(held.clone(), of, line, None),
+                            Step::Let(format!("{held}\u{b7}ok"), whole, line, None),
+                        ];
+                        match &bind {
+                            // `name = match x { v => { ... yield ... } }`
+                            Some(_) => all.push(Step::If(IfStep {
+                                bind: bind.clone(),
+                                cond: Expr::Lit(Value::Bool(true)),
+                                src: "match".into(),
+                                then,
+                                els: vec![],
+                                line: a.line,
+                                seq: a.seq,
+                                def: head,
+                                def_then: crate::journal::key_of(&[
+                                    &head.to_string(),
+                                    &self.fingerprint_range(a.from, a.to).to_string(),
+                                ]),
+                                def_else: head,
+                            })),
+                            None => all.extend(then),
+                        }
+                        all
+                    }));
+                }
+                chain = Some(IfStep {
+                    bind: None,
+                    cond: Expr::Lit(Value::Bool(true)),
+                    src: String::new(),
+                    then,
+                    els: vec![],
+                    line: a.line,
+                    seq: a.seq,
+                    def: 0,
+                    def_then: 0,
+                    def_else: 0,
+                });
+                continue;
+            }
+            // Whether this arm takes the value: the arm itself, then no.
+            let takes = if a.guard.is_none() && a.pats.iter().any(Pattern::takes_all) {
+                Expr::Lit(Value::Bool(true))
+            } else {
+                let mut list = ruled_out(i);
+                let ruled = list.len();
+                list.push(Arm {
+                    pats: a.pats.clone(),
+                    guard: a.guard.clone(),
+                    body: Block {
+                        lets: vec![],
+                        value: Expr::Lit(Value::Bool(true)),
+                    },
+                    line: a.line,
+                });
+                list.push(Arm {
+                    pats: vec![Pattern::Wild],
+                    guard: None,
+                    body: Block {
+                        lets: vec![],
+                        value: Expr::Lit(Value::Bool(false)),
+                    },
+                    line: a.line,
+                });
+                Expr::Match(Box::new(Expr::Var(held.clone())), list, Some(ruled))
+            };
+            let src = self.src[self.toks[a.from].start..self.toks[a.arrow - 1].start]
+                .trim()
+                .to_string();
+            let def = crate::journal::key_of(&[
+                &head.to_string(),
+                &self.fingerprint_range(a.from, a.arrow).to_string(),
+            ]);
+            let def_then = crate::journal::key_of(&[
+                &def.to_string(),
+                &self.fingerprint_range(a.arrow, a.to).to_string(),
+            ]);
+            let def_else = crate::journal::key_of(&[
+                &def.to_string(),
+                &self.fingerprint_range(a.to, finish).to_string(),
+            ]);
+            let next = chain.take().expect("the arm after this one was read");
+            // What the arms after this one hand out is handed on.
+            let name = match (&bind, i) {
+                (Some(b), 0) => Some(b.clone()),
+                (Some(b), _) => Some(format!("{b}{}", "\u{b7}else".repeat(i))),
+                (None, _) => None,
+            };
+            let els = if i + 2 == count {
+                // The arm after this one is the last: its steps are the else.
+                next.then
+            } else {
+                match &name {
+                    Some(nm) => {
+                        let inner = format!("{nm}\u{b7}else");
+                        let l = next.line;
+                        let mut nested = next;
+                        nested.bind = Some(inner.clone());
+                        vec![Step::If(nested), Step::Yield(Expr::Var(inner), l)]
+                    }
+                    None => vec![Step::If(next)],
+                }
+            };
+            chain = Some(IfStep {
+                bind: name,
+                cond: takes,
+                src: format!("{of_src} is {src}"),
+                then,
+                els,
+                line: a.line,
+                seq: a.seq,
+                def,
+                def_then,
+                def_else,
+            });
+        }
+        let first = chain.expect("a `match` has at least one arm");
+        Ok(Step::Seq(vec![
+            Step::Let(held.clone(), of, line, None),
+            Step::Let(format!("{held}\u{b7}ok"), whole, line, None),
+            Step::If(first),
+        ]))
+    }
+
     fn ty(&mut self) -> PResult<Type> {
+        let t = self.ty_solid()?;
+        if self.is_sym("??") {
+            return Err(format!(
+                "line {}: a type is optional or it is not: one `?`",
+                self.line()
+            ));
+        }
+        if self.eat_sym("?") {
+            if self.is_sym("?") {
+                return Err(format!(
+                    "line {}: a type is optional or it is not: one `?`",
+                    self.line()
+                ));
+            }
+            return Ok(Type::Optional(Box::new(t)));
+        }
+        Ok(t)
+    }
+
+    fn ty_solid(&mut self) -> PResult<Type> {
         let name = self.ident()?;
         Ok(match name.as_str() {
             "Text" => Type::Text,
@@ -2374,8 +3082,13 @@ impl<'s> Parser<'s> {
             self.bump();
             // `let x = if …`, `let xs = for …`, `let x = repeat …`: the same
             // as without `let`, which is how anyone would first write it.
+            // An `if` or a `match` whose branches hold steps hands its
+            // value out with `yield`; with none, it is a value worked out
+            // on the spot, like any other.
             if matches!(self.peek_n(1), Tok::Sym("="))
-                && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat")
+                && (matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "repeat")
+                    || (matches!(self.peek_n(2), Tok::Ident(k) if k == "if" || k == "match")
+                        && self.holds_steps(self.pos + 2)))
             {
                 return self.step(n);
             }
@@ -2557,6 +3270,13 @@ impl<'s> Parser<'s> {
             Ok(Step::For(self.for_loop(None, n)?))
         } else if self.is_kw("if") {
             Ok(Step::If(self.if_step(None, n)?))
+        } else if self.is_kw("match")
+            && matches!(
+                self.peek_n(1),
+                Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::Sym("(" | "[" | "-" | "!")
+            )
+        {
+            self.match_step(None, n)
         } else if self.is_kw("repeat") {
             Ok(Step::Repeat(self.repeat(None, n)?))
         } else if self.is_kw("parallel") && matches!(self.peek_n(1), Tok::Sym("{")) {
@@ -2576,10 +3296,16 @@ impl<'s> Parser<'s> {
             Ok(Step::Parallel(steps, line))
         } else if matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_n(1), Tok::Sym("="))
-            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat")
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "for" || k == "if" || k == "repeat" || k == "match")
         {
             let bind = self.ident()?;
             self.bump();
+            if (self.is_kw("if") || self.is_kw("match")) && !self.holds_steps(self.pos) {
+                return Ok(Step::Let(bind, self.expr()?, line, None));
+            }
+            if self.is_kw("match") {
+                return self.match_step(Some(bind), n);
+            }
             if self.is_kw("for") {
                 Ok(Step::For(self.for_loop(Some(bind), n)?))
             } else if self.is_kw("if") {
@@ -3045,11 +3771,22 @@ impl<'s> Parser<'s> {
     }
 
     fn cmp(&mut self) -> PResult<Expr> {
-        let left = self.add()?;
+        let left = self.or_else()?;
         for op in ["==", "!=", ">=", "<=", ">", "<"] {
             if self.eat_sym(op) {
-                return Ok(Expr::Binary(Box::new(left), op, Box::new(self.add()?)));
+                return Ok(Expr::Binary(Box::new(left), op, Box::new(self.or_else()?)));
             }
+        }
+        Ok(left)
+    }
+
+    /// `note ?? "nothing said"`: the value, or what stands for it when
+    /// there is none. `a ?? b ?? c` reads from the left.
+    fn or_else(&mut self) -> PResult<Expr> {
+        let left = self.add()?;
+        if self.eat_sym("??") {
+            let right = self.or_else()?;
+            return Ok(Expr::Binary(Box::new(left), "??", Box::new(right)));
         }
         Ok(left)
     }
@@ -3096,7 +3833,19 @@ impl<'s> Parser<'s> {
 
     fn postfix(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
-        while self.eat_sym(".") {
+        loop {
+            // `lead?.company`: the field when there is a lead, none when
+            // there is not.
+            let maybe = self.eat_sym("?.");
+            if !maybe && !self.eat_sym(".") {
+                break;
+            }
+            let whole = if maybe {
+                Some(std::mem::replace(&mut e, Expr::Var(MAYBE.into())))
+            } else {
+                None
+            };
+            let line = self.line();
             let name = self.ident()?;
             if self.eat_sym("(") {
                 let mut args = vec![];
@@ -3116,6 +3865,25 @@ impl<'s> Parser<'s> {
                 e = Expr::Call(Box::new(e), name, args);
             } else {
                 e = Expr::Field(Box::new(e), name);
+            }
+            if let Some(of) = whole {
+                let arm = |pat: Pattern, value: Expr| Arm {
+                    pats: vec![pat],
+                    guard: None,
+                    body: Block {
+                        lets: vec![],
+                        value,
+                    },
+                    line,
+                };
+                e = Expr::Match(
+                    Box::new(of),
+                    vec![
+                        arm(Pattern::Lit(Value::Null), Expr::Lit(Value::Null)),
+                        arm(Pattern::Bind(MAYBE.into()), e),
+                    ],
+                    None,
+                );
             }
         }
         Ok(e)
@@ -3170,6 +3938,8 @@ impl<'s> Parser<'s> {
                 match name.as_str() {
                     "true" => return Ok(Expr::Lit(Value::Bool(true))),
                     "false" => return Ok(Expr::Lit(Value::Bool(false))),
+                    "if" if self.value_follows() => return self.if_expr(),
+                    "match" if self.value_follows() => return self.match_expr(),
                     "check" if matches!(self.peek(), Tok::Ident(_)) => {
                         let tool = self.ident()?;
                         return Ok(Expr::Check(tool, self.named_args()?));
@@ -3228,7 +3998,7 @@ impl<'s> Parser<'s> {
         let mut rest = raw;
         while let Some(i) = rest.find('{') {
             lit.push_str(&rest[..i]);
-            let Some(j) = rest[i..].find('}') else {
+            let Some(j) = closing(&rest[i..]) else {
                 return Err(format!("line {line}: unclosed `{{` in string"));
             };
             let inner = &rest[i + 1..i + j];
@@ -3271,6 +4041,43 @@ impl<'s> Parser<'s> {
     }
 }
 
+/// Where the `{` that begins `s` is closed: a brace inside a text of the
+/// value, or one opened inside the value, is not its end.
+fn closing(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 0usize;
+    let mut k = 0;
+    while k < b.len() {
+        match b[k] {
+            // A text left open: the first brace is the end, as before.
+            b'"' => match crate::lexer::text_end(b, k, true) {
+                Some(end) => {
+                    k = end;
+                    continue;
+                }
+                None => return s.find('}'),
+            },
+            // A comment inside the value runs to the end of its line.
+            b'/' if b.get(k + 1) == Some(&b'/') => {
+                while k < b.len() && b[k] != b'\n' {
+                    k += 1;
+                }
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
 /// Every name a file declares: what `public` can open.
 pub fn declared_names(f: &File) -> std::collections::HashSet<String> {
     declared_list(f).into_iter().collect()
@@ -3284,6 +4091,12 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.agents.iter().map(|a| a.name.clone()))
         .chain(f.types.iter().map(|t| t.name.clone()))
         .chain(f.rules.iter().map(|r| r.name.clone()))
+        .chain(f.fns.iter().map(|x| x.name.clone()))
+        .chain(
+            f.types
+                .iter()
+                .flat_map(|t| t.variants.iter().map(|v| v.name.clone())),
+        )
         .chain(f.signals.iter().map(|x| x.name.clone()))
         .chain(f.models.iter().map(|m| m.name.clone()))
         .chain(

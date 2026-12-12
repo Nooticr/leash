@@ -16,7 +16,82 @@ pub enum Type {
     /// and named where an agent works (`agent:`, `by:`, `escalate to`).
     Agent,
     List(Box<Type>),
+    /// `Text?`: a value of that type, or none.
+    Optional(Box<Type>),
     Named(String),
+}
+
+impl Type {
+    /// What `none` is before anything says what it could have been.
+    pub fn nothing() -> Type {
+        Type::Optional(Box::new(Type::Named(String::new())))
+    }
+    pub fn is_nothing(&self) -> bool {
+        matches!(self, Type::Optional(inner) if matches!(&**inner, Type::Named(n) if n.is_empty()))
+    }
+    /// The type with its `?` taken off, if it has one.
+    pub fn solid(&self) -> &Type {
+        match self {
+            Type::Optional(inner) => inner,
+            other => other,
+        }
+    }
+}
+
+/// `{ let half = n / 2  half + 1 }`: names given along the way, then the
+/// value. What an `fn`, a branch of an `if` and an arm of a `match` hold.
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub lets: Vec<(String, Expr)>,
+    pub value: Expr,
+}
+
+/// What an arm of a `match` takes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pattern {
+    /// `_`: anything.
+    Wild,
+    /// `other`: anything, under that name.
+    Bind(String),
+    /// `"billing"`, `3`, `true`, `none`.
+    Lit(Value),
+    /// `Sent(to, at: _)`, `Skipped`: one shape of an `enum`, and what its
+    /// parts must be in turn, in order or by name.
+    Variant(String, Vec<(Option<String>, Pattern)>),
+}
+
+impl Pattern {
+    /// Every name the pattern gives a value to.
+    pub fn binds(&self, out: &mut Vec<String>) {
+        match self {
+            Pattern::Bind(n) => out.push(n.clone()),
+            Pattern::Variant(_, parts) => parts.iter().for_each(|(_, p)| p.binds(out)),
+            Pattern::Wild | Pattern::Lit(_) => {}
+        }
+    }
+    /// Takes whatever it is shown.
+    pub fn takes_all(&self) -> bool {
+        matches!(self, Pattern::Wild | Pattern::Bind(_))
+    }
+}
+
+/// `"bug" | "question" if urgent => 2`
+#[derive(Debug, Clone)]
+pub struct Arm {
+    pub pats: Vec<Pattern>,
+    pub guard: Option<Expr>,
+    pub body: Block,
+    pub line: usize,
+}
+
+impl Arm {
+    pub fn binds(&self) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(p) = self.pats.first() {
+            p.binds(&mut out);
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -36,8 +111,17 @@ pub enum Expr {
     /// `name(a, b)`: a `rule` of the file, asked about these values.
     Rule(String, Vec<Expr>),
     /// `senior(company, effort: "high")`: an agent, given a value by name.
-    /// The value it makes is that agent with what it is given.
+    /// The value it makes is that agent with what it is given. An `fn`
+    /// or a shape of an `enum` given a value by name is read as this too,
+    /// and told apart by its name.
     Agent(AgentRef),
+    /// `if n > 10 { "many" } else { "few" }`: one value or the other.
+    If(Box<Expr>, Box<Block>, Box<Block>),
+    /// `match kind { "bug" => 2  _ => 1 }`: the value of the first arm
+    /// that takes it. With a number, the engine wrote it for a `match`
+    /// among the steps of a workflow: that many arms, the first ones, are
+    /// already ruled out, and nothing is asked of the rest but their value.
+    Match(Box<Expr>, Vec<Arm>, Option<usize>),
 }
 
 #[derive(Debug, Clone)]
@@ -335,39 +419,127 @@ impl Step {
 impl Expr {
     /// The expressions written directly inside this one. A lambda's body
     /// comes with the name it gives each item.
-    pub fn inner_mut(&mut self) -> Vec<(&mut Expr, Option<&str>)> {
+    pub fn inner_mut(&mut self) -> Vec<(&mut Expr, Vec<String>)> {
+        fn block<'e>(
+            b: &'e mut Block,
+            mut bound: Vec<String>,
+            out: &mut Vec<(&'e mut Expr, Vec<String>)>,
+        ) {
+            for (name, e) in &mut b.lets {
+                out.push((e, bound.clone()));
+                bound.push(name.clone());
+            }
+            out.push((&mut b.value, bound));
+        }
         match self {
             Expr::Lit(_) | Expr::Var(_) => vec![],
             Expr::Str(parts) => parts
                 .iter_mut()
                 .filter_map(|p| match p {
-                    Part::Expr(e) => Some((e, None)),
+                    Part::Expr(e) => Some((e, vec![])),
                     Part::Lit(_) => None,
                 })
                 .collect(),
-            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => vec![(o.as_mut(), None)],
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => vec![(o.as_mut(), vec![])],
             Expr::Call(o, _, args) => {
-                let mut out = vec![(o.as_mut(), None)];
+                let mut out = vec![(o.as_mut(), vec![])];
                 for a in args {
                     match a {
-                        Arg::Expr(e) => out.push((e, None)),
-                        Arg::Lambda(name, e) => out.push((e, Some(name.as_str()))),
+                        Arg::Expr(e) => out.push((e, vec![])),
+                        Arg::Lambda(name, e) => out.push((e, vec![name.clone()])),
                     }
                 }
                 out
             }
-            Expr::Binary(l, _, r) => vec![(l.as_mut(), None), (r.as_mut(), None)],
+            Expr::Binary(l, _, r) => vec![(l.as_mut(), vec![]), (r.as_mut(), vec![])],
             Expr::Struct(_, items) => items
                 .iter_mut()
                 .map(|it| match it {
-                    StructItem::Spread(e) | StructItem::Field(_, e) => (e, None),
+                    StructItem::Spread(e) | StructItem::Field(_, e) => (e, vec![]),
                 })
                 .collect(),
             Expr::List(items) | Expr::Rule(_, items) => {
-                items.iter_mut().map(|e| (e, None)).collect()
+                items.iter_mut().map(|e| (e, vec![])).collect()
             }
-            Expr::Check(_, args) => args.iter_mut().map(|(_, e)| (e, None)).collect(),
-            Expr::Agent(r) => r.args.iter_mut().map(|e| (e, None)).collect(),
+            Expr::Check(_, args) => args.iter_mut().map(|(_, e)| (e, vec![])).collect(),
+            Expr::Agent(r) => r.args.iter_mut().map(|e| (e, vec![])).collect(),
+            Expr::If(c, a, b) => {
+                let mut out = vec![(c.as_mut(), vec![])];
+                block(a, vec![], &mut out);
+                block(b, vec![], &mut out);
+                out
+            }
+            Expr::Match(of, arms, _) => {
+                let mut out = vec![(of.as_mut(), vec![])];
+                for arm in arms {
+                    let bound = arm.binds();
+                    if let Some(g) = &mut arm.guard {
+                        out.push((g, bound.clone()));
+                    }
+                    block(&mut arm.body, bound, &mut out);
+                }
+                out
+            }
+        }
+    }
+
+    /// The same, to read: each expression written directly inside this
+    /// one, with the names it is given that the one around does not have.
+    pub fn inner(&self) -> Vec<(&Expr, Vec<String>)> {
+        fn block<'e>(b: &'e Block, mut bound: Vec<String>, out: &mut Vec<(&'e Expr, Vec<String>)>) {
+            for (name, e) in &b.lets {
+                out.push((e, bound.clone()));
+                bound.push(name.clone());
+            }
+            out.push((&b.value, bound));
+        }
+        match self {
+            Expr::Lit(_) | Expr::Var(_) => vec![],
+            Expr::Str(parts) => parts
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Expr(e) => Some((e, vec![])),
+                    Part::Lit(_) => None,
+                })
+                .collect(),
+            Expr::Field(o, _) | Expr::Not(o) | Expr::Neg(o) => vec![(o.as_ref(), vec![])],
+            Expr::Call(o, _, args) => {
+                let mut out = vec![(o.as_ref(), vec![])];
+                for a in args {
+                    match a {
+                        Arg::Expr(e) => out.push((e, vec![])),
+                        Arg::Lambda(name, e) => out.push((e, vec![name.clone()])),
+                    }
+                }
+                out
+            }
+            Expr::Binary(l, _, r) => vec![(l.as_ref(), vec![]), (r.as_ref(), vec![])],
+            Expr::Struct(_, items) => items
+                .iter()
+                .map(|it| match it {
+                    StructItem::Spread(e) | StructItem::Field(_, e) => (e, vec![]),
+                })
+                .collect(),
+            Expr::List(items) | Expr::Rule(_, items) => items.iter().map(|e| (e, vec![])).collect(),
+            Expr::Check(_, args) => args.iter().map(|(_, e)| (e, vec![])).collect(),
+            Expr::Agent(r) => r.args.iter().map(|e| (e, vec![])).collect(),
+            Expr::If(c, a, b) => {
+                let mut out = vec![(c.as_ref(), vec![])];
+                block(a, vec![], &mut out);
+                block(b, vec![], &mut out);
+                out
+            }
+            Expr::Match(of, arms, _) => {
+                let mut out = vec![(of.as_ref(), vec![])];
+                for arm in arms {
+                    let bound = arm.binds();
+                    if let Some(g) = &arm.guard {
+                        out.push((g, bound.clone()));
+                    }
+                    block(&arm.body, bound, &mut out);
+                }
+                out
+            }
         }
     }
 
@@ -859,7 +1031,70 @@ pub struct TypeDecl {
     /// `type Kind = "bug" | "question"`: the type is one of these texts and
     /// has no fields. Empty for a record.
     pub choices: Vec<String>,
+    /// `enum Outcome { Sent(to: Text)  Skipped }`: the type is one of these
+    /// shapes, each with what it carries. Empty for anything else.
+    pub variants: Vec<Variant>,
     pub line: usize,
+}
+
+/// One shape of an `enum`, and what a value of that shape carries.
+#[derive(Debug, Clone)]
+pub struct Variant {
+    pub name: String,
+    pub fields: Vec<(String, Type)>,
+    pub line: usize,
+}
+
+impl Variant {
+    /// What a value says it is, in `"is"`: the name as written, without
+    /// the path of the module that declares it.
+    pub fn tag(&self) -> &str {
+        self.name.rsplit("::").next().unwrap_or(&self.name)
+    }
+}
+
+/// `fn total(count: Int, price: Int = 7) -> Int { count * price }`: a
+/// value worked out from what it is given and nothing else.
+#[derive(Debug, Clone)]
+pub struct FnDecl {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub out: Type,
+    pub body: Block,
+    pub line: usize,
+}
+
+/// Each value a call gives, with the input it is for: in order, then by
+/// name. What fits nowhere is left out: the checker says so.
+pub fn paired<'a>(
+    params: &'a [Param],
+    args: &'a [Expr],
+    names: &[Option<String>],
+) -> Vec<(&'a Param, &'a Expr)> {
+    args.iter()
+        .enumerate()
+        .filter_map(|(i, a)| {
+            let p = match names.get(i).cloned().flatten() {
+                Some(n) => params.iter().find(|p| p.name == n),
+                None => params.get(i),
+            };
+            p.map(|p| (p, a))
+        })
+        .collect()
+}
+
+impl Variant {
+    /// What it carries, as the inputs of a call.
+    pub fn params(&self) -> Vec<Param> {
+        self.fields
+            .iter()
+            .map(|(name, ty)| Param {
+                name: name.clone(),
+                ty: ty.clone(),
+                default: None,
+            })
+            .collect()
+    }
 }
 
 /// `import "other.spina"` brings in declarations; `import "voice.md" as
@@ -1059,6 +1294,7 @@ pub struct File {
     pub context: Vec<String>,
     pub types: Vec<TypeDecl>,
     pub rules: Vec<RuleDecl>,
+    pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
     pub signals: Vec<SignalDecl>,
     pub team: Option<Team>,
@@ -1109,6 +1345,20 @@ impl File {
 
     pub fn type_decl(&self, name: &str) -> Option<&TypeDecl> {
         self.types.iter().find(|t| t.name == name)
+    }
+    pub fn func(&self, name: &str) -> Option<&FnDecl> {
+        self.fns.iter().find(|x| x.name == name)
+    }
+    /// The `enum` that has a shape of this name, and the shape.
+    pub fn variant(&self, name: &str) -> Option<(&TypeDecl, &Variant)> {
+        self.types
+            .iter()
+            .find_map(|t| t.variants.iter().find(|v| v.name == name).map(|v| (t, v)))
+    }
+    /// The shape a value of an `enum` says it is.
+    pub fn variant_of<'f>(&'f self, decl: &'f TypeDecl, v: &Value) -> Option<&'f Variant> {
+        let tag = v.get("is")?.as_str()?;
+        decl.variants.iter().find(|x| x.tag() == tag)
     }
     pub fn agent(&self, name: &str) -> Option<&AgentDecl> {
         self.agents.iter().find(|a| a.name == name)

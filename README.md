@@ -287,6 +287,40 @@ task draft -> line: Text {
 }
 ```
 
+**Values with a shape** (SPEC §5, [`examples/triage`](examples/triage/main.spina)).
+Four things borrowed from Rust, for the part of a program that works values
+out instead of asking a model:
+
+```
+enum Verdict {                              // one of several shapes
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)         // `?`: may not be there
+  Escalate(to: Text, why: Text)
+}
+
+fn hours(kind: Kind, urgent: Bool = false) -> Int {   // a value with a name
+  let usual = match kind { "billing" => 4  "bug" => 8  "question" => 24 }
+  if urgent { usual / 2 } else { usual }
+}
+
+outcome = match sorted.verdict {            // each arm is in the plan
+  Answer(reply)                   => { yield "replied: {reply}" }
+  Refund(amount, _) if amount > 50 => {
+    ask owner -> go: Approval { label: "Grant this refund?"  show: amount }
+    yield "refund granted"
+  }
+  Refund(amount, order)           => { yield "refund on {order ?? "no order"}" }
+  Escalate(to, why)               => { yield "handed to {to}" }
+}
+```
+
+An `fn` is pure and typed at both ends, and may call itself. An `enum`
+travels as JSON (`{"is": "Refund", "amount": 20}`): a model is shown its
+shapes and held to them. `if` and `match` give a value wherever one goes. The
+compiler refuses a `match` that leaves a value with no arm, an arm nothing
+reaches, and what may be none read as if it were there; `??`, `?.` and
+`!= none` are the ways through.
+
 **Steps that need no model** (SPEC §6). `call` uses a tool directly, with no
 model turn spent. `let`, `if`/`else if`, `for`, `repeat up to N until`,
 `parallel { }`, `say`, `wait` and `fail` are ordinary control flow, and
@@ -666,6 +700,7 @@ SPEC §14 has the full list.
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
+| [`examples/triage`](examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
 | [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
 | [`examples/sdr`](examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |

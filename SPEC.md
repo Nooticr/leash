@@ -879,8 +879,9 @@ is not handed everything that happens to exist around it.
 workflows around it (outermost first), its own.
 
 Types: `Text`, `Int`, `Bool`, `Url`, `List<T>`, `Approval`, `Agent` (§2),
-and those declared with `type Name { field: Type }` or
-`type Name = "one" | "other"`.
+those declared with `type Name { field: Type }` or
+`type Name = "one" | "other"`, an `enum` (§5), and any of them followed by
+`?` when the value may not be there (§5).
 
 ```
 type Kind   = "billing" | "bug" | "question"
@@ -1105,8 +1106,8 @@ is played).
 (a text that spells no number, an empty list): follow them with `.or(…)`
 where that can happen. `today` and `started` are the language's own names.
 
-A text written inside `{…}` cannot itself hold a quoted text: give the value a
-name with `let` first.
+A value written inside `{…}` may hold a text of its own, as long as it stays
+on its line: `"note: {note ?? "none given"}"`.
 
 ### Rules: a condition with a name
 
@@ -1133,6 +1134,146 @@ cannot ask itself. Its values are typed, and its result is true or false; the
 compiler checks both where it is declared and where it is asked. An agent held
 to a rule is told what the rule means, before it starts and in every refusal:
 a name alone would tell it nothing.
+
+### A value with a name: `fn`
+
+```
+fn price(kind: Kind, count: Int = 1) -> Int {
+  let each = match kind {
+    "billing" => 10
+    "bug" | "question" => 5
+  }
+  each * count
+}
+
+fn fact(n: Int) -> Int = if n <= 1 { 1 } else { n * fact(n - 1) }
+```
+
+A `rule` answers yes or no; an `fn` gives a value of any type. It is written
+once at the level of the file and called wherever a value goes: a `let`, a
+goal, an `ensure`, another `fn`. Between its braces: `let`s, each read by
+those after it, then the value on the last line. `= value` is the short form
+of a body that is one line.
+
+- **It is pure.** It reads what it is given and nothing else: no value of the
+  workflow that calls it, no tool, no model, no person. The same inputs give
+  the same value, so a run played again from its journal gets the same
+  answers without anything being recorded for them.
+- **It is typed at both ends.** What it takes and what it gives are checked
+  where it is declared and where it is called. Inputs are given in order or
+  by name (`price(kind, count: 3)`), and one with a default may be left out.
+- **It may call itself**, and two may call each other. A call that goes 48
+  deep without giving a value fails the run there and says which `fn`: one
+  that calls itself must get nearer its end each time. The depth is the same
+  wherever the run is played.
+- **It may give an agent** (`-> Agent`): the compiler follows every agent it
+  could give, through the `fn`s it calls, and asks of each what it asks of an
+  agent named in the open (§2). Where an agent works (`by:`, `agent:`), give
+  the result a name first: `let who = pick(kind)`, then `by: who`.
+- Its name begins with a small letter, and is not the name of anything else
+  in the program.
+
+### One of several shapes: `enum`
+
+```
+enum Outcome {
+  Sent(to: Text, at: Int)
+  Bounced(reason: Text, retry: Bool?)
+  Skipped
+}
+
+let out = Sent(to: "ana", at: 12)     // or Sent("ana", 12); Skipped alone
+```
+
+A `type` written with `=` is one of a few words. An `enum` is one of a few
+shapes, and each shape carries its own parts. A value of it is written as the
+shape's name, with its parts in order or by name; the name begins with a
+capital and is said once in the whole program, since no enum is written
+before it.
+
+What a shape carries is read through a `match`, never with a `.`: nothing
+says a `Bounced` has a `to`. `.is` alone is always there: the shape's name, as
+a text.
+
+Outside the program (an input given as JSON, what a model hands in, an
+endpoint's description, the journal) a value of an enum is a record whose
+`is` names its shape: `{"is": "Sent", "to": "ana", "at": 12}`. A shape the
+enum does not have, a part missing or of the wrong type, is refused like any
+value of the wrong type; an agent is shown the shapes as what it may hand in.
+On the command line, a shape that carries nothing is its name
+(`spina run . o=Skipped`).
+
+An enum does not hold itself, directly or through another type.
+
+### A value that may not be there: `T?`
+
+```
+type Lead { company: Text, note: Text? }
+
+let lead  = Lead { company: "Nord" }      // note is none
+let size  = lead.note?.len ?? 0           // read it if it is there; else 0
+let shown = lead.note ?? "nothing said"
+```
+
+A type followed by `?` is that type, or `none`. Everywhere else a value is
+always there, and the compiler holds the line between the two:
+
+- a field or a shape's part that may be none may be left out when the value
+  is built; an input that may be none still says what it is when nothing is
+  given (`note: Text? = none`);
+- what may be none is not read as if it were there: `.len`, `+`, `>`, a
+  comparison with a value, or handing it where the plain type is wanted, are
+  each refused, with the three ways out;
+- **`??`** gives what stands for none: `note ?? "-"`;
+- **`?.`** reads a field or a method if the value is there, and gives none if
+  it is not: `note?.upper` is a `Text?`;
+- **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
+  inside `if note != none { … }`, in the `else` of `if note == none`, after
+  an `if note == none { fail "…" }` or an `ensure note != none`, and across
+  `&&`, `||` and `!`, `note` is a plain `Text`;
+- a `match` takes it apart: `none => …` and a name for the rest.
+
+`none` shows as `none` in a text. A value that came back with no value at all
+where one was promised (`.first` of an empty list) is still what `.or(…)` is
+for.
+
+### `if` and `match` give a value
+
+```
+let tone = if total > 10 { "formal" } else { "warm" }
+
+let label = match out {
+  Sent(to, at) if at > 10 => "late to {to}"
+  Sent(to, _)             => "to {to}"
+  Bounced(reason: why)    => "bounced: {why}"
+  Skipped                 => "skipped"
+}
+```
+
+Wherever a value goes, an `if` gives one of two and a `match` one of several.
+An `if` that gives a value has an `else`, and both sides are of one type; so
+are the arms of a `match`. A branch may begin with `let`s of its own.
+
+An arm is a pattern, `=>`, and the value. A pattern is:
+
+| Pattern | Takes |
+|---|---|
+| `"bug"`, `3`, `-1`, `true`, `none` | that value |
+| `Sent(to, at)` | that shape; its parts in order, each a pattern again |
+| `Sent(to: who)` | that shape; the parts named, the others left alone |
+| `name` | anything, and calls it `name` in the arm |
+| `_` | anything, and names nothing |
+| `a \| b` | what either takes; both give the same names |
+
+`if condition` after a pattern lets the arm pass its turn. The first arm
+that takes the value is the one played.
+
+**Every value has an arm, and every arm can be reached.** The compiler knows
+the choices of a type written with `=`, the shapes of an enum, the two values
+of a Bool, and that a `T?` may be none: a `match` that leaves one out is
+refused and told which, and so is an arm that an earlier one already covers.
+Of a number or a free text there is no end to the values: the last arm takes
+the rest (`_ => …`). An arm with an `if` does not count as covering anything.
 
 ## 6. Order, loops and branches
 
@@ -1180,13 +1321,33 @@ parallel {
   value and written to the journal (`branch.taken`); the other is not owed.
   What a branch produces stays inside it and comes out through `yield`.
   `else if` chains another choice, made only when the one before said no.
+- **`match`**: the same, one branch for each arm, and the patterns of §5.
+
+  ```
+  verdict = match report.outcome {
+    Sent(to, at) => {
+      task thank -> t: Text { goal: "Thank {to}"  ensure t.exists }
+      yield "thanked {t}"
+    }
+    Bounced(reason, _) => { yield "bounced: {reason}" }
+    Skipped            => { yield "nothing" }
+  }
+  ```
+
+  Each arm holds steps between braces: every arm is in the plan, the one
+  played is on record (`branch.taken`, with the arm as it was written), and a
+  run that stopped inside an arm goes on from there. Every value must have
+  an arm, as for a `match` that gives a value, and the last arm has no `if`:
+  it takes what the others left. `x = if … { … }` and `x = match … { … }`
+  are the step when a branch holds a `yield`, and the value otherwise.
 - **`repeat up to N until …`**: at most N rounds. The condition is read at the
   end of each round. If it still does not hold after the N-th, the workflow
   fails. Each round's tasks are told the condition, that their result must make
   it hold, the round number, and what every earlier round produced with what
   the condition measured on it (`draft.words is 5`).
 
-There is no `while` and no recursion: the plan stays finite.
+There is no `while`, and a workflow does not run itself: the plan stays
+finite. An `fn` may call itself, since it adds nothing to the plan (§5).
 
 ### Not waiting: `start`, `await` and `spawn`
 
@@ -1638,7 +1799,24 @@ test "a spike begins the campaign, from where the team stands" {
 - a `remote` agent with no `url`, or given `model`, `system`, `thinking`,
   `max_tokens` or `tool_calls`; a `timeout` on an agent that is not
   remote, or outside 1s to 24h; `tools`, `requires` or `answer` on a task
-  done by a remote agent.
+  done by a remote agent;
+- an `fn` that reads anything but its inputs, gives another type than it
+  says, names one thing twice between its braces, begins with a capital, or
+  is named like something else; one called with the wrong number or type
+  of values, or named where an agent works;
+- an `enum` with no shape, a shape said twice or said by two enums, one
+  that begins with a small letter, carries one part twice or a part named
+  `is`, or is named like a type, a rule or an `fn`; a shape given the wrong
+  parts; a part read with a `.`; an enum built like a record;
+- what may be none read as if it were there (`.len`, `+`, a comparison with
+  a value, the plain type wanted); `??`, `?.` or `== none` asked of what is
+  never none; `T??`; `Approval?`;
+- an `if` that gives a value and has no `else`, or two sides of different
+  types; a condition that is not true or false;
+- a `match` that leaves a value with no arm, an arm no value can reach, a
+  pattern that is not of the type matched, a shape that is not of any enum
+  or taken with the wrong parts, a `|` whose sides give different names,
+  arms of different types; as a step, a last arm with an `if`.
 
 Errors show the line and, for a misspelt name, the closest one.
 
@@ -1991,6 +2169,21 @@ What the files rest on:
   in credits and time.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
+- **Borrowed from Rust, and what was left there.** A shape is written
+  alone (`Sent(…)`), never `Outcome::Sent`. An enum does not hold itself,
+  so there is no tree or linked list of them. There is no type with a
+  parameter of its own but `List<T>` and `T?`: a result-or-error is an enum
+  written for the case. No tuple, no trait, no method declared by the
+  program: an `fn` takes what it works on as its first input. A value at
+  the level of the file is an `fn` that takes nothing. An `fn` is not named
+  directly where an agent works; give what it gives a name first.
+- **What may be none** is known to be there after a question asked of a
+  name (`note != none`), not of a field (`lead.note != none`): give the
+  field a name with `let` first, or use `??`. Two values that may both be
+  none are not compared with each other before one is settled.
+- **In a `match`**, a negative number that begins an arm is told from a
+  subtraction by a comma after the arm before it.
+- **A value inside a text** holds a text of its own only on one line.
 - **Schedules** are begun by `spina serve` only, and what was due while it was
   down is not made up for. Their time limits are looked at when a run is
   looked at: by the server every half minute, by the command line when a run

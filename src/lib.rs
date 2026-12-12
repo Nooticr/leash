@@ -405,6 +405,7 @@ impl Program {
             merged.context.extend(f.context);
             merged.types.extend(f.types);
             merged.rules.extend(f.rules);
+            merged.fns.extend(f.fns);
             merged.policy.extend(f.policy);
             merged.signals.extend(f.signals);
             if f.team.is_some() {

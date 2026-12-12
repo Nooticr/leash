@@ -88,7 +88,7 @@
     "declaration": {
       "patterns": [
         {
-          "match": "\\b(type)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(type|enum)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.type.spina storage.type.spina"
@@ -110,7 +110,7 @@
           }
         },
         {
-          "match": "\\b(workflow|task|rule|tool|test)\\s+([\\p{L}_][\\p{L}\\p{N}_]*(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "match": "\\b(workflow|task|rule|fn|tool|test)\\s+([\\p{L}_][\\p{L}\\p{N}_]*(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.fn.spina storage.type.spina"
@@ -174,7 +174,7 @@
     },
     "step": {
       "name": "keyword.control.spina",
-      "match": "\\b(if|else|for|in|parallel|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait)\\b"
+      "match": "\\b(if|else|match|for|in|parallel|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait)\\b"
     },
     "setting": {
       "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",
@@ -190,7 +190,7 @@
     },
     "constant": {
       "name": "constant.language.spina",
-      "match": "\\b(true|false|auto|done|failed|waiting|refused|reject|anthropic|openai|http|off|low|medium|high|xhigh|max)\\b"
+      "match": "\\b(true|false|none|auto|done|failed|waiting|refused|reject|anthropic|openai|http|remote|off|low|medium|high|xhigh|max)\\b"
     },
     "type": {
       "name": "entity.name.type.spina",
@@ -202,11 +202,11 @@
     },
     "operator": {
       "name": "keyword.operator.spina",
-      "match": "->|=>|==|!=|>=|<=|&&|\\|\\||[<>!+\\-*=]"
+      "match": "->|=>|==|!=|>=|<=|&&|\\|\\||\\?\\?|\\?\\.|[<>!+\\-*=?]"
     },
     "action": {
       "name": "keyword.other.spina",
-      "match": "\\b(run|call|start|spawn|ask|ensure|check|judge|emit|post|notify|escalate|schedule|cron|every|zone|overlap|on|before|after|gate|approve|approves|limit|require|log|expect|given|returns|calls|called|as)\\b"
+      "match": "\\b(run|call|start|spawn|ask|expose|ensure|check|judge|emit|post|notify|escalate|schedule|cron|every|zone|overlap|on|before|after|gate|approve|approves|limit|require|log|expect|given|returns|calls|called|as)\\b"
     },
     "macro": {
       "name": "entity.name.function.macro.spina",

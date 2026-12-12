@@ -247,15 +247,11 @@ fn bare(e: &mut Expr, agents: &HashSet<String>, bound: &HashSet<String>, locals:
         }
         return;
     }
-    for (inner, local) in e.inner_mut() {
-        match local {
-            Some(name) => {
-                locals.push(name.to_string());
-                bare(inner, agents, bound, locals);
-                locals.pop();
-            }
-            None => bare(inner, agents, bound, locals),
-        }
+    for (inner, names) in e.inner_mut() {
+        let before = locals.len();
+        locals.extend(names);
+        bare(inner, agents, bound, locals);
+        locals.truncate(before);
     }
 }
 
@@ -327,6 +323,21 @@ pub fn link(file: &mut File) -> Vec<String> {
     for r in &mut file.rules {
         let own: HashSet<String> = r.params.iter().map(|p| p.name.clone()).collect();
         bare(&mut r.body, &agents, &own, &mut vec![]);
+    }
+    for d in &mut file.fns {
+        let mut own: HashSet<String> = HashSet::new();
+        for p in &mut d.params {
+            if let Some(x) = &mut p.default {
+                bare(x, &agents, &own, &mut vec![]);
+            }
+            own.insert(p.name.clone());
+        }
+        let mut locals = vec![];
+        for (name, e) in &mut d.body.lets {
+            bare(e, &agents, &own, &mut locals);
+            locals.push(name.clone());
+        }
+        bare(&mut d.body.value, &agents, &own, &mut locals);
     }
     for w in &mut file.workflows {
         for d in w.params.iter_mut().filter_map(|p| p.default.as_mut()) {

@@ -15,8 +15,24 @@ use std::collections::HashMap;
 fn spelled(t: &Type, file: &File) -> String {
     match t {
         Type::List(inner) => format!("List<{}>", spelled(inner, file)),
+        Type::Optional(inner) => format!("{}?", spelled(inner, file)),
         Type::Named(n) => match file.type_decl(n) {
             Some(d) if !d.choices.is_empty() => format!("{n}={:?}", d.choices),
+            Some(d) if !d.variants.is_empty() => {
+                let shapes: Vec<String> = d
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        let fields: Vec<String> = v
+                            .fields
+                            .iter()
+                            .map(|(f, ty)| format!("{f}:{}", spelled(ty, file)))
+                            .collect();
+                        format!("{}({})", v.tag(), fields.join(","))
+                    })
+                    .collect();
+                format!("{n}[{}]", shapes.join("|"))
+            }
             Some(d) => {
                 let fields: Vec<String> = d
                     .fields
@@ -175,6 +191,21 @@ fn declarations(file: &File) -> u32 {
             r.name,
             params.join(", "),
             r.src
+        ));
+    }
+    // What an `fn` gives is part of every step that asks it.
+    for d in &file.fns {
+        let params: Vec<String> = d
+            .params
+            .iter()
+            .map(|p| format!("{}: {} = {:?}", p.name, spelled(&p.ty, file), p.default))
+            .collect();
+        all.push_str(&format!(
+            "fn {}({}) -> {} {:?}\n",
+            d.name,
+            params.join(", "),
+            spelled(&d.out, file),
+            d.body
         ));
     }
     let (mut roles, mut context) = (file.roles.clone(), file.context.clone());

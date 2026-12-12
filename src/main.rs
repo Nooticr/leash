@@ -725,13 +725,22 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // Each input is read as what the workflow says it is: `name=42` is the
     // text "42" where a Text is expected, and the number where an Int is.
     for (k, v) in given {
-        let text = wf
-            .params
-            .iter()
-            .find(|p| p.name == k)
-            .is_some_and(|p| matches!(p.ty, spina::ast::Type::Text | spina::ast::Type::Url));
+        let ty = wf.params.iter().find(|p| p.name == k).map(|p| p.ty.solid());
+        let text = matches!(ty, Some(spina::ast::Type::Text | spina::ast::Type::Url));
+        // `outcome=Skipped`: a shape of an enum that carries nothing, by
+        // its name. One that carries something is written as JSON.
+        let shape = match ty {
+            Some(spina::ast::Type::Named(n)) => program
+                .file
+                .type_decl(n)
+                .and_then(|d| d.variants.iter().find(|x| x.tag() == v))
+                .map(|x| serde_json::json!({"is": x.tag()})),
+            _ => None,
+        };
         inputs[k.as_str()] = if text {
             Value::String(v)
+        } else if let Some(shape) = shape {
+            shape
         } else {
             serde_json::from_str(&v).unwrap_or(Value::String(v))
         };

@@ -159,6 +159,22 @@ fn the_agents_example_passes_its_own_tests() {
 }
 
 #[test]
+fn the_desk_that_sorts_passes_its_own_tests() {
+    let program =
+        spina::Program::load("examples/triage").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 4, "examples/triage lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
 fn the_two_sides_of_a_door_pass_their_own_tests() {
     for (dir, tests) in [("examples/sdr", 2), ("examples/handoff", 2)] {
         let program = spina::Program::load(dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));

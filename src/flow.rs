@@ -79,6 +79,19 @@ impl<'f> Walk<'f> {
         match e {
             Expr::Lit(_) | Expr::Str(_) => {}
             Expr::Var(n) => out.push(Origin::Var((top.to_string(), n.clone()))),
+            // What an `fn` gives may be any agent it names, or one it was
+            // given; a shape of an enum holds what it is given.
+            Expr::Agent(AgentRef { name, args, .. }) | Expr::Rule(name, args)
+                if self.f.func(name).is_some() || self.f.variant(name).is_some() =>
+            {
+                args.iter().for_each(|x| self.mentions(x, top, line, out));
+                self.named_in_fn(name, &mut vec![], out);
+            }
+            Expr::If(..) | Expr::Match(..) => {
+                for (x, _) in e.inner() {
+                    self.mentions(x, top, line, out);
+                }
+            }
             Expr::Agent(r) => out.push(Origin::Named(r.name.clone(), line)),
             Expr::Rule(name, args) => {
                 if self.f.rule(name).is_none() && self.f.agent(name).is_some() {
@@ -116,6 +129,43 @@ impl<'f> Walk<'f> {
                     out.push(Origin::Chosen(format!("the tool `{tool}`"), line));
                 }
             }
+        }
+    }
+
+    /// The agents an `fn` names, in itself and in those it calls.
+    fn named_in_fn(&self, name: &str, seen: &mut Vec<String>, out: &mut Vec<Origin>) {
+        let Some(decl) = self.f.func(name) else {
+            return;
+        };
+        if seen.iter().any(|s| s == name) {
+            return;
+        }
+        seen.push(name.to_string());
+        fn walk(w: &Walk, e: &Expr, line: usize, seen: &mut Vec<String>, out: &mut Vec<Origin>) {
+            match e {
+                Expr::Agent(AgentRef { name, .. }) | Expr::Rule(name, _)
+                    if w.f.func(name).is_some() =>
+                {
+                    w.named_in_fn(name, seen, out)
+                }
+                Expr::Agent(r) if w.f.agent(&r.name).is_some() => {
+                    out.push(Origin::Named(r.name.clone(), line))
+                }
+                Expr::Rule(name, _) if w.f.rule(name).is_none() && w.f.agent(name).is_some() => {
+                    out.push(Origin::Named(name.clone(), line))
+                }
+                _ => {}
+            }
+            for (x, _) in e.inner() {
+                walk(w, x, line, seen, out);
+            }
+        }
+        for (_, e) in &decl.body.lets {
+            walk(self, e, decl.line, seen, out);
+        }
+        walk(self, &decl.body.value, decl.line, seen, out);
+        for d in decl.params.iter().filter_map(|p| p.default.as_ref()) {
+            walk(self, d, decl.line, seen, out);
         }
     }
 
