@@ -3405,6 +3405,18 @@ What the files rest on:
   middle, tools held to a contract) was tried once, on a run killed
   halfway; no comparison measures it yet. Nobody but its author has
   written a workflow of their own in it.
+- **A workflow of real size** (compare/complex: twenty calls, a person
+  asked twice, parallel branches, a review loop) was written in Spina, in
+  Python and in LangGraph, and played sixty times. The three were right
+  whenever they ended and said so when they did not; Spina's requirements
+  took 8 lines where the others took about 100, and it cost 20 to 50% more
+  tokens. Two things it could not say: a `repeat` cannot hold another (the
+  inner loop is a workflow of its own), and a round cannot read what the
+  round before it was answered (a manager's note to answer next time is
+  written out as one ask per round). And a test gives a task one script
+  for every item of a loop and every time it is played, and a tool one
+  answer for every call: a loop over different inputs is tested one input
+  at a time.
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
   room. `examples/report` was played once for real, on 1,700 words of
   notes and a 3B model: three pieces read side by side, a report with its

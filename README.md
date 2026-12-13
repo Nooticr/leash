@@ -966,6 +966,7 @@ SPEC §14 has the full list.
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
 | [`compare/`](compare/README.md) | five published agent workflows in four versions (the published Python, Spina's short forms, Python with checks, Spina with checks), each played for real on two models and marked the same way: what was right, what it cost, and what readers new to the language could and could not read in it |
+| [`compare/complex/`](compare/complex/README.md) | one workflow of real size (eight quotes, a policy, a review loop, a manager asked twice) in Spina, Python and LangGraph, played sixty times and killed thirty: what each got right, what it cost, how much code the requirements took, and what went wrong while writing it |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
 
 ```bash

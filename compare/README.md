@@ -104,6 +104,15 @@ has the detail):
   workflow of eight calls (`examples/brief`): each run killed at a
   different step and started again went on from its journal, ended right,
   and asked for no task already done.
+- **A workflow of real size, written three ways** (`complex/`: choosing a
+  supplier from eight quotes, twenty calls, a manager asked twice): Spina,
+  Python and LangGraph with the same checks were right in every run that
+  ended, and said so in every one that did not (three, all Python's, by
+  chance: LangGraph makes the same calls). No killed run paid twice for a
+  finished step. Spina's requirements took 8 lines where the others took
+  about 100, and it cost 20 to 50% more tokens. One mistake of six while
+  writing was silent: LangGraph's `max_concurrency` lost finished reads to
+  a crash, found only by a kill test. `complex/README.md` has it all.
 
 ## What the published code lets through
 
