@@ -15,6 +15,10 @@ MAX_TOKENS = int(os.environ.get("COMPARE_MAX_TOKENS", "700"))
 BUDGET = int(os.environ.get("COMPARE_CALLS", "12"))
 
 calls = 0
+# What the model answered, call by call, and why it stopped ("stop", or
+# "length" when it was cut at MAX_TOKENS): kept for whoever reads a run
+# afterwards. The workflows do not see it.
+answers: list = []
 _lock = threading.Lock()
 
 
@@ -37,7 +41,11 @@ def llm_call(prompt: str, system_prompt: str = "", model: str = "local") -> str:
         URL + "/chat/completions", body, {"content-type": "application/json"}
     )
     with urllib.request.urlopen(req, timeout=900) as r:
-        return json.load(r)["choices"][0]["message"]["content"] or ""
+        choice = json.load(r)["choices"][0]
+    text = choice["message"]["content"] or ""
+    with _lock:
+        answers.append({"stopped": choice.get("finish_reason"), "words": len(text.split()), "text": text[:3000]})
+    return text
 
 
 def extract_xml(text: str, tag: str) -> str:

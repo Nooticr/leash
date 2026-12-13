@@ -7,17 +7,56 @@ router, an evaluator with its optimizer, an orchestrator with its workers.
 They are what people copy when they start, which is why they are the ones
 compared. Each is written again in `spina/`, with a test that needs no model.
 
-**What was played and what was not.** The Spina programs were played for
-real, five times each, on a model run on this machine (Qwen2.5 3B, on a
-processor). The published Python was **read, and played once for one
-workflow only**: what is said of it below comes from its code, line by
-line, and each claim about what a line does was checked on a line of our
-own. `route` was then played once, as published, on the same model: its
-three tickets went to the same three teams as in Spina (account, billing,
-technical), each reply began with its team's heading, in six model calls
-and 154 s (about 76 s for the Spina program, two calls a ticket as well).
-One run says that the published router can be right on this model, not how
-often it is. The four other workflows have not been played.
+**What was played.** Three versions of each workflow, each five times or
+more, for real, on the same model run on this machine (Qwen2.5 3B, on a processor):
+
+- the **published Python**, its code cells run unchanged, with the model
+  call sent to that model ([`harness/util.py`](harness/util.py));
+- the same notebooks **in Spina's short forms** (`spina-short/`): the same
+  prompts and no check added, which is what the language gives before
+  anyone thinks about checks;
+- the Spina programs **that hold their results** (`spina/`).
+
+The marks are computed from each result by one program for the three
+([`harness/score.py`](harness/score.py)); no model is asked and nobody's
+taste is.
+
+| | Published Python | Spina, short forms | Spina, held |
+|---|---|---|---|
+| `chain` | 0 right in 5, **5 wrong without a word** | 0 in 5, **5 wrong without a word** | 5 in 5 |
+| `parallel` | 5 in 5 | 4 in 5, 1 wrong without a word | 5 in 5 |
+| `route` | 5 in 5 | 0 in 5, then 1 in 5 once the engine said the teams in words: **9 wrong without a word** | 5 in 5 |
+| `evaluator` | 2 in 10, **8 wrong without a word** (7 times nothing at all, returned as passed) | 4 in 5, 1 wrong without a word | 5 in 5 |
+| `orchestrator` | 0 in 10: five times no piece at all, five times two pieces written from garbled guidelines; never the three features | pieces whole 5 in 5; never the three features (the notebook does not send them) | 3 in 5, **2 said they had failed** |
+
+"Right" is every mark of the workflow at once. "Held" figures are those of
+the second pass below, after two checks were mended; the first pass is
+there too. The held router was played five more times on the engine as it
+stands after the changes this page led to: 5 in 5 again.
+
+What the three columns say, in short:
+
+- **A chain nobody checks is as wrong in Spina as in Python.** Four calls
+  in a row drop a metric, turn "$43 per user" into "43%" or "0.43" and do
+  not sort, whichever language carries the text from one call to the next. Short
+  forms make it quick to write, not right.
+- **A shape instead of tags is worth something by itself.** The Python
+  reads the model's answer with `<tag>` patterns; this model leaves the
+  tags out about one time in two, and the code goes on with an empty text.
+  The same prompts with a typed result gave the code every time
+  (`evaluator`) and the plan every time (`orchestrator`).
+- **The short router is worse than the published one on this model, and
+  it is not explained.** It sends the login problem to "technical" where
+  the Python and the held version send it to "account". The engine gave the
+  model the four teams as the shape of its answer only; it now says them in
+  words, which mended the ticket about a wrong charge (3 in 5, then 5 in 5)
+  and not the login one (0 in 5, then 1 in 5). The same prompt, carried
+  another way, sorts differently: a short form is not a guarantee of the
+  same answers.
+- **Only the held versions say when they fail.** The Python was played 35
+  times and missed a mark 23 times; the short forms 30 times, 21 misses
+  (the orchestrator's five included, which cannot name features nobody
+  sends). Not one of those sixty-five runs said it had failed.
 
 ## What the published code lets through
 
@@ -37,6 +76,50 @@ The last one is worth a second look: the example asks for a description for
 "environmentally conscious millennials" of a bottle that is "plastic-free,
 insulated, lifetime warranty", and neither the audience nor one feature is
 in any prompt. Nothing fails. The newcomer below found it by reading too.
+
+## Measured: the published Python, for real
+
+`harness/run_original.py` executes the notebooks' code cells as they are
+published; `util.py` is the only stand-in (the same two functions, the model
+call sent to the local server, 700 tokens an answer as for the Spina agents).
+Five runs a workflow:
+
+| Workflow | Ended | Right on every mark | Said it had failed | Wrong, and did not say |
+|---|---|---|---|---|
+| `chain` | 5 | 0 | 0 | **5** |
+| `parallel` | 5 | 5 | 0 | 0 |
+| `route` (3 tickets a run) | 5 | 5 | 0 | 0 |
+| `evaluator` | 5 | 2 | 0 | **3** |
+| `orchestrator` | 5 | 0 | 0 | **5** |
+
+- **`chain`**: a table every time, never sorted largest first, all eight
+  metrics twice in five, and "$43 per user" as "43%" in all five.
+- **`evaluator`**: three runs in five returned an empty text as the code
+  that passed. No `<response>…</response>` was found in the writer's
+  answer, `extract_xml` gave `""`, and the evaluating call, shown nothing,
+  answered PASS ("no feedback needed as the code implementation is specified and
+  correct").
+- **`orchestrator`**: "IDENTIFIED 0 APPROACHES" five times in five: one
+  model call, an analysis, and an empty list of results returned as the
+  result.
+
+The evaluator and the orchestrator were played five more times with each
+raw answer kept, to see why (`answers` in each line of the results; no
+answer was cut at the token limit, every one ended by itself):
+
+- `evaluator`, second five: one run handed in code, four nothing. Six
+  writer answers in eight had no `<response>` tag; in one run the first
+  answer had it, was judged not good enough, and the second, without it,
+  passed as an empty text. The one code that came back is wrong (`getMin()` gives 3 after 1 was pushed) and had been judged
+  PASS. Over the ten runs: 2 right, 1 wrong code passed, 7 empty texts
+  passed.
+- `orchestrator`, second five: the plan was parsed this time, and it is the
+  prompt's own two examples, five times in five. Both
+  descriptions reached the workers as `>Write a precise, technical version
+  that emphasizes specifications<`, the off-by-one read from the code
+  above, now seen. Two pieces were written each time; none names a feature,
+  since no prompt holds one. Why the first five gave no approach at all was
+  not recorded.
 
 ## What holds each of them in Spina
 
@@ -121,6 +204,102 @@ Also seen on the way:
   in five, and the second once. Each run took one or two model calls and
   twenty-three seconds.
 
+## Measured: the same notebooks in the short forms
+
+`spina-short/` holds the three notebooks as they are published: the same
+prompts, the same examples, no check added. A call is a line
+(`let values = task "..."`), a long prompt stands between three quotes, the
+only agent of the program does every task, and nothing is said of failures.
+What the notebooks ask for with tags is a type (`Choice { reasoning, team }`,
+`Verdict { evaluation, feedback }`, `Plan { analysis, tasks }`).
+
+| Workflow | Ended | Right on every mark | Said it had failed | Wrong, and did not say |
+|---|---|---|---|---|
+| `chain` | 5 | 0 | 0 | **5** |
+| `parallel` | 5 | 4 | 0 | 1 |
+| `route` (3 tickets a run) | 5, then 5 more | 0, then 1 | 0 | **5**, then **4** |
+| `evaluator` | 5 | 4 | 0 | 1 |
+| `orchestrator` | 5 | 0 (pieces whole 5 times; the features are not sent) | 0 | 5 |
+
+No answer was refused in any of these runs: nothing was there to refuse it.
+
+- **`chain`** is the Python's chain: a table, unsorted four times in five,
+  a metric missing four times in five.
+- **`evaluator`**: the code came back five times in five, since the answer
+  is a record with a `response` in it and not a text to search for a tag.
+  It was right four times; once the judging call said PASS to a stack whose
+  `getMin()` is wrong after a `pop()`. A model that judges code passes
+  wrong code in both languages; the held version has a program judge it.
+
+  Writing this loop showed a fault of the engine, mended before these runs:
+  every task inside a `repeat` was told "your result must make this hold:
+  `verdict.evaluation == "PASS"`", the judge included. A round yields its
+  work; what the condition reads and the round does not yield measures that
+  work, and whoever makes it is now told nothing of the loop.
+- **`orchestrator`**: a plan every time, of two or three approaches that
+  are not the prompt's examples copied, with their descriptions whole.
+- **`route`: the login problem went to "technical"** five times in five,
+  where the Python and the held version sent it to "account" five times in
+  five, and the wrong charge went to "technical" twice in five. The
+  notebook's prompt says "select the most appropriate support team from
+  these options: ['billing', 'technical', 'account', 'product']". In the
+  short form the options are the type, and the engine handed them to the
+  model as the shape of the answer only. It now says in the task what a
+  type lists (`choice.team` is one of these, written exactly: billing,
+  technical, account, product), for every program. Played again, five
+  runs: the wrong charge went to "billing" five times, and the login
+  problem to "account" once. The reasoning of one of those runs names the
+  four teams and keeps "technical" ("an 'invalid password' error … a
+  technical issue related to authentication"). Why the published prompt
+  and the held program, which asks for the team alone, lead this model to
+  "account" and this one does not was not found. One run in five right on
+  the three tickets, and nothing in the program to say so: this is what an
+  unchecked router is.
+
+## Read by someone who has never seen the language
+
+Is the short code easier to understand? Nine readers (models that had seen
+neither file; none was shown the documentation) answered the same seven
+questions on what the chain, the parallel map, the router and the evaluator
+loop do, and said of each answer whether they had read it in the code or
+were guessing:
+
+1. how many model calls the chain makes, and what each is given;
+2. how many inputs the parallel map processes, how many at a time, and in
+   what order the results come back;
+3. which teams a ticket can go to, and what happens when the model names
+   another;
+4. what the router's second call is given;
+5. when the evaluator loop ends, and what happens if it never passes;
+6. what the writer knows of the first round on the second;
+7. what happens when a call of the chain returns an empty text.
+
+| Given | Questions answered from the code, of 7 | The rest |
+|---|---|---|
+| the published Python (3 readers) | 7, 7, 7 | |
+| the short Spina, the file alone (3 readers) | 3 whole and 2 in part, the same for the three | guesses, the same four for the three |
+| the short Spina and what `spina explain --unsaid yes` prints (3 readers) | 7, 7, 7 | |
+
+The Python says everything it does, the wrong included: its readers found
+the `KeyError`, the loop with no end, the empty text passed on. The short
+Spina is half its length because it does not say what the engine does, and
+its readers could not know. All three read questions 1, 4 and 5 in the
+file, and guessed the same four things: the order a parallel loop gives
+its results back in (guessed right); what becomes of a team outside the
+type (refused, they supposed, without being able to say what follows);
+what the second round is told (nothing they could see, though the prompt
+speaks of feedback); what becomes of an empty answer (passed on, they
+supposed, as in Python: wrong, it is refused and asked for again).
+
+`spina explain` now begins with those rules, for the program at hand: who
+does a task when no agent is written, what a result is held to with no
+`ensure`, what happens with no `on fail`, what each loop keeps and tells
+(SPEC §11). With it beside the file, the three readers read all seven.
+
+So: shorter, yes. Easier to understand from the file alone, no, and it
+should not be claimed. The rules are few and the tool prints them; someone
+who knows them reads a workflow as its steps.
+
 ## Someone other than the author
 
 A model that had never seen the language was given the README, the SPEC and
@@ -146,41 +325,62 @@ how long a person takes.
 
 ## Size
 
-| | Published Python | Spina |
-|---|---|---|
-| `chain`, `parallel`, `route` | 198 lines for the three, prompts and data included | 68 + 69 + 65, a test in each |
-| `evaluator` | 96 | 63, and 90 for the program that evaluates |
-| `orchestrator` | 174 | 71 |
+| | Published Python | Spina, short forms | Spina, held |
+|---|---|---|---|
+| `chain`, `parallel`, `route` | 198 lines for the three, prompts and data included | 141, and 24 of tests | 68 + 69 + 65, a test in each |
+| `evaluator` | 96 | 53, and 22 of tests | 63, and 90 for the program that evaluates |
+| `orchestrator` | 174 | 47, and 14 of tests | 71 |
+| all five | 468, no test | 241, and 60 of tests | 426 with the evaluating program, tests included |
 
-Lines say little: the Python has no test and no check, the Spina has both,
-and `chain` asks a model once where the cookbook asks four times.
+The short forms are the like-for-like column: the same prompts and the same
+examples as the Python, and about half the lines. Most of what is left is
+the prompts themselves. Three calls in a row, with nothing else, are six
+lines ([`examples/chain`](../examples/chain/main.spina) has them, with one
+check on the last).
 
 ## What this does not show
 
-- The Python side was played once, for `route` alone, and that run was
-  right. Until all five are played as many times as the Spina programs,
-  nothing here says how often the published code goes wrong on this model,
-  only that nothing in it would notice.
-- One model, small, on one machine, five runs: enough to find three bad
-  checks, not to give a rate.
+- One model, small, on one machine, five runs a version (ten for two of the
+  Python workflows): enough to see what kind of thing goes wrong, not to
+  give a rate. The published orchestrator gave nothing five times and two
+  pieces five times, on the same model and the same prompt: five runs are
+  few. A larger model writes its tags and sorts its table more often, and
+  the first two columns would look better on it; nothing in them would
+  notice the day it does not.
+- Times are not compared. The Python runs shared the processor with other
+  work.
 - The marks are the form of a result and what a program can compute of it.
   Whether an analysis is a good one was not judged by anyone.
-- The Spina versions are not transliterations. `chain` computes what the
+- The held versions are not transliterations. `chain` computes what the
   cookbook asks a model for, and `evaluator` tests code where the cookbook
   has a model give an opinion. The same could be written in Python; the
   cookbook did not, and nothing asked it to.
+- The readers are models. They read Python better than most people and had
+  never seen Spina, which is the hard case for it; it is not a study of
+  people.
 
 ## Run it again
 
 ```bash
 cargo build --release
 spina test compare/spina/route                 # each program's test: no model
+spina explain compare/spina-short/basic        # what the short forms leave to the engine, and send
 python3 compare/harness/batch.py spina qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
+python3 compare/harness/batch.py short qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/score.py results.jsonl
 ```
 
-`harness/fetch.py` fetches the notebooks and writes their code cells out,
-and `harness/util.py` stands in for their `util.py`: the same two
-functions, with the model call sent to a server on this machine.
+The published side needs the notebooks and a model server:
+`harness/fetch.py` fetches the notebooks and writes their code cells out
+under `.work/orig`, and `harness/util.py` stands in for their `util.py`
+(the same two functions, the model call sent to
+`http://127.0.0.1:18700/v1`, where a `llama-server` has to be serving the
+model). Then:
+
+```bash
+python3 compare/harness/batch.py original qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
+```
+
 `harness/run_original.py <cells directory> <workflow>` plays one published
-workflow once against that server and prints what it gave as one line.
+workflow once and prints what it gave as one line, each raw answer of the
+model included.

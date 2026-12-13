@@ -386,6 +386,38 @@ const LONG_TEXT: usize = 200;
 
 /// What happens to a task that fails where no `on fail` says, on it, on its
 /// agent or on a workflow above.
+/// Each place of a result that holds one of a few texts (`type Team =
+/// "billing" | "technical"`), with the texts: the result itself, a field of
+/// it, the items of a list in it.
+fn choice_places(
+    file: &File,
+    t: &crate::ast::Type,
+    at: &str,
+    depth: u8,
+    out: &mut Vec<(String, Vec<String>)>,
+) {
+    use crate::ast::Type;
+    if depth > 3 {
+        return;
+    }
+    match t {
+        Type::Named(n) => {
+            if let Some(d) = file.type_decl(n) {
+                if !d.choices.is_empty() {
+                    out.push((at.to_string(), d.choices.clone()));
+                } else {
+                    for (f, ft) in &d.fields {
+                        choice_places(file, ft, &format!("{at}.{f}"), depth + 1, out);
+                    }
+                }
+            }
+        }
+        Type::List(inner) => choice_places(file, inner, &format!("{at}[]"), depth + 1, out),
+        Type::Optional(inner) => choice_places(file, inner, at, depth, out),
+        _ => {}
+    }
+}
+
 /// The names a round's `yield`s read, in its own steps and the blocks they
 /// hold (a loop inside yields for itself).
 pub fn yields_read(steps: &[Step], out: &mut Vec<String>) {
@@ -3259,6 +3291,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(r) = self.file.rule(&name) {
                     prompt.push_str(&format!("\n  where {}", r.meaning()));
                 }
+            }
+            // What a type lists is part of the contract, and is said in
+            // words where the model reasons: left in the shape alone, a
+            // small model explains its choice before it has seen what it
+            // may choose from (found for real: a router that reasoned
+            // first sent every ticket to one team).
+            let mut places = vec![];
+            choice_places(self.file, &t.out_type, &t.out_name, 0, &mut places);
+            for (place, choices) in places {
+                prompt.push_str(&format!(
+                    "\n- `{place}` is one of these, written exactly: {}",
+                    choices.join(", ")
+                ));
             }
         }
         // Every refusal so far, not the last alone: told only the last, an

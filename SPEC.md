@@ -2606,6 +2606,10 @@ model turn at a time.
    a text is shown with the value in place (`note.contains("60 errors")`),
    quoted as one text whatever it holds; a refusal names the check as it is
    written and says what the text was. Braces alone say nothing to a model.
+   What a type lists is said in words beside the checks (`choice.team` is
+   one of these, written exactly: billing, technical, account, product),
+   for the result, its fields and the items of its lists: the shape alone
+   reaches a small model late.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
@@ -2689,12 +2693,13 @@ what this program leaves to the engine: no line of it says these
 Three readers who had never seen the language were given the short programs
 of `compare/spina-short` and seven questions on what they do; three others
 the same questions on the published Python. The Python was read whole in
-its own lines. Of the Spina, four answers in seven were read in the file,
-and three were guesses, the same three for every reader: the order a
-parallel loop gives its results back in, what becomes of an answer outside
-its type or with nothing in it, and what the second round of a loop knows of
-the first. They are what this listing says (compare/README.md has the
-figures, before and after).
+its own lines. Of the Spina, three questions in seven were answered from
+the file, two in part, and the rest were guesses, the same for every
+reader: the order a parallel loop gives its results back in, what becomes
+of an answer outside its type or with nothing in it, and what the second
+round of a loop knows of the first. They are what this listing says: three
+more readers, given it beside the file, answered all seven from what they
+read (compare/README.md has the questions and the figures).
 
 The contract is told, not discovered. Run on fourteen Claude models, from Haiku
 4.5 to the largest, a task whose rules had to be found one refusal at a time
@@ -3259,12 +3264,21 @@ What the files rest on:
 
 - **The short forms** shorten what is written, not what a model can be
   held to: a task written as a call is held to its type and to having
-  something in it, and `spina test` reports it as such. A chain over a
+  something in it, and `spina test` reports it as such. Played for real on
+  a 3B model, the cookbook's chain written this way was as wrong as its
+  Python (five tables in five unsorted or short of a metric, none said
+  so), and its router sorted worse than the Python's; a typed result did
+  bring back the code and the plan that the Python's tags lost about one
+  time in two (compare/README.md). A chain over a
   list of prompts whose length is not known when the program is written
   cannot be written: the plan is finite, and each call of a chain is a
   step of it.
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
-  room. An answer cut at the model's limit is refused, not continued: the
+  room. `examples/report` was played once for real, on 1,700 words of
+  notes and a 3B model: three pieces read side by side, a report with its
+  three headings at the first attempt, every check passed, and a summary
+  that left out the quarter's main figures. Its checks hold the form of a
+  report; what a report must not leave out is the program's to say. An answer cut at the model's limit is refused, not continued: the
   program raises the limit or asks for the text in parts. A text file
   imported with inputs is read as the `fn` it stands for; the language
   server does not rename its inputs inside the file. `spina explain` shows

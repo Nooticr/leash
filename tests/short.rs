@@ -373,6 +373,38 @@ fn what_an_agent_is_sent_is_shown_word_for_word() {
     assert!(!said.contains("main/answer"), "{said}");
 }
 
+/// What a type lists is said in words where the model reads its task, for
+/// a field as for the result itself. With the list in the shape alone, a
+/// small model asked to reason first sorted every ticket to one team.
+#[test]
+fn what_a_type_lists_is_said_in_words() {
+    let (_, said) = spina(&["explain", "compare/spina-short/basic", "--task", "choice"]);
+    assert!(
+        said.contains("    | - `choice.team` is one of these, written exactly: billing, technical, account, product"),
+        "{said}"
+    );
+    let (_, said) = spina(&["explain", "compare/spina/route", "--task", "select"]);
+    assert!(
+        said.contains(
+            "    | - `team` is one of these, written exactly: billing, technical, account, product"
+        ),
+        "{said}"
+    );
+    // A list of records: each item's field.
+    let (_, said) = spina(&[
+        "explain",
+        "compare/spina-short/evaluator",
+        "--task",
+        "verdict",
+    ]);
+    assert!(
+        said.contains(
+            "`verdict.evaluation` is one of these, written exactly: PASS, NEEDS_IMPROVEMENT, FAIL"
+        ),
+        "{said}"
+    );
+}
+
 /// What a short program does not say, the engine does by a rule: `spina
 /// explain` says each of those rules for the program at hand. Fresh readers
 /// of the file alone guessed exactly these.

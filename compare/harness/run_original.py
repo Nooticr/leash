@@ -85,6 +85,7 @@ def play(work: str, which: str) -> dict:
         out["error"] = f"{type(e).__name__}: {e}"
         out["trace"] = traceback.format_exc().strip().split("\n")[-3:]
     out["calls"] = min(util.calls, util.BUDGET)
+    out["answers"] = util.answers
     out["seconds"] = round(time.time() - began, 1)
     out["printed"] = said.getvalue()[-4000:]
     return out
