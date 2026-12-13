@@ -3003,6 +3003,129 @@ fn the_openai_door_speaks_native_tool_calls() {
     assert!(seen[0].get("response_format").is_none());
 }
 
+/// Measured on Claude Haiku 5.5: a tool to hand a result in through costs
+/// 375 tokens a call before a word of the task, a shape to answer under 188.
+#[test]
+fn the_anthropic_door_asks_for_a_result_under_its_shape_where_a_task_has_no_tool() {
+    let answer = |v: Value| {
+        json!({"content": [{"type": "text", "text": v.to_string()}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 9, "output_tokens": 4}})
+    };
+    let (url, seen) = model_server(vec![
+        answer(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        answer(json!({"note": "a note"})),
+    ]);
+    let claude = LOCAL
+        .replace(
+            "provider: openai url: \"URL\"",
+            &format!("provider: anthropic url: \"{url}\""),
+        )
+        .replace("MODE", "thinking: low");
+    let r = Engine::live(&accepted(&claude))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen[0].get("tools").is_none(),
+        "no tool is sent: {}",
+        seen[0]
+    );
+    let shape = &seen[0]["output_config"]["format"];
+    assert_eq!(shape["type"], "json_schema");
+    assert_eq!(shape["schema"]["additionalProperties"], false);
+    let fact = &shape["schema"]["properties"]["fact"];
+    assert_eq!(fact["additionalProperties"], false);
+    assert_eq!(fact["required"], json!(["text", "quote"]));
+    // The effort asked for rides in the same object.
+    assert_eq!(seen[0]["output_config"]["effort"], "low");
+    // A bound the API does not take is not sent; the engine holds it.
+    let note = &seen[1]["output_config"]["format"]["schema"]["properties"]["note"];
+    assert_eq!(*note, json!({"type": "string"}));
+    assert!(seen[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Hand in `fact` when it is ready, and nothing else."));
+}
+
+#[test]
+fn a_server_that_refuses_the_shape_is_handed_the_tool_from_then_on() {
+    let call = |args: Value| {
+        json!({"content": [{"type": "tool_use", "id": "c1", "name": "submit", "input": args}],
+            "stop_reason": "tool_use", "usage": {"input_tokens": 9, "output_tokens": 4}})
+    };
+    let (url, seen) = model_server(vec![
+        json!({"refuse": 400, "error": {"message": "output_config: Extra inputs are not permitted"}}),
+        call(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        call(json!({"note": "a note"})),
+    ]);
+    let claude = LOCAL
+        .replace(
+            "provider: openai url: \"URL\"",
+            &format!("provider: anthropic url: \"{url}\""),
+        )
+        .replace("MODE", "");
+    let r = Engine::live(&accepted(&claude))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        3,
+        "asked once under the shape, then by the tool"
+    );
+    assert!(seen[0].get("output_config").is_some());
+    for later in &seen[1..] {
+        assert!(later.get("output_config").is_none(), "{later}");
+        assert_eq!(later["tools"][0]["name"], "submit");
+    }
+}
+
+/// Claude Haiku 5.5 declined, as "reasoning_extraction", three runs in five
+/// of a task whose shape had a field named `thoughts`; asked for the same
+/// result through the tool, it declined none in five.
+#[test]
+fn a_shape_the_model_declines_to_answer_under_is_asked_for_through_the_tool() {
+    let call = |args: Value| {
+        json!({"content": [{"type": "tool_use", "id": "c1", "name": "submit", "input": args}],
+            "stop_reason": "tool_use", "usage": {"input_tokens": 9, "output_tokens": 4}})
+    };
+    let (url, seen) = model_server(vec![
+        json!({"content": [], "stop_reason": "refusal", "stop_details": {"category": "reasoning_extraction"}}),
+        call(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        json!({"content": [{"type": "text", "text": "{\"note\": \"a note\"}"}], "stop_reason": "end_turn"}),
+    ]);
+    let claude = LOCAL
+        .replace(
+            "provider: openai url: \"URL\"",
+            &format!("provider: anthropic url: \"{url}\""),
+        )
+        .replace("MODE", "");
+    let r = Engine::live(&accepted(&claude))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].get("output_config").is_some());
+    assert_eq!(seen[1]["tools"][0]["name"], "submit");
+    // Another task, another shape: it is asked for under its own.
+    assert!(seen[2].get("tools").is_none(), "{}", seen[2]);
+}
+
 // --------------------------------------------- what the spec still owed
 
 #[test]

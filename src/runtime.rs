@@ -383,6 +383,9 @@ pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 
 /// then sent to the model once, in the task, and not again among what it
 /// can read.
 const LONG_TEXT: usize = 200;
+/// The same for a model reached over an API, where every word sent is paid
+/// for: a text of more than a sentence or two is not written out twice.
+const SAID_ONCE: usize = 20;
 
 /// What happens to a task that fails where no `on fail` says, on it, on its
 /// agent or on a workflow above.
@@ -3177,7 +3180,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for v in values.values_mut() {
                 let Some(text) = v.as_str() else { continue };
                 let words = text.split_whitespace().count();
-                if words > LONG_TEXT && goal.contains(text) {
+                if words > if plain { LONG_TEXT } else { SAID_ONCE } && goal.contains(text) {
                     *v = Value::String(format!(
                         "(written out in full in your task: {words} words, not said again here)"
                     ));
@@ -3188,6 +3191,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             format!(
                 "What you can read:\n{}",
                 serde_json::to_string_pretty(&read).unwrap_or_default()
+            )
+        } else if agent.provider == "anthropic" && tools.len() == 1 {
+            // No tool of its own: its answer is the result, held to a shape
+            // (or handed in through `submit`, where the shape cannot be).
+            format!(
+                "{goal}\n\nWhat you can read:\n{}\n\nHand in `{}` when it is ready, and nothing else.",
+                serde_json::to_string_pretty(&read).unwrap_or_default(),
+                t.out_name
             )
         } else {
             format!(

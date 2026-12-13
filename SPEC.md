@@ -1999,7 +1999,8 @@ is tried again alone.
 - A text of more than 200 words that a task writes out whole in its goal
   is sent to the model once, in the task: among what the task can read,
   its place is kept and its size (`(written out in full in your task: 3120
-  words, not said again here)`).
+  words, not said again here)`). For a model reached over an API, where
+  every word sent is paid for, the same holds from twenty words up.
 - An answer that stopped at the model's limit is not an answer. On every
   provider it is refused as such, with the limit and the agent to raise it
   on (`the model's answer was cut at `max_tokens: 700`, before its end`),
@@ -2626,6 +2627,21 @@ model turn at a time.
    run fails with the reason, and the role it was started as is told when
    nobody else was.
 
+**How the result comes back.** A model with tool calls of its own hands
+its result in by calling `submit`, whose argument has the result's shape.
+For `provider: anthropic` and a task with no tool of its own, there is
+nothing to call: the answer is asked for under the result's shape (a
+structured answer), and what comes back is the result. Measured on Claude
+Haiku 5.5, a tool to hand in through costs 375 tokens a call before a word
+of the task, a shape 188. The shape sent is the type; the bounds the API
+does not take (a length, a range, a count) are left out of it and held by
+the engine on what comes back, as they always are. The tool is used as
+before where a type has no such shape (a tuple, a type that holds itself),
+where a server behind `url` refuses the request, and for a task whose
+shape the model declines to answer under: a result with a field named
+`thoughts` was declined by that API as "reasoning_extraction" three runs
+in five, and handed in through the tool every time.
+
 None of this has to be taken on trust. `spina explain <program>` plays the
 program's tests and prints each turn as the engine made it: the system
 text, the message word for word, the shape the model is held to, the tools
@@ -2700,6 +2716,17 @@ of an answer outside its type or with nothing in it, and what the second
 round of a loop knows of the first. They are what this listing says: three
 more readers, given it beside the file, answered all seven from what they
 read (compare/README.md has the questions and the figures).
+
+The same was tried on programs that write their checks and their `on fail`
+(`compare/spina`), against the same checks written in Python with a helper
+of 58 lines, ten questions, three readers a version. The Python: ten in
+ten. The Spina files alone: eight, and the two wrong answers were given as
+read, not as guesses. That the model is told its checks before its first
+answer, and that a round of a `repeat` is told what the round before
+handed in, are in no line of a program; a reader who does not know the
+language concludes they do not happen. With this listing beside the
+files: ten in ten. Whoever reads a program without knowing the language
+needs it.
 
 The contract is told, not discovered. Run on fourteen Claude models, from Haiku
 4.5 to the largest, a task whose rules had to be found one refusal at a time
@@ -3269,10 +3296,27 @@ What the files rest on:
   Python (five tables in five unsorted or short of a metric, none said
   so), and its router sorted worse than the Python's; a typed result did
   bring back the code and the plan that the Python's tags lost about one
-  time in two (compare/README.md). A chain over a
+  time in two (compare/README.md). On Claude Haiku 5.5 the same short
+  programs were right wherever the Python was, and a little more (every
+  reply opened as its team's rules ask, where three of the Python's
+  fifteen came back in bold): what a larger model gets right, it gets
+  right in either. A chain over a
   list of prompts whose length is not known when the program is written
   cannot be written: the plan is finite, and each call of a chain is a
   step of it.
+- **What is proven, and what is not.** Played for real on two models
+  (compare/README.md): programs that write their checks ended right or
+  said they had failed, every time, where the published Python and the
+  short forms ended wrong without a word. Python with the same checks
+  written by hand did as well to one run in twenty-five, in as many lines
+  plus a helper of 58: on those five workflows the checks do the work, and
+  the language spares the helper and its first mistake. It costs 250 to
+  400 tokens more a call than the Python, and a reader who does not know
+  it reads two things in ten wrong from the file. What it has that a
+  helper has not (a run that goes on from its journal, people asked in the
+  middle, tools held to a contract) was tried once, on a run killed
+  halfway; no comparison measures it yet. Nobody but its author has
+  written a workflow of their own in it.
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
   room. `examples/report` was played once for real, on 1,700 words of
   notes and a 3B model: three pieces read side by side, a report with its

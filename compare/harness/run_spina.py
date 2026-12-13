@@ -38,6 +38,8 @@ def once(spina: str, folder: str, inputs: list[str], workflow: list[str] = []) -
         ],
         "told": kinds.count("notify.sent"),
         "said": [e["data"].get("text", "") for e in events if e["kind"] == "said"],
+        "tokens_in": sum(e["data"].get("input_tokens", 0) for e in events if e["kind"] == "agent.turn"),
+        "tokens_out": sum(e["data"].get("output_tokens", 0) for e in events if e["kind"] == "agent.turn"),
     }
     done = [e for e in events if e["kind"] == "run.done"]
     failed = [e for e in events if e["kind"] == "run.failed"]
@@ -71,8 +73,13 @@ def play(spina: str, root: str, which: str, short: bool = False) -> dict:
                 team, _, reply = one.pop("result").partition("\n")
                 one["route"], one["reply"] = team, reply
             out["tickets"].append(one)
-        out["ok"] = True
+        # A ticket that failed and said so is a run that said it failed.
+        out["ok"] = all(t["ok"] for t in out["tickets"])
+        if not out["ok"]:
+            out["error"] = "; ".join(str(t.get("error")) for t in out["tickets"] if not t["ok"])
         out["seconds"] = round(sum(t["seconds"] for t in out["tickets"]), 1)
+        for k in ("turns", "attempts_refused", "tokens_in", "tokens_out"):
+            out[k] = sum(t[k] for t in out["tickets"])
         return out
     return {"workflow": which, **once(spina, folder, [], workflow)}
 

@@ -40,6 +40,56 @@ struct Reply {
     session: Option<String>,
 }
 
+/// A schema as Anthropic's API holds an answer to one: every object closed,
+/// and none of the bounds it does not take (lengths, ranges, counts above
+/// one), which the engine checks on what is handed in whatever was sent.
+/// `None` where a type has no such form: a tuple, a type that holds itself,
+/// a type left open.
+fn strict_shape(schema: &Value) -> Option<Value> {
+    let o = schema.as_object()?;
+    let mut out = serde_json::Map::new();
+    if let Some(d) = o.get("description") {
+        out.insert("description".into(), d.clone());
+    }
+    if let Some(any) = o.get("anyOf").and_then(Value::as_array) {
+        let each: Option<Vec<Value>> = any.iter().map(strict_shape).collect();
+        out.insert("anyOf".into(), Value::Array(each?));
+        return Some(Value::Object(out));
+    }
+    let kind = o.get("type")?.as_str()?;
+    out.insert("type".into(), json!(kind));
+    match kind {
+        "object" => {
+            let mut props = serde_json::Map::new();
+            for (name, p) in o.get("properties")?.as_object()? {
+                props.insert(name.clone(), strict_shape(p)?);
+            }
+            out.insert("properties".into(), Value::Object(props));
+            out.insert(
+                "required".into(),
+                o.get("required").cloned().unwrap_or(json!([])),
+            );
+            out.insert("additionalProperties".into(), json!(false));
+        }
+        "array" => {
+            out.insert("items".into(), strict_shape(o.get("items")?)?);
+            if o.get("minItems")
+                .and_then(Value::as_u64)
+                .is_some_and(|n| n >= 1)
+            {
+                out.insert("minItems".into(), json!(1));
+            }
+        }
+        "string" | "integer" | "number" | "boolean" | "null" => {
+            if let Some(e) = o.get("enum") {
+                out.insert("enum".into(), e.clone());
+            }
+        }
+        _ => return None,
+    }
+    Some(Value::Object(out))
+}
+
 /// An answer that stopped at the model's limit is not an answer: what is
 /// missing is its end, and nothing in it says so.
 fn cut_short(a: &AgentDecl) -> String {
@@ -464,6 +514,59 @@ impl LiveHost {
 
     fn anthropic(&self, req: &TurnRequest) -> Result<Turn, String> {
         let a = req.agent;
+        let base = a
+            .url
+            .as_deref()
+            .unwrap_or("https://api.anthropic.com")
+            .trim_end_matches('/');
+        // A task with no tool of its own has one thing to produce. It is
+        // asked for under its shape, not through a tool to hand it in:
+        // measured on Claude Haiku 5.5, the tool costs 375 tokens a call
+        // before a word of the task, the shape 188. Where the shape cannot
+        // be written for the API, the tool is used as before; and so it is
+        // from then on where a server behind `url` refuses a shape, or
+        // where the model declines to answer under this one. (Found with
+        // the same model: a shape with a field named `thoughts` was
+        // declined as "reasoning_extraction" three runs in five, and the
+        // same result asked for through the tool not once in five.)
+        let known = format!("anthropic {base} {}", a.model);
+        let shape = match req.tools {
+            [only] if only.name == "submit" => strict_shape(&only.schema),
+            _ => None,
+        };
+        let this = shape.as_ref().map(|s| format!("{known} {s}"));
+        let barred = {
+            let no = self.shapes.lock().unwrap();
+            no.get(&known) == Some(&0) || this.as_ref().is_some_and(|k| no.get(k) == Some(&0))
+        };
+        let shape = shape.filter(|_| !barred);
+        let first = !req
+            .messages
+            .iter()
+            .any(|m| matches!(m, Msg::Assistant { .. }));
+        match (self.anthropic_as(req, base, shape.as_ref()), this) {
+            (Err(e), Some(this)) if shape.is_some() && first => {
+                let key = if e.starts_with("HTTP 400") {
+                    known
+                } else if e.starts_with("the model declined") {
+                    this
+                } else {
+                    return Err(e);
+                };
+                self.shapes.lock().unwrap().insert(key, 0);
+                self.anthropic_as(req, base, None)
+            }
+            (other, _) => other,
+        }
+    }
+
+    fn anthropic_as(
+        &self,
+        req: &TurnRequest,
+        base: &str,
+        shape: Option<&Value>,
+    ) -> Result<Turn, String> {
+        let a = req.agent;
         let messages: Vec<Value> = req
             .messages
             .iter()
@@ -475,24 +578,34 @@ impl LiveHost {
                     json!({"role": "assistant", "content": [{"type": "text", "text": "(nothing)"}]})
                 }
                 Msg::Assistant { raw, .. } => json!({"role": "assistant", "content": raw}),
+                // Under a shape nothing was called: what the engine says of
+                // the answer is said in words.
+                Msg::ToolResults(rs) if shape.is_some() => json!({"role": "user", "content": format!(
+                    "{}\n\nAnswer again, in the same shape.",
+                    rs.iter().map(|r| r.content.as_str()).collect::<Vec<_>>().join("\n\n")
+                )}),
                 Msg::ToolResults(rs) => json!({"role": "user", "content": rs.iter().map(|r| json!({
                     "type": "tool_result", "tool_use_id": r.id, "content": r.content, "is_error": r.is_error,
                 })).collect::<Vec<_>>()}),
             })
             .collect();
-        let tools: Vec<Value> = req
-            .tools
-            .iter()
-            .map(
-                |t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}),
-            )
-            .collect();
         let mut body = json!({
             "model": a.model,
             "max_tokens": a.max_tokens.unwrap_or(16000),
             "messages": messages,
-            "tools": tools,
         });
+        match shape {
+            Some(schema) => {
+                body["output_config"] = json!({"format": {"type": "json_schema", "schema": schema}})
+            }
+            None => {
+                body["tools"] = req
+                    .tools
+                    .iter()
+                    .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}))
+                    .collect();
+            }
+        }
         if !req.system.is_empty() {
             body["system"] = json!(req.system);
         }
@@ -513,14 +626,9 @@ impl LiveHost {
                 body["max_tokens"] = json!(room.max(budget + 2000));
             } else {
                 body["thinking"] = json!({"type": "adaptive"});
-                body["output_config"] = json!({"effort": level});
+                body["output_config"]["effort"] = json!(level);
             }
         }
-        let base = a
-            .url
-            .as_deref()
-            .unwrap_or("https://api.anthropic.com")
-            .trim_end_matches('/');
         let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
         if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
             headers.push(("x-api-key", k));
@@ -555,6 +663,17 @@ impl LiveHost {
                 }),
                 _ => {}
             }
+        }
+        if shape.is_some() {
+            // The answer is the result: it is handed in as it is.
+            let args: Value = serde_json::from_str(turn.text.trim())
+                .map_err(|e| format!("the model's answer is not the JSON asked for ({e})"))?;
+            turn.text.clear();
+            turn.calls = vec![ToolCall {
+                id: "handed_in".into(),
+                name: "submit".into(),
+                args,
+            }];
         }
         Ok(turn)
     }

@@ -86,6 +86,7 @@ def play(work: str, which: str) -> dict:
         out["trace"] = traceback.format_exc().strip().split("\n")[-3:]
     out["calls"] = min(util.calls, util.BUDGET)
     out["answers"] = util.answers
+    out["tokens_in"], out["tokens_out"] = util.tokens["in"], util.tokens["out"]
     out["seconds"] = round(time.time() - began, 1)
     out["printed"] = said.getvalue()[-4000:]
     return out

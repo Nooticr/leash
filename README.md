@@ -358,7 +358,10 @@ told. Braces after the goal take what any task takes (`tools`, `ensure`,
 the lines of their Python ([`compare/`](compare/README.md)); played for
 real they were as wrong as the Python where nothing checks a result, and
 said so no more than it does. Short is for starting; what holds a result is
-still an `ensure`.
+still an `ensure`. The same page has the other face-off: the checks
+written in Python by hand, on Claude Haiku 5.5. It does as well to one run
+in twenty-five, in as many lines and a helper of 58; what the language
+spares is the helper and what its first version got wrong.
 
 **Large texts** (SPEC §6, [`examples/report`](examples/report/main.spina)). A
 long prompt is a text between three quotes, indented with the code and
@@ -953,7 +956,7 @@ SPEC §14 has the full list.
 | `src/offers.rs` | what could be written at a place (completion) |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
-| [`compare/`](compare/README.md) | five published agent workflows in three versions (the published Python, Spina's short forms, Spina with checks), each played for real and marked the same way; and what readers new to the language could and could not read in it |
+| [`compare/`](compare/README.md) | five published agent workflows in four versions (the published Python, Spina's short forms, Python with checks, Spina with checks), each played for real on two models and marked the same way: what was right, what it cost, and what readers new to the language could and could not read in it |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
 
 ```bash
