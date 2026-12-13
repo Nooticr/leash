@@ -1600,7 +1600,7 @@ impl<'a> Typer<'a> {
                 if let Some((_, ty)) = decl.fields.iter().find(|(f, _)| f == name) {
                     return Some(ty.clone());
                 }
-                if name != "exists" {
+                if name != "exists" && crate::members::typed(name, t, 0).is_none() {
                     let known: Vec<&str> = decl.fields.iter().map(|(f, _)| f.as_str()).collect();
                     self.err(
                         line,
@@ -1629,6 +1629,18 @@ impl<'a> Typer<'a> {
             ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
             ("sum", Type::List(inner)) if **inner == Type::Int => Some(Type::Int),
             ("host", Type::Url | Type::Text) => Some(Type::Text),
+            // `.is_empty`, `.to_cents`, `.abs`: the language's own members,
+            // with no value given, read like fields.
+            (_, recv) if crate::members::typed(name, recv, 0).is_some() => {
+                match crate::members::typed(name, recv, 0) {
+                    Some(Ok((_, gives))) => Some(gives),
+                    Some(Err(m)) => {
+                        self.err(line, m);
+                        None
+                    }
+                    None => None,
+                }
+            }
             (_, Type::Named(_)) => None,
             _ => {
                 self.err(line, format!("{} has no `.{name}`", article(t)));
@@ -1850,21 +1862,15 @@ impl<'a> Typer<'a> {
             {
                 self.agent_made(name, args, &[], scopes, locals, line)
             }
-            Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
-                for a in args {
+            Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
+                let f = crate::math::function(name).expect("just asked");
+                for (i, a) in args.iter().enumerate() {
                     let got = self.expr(a, scopes, locals, line);
-                    self.fits(
-                        &got,
-                        &Type::Int,
-                        line,
-                        &format!("a number given to `{name}`"),
-                    );
+                    if let Some((p, kind)) = f.params.get(i) {
+                        self.fits(&got, &kind.ty(), line, &format!("`{p}`, given to `{name}`,"));
+                    }
                 }
-                if name == "range" {
-                    Some(Type::List(Box::new(Type::Int)))
-                } else {
-                    Some(Type::Int)
-                }
+                Some(f.gives.ty())
             }
             Expr::Rule(name, args) => {
                 let rule = self.f.rule(name);
@@ -2476,9 +2482,40 @@ impl<'a> Typer<'a> {
                         };
                     }
                     _ => {
-                        for a in args {
-                            if let Arg::Expr(x) = a {
-                                self.expr(x, scopes, locals, line);
+                        let given: Vec<Ty> = args
+                            .iter()
+                            .map(|a| match a {
+                                Arg::Expr(x) => self.expr(x, scopes, locals, line),
+                                Arg::Lambda(..) => None,
+                            })
+                            .collect();
+                        // `.to_cents()`, `.is_digits()`, `.clamp(0, 10)`: the
+                        // language's own members, as Rust has them.
+                        if let Some(recv) = &of {
+                            if let Some(found) =
+                                crate::members::typed(method, plain(recv), args.len())
+                            {
+                                return match found {
+                                    Ok((params, gives)) => {
+                                        for (i, (g, p)) in given.iter().zip(&params).enumerate() {
+                                            self.fits(
+                                                g,
+                                                p,
+                                                line,
+                                                &format!("value {} given to `.{method}`", i + 1),
+                                            );
+                                        }
+                                        Some(gives)
+                                    }
+                                    Err(m) => {
+                                        self.err(line, m);
+                                        None
+                                    }
+                                };
+                            }
+                            if crate::members::known(method) {
+                                self.err(line, format!("{} has no `.{method}(...)`", article(recv)));
+                                return None;
                             }
                         }
                     }

@@ -377,7 +377,7 @@ impl<'a> Checker<'a> {
             if !seen.insert(&r.name) {
                 self.err(r.line, format!("rule `{}` is declared twice", r.name));
             }
-            if crate::expr::BUILT_IN.contains(&r.name.as_str()) {
+            if crate::math::reserved(&r.name) {
                 self.err(
                     r.line,
                     format!(
@@ -3330,7 +3330,7 @@ impl<'a> Checker<'a> {
             if !seen.insert(&d.name) {
                 self.err(d.line, format!("fn `{}` is declared twice", d.name));
             }
-            if crate::expr::BUILT_IN.contains(&d.name.as_str()) {
+            if crate::math::reserved(&d.name) {
                 self.err(
                     d.line,
                     format!(
@@ -3544,11 +3544,18 @@ impl<'a> Checker<'a> {
             {
                 self.agent_made(name, args, &[], scopes, locals, line)
             }
-            Expr::Rule(name, args) if crate::expr::BUILT_IN.contains(&name.as_str()) => {
-                if args.len() != 2 {
+            Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
+                let f = crate::math::function(name).expect("just asked");
+                if args.len() != f.params.len() {
+                    let takes: Vec<&str> = f.params.iter().map(|p| p.0).collect();
                     self.err(
                         line,
-                        format!("`{name}` takes two numbers, got {}", args.len()),
+                        format!(
+                            "`{name}` takes {} ({}), got {}",
+                            takes.len(),
+                            takes.join(", "),
+                            args.len()
+                        ),
                     );
                 }
                 args.iter()
@@ -3674,6 +3681,11 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
+                    // `.to_cents()`, `.clamp(0, 10)`: a member of the
+                    // language's values; whether this value has it, and
+                    // what it is given, is for the types to say.
+                    _ if crate::members::known(method)
+                        && !args.iter().any(|a| matches!(a, Arg::Lambda(..))) => {}
                     _ if self.f.fns.iter().any(|d| d.method.is_some()) => {
                         let mut has: Vec<&str> = self
                             .f
@@ -3686,14 +3698,14 @@ impl<'a> Checker<'a> {
                         self.err(
                             line,
                             format!(
-                                "`.{method}(...)` does not exist: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take",
+                                "`.{method}(...)` does not exist: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists",
                                 has.join(", ")
                             ),
                         )
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take"),
+                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...)"),
                     ),
                 }
                 self.names(o, scopes, locals, line);

@@ -740,8 +740,13 @@ impl LiveHost {
         // declined as "reasoning_extraction" three runs in five, and the
         // same result asked for through the tool not once in five.)
         let known = format!("anthropic {base} {}", a.model);
-        let shape = match req.tools {
-            [only] if only.name == "submit" => strict_shape(&only.schema),
+        // `calc`, which every task is offered, goes beside the shape: the
+        // model may work a figure out, and then answer under the shape.
+        let submit = req.tools.iter().find(|t| t.name == "submit");
+        let shape = match submit {
+            Some(s) if req.tools.iter().all(|t| t.name == "submit" || t.name == "calc") => {
+                strict_shape(&s.schema)
+            }
             _ => None,
         };
         let this = shape.as_ref().map(|s| format!("{known} {s}"));
@@ -788,9 +793,10 @@ impl LiveHost {
                     json!({"role": "assistant", "content": [{"type": "text", "text": "(nothing)"}]})
                 }
                 Msg::Assistant { raw, .. } => json!({"role": "assistant", "content": raw}),
-                // Under a shape nothing was called: what the engine says of
-                // the answer is said in words.
-                Msg::ToolResults(rs) if shape.is_some() => json!({"role": "user", "content": format!(
+                // Under a shape the answer was not a call: what the engine
+                // says of it is said in words. (What `calc` answered is the
+                // answer to a call, and goes back as one.)
+                Msg::ToolResults(rs) if shape.is_some() && rs.iter().any(|r| r.id == "handed_in") => json!({"role": "user", "content": format!(
                     "{}\n\nAnswer again, in the same shape.",
                     rs.iter().map(|r| r.content.as_str()).collect::<Vec<_>>().join("\n\n")
                 )}),
@@ -804,16 +810,17 @@ impl LiveHost {
             "max_tokens": a.max_tokens.unwrap_or(16000),
             "messages": messages,
         });
+        let tool = |t: &ToolSpec| json!({"name": t.name, "description": t.description, "input_schema": t.schema});
         match shape {
             Some(schema) => {
-                body["output_config"] = json!({"format": {"type": "json_schema", "schema": schema}})
+                body["output_config"] = json!({"format": {"type": "json_schema", "schema": schema}});
+                let beside: Vec<Value> = req.tools.iter().filter(|t| t.name != "submit").map(tool).collect();
+                if !beside.is_empty() {
+                    body["tools"] = json!(beside);
+                }
             }
             None => {
-                body["tools"] = req
-                    .tools
-                    .iter()
-                    .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}))
-                    .collect();
+                body["tools"] = req.tools.iter().map(tool).collect();
             }
         }
         if !req.system.is_empty() {
@@ -873,7 +880,7 @@ impl LiveHost {
                 _ => {}
             }
         }
-        if shape.is_some() {
+        if shape.is_some() && turn.calls.is_empty() {
             // The answer is the result: it is handed in as it is.
             let args: Value = serde_json::from_str(turn.text.trim())
                 .map_err(|e| format!("the model's answer is not the JSON asked for ({e})"))?;

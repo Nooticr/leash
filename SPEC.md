@@ -794,12 +794,29 @@ with no server behind them:
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `calc` | `expression: Text` (numbers, `+ - * / %`, brackets) | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`). A division with no end is cut after twelve places and ends in `...`. Numbers too large to hold exactly are an error, never a rounded answer |
+| `calc` | `expression: Text`: numbers, `+ - * / %`, `^` (a whole power), brackets; `round(x, places)` (a half away from zero), `floor`, `ceil`, `abs`, `min`, `max`, `sum(a, b, ...)`; dates written `YYYY-MM-DD` (`2027-03-30 + 15` is a date, `2027-04-05 - 2027-03-30` a number of days), `add_days`, `days_between`, `weekday` | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`), or a date, or a day's name. A division with no end is cut after twelve places and ends in `...`. Numbers too large to hold exactly are an error, never a rounded answer |
 | `sum` | `numbers: List<Int>` | `Int` |
 | `word_count` | `text: Text` | `Int` |
 | `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text`: the text cut to that many words |
 | `contains` | `text: Text, part: Text` | `Bool`, letter for letter |
+
+**Every model task is offered `calc`**, whether the program names the
+engine's tools or not: a figure a task writes and was not given (a total, a
+difference, an amount converted, a date some days on) is worked out, not
+guessed. What it answered is in `worked_out`, so a check tells a figure
+worked out from one made up:
+
+```
+ensure memo.numbers.all(n => facts.numbers.contains(n) || worked_out.numbers.contains(n))
+  else "every figure is one the facts give or one calc worked out"
+```
+
+Under Anthropic models a task with no tool of its own is still asked for its
+result under its shape, with `calc` beside it. Two kinds of agent are not
+offered it unless the task names it: small models on the machine itself
+(`provider: local`, `tool_calls: json`), which do best put a task with no
+tool, and remote agents, which work with their own tools.
 
 In a task, `calc` takes the names of the numbers the task can read as well
 as numbers: `order.quantity * order.unit_cents`. A name that is no number
@@ -1463,6 +1480,47 @@ Expressions are pure and small. Anything heavier is a tool.
 Also: `range(1, 5)` (the numbers 1 to 5), `min(a, b)`, `max(a, b)`, `today`
 and `started` (the day and the moment the run began, the same however often it
 is played).
+
+**Math.** Numbers in a program are whole: an amount is held in cents (or
+any unit), so nothing is ever a float, and nothing is ever 0.1 short. The
+functions of the language do the rest:
+
+| Function | Gives |
+|---|---|
+| `abs(n)`, `pow(n, e)` | `Int` |
+| `div_round(a, b)` | `Int`: a / b to the nearest, a half away from zero, as accounts round (`div_round(5, 2)` is 3) |
+| `scaled(text, places)` | `Int?`: the number a text writes, times ten to the places, however it is written: `scaled("1 060,00 €", 2)`, `scaled("£1,340.00", 2)` and `scaled("CHF 1'250.50", 2)` are 106000, 134000 and 125050. Of a comma and a dot, the last is the decimal mark; one alone is, unless exactly three digits follow it and the number does not start with 0. None when there is no number, or one with more decimals than `places` |
+| `decimal(n, places)`, `grouped(n, places)` | `Text`: `decimal(106050, 2)` is `"1060.50"`, `grouped(106050, 2)` is `"1,060.50"` |
+| `add_days(date, n)`, `days_between(a, b)`, `weekday(date)` | on dates written `YYYY-MM-DD`: `add_days("2027-03-30", 15)` is `"2027-04-14"`, `days_between("2027-03-08", "2027-04-05")` is 28, `weekday("2027-04-05")` is `"Monday"` |
+| `date_in(text)` | `Text?`: the first date a text writes, however it is written (`"8 mars 2027"`, `"March 5th, 2027"`, `"20.3.2027"`, `"03/30/2027"`, `"2027-03-08"`; month names in English, French, German, Spanish, Italian and Finnish), as `YYYY-MM-DD` |
+| `padded(n, width)` | `Text`: zeros in front up to the width: `padded(7, 3)` is `"007"` |
+| `json(value)` | `Text`: any value written as JSON, a text quoted and escaped |
+| `json_at(text, path)` | `Text?`: what a JSON text holds at a path: `json_at(rates, "to_eur_per_100.USD")` is `"92"` |
+| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header (quoted fields read), and its header |
+| `labelled(text, label)` | `Text?`: what follows a label on the first line that starts with it: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"` |
+
+A program's own `fn` of the same name comes first (`range`, `min` and `max`
+cannot be taken).
+
+**`.to_*` and `.is_*`.** As in Rust, what a value turns into and what can be
+asked of it are written after it, with `()` or without when nothing is
+given (`t.is_empty` or `t.is_empty()`). A program's own method of the same
+name comes first.
+
+| On | Asks | Turns into |
+|---|---|---|
+| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`) |
+| date (a text `YYYY-MM-DD`) | | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday` |
+| `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)` |
+| `List<Int>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`) |
+| anything | | `.to_text`, `.to_json` |
+
+```spina
+let total = doc.stated_total.to_cents ?? 0       // "1 060,00 €" is 106000
+let due   = doc.date.to_date?.add_days(doc.net_days)
+let ok    = doc.number.digits.is_digits && total.is_positive
+say "pay {total.to_money} EUR by {due ?? "?"}"
+```
 
 | On | More |
 |---|---|

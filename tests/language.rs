@@ -3127,9 +3127,12 @@ fn the_openai_door_speaks_native_tool_calls() {
     );
     let seen = seen.lock().unwrap();
     let tools = seen[0]["tools"].as_array().unwrap();
-    assert_eq!(tools[0]["function"]["name"], "submit");
+    // `submit`, and `calc`, which every task is offered.
+    let named = |n: &str| tools.iter().find(|t| t["function"]["name"] == n).cloned();
+    assert!(named("calc").is_some(), "{tools:?}");
+    let submit = named("submit").expect("submit is offered");
     assert_eq!(
-        tools[0]["function"]["parameters"]["properties"]["fact"]["required"],
+        submit["function"]["parameters"]["properties"]["fact"]["required"],
         json!(["text", "quote"])
     );
     assert_eq!(seen[0]["reasoning_effort"], "low");
@@ -3163,9 +3166,12 @@ fn the_anthropic_door_asks_for_a_result_under_its_shape_where_a_task_has_no_tool
         r.outcome
     );
     let seen = seen.lock().unwrap();
-    assert!(
-        seen[0].get("tools").is_none(),
-        "no tool is sent: {}",
+    // No tool to hand it in: only `calc`, which every task is offered,
+    // goes beside the shape.
+    assert_eq!(
+        seen[0]["tools"].as_array().map(|t| t.iter().map(|t| t["name"].clone()).collect::<Vec<_>>()),
+        Some(vec![json!("calc")]),
+        "only calc is sent: {}",
         seen[0]
     );
     let shape = &seen[0]["output_config"]["format"];
@@ -3219,7 +3225,7 @@ fn a_server_that_refuses_the_shape_is_handed_the_tool_from_then_on() {
     assert!(seen[0].get("output_config").is_some());
     for later in &seen[1..] {
         assert!(later.get("output_config").is_none(), "{later}");
-        assert_eq!(later["tools"][0]["name"], "submit");
+        assert!(later["tools"].as_array().unwrap().iter().any(|t| t["name"] == "submit"), "{later}");
     }
 }
 
@@ -3254,9 +3260,11 @@ fn a_shape_the_model_declines_to_answer_under_is_asked_for_through_the_tool() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
     assert!(seen[0].get("output_config").is_some());
-    assert_eq!(seen[1]["tools"][0]["name"], "submit");
-    // Another task, another shape: it is asked for under its own.
-    assert!(seen[2].get("tools").is_none(), "{}", seen[2]);
+    assert!(seen[1]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "submit"));
+    // Another task, another shape: it is asked for under its own, with
+    // only `calc` beside it.
+    assert_eq!(seen[2]["tools"].as_array().map(|t| t.len()), Some(1), "{}", seen[2]);
+    assert_eq!(seen[2]["tools"][0]["name"], "calc");
 }
 
 // ------------------------------------------------- nothing in silence
@@ -6827,8 +6835,8 @@ test "today is the day the run began" {
 "#,
     );
     for (expr, why) in [
-        ("range(1)", "takes two numbers"),
-        ("range(\"a\", 3)", "a number given to `range`"),
+        ("range(1)", "`range` takes 2 (from, to), got 1"),
+        ("range(\"a\", 3)", "`from`, given to `range`, is a Text, where an Int is expected"),
         ("[1, 2] + [\"x\"]", "cannot add"),
         ("\"abc\".split(3)", "what `.split` cuts at"),
         ("3.lower", "has no `.lower`"),
@@ -8716,7 +8724,8 @@ fn calc_is_exact_on_whole_numbers_and_says_so_when_it_cannot_be() {
     // Never 0 times 10, never a rounded total.
     assert!(calc("0x10").is_err());
     assert!(calc("1,000 * 2").is_err());
-    assert!(calc("$5 * 2").unwrap_err().contains("`$`"));
+    // A currency sign beside a number is left aside.
+    assert_eq!(calc("$5 * 2"), Ok(json!("10")));
     assert!(calc("é").unwrap_err().contains("`é`"));
     assert!(calc(&format!("{} * {}", "9".repeat(30), "9".repeat(30)))
         .unwrap_err()
@@ -9273,8 +9282,8 @@ workflow main() -> Text {
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     // An agent that calls tools itself is offered the same list every
     // turn: what it thought earlier is bound to the list it was given.
-    assert_eq!(host.offered[0], ["fetch", "submit"]);
-    assert_eq!(host.offered[2], ["fetch", "submit"]);
+    assert_eq!(host.offered[0], ["fetch", "calc", "submit"]);
+    assert_eq!(host.offered[2], ["fetch", "calc", "submit"]);
     // A model that hands in all the same is told what comes first, and the
     // attempt goes on.
     assert!(
@@ -12850,4 +12859,65 @@ workflow main() -> Text {{
         .unwrap()
         .iter()
         .any(|p| p.kind == "run.forked"));
+}
+
+// ---------------------------------------------------------------- members
+
+#[test]
+fn values_have_the_to_and_is_of_rust() {
+    plays(
+        r#"type Doc { name: Text, amount: Text }
+
+fn money(d: Doc) -> Int = d.amount.to_cents.or(0)
+
+workflow main(raw: Text = "1 060,50 €") -> Text {
+  let d = Doc { name: "Halden", amount: raw }
+  let c = money(d)
+  let when = "Received: 8 mars 2027".to_date.or("none")
+  let due = when.add_days(30)
+  let ok = "0042".is_digits && c.is_positive && "".is_empty()
+  return "{c.to_money} {when} {due} {due.weekday} {ok} {c.clamp(0, 100)} {7.padded(3)} {d.to_json.len > 5} {[3, 9, 2].max.or(0)} {"PO-31".strip_prefix("PO-").or("")} {"a b".to_words.len}"
+}
+
+test "members" {
+  run main()
+  expect done
+  expect result == "1,060.50 2027-03-08 2027-04-07 Wednesday true 100 007 true 9 31 2"
+}
+"#,
+    );
+    let wrong = |body: &str, why: &str| {
+        refused(
+            &format!("workflow main(raw: Text = \"x\") -> Text {{\n  let v = {body}\n  return \"{{v}}\"\n}}\n"),
+            why,
+        )
+    };
+    wrong("raw.to_money", "a Text has no `.to_money`");
+    wrong("5.to_date", "an Int has no `.to_date`");
+    wrong("raw.clamp(1)", "a Text has no `.clamp(...)`");
+    wrong("raw.to_scaled(\"2\")", "value 1 given to `.to_scaled` is a Text");
+    wrong("raw.to_cents.is_zero", "which may be none");
+    wrong("7.clamp(1)", "`.clamp` takes 2 value(s), got 1");
+}
+
+#[test]
+fn a_program_method_comes_before_the_language_member_of_its_name() {
+    plays(
+        r#"type Money { cents: Int }
+
+impl Money {
+  fn to_money(self) -> Text = "EUR {self.cents.to_money}"
+}
+
+workflow main() -> Text {
+  let m = Money { cents: 492009 }
+  return m.to_money()
+}
+
+test "own first" {
+  run main()
+  expect result == "EUR 4,920.09"
+}
+"#,
+    );
 }

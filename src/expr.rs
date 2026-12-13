@@ -192,7 +192,11 @@ fn field(v: &Value, name: &str) -> Value {
             let host = authority.rsplit('@').next().unwrap_or("");
             Value::String(host.split(':').next().unwrap_or("").to_string())
         }
-        _ => Value::Null,
+        // `.is_empty`, `.to_cents`, `.abs`: the language's own members.
+        _ => match crate::members::call(name, v, &[]) {
+            Some(Ok(x)) => x,
+            _ => Value::Null,
+        },
     }
 }
 
@@ -622,28 +626,12 @@ pub fn eval(
             let (_, shape) = env.file.variant(name).expect("just found");
             shape_made(shape, args, &[], env, locals, host)?
         }
-        Expr::Rule(name, args) if BUILT_IN.contains(&name.as_str()) => {
+        Expr::Rule(name, args) if is_built_in(name) => {
             let mut given = vec![];
             for a in args {
                 given.push(eval(a, env, locals, host)?);
             }
-            let (Some(a), Some(b)) = (
-                given.first().and_then(|v| v.as_i64()),
-                given.get(1).and_then(|v| v.as_i64()),
-            ) else {
-                return Err(format!("`{name}` takes two whole numbers"));
-            };
-            match name.as_str() {
-                "min" => Value::from(a.min(b)),
-                "max" => Value::from(a.max(b)),
-                _ => {
-                    // A plan stays finite, and readable.
-                    if b.saturating_sub(a) >= 10_000 {
-                        return Err(format!("`range({a}, {b})` is more than 10000 numbers"));
-                    }
-                    Value::Array((a..=b).map(Value::from).collect())
-                }
-            }
+            crate::math::call(name, &given)?
         }
         // `senior(company)`: an agent, given its inputs in order. `senior()`
         // is the agent as a workflow around gave it its inputs, or else
@@ -1023,7 +1011,21 @@ pub fn eval(
                         _ => return Err("`.at` needs a list".into()),
                     }
                 }
-                _ => return Err(format!("unknown method `.{method}`")),
+                _ => {
+                    let mut given = vec![];
+                    for a in args {
+                        match a {
+                            Arg::Expr(x) => given.push(eval(x, env, locals, host)?),
+                            Arg::Lambda(..) => {
+                                return Err(format!("`.{method}` takes no `x => ...`"))
+                            }
+                        }
+                    }
+                    match crate::members::call(method, &recv, &given) {
+                        Some(r) => r?,
+                        None => return Err(format!("unknown method `.{method}`")),
+                    }
+                }
             }
         }
     })
@@ -1766,6 +1768,11 @@ pub fn matches_text(e: &Expr) -> bool {
 /// The functions the language has of its own: `range(1, 5)`, `min(a, b)`,
 /// `max(a, b)`. A `rule` cannot take one of these names.
 pub const BUILT_IN: [&str; 3] = ["range", "min", "max"];
+
+/// A function of the language (`abs`, `scaled`, `add_days`...): see `math`.
+pub fn is_built_in(name: &str) -> bool {
+    crate::math::function(name).is_some()
+}
 
 /// The rules a condition asks, through its `&&`, `||` and `!`: what must be
 /// spelled out to whoever is held to it, a name alone saying nothing.

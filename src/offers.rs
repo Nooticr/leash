@@ -359,7 +359,10 @@ fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
         ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
         ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
         (n, Type::Tuple(parts)) => n.parse::<usize>().ok().and_then(|i| parts.get(i)).cloned(),
-        _ => None,
+        _ => match crate::members::typed(name, t, 0) {
+            Some(Ok((_, gives))) => Some(gives),
+            _ => None,
+        },
     }
 }
 
@@ -522,6 +525,13 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
             }
         }
         _ => {}
+    }
+    // `.to_cents`, `.is_digits`, `.abs`: the language's own members.
+    let plain_t = plain(t);
+    if !matches!(plain_t, Type::Optional(_) | Type::Tuple(_)) {
+        for (name, gives, _, takes) in crate::members::of_type(plain_t) {
+            out.add(name, if takes { METHOD } else { FIELD }, &gives);
+        }
     }
     out.add("exists", FIELD, "Bool");
 }

@@ -1602,6 +1602,11 @@ impl File {
             .iter()
             .flat_map(|e| e.apis.iter().chain(&e.contracts))
             .find(|t| t.name == short)
+            // Every model task can work a figure out: `calc` is the
+            // engine's, named or not.
+            .or_else(|| {
+                (name == "calc" || name == "spina.calc").then(crate::builtin::calc_contract)
+            })
     }
     pub fn verified_only(&self) -> bool {
         self.policy
@@ -1613,6 +1618,7 @@ impl File {
             .iter()
             .find(|e| e.names.iter().any(|n| n == short))
             .map(|e| format!("{}.{short}", e.name))
+            .or_else(|| (short == "calc").then(|| "spina.calc".to_string()))
     }
 }
 

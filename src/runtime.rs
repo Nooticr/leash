@@ -3186,12 +3186,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             system.push(note);
         }
         let system = system.join("\n\n");
+        let task_tools = offered_tools(t, agent);
         self.emit(
             a,
             p,
             "task.started",
             attempt,
-            json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": t.tools}),
+            json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools}),
         );
 
         // The agent is handed what its task speaks of, not the whole room:
@@ -3227,7 +3228,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect(),
         );
         let mut tools: Vec<ToolSpec> = vec![];
-        for short in &t.tools {
+        for short in &task_tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
             // A tool held to a contract is described by the program. What
             // its server says of it never reaches the agent: a description
@@ -3313,7 +3314,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         );
         let mut prompt = if plain {
             can_read.trim_start().to_string()
-        } else if agent.provider == "anthropic" && tools.len() == 1 {
+        } else if agent.provider == "anthropic"
+            && tools.iter().all(|t| t.name == "submit" || t.name == "calc")
+        {
             // No tool of its own: its answer is the result, held to a shape
             // (or handed in through `submit`, where the shape cannot be).
             // Asked for in words instead, with no shape (tried on Claude
@@ -3947,7 +3950,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // attempt to step out of bounds: it is told so, with what it
                 // does have, and the attempt goes on.
                 if self.file.full_tool(&call.name).is_none() {
-                    let mut have: Vec<&str> = t.tools.iter().map(String::as_str).collect();
+                    let mut have: Vec<&str> = task_tools.iter().map(String::as_str).collect();
                     if owed.is_empty() {
                         have.push("submit");
                     }
@@ -3961,7 +3964,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     results.push(ToolResult {
                         id: call.id.clone(),
                         name: call.name.clone(),
-                        content: if t.tools.is_empty() {
+                        content: if task_tools.is_empty() {
                             format!(
                                 "There is no tool `{}`, and this task has no tool to look anything up. \
                                  Write the result yourself and hand it in with `submit`.",
@@ -3979,7 +3982,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     certain = true;
                     continue;
                 }
-                if !t.tools.contains(&call.name) {
+                if !task_tools.contains(&call.name) {
                     self.emit(a, p, "tool.denied", attempt, json!({"tool": call.name}));
                     return Err(Fault::Attempt(
                         format!("called `{}`, which this task may not use", call.name),
@@ -5723,6 +5726,22 @@ fn turn_print(
         "{system}\u{0}{goal}\u{0}{messages:?}\u{0}{names:?}\u{0}{stuck}"
     ));
     h.iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The tools a task's agent is offered: those the task names, and `calc`.
+/// A model writes figures it was not given (a total, a difference, a date
+/// some days on); with `calc` at hand, and `worked_out` holding what it
+/// answered, a check can tell a figure worked out from one made up. Small
+/// models on the machine itself (`local`, or `tool_calls: json`) are put a
+/// task with no tool as plainly as can be, and get `calc` only when the
+/// task names it; a remote agent works with its own tools.
+fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
+    let mut out = t.tools.clone();
+    let small = agent.provider == "local" || agent.tool_calls.as_deref() == Some("json");
+    if !small && agent.provider != "remote" && !out.iter().any(|n| n == "calc") {
+        out.push("calc".into());
+    }
+    out
 }
 
 /// A turn as the journal holds it, whole.

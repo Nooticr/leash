@@ -644,6 +644,20 @@ speech_to_text`.
 **Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
 counts, cutting a text to a length, finding a word: things a small model gets
 wrong and a program gets right. No server, no key, no lock.
+Every model task is offered `calc` without asking: exact sums, rounding as
+accounts round, and dates (`round(2645.71 * 0.92, 2)`, `2027-03-30 + 15`).
+What it answered is in `worked_out`, so a check can tell a figure worked out
+from one made up. The program does the same math itself: `scaled("1 060,00
+€", 2)` is 106000 cents, `div_round`, `grouped(106050, 2)` is `"1,060.50"`,
+`add_days`, `days_between`, `weekday`, `date_in("8 mars 2027")`, `csv_rows`,
+`json_at`. And as in Rust, values have their `.to_*` and `.is_*`:
+
+```
+let total = doc.stated_total.to_cents ?? 0        // "1 060,00 €" is 106000
+let due   = doc.date.to_date?.add_days(doc.net_days)
+say "pay {total.to_money} by {due ?? "?"}"         // "pay 1,060.00 by 2027-04-07"
+if doc.iban.is_blank || !doc.number.is_digits { ... }
+```
 
 ```
 use tools { calc, word_count }

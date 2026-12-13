@@ -21,7 +21,7 @@ fn table() -> Vec<Entry> {
     vec![
         (
             "calc",
-            "Work out a sum. Give the whole expression, with numbers and + - * / % and brackets, like \"12 * 899\" or \"(3 + 4) * 2.5\". A number you can read may be written by its name, like \"order.quantity * order.unit_cents\". The answer is exact, decimals included. Use it for every total, never your own arithmetic.",
+            "Work out any figure exactly: give the whole expression, like \"12 * 899\", \"(1340 - 26.80) * 1.17\" or \"round(2645.71 * 0.92, 2)\". It takes numbers, + - * / % and ^ (a power), brackets, round(x, decimals) (a half away from zero), floor, ceil, abs, min, max and sum(a, b, ...), and dates written YYYY-MM-DD: 2027-03-30 + 15 is a date, 2027-04-05 - 2027-03-30 a number of days, weekday(2027-04-05) a day's name. A number you can read may be written by its name, like \"order.quantity * order.unit_cents\". Every answer is exact. Use it for every figure you write that you were not given, never your own arithmetic.",
             vec![("expression", text())],
             Type::Text,
         ),
@@ -98,6 +98,19 @@ fn table() -> Vec<Entry> {
             Type::Bool,
         ),
     ]
+}
+
+/// `calc` as every model task is offered it, whether or not the program
+/// named the engine's tools: a figure a task writes and was not given is
+/// worked out, never guessed.
+pub fn calc_contract() -> &'static ApiTool {
+    static CALC: std::sync::OnceLock<ApiTool> = std::sync::OnceLock::new();
+    CALC.get_or_init(|| {
+        endpoint(&["calc".to_string()], 0)
+            .expect("calc is one of them")
+            .contracts
+            .remove(0)
+    })
 }
 
 pub fn names() -> Vec<&'static str> {
@@ -294,25 +307,74 @@ fn written(v: Num) -> String {
     out
 }
 
-/// Arithmetic that is exact: on whole numbers and on decimals alike.
+/// What a part of a sum is: a number, or a date (a day count), or the name
+/// of a weekday, which is only ever the whole answer.
+#[derive(Clone)]
+enum V {
+    N(Num),
+    Date(i64),
+    Day(&'static str),
+}
+
+const ONLY: &str = "only numbers, + - * / % ^, brackets, dates written YYYY-MM-DD, and round, floor, ceil, abs, min, max, sum, add_days, days_between, weekday";
+
+/// A whole number of it, if it is one.
+fn whole(v: &Num) -> Option<i128> {
+    (v.d == 1).then_some(v.n)
+}
+
+/// Rounded to `places` decimals, a half away from zero; or down or up.
+fn rounded(v: Num, places: i128, how: char) -> Result<Num, String> {
+    if !(0..=12).contains(&places) {
+        return Err("round to between 0 and 12 decimals".into());
+    }
+    let scale = 10i128.pow(places as u32);
+    let top = v.n.checked_mul(scale).ok_or(TOO_LARGE)?;
+    let q = match how {
+        'r' => crate::math::div_round(top, v.d).ok_or(TOO_LARGE)?,
+        'f' => top.div_euclid(v.d),
+        _ => -((-top).div_euclid(v.d)),
+    };
+    num(q, scale).ok_or_else(|| TOO_LARGE.to_string())
+}
+
+/// Arithmetic that is exact: on whole numbers and on decimals alike, with
+/// rounding as accounts round, and on dates.
 fn calc(src: &str, reads: &Value) -> Result<String, String> {
     struct P<'r> {
         s: Vec<char>,
         i: usize,
         reads: &'r Value,
     }
+    fn n(v: V, what: &str) -> Result<Num, String> {
+        match v {
+            V::N(x) => Ok(x),
+            V::Date(_) => Err(format!("{what} takes numbers, and was given a date")),
+            V::Day(_) => Err(format!("{what} takes numbers, and was given a day of the week")),
+        }
+    }
+    fn date(v: V, what: &str) -> Result<i64, String> {
+        match v {
+            V::Date(d) => Ok(d),
+            _ => Err(format!("{what} takes a date written YYYY-MM-DD")),
+        }
+    }
+    /// + and - also move a date by days, and take one date from another.
+    fn add(a: V, op: char, b: V) -> Result<V, String> {
+        match (a, b) {
+            (V::N(a), V::N(b)) => apply(a, op, b).map(V::N),
+            (V::Date(d), V::N(k)) => {
+                let k = whole(&k).and_then(|k| i64::try_from(k).ok()).ok_or("a date moves by a whole number of days")?;
+                Ok(V::Date(if op == '+' { d + k } else { d - k }))
+            }
+            (V::N(k), V::Date(d)) if op == '+' => add(V::Date(d), '+', V::N(k)),
+            (V::Date(a), V::Date(b)) if op == '-' => Ok(V::N(Num { n: (a - b) as i128, d: 1 })),
+            _ => Err("dates can be moved by days (2027-03-30 + 15) or taken one from another (2027-04-05 - 2027-03-30), nothing else".into()),
+        }
+    }
     impl P<'_> {
         /// `order.quantity`: a number the task can read, by its name.
-        fn named(&mut self) -> Result<Num, String> {
-            let start = self.i;
-            while self
-                .s
-                .get(self.i)
-                .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
-            {
-                self.i += 1;
-            }
-            let name: String = self.s[start..self.i].iter().collect();
+        fn named(&mut self, name: String) -> Result<V, String> {
             let name = name.trim_end_matches('.').to_string();
             let mut at = self.reads;
             for part in name.split('.') {
@@ -336,6 +398,9 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                 }
                 _ => return Err(format!("`{name}` is not a number")),
             };
+            if let Some(d) = crate::math::day_number(&text) {
+                return Ok(V::Date(d));
+            }
             // Read as it would be if it had been written in the sum.
             let mut inner = P {
                 s: text.chars().collect(),
@@ -352,29 +417,30 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
         }
 
         fn ws(&mut self) {
-            while self.s.get(self.i).is_some_and(|c| c.is_whitespace()) {
+            // A currency sign beside a number says nothing to a sum.
+            while self.s.get(self.i).is_some_and(|c| c.is_whitespace() || matches!(c, '€' | '$' | '£')) {
                 self.i += 1;
             }
         }
-        fn expr(&mut self, depth: u32) -> Result<Num, String> {
+        fn expr(&mut self, depth: u32) -> Result<V, String> {
             let mut v = self.term(depth)?;
             loop {
                 self.ws();
                 match self.s.get(self.i) {
                     Some(&op @ ('+' | '-')) => {
                         self.i += 1;
-                        v = apply(v, op, self.term(depth)?)?;
+                        v = add(v, op, self.term(depth)?)?;
                     }
                     _ => return Ok(v),
                 }
             }
         }
-        fn term(&mut self, depth: u32) -> Result<Num, String> {
-            let mut v = self.factor(depth)?;
+        fn term(&mut self, depth: u32) -> Result<V, String> {
+            let mut v = self.power(depth)?;
             loop {
                 self.ws();
                 let op = match self.s.get(self.i) {
-                    Some('*' | '×') => '*',
+                    Some('*' | '×') if self.s.get(self.i + 1) != Some(&'*') => '*',
                     Some('/' | '÷') => '/',
                     Some('%') => '%',
                     // "12 x 899", as people write it: only with a space
@@ -383,10 +449,110 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                     _ => return Ok(v),
                 };
                 self.i += 1;
-                v = apply(v, op, self.factor(depth)?)?;
+                let what = format!("`{op}`");
+                v = V::N(apply(n(v, &what)?, op, n(self.power(depth)?, &what)?)?);
             }
         }
-        fn factor(&mut self, depth: u32) -> Result<Num, String> {
+        /// `2 ^ 10` or `2 ** 10`: a whole power, taken before * and /.
+        fn power(&mut self, depth: u32) -> Result<V, String> {
+            let base = self.factor(depth)?;
+            self.ws();
+            let two = self.s.get(self.i) == Some(&'*') && self.s.get(self.i + 1) == Some(&'*');
+            if self.s.get(self.i) != Some(&'^') && !two {
+                return Ok(base);
+            }
+            self.i += if two { 2 } else { 1 };
+            let b = n(base, "`^`")?;
+            let e = n(self.power(depth + 1)?, "`^`")?;
+            let e = whole(&e).filter(|e| (0..=200).contains(e)).ok_or("a power is a whole number from 0 to 200")?;
+            let mut out = Num { n: 1, d: 1 };
+            for _ in 0..e {
+                out = apply(out, '*', b)?;
+            }
+            Ok(V::N(out))
+        }
+        fn args(&mut self, depth: u32) -> Result<Vec<V>, String> {
+            // The bracket has been read.
+            let mut out = vec![];
+            loop {
+                self.ws();
+                if self.s.get(self.i) == Some(&')') && out.is_empty() {
+                    self.i += 1;
+                    return Ok(out);
+                }
+                out.push(self.expr(depth + 1)?);
+                self.ws();
+                match self.s.get(self.i) {
+                    Some(',' | ';') => self.i += 1,
+                    Some(')') => {
+                        self.i += 1;
+                        return Ok(out);
+                    }
+                    _ => return Err("a bracket is never closed".into()),
+                }
+            }
+        }
+        fn function(&mut self, name: &str, depth: u32) -> Result<V, String> {
+            let given = self.args(depth)?;
+            let count = |k: usize| -> Result<(), String> {
+                if given.len() == k {
+                    Ok(())
+                } else {
+                    Err(format!("`{name}` takes {k} value(s), got {}", given.len()))
+                }
+            };
+            let what = format!("`{name}`");
+            Ok(match name {
+                "round" | "floor" | "ceil" => {
+                    if given.is_empty() || given.len() > 2 {
+                        return Err(format!("`{name}` takes a number and, if you like, how many decimals: {name}(2.345, 2)"));
+                    }
+                    let places = match given.get(1) {
+                        Some(p) => whole(&n(p.clone(), &what)?).ok_or("the decimals are a whole number")?,
+                        None => 0,
+                    };
+                    V::N(rounded(n(given[0].clone(), &what)?, places, name.chars().next().unwrap_or('r'))?)
+                }
+                "abs" => {
+                    count(1)?;
+                    let v = n(given[0].clone(), &what)?;
+                    V::N(Num { n: v.n.checked_abs().ok_or(TOO_LARGE)?, d: v.d })
+                }
+                "min" | "max" | "sum" => {
+                    if given.is_empty() {
+                        return Err(format!("`{name}` takes at least one number"));
+                    }
+                    let mut it = given.into_iter();
+                    let mut acc = n(it.next().expect("one at least"), &what)?;
+                    for x in it {
+                        let x = n(x, &what)?;
+                        acc = match name {
+                            "sum" => apply(acc, '+', x)?,
+                            _ => {
+                                let below = apply(acc, '-', x)?.n < 0;
+                                if (name == "min") == below { acc } else { x }
+                            }
+                        };
+                    }
+                    V::N(acc)
+                }
+                "add_days" => {
+                    count(2)?;
+                    add(V::Date(date(given[0].clone(), &what)?), '+', given[1].clone())?
+                }
+                "days_between" => {
+                    count(2)?;
+                    let (a, b) = (date(given[0].clone(), &what)?, date(given[1].clone(), &what)?);
+                    V::N(Num { n: (b - a) as i128, d: 1 })
+                }
+                "weekday" => {
+                    count(1)?;
+                    V::Day(crate::math::weekday(date(given[0].clone(), &what)?))
+                }
+                _ => unreachable!("asked for by name"),
+            })
+        }
+        fn factor(&mut self, depth: u32) -> Result<V, String> {
             self.ws();
             if depth > 50 {
                 return Err("too many brackets".into());
@@ -394,7 +560,8 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
             match self.s.get(self.i).copied() {
                 Some('-') => {
                     self.i += 1;
-                    apply(Num { n: 0, d: 1 }, '-', self.factor(depth + 1)?)
+                    let v = n(self.factor(depth + 1)?, "`-`")?;
+                    apply(Num { n: 0, d: 1 }, '-', v).map(V::N)
                 }
                 Some('+') => {
                     self.i += 1;
@@ -411,6 +578,14 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                     Ok(v)
                 }
                 Some(c) if c.is_ascii_digit() || c == '.' => {
+                    // 2027-03-30: a date.
+                    let ten: String = self.s[self.i..].iter().take(10).collect();
+                    if let Some(d) = crate::math::day_number(&ten) {
+                        if !self.s.get(self.i + 10).is_some_and(|c| c.is_ascii_digit()) {
+                            self.i += 10;
+                            return Ok(V::Date(d));
+                        }
+                    }
                     let start = self.i;
                     while self
                         .s
@@ -434,13 +609,33 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                     let under = 10i128.checked_pow(part.len() as u32);
                     top.zip(under)
                         .and_then(|(n, d)| num(n, d))
+                        .map(V::N)
                         .ok_or_else(|| TOO_LARGE.to_string())
                 }
-                // A name where a number goes: read from what the task can read.
-                Some(c) if c.is_alphabetic() || c == '_' => self.named(),
-                Some(c) => Err(format!(
-                    "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
-                )),
+                // A function, or a name where a number goes: read from
+                // what the task can read.
+                Some(c) if c.is_alphabetic() || c == '_' => {
+                    let start = self.i;
+                    while self
+                        .s
+                        .get(self.i)
+                        .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+                    {
+                        self.i += 1;
+                    }
+                    let name: String = self.s[start..self.i].iter().collect();
+                    let at = self.i;
+                    self.ws();
+                    let fun = ["round", "floor", "ceil", "abs", "min", "max", "sum", "add_days", "days_between", "weekday"];
+                    if self.s.get(self.i) == Some(&'(') && fun.contains(&name.as_str()) {
+                        self.i += 1;
+                        return self.function(&name, depth + 1);
+                    }
+                    self.i = at;
+                    self.named(name)
+                }
+                Some(',') => Err("write numbers without a thousands mark: 1340.50, not 1,340.50".into()),
+                Some(c) => Err(format!("`{c}` is not part of a sum: {ONLY}")),
                 None => Err("the expression stops too early".into()),
             }
         }
@@ -456,11 +651,17 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
     let v = p.expr(0)?;
     p.ws();
     if let Some(c) = p.s.get(p.i) {
-        return Err(format!(
-            "`{c}` is not part of a sum: only numbers, + - * / % and brackets"
-        ));
+        return Err(if *c == ',' {
+            "write numbers without a thousands mark: 1340.50, not 1,340.50".into()
+        } else {
+            format!("`{c}` is not part of a sum: {ONLY}")
+        });
     }
-    Ok(written(v))
+    Ok(match v {
+        V::N(x) => written(x),
+        V::Date(d) => crate::math::iso(d),
+        V::Day(name) => name.to_string(),
+    })
 }
 
 /// The sums that can be made of two of the numbers a task can read, each
@@ -514,4 +715,43 @@ fn numbers_in(v: &Value, under: &str) -> Vec<String> {
     }
     out.truncate(12);
     out
+}
+
+#[cfg(test)]
+mod math_tests {
+    use super::calc;
+    use serde_json::json;
+
+    #[test]
+    fn calc_does_the_math_a_workflow_needs() {
+        let c = |e: &str| calc(e, &json!({"due": "2027-04-30", "qty": 300}));
+        for (e, want) in [
+            ("round(2645.71 * 0.92, 2)", "2434.05"),
+            ("round((1340 - 26.80) * 1.17, 2)", "1536.44"),
+            ("round(2.5)", "3"),
+            ("round(-2.5)", "-3"),
+            ("floor(2.99)", "2"),
+            ("ceil(2.01)", "3"),
+            ("2 ^ 10", "1024"),
+            ("2 ** 3 * 2", "16"),
+            ("min(3, 1.5, 2)", "1.5"),
+            ("max(3, 1.5, 2)", "3"),
+            ("sum(1060, 1567.80, 2360.72)", "4988.52"),
+            ("abs(-4.5)", "4.5"),
+            ("2027-03-30 + 15", "2027-04-14"),
+            ("2027-04-05 - 2027-03-08", "28"),
+            ("add_days(2027-03-08, 30)", "2027-04-07"),
+            ("days_between(2027-04-05, due)", "25"),
+            ("weekday(2027-04-05)", "Monday"),
+            ("qty * 4.75", "1425"),
+            ("€12.50 * 2", "25"),
+            ("12 * 899", "10788"),
+            ("10 / 4", "2.5"),
+        ] {
+            assert_eq!(c(e).as_deref(), Ok(want), "{e}");
+        }
+        assert!(c("1,340.00 * 2").unwrap_err().contains("thousands"));
+        assert!(c("2027-03-30 * 2").is_err());
+        assert!(c("round(1, 2, 3)").is_err());
+    }
 }
