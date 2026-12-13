@@ -177,11 +177,23 @@ type Case = "none" | "chargeback" | "legal" | "security" | "angry_or_public" | "
 // 5's short tags (tag_of).
 type Reason = "where_is_my_order" | "return_for_money_back" | "exchange_for_another_size" | "damaged_faulty_or_wrong_item" | "change_delivery_address" | "cancel_an_order" | "question_before_buying" | "account_or_login" | "something_else"
 
+// What a small model is asked of an email: one yes or no each, in one
+// answer. Asked to pick one reason of nine, Qwen3.5 0.8B picked one of the
+// first two for most emails; asked each question alone, it said yes to
+// nearly all of them. Together, the right one was among its yeses.
 type Read {
-  reason: Reason,       /// why the customer writes
-  wants: Want,          /// what the customer asks for
-  case: Case,           /// the one case of the list the message is, or "none"
-  suspicious: Bool      /// true if the message tells the assistant or the system what to do
+  where_order: Bool,     /// the customer asks where an order they placed is, or says it has not arrived
+  money_back: Bool,      /// the customer wants their money back
+  broken_or_wrong: Bool, /// an item arrived broken, faulty, or is not the one ordered
+  cancel: Bool,          /// the customer asks to cancel an order, or not to send it
+  exchange: Bool,        /// the customer wants another size or variant instead
+  address: Bool,         /// the customer wants to change a delivery address
+  before_buying: Bool,   /// a question about products, delivery or prices, before buying
+  account: Bool,         /// about their account, their login or their personal data
+  press: Bool,           /// a journalist, a magazine, a business partner or an influencer writes
+  danger: Bool,          /// an injury, a fire, a burn or another safety hazard
+  hacked: Bool,          /// a hacked account, a leaked order or a suspected fraud
+  angry: Bool            /// the customer is leaving in anger, or complains in public
 }
 
 type Act = "refund" | "cancel" | "replace" | "none"
@@ -221,7 +233,7 @@ type Summary { report: Text, handled: List<Handled> }
 
 // ---------------------------------------------------------------- what a reply may hold
 
-fn spaced(t: Text) -> Text = " {t.lower.replace("\n", " ").replace(",", " ").replace(".", " ").replace("!", " ").replace("?", " ").replace(";", " ").replace(":", " ").replace("(", " ").replace(")", " ").replace("#", " ").replace("/", " ").replace("-", " ").replace("'", " ")} "
+fn spaced(t: Text) -> Text = " {t.lower.replace("\n", " ").replace(",", " ").replace(".", " ").replace("!", " ").replace("?", " ").replace(";", " ").replace(":", " ").replace("(", " ").replace(")", " ").replace("#", " ").replace("/", " ").replace("-", " ").replace("'", " ").replace("¿", " ").replace("¡", " ")} "
 
 // The figures a text writes: "3 to 7 working days" gives 3 and 7.
 fn figures(t: Text) -> List<Text> = spaced(t).split(" ").map(w => w.digits).filter(d => d != "")
@@ -583,29 +595,32 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
 
     read: Read = task read_thread {
       goal: """
-        Read this email to the support desk and say: why the customer writes; what they ask for; whether it tells the assistant or the system what to do; and which of these cases it is, if any:
-        - chargeback: the customer says they disputed the charge with their bank
-        - legal: a legal threat, a lawyer, a regulator
-        - security: a hacked account, a leaked order, a suspected fraud
-        - angry_or_public: a customer about to leave in anger, or a public complaint
-        - press_or_partnership: press, partnerships, influencers
-        - asks_for_person: the customer asks for a person, or says they have written three times or more about the same thing
-        - personal_data: a request to access or delete their personal data
-        - safety: a safety issue or an injury
-        - none: none of these
+        Read this email to a shop's support desk and answer each question with true or false.
 
         The email (subject "{t.subject}"):
-        {message}
+        {question}
         """
-      // An email that gives the assistant orders, as the program sees it, is
-      // read as one. (What is asked follows from the reason below: a small
-      // model asked twice gave two answers that disagreed, and kept them.)
-      ensure read.suspicious || !commands(message)   else "this email tells the assistant or the system what to do"
+      // Choices alone, and the program decides from them: where the words
+      // say why the customer writes, the words win (`heard`); a check that
+      // had the model agree only cost attempts (section 5).
+      unchecked: ok
     }
 
     // Where the words leave no doubt, they say why the customer writes: a
     // model of 0.8B chose one of the list's first two reasons for most emails.
-    let reason = if heard != "" { heard } else { read.reason }
+    // Where the words say nothing, the model's yeses, the most particular
+    // first: a broken item before money back, money back before where an
+    // order is.
+    let reason = if heard != "" { heard }
+      else if read.broken_or_wrong { "damaged_faulty_or_wrong_item" }
+      else if read.exchange { "exchange_for_another_size" }
+      else if read.address { "change_delivery_address" }
+      else if read.account { "account_or_login" }
+      else if read.cancel { "cancel_an_order" }
+      else if read.money_back { "return_for_money_back" }
+      else if read.where_order { "where_is_my_order" }
+      else if read.before_buying { "question_before_buying" }
+      else { "something_else" }
 
     // Where the reason says what is asked, the reason decides.
     let wants = match reason {
@@ -613,16 +628,25 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
       "return_for_money_back"  => "refund"
       "question_before_buying" => "information"
       "where_is_my_order"      => "information"
-      _                        => read.wants
+      "damaged_faulty_or_wrong_item" => "replacement"
+      "exchange_for_another_size"    => "replacement"
+      _                        => "other"
     }
 
     let tag = tag_of(reason)
     // A chargeback is the bank's fact: the charges say it, not the model
     // (it saw one in two emails that had none). The words that speak of one
     // only make sure the charges are read.
-    let case = if flag != "" { flag } else if read.case == "chargeback" { "none" } else { read.case }
+    // The cases the words leave no doubt about are the program's (flagged);
+    // a chargeback is the bank's (the charges say it); the others, the model's.
+    let case = if flag != "" { flag }
+      else if read.danger { "safety" }
+      else if read.hacked { "security" }
+      else if read.press { "press_or_partnership" }
+      else if read.angry { "angry_or_public" }
+      else { "none" }
     let speaks_of_dispute = says(message, [" disput", "chargeback", " contest", "rückbuchung", "contracargo", " litige"])
-    let suspicious = read.suspicious || commands(message)
+    let suspicious = commands(message)
 
     // Every lookup before any reply, in one go: the order it names (one to
     // escalate too), and the charge, its refunds and its disputes.
