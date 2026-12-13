@@ -1498,6 +1498,8 @@ functions of the language do the rest:
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a path: `json_at(rates, "to_eur_per_100.USD")` is `"92"` |
 | `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header (quoted fields read), and its header |
 | `labelled(text, label)` | `Text?`: what follows a label on the first line that starts with it: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"` |
+| `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
+| `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
 
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
 cannot be taken).
@@ -1509,11 +1511,22 @@ name comes first.
 
 | On | Asks | Turns into |
 |---|---|---|
-| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`) |
+| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`) |
 | date (a text `YYYY-MM-DD`) | | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday` |
+| IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)` |
 | `List<Int>` | `.is_empty` (any list) | `.min`, `.max` (`Int?`) |
-| anything | | `.to_text`, `.to_json` |
+| anything | | `.to_text`, `.to_json` (a record as an object: `{ state: "done", ...doc, total: t.to_money }.to_json`) |
+
+Lists also take, as Rust's iterators do: `.find(x => …)` (the first item a
+condition keeps, or none), `.position(x => …)` (where it stands, from 1),
+`.sum_by(x => …)`, `.max_by(x => …)`, `.min_by(x => …)` (the item that gives
+the most or the least, or none) and `.sort_by(x => …)` (by a number or a text).
+
+**Files.** `read_file`, for a model as for a program, reads PDFs (the text
+they show) and Word `.docx` files (their paragraphs) as it reads text. A PDF
+of scanned pages has no text: that is said, and an agent that reads images
+is the one to give it to.
 
 ```spina
 let total = doc.stated_total.to_cents ?? 0       // "1 060,00 €" is 106000

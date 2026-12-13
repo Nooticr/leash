@@ -12945,3 +12945,38 @@ test "own first" {
 "#,
     );
 }
+
+#[test]
+fn files_are_read_where_they_are_needed_pdf_and_word_included() {
+    let p = Program::load("tests/files/main.spina").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    assert!(!reports.is_empty());
+    for r in reports {
+        assert!(r.failures.is_empty(), "{}", r.failures.join("\n"));
+    }
+    // The model's own tool reads them the same way.
+    let root = std::path::Path::new("tests/files");
+    let pdf = spina::files::call(
+        "read_file",
+        &json!({"path": "data/invoice.pdf"}),
+        Some(root),
+        false,
+    )
+    .expect("a file tool")
+    .expect("read");
+    assert!(
+        pdf.as_str()
+            .unwrap()
+            .contains("IBAN: GB82 WEST 1234 5698 7654 32"),
+        "{pdf}"
+    );
+    // Outside the program's directory, nothing is read.
+    refused_at_run("read(\"../Cargo.toml\")");
+}
+
+fn refused_at_run(e: &str) {
+    let src = format!("workflow main() -> Text {{\n  return {e}\n}}\n\ntest \"t\" {{\n  run main()\n  expect done\n}}\n");
+    let p = accepted(&src);
+    let reports = p.test();
+    assert!(reports.iter().any(|r| !r.failures.is_empty()), "read: {e}");
+}

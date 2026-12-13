@@ -13,6 +13,7 @@ ureq = { version = "2", features = ["json", "native-certs"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
+pdf-extract = "0.12.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

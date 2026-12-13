@@ -200,6 +200,72 @@ fn field(v: &Value, name: &str) -> Value {
     }
 }
 
+/// `.sum_by`, `.max_by`, `.min_by` and `.sort_by`, given what each item
+/// gave: numbers to add; numbers, or texts, to compare.
+fn lambda_member(method: &str, keyed: Vec<(Value, Value)>) -> Result<Value, String> {
+    use std::cmp::Ordering;
+    match method {
+        "find" | "position" => Ok(Value::Null),
+        "sum_by" => {
+            let mut total = 0i64;
+            for (k, _) in &keyed {
+                let n = k
+                    .as_i64()
+                    .ok_or_else(|| format!("`.sum_by` adds numbers, and was given {k}"))?;
+                total = total
+                    .checked_add(n)
+                    .ok_or("`.sum_by`: the sum is too large")?;
+            }
+            Ok(Value::from(total))
+        }
+        _ => {
+            let order = |a: &Value, b: &Value| -> Result<Ordering, String> {
+                match (a, b) {
+                    (Value::Number(_), Value::Number(_)) => {
+                        Ok(a.as_i64().unwrap_or(0).cmp(&b.as_i64().unwrap_or(0)))
+                    }
+                    (Value::String(x), Value::String(y)) => Ok(x.cmp(y)),
+                    _ => Err(format!(
+                        "`.{method}` compares numbers or texts, and was given {a} and {b}"
+                    )),
+                }
+            };
+            if method == "sort_by" {
+                let mut err = None;
+                let mut keyed = keyed;
+                keyed.sort_by(|(a, _), (b, _)| {
+                    order(a, b).unwrap_or_else(|e| {
+                        err.get_or_insert(e);
+                        Ordering::Equal
+                    })
+                });
+                if let Some(e) = err {
+                    return Err(e);
+                }
+                return Ok(Value::Array(keyed.into_iter().map(|(_, v)| v).collect()));
+            }
+            let mut best: Option<(Value, Value)> = None;
+            for (k, v) in keyed {
+                let better = match &best {
+                    None => true,
+                    Some((b, _)) => {
+                        let o = order(&k, b)?;
+                        if method == "max_by" {
+                            o == Ordering::Greater
+                        } else {
+                            o == Ordering::Less
+                        }
+                    }
+                };
+                if better {
+                    best = Some((k, v));
+                }
+            }
+            Ok(best.map(|(_, v)| v).unwrap_or(Value::Null))
+        }
+    }
+}
+
 fn boolean(v: Value, what: &str) -> Result<bool, String> {
     v.as_bool()
         .ok_or_else(|| format!("{what} is {v}, not true or false"))
@@ -631,7 +697,22 @@ pub fn eval(
             for a in args {
                 given.push(eval(a, env, locals, host)?);
             }
-            crate::math::call(name, &given)?
+            match crate::math::reads_files(name) {
+                // `read("data/policy.md")`: kept to the program's directory,
+                // as the engine's file tools are.
+                Some(tool) => {
+                    let key = if tool == "find_files" {
+                        "pattern"
+                    } else {
+                        "path"
+                    };
+                    let args = serde_json::json!({ key: given[0].clone() });
+                    crate::files::call(tool, &args, env.file.root.as_deref(), false)
+                        .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
+                        .map_err(|e| format!("`{name}`: {e}"))?
+                }
+                None => crate::math::call(name, &given)?,
+            }
         }
         // `senior(company)`: an agent, given its inputs in order. `senior()`
         // is the agent as a workflow around gave it its inputs, or else
@@ -878,6 +959,37 @@ pub fn eval(
                         }
                     }
                     Value::Array(out)
+                }
+                // As Rust's iterators have them: the first item a condition
+                // keeps, or where it stands; a sum, the largest, the
+                // smallest or an order by what each item gives.
+                (
+                    "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by",
+                    [Arg::Lambda(p, body)],
+                ) => {
+                    let Value::Array(items) = recv else {
+                        return Err(format!("`.{method}` needs a list"));
+                    };
+                    let mut keyed = vec![];
+                    for it in items {
+                        locals.push((p.clone(), it.clone()));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        let k = r?;
+                        if matches!(method.as_str(), "find" | "position") {
+                            if boolean(k, "the condition")? {
+                                return Ok(if method == "find" {
+                                    it
+                                } else {
+                                    Value::from(keyed.len() as i64 + 1)
+                                });
+                            }
+                            keyed.push((Value::Null, it));
+                            continue;
+                        }
+                        keyed.push((k, it));
+                    }
+                    lambda_member(method, keyed)?
                 }
                 ("count", [Arg::Lambda(p, body)]) => {
                     let Value::Array(items) = recv else {

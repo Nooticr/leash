@@ -56,6 +56,11 @@ const MEMBERS: &[M] = &[
     M { name: "is_date", on: On::Text, params: &[], gives: G::Bool, says: "it is a date written YYYY-MM-DD" },
     M { name: "is_email", on: On::Text, params: &[], gives: G::Bool, says: "it is an email address (one @, a dot after it, no space)" },
     M { name: "is_url", on: On::Text, params: &[], gives: G::Bool, says: "it is a web address (http:// or https://, no space)" },
+    M { name: "is_decimal", on: On::Text, params: &[P::Int], gives: G::Bool, says: "it is digits, then perhaps a dot and at most so many decimals: \"18.50\".is_decimal(2)" },
+    M { name: "is_iban", on: On::Text, params: &[], gives: G::Bool, says: "it is an IBAN, spaces aside: its country's length and its check digits (mod 97) hold" },
+    M { name: "to_iban", on: On::Text, params: &[], gives: G::MaybeText, says: "the first IBAN it writes, checked, in capitals and without spaces: \"IBAN: gb82 west 1234 5698 7654 32\" is \"GB82WEST12345698765432\"; none if it writes none that holds" },
+    M { name: "iban_country", on: On::Text, params: &[], gives: G::MaybeText, says: "the country of an IBAN, its first two letters (\"FR\"), or none when it is not one" },
+    M { name: "iban_printed", on: On::Text, params: &[], gives: G::MaybeText, says: "an IBAN as it is printed, in groups of four: \"GB82 WEST 1234 5698 7654 32\", or none when it is not one" },
     M { name: "is_upper", on: On::Text, params: &[], gives: G::Bool, says: "it has letters, all of them capitals" },
     M { name: "is_lower", on: On::Text, params: &[], gives: G::Bool, says: "it has letters, none of them capitals" },
     // Text: what it turns into.
@@ -67,6 +72,7 @@ const MEMBERS: &[M] = &[
     M { name: "to_lower", on: On::Text, params: &[], gives: G::Text, says: "in small letters" },
     M { name: "to_words", on: On::Text, params: &[], gives: G::TextList, says: "its words, cut at spaces and line breaks" },
     M { name: "to_chars", on: On::Text, params: &[], gives: G::TextList, says: "its characters, one by one" },
+    M { name: "without", on: On::Text, params: &[P::Text], gives: G::Text, says: "without any of the characters given: \"1 060,00\".without(\" ,.\") is \"106000\"" },
     M { name: "digits", on: On::Text, params: &[], gives: G::Text, says: "its digits alone: \"1 060,00\" is \"106000\"" },
     M { name: "trim_start", on: On::Text, params: &[], gives: G::Text, says: "without the spaces in front" },
     M { name: "trim_end", on: On::Text, params: &[], gives: G::Text, says: "without the spaces behind" },
@@ -255,6 +261,30 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     && t.len() > 8
                     && !t.chars().any(char::is_whitespace),
             ),
+            "is_decimal" => Value::Bool({
+                let places = int_arg(0)?;
+                match t.split_once('.') {
+                    None => t.is_digits_only(),
+                    Some((w, f)) => {
+                        w.is_digits_only() && f.is_digits_only() && f.len() as i64 <= places
+                    }
+                }
+            }),
+            "without" => {
+                let gone = text_arg(0)?;
+                Value::String(t.chars().filter(|c| !gone.contains(*c)).collect())
+            }
+            "is_iban" => Value::Bool(iban(t).is_some()),
+            "to_iban" => some(iban_in(t).map(Value::String)),
+            "iban_country" => some(iban(t).map(|i| Value::String(i[..2].to_string()))),
+            "iban_printed" => some(iban(t).map(|i| {
+                let groups: Vec<String> = i
+                    .as_bytes()
+                    .chunks(4)
+                    .map(|c| String::from_utf8_lossy(c).into_owned())
+                    .collect();
+                Value::String(groups.join(" "))
+            })),
             "is_upper" => {
                 Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_lowercase()))
             }
@@ -360,6 +390,169 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     Err(format!("`.{name}` cannot be asked of {recv}"))
 }
 
+/// How long an IBAN is in each country that has them (ISO 13616).
+const IBAN_LENGTHS: &[(&str, usize)] = &[
+    ("AD", 24),
+    ("AE", 23),
+    ("AL", 28),
+    ("AT", 20),
+    ("AZ", 28),
+    ("BA", 20),
+    ("BE", 16),
+    ("BG", 22),
+    ("BH", 22),
+    ("BI", 27),
+    ("BR", 29),
+    ("BY", 28),
+    ("CH", 21),
+    ("CR", 22),
+    ("CY", 28),
+    ("CZ", 24),
+    ("DE", 22),
+    ("DJ", 27),
+    ("DK", 18),
+    ("DO", 28),
+    ("EE", 20),
+    ("EG", 29),
+    ("ES", 24),
+    ("FI", 18),
+    ("FK", 18),
+    ("FO", 18),
+    ("FR", 27),
+    ("GB", 22),
+    ("GE", 22),
+    ("GI", 23),
+    ("GL", 18),
+    ("GR", 27),
+    ("GT", 28),
+    ("HR", 21),
+    ("HU", 28),
+    ("IE", 22),
+    ("IL", 23),
+    ("IQ", 23),
+    ("IS", 26),
+    ("IT", 27),
+    ("JO", 30),
+    ("KW", 30),
+    ("KZ", 20),
+    ("LB", 28),
+    ("LC", 32),
+    ("LI", 21),
+    ("LT", 20),
+    ("LU", 20),
+    ("LV", 21),
+    ("LY", 25),
+    ("MC", 27),
+    ("MD", 24),
+    ("ME", 22),
+    ("MK", 19),
+    ("MN", 20),
+    ("MR", 27),
+    ("MT", 31),
+    ("MU", 30),
+    ("NI", 28),
+    ("NL", 18),
+    ("NO", 15),
+    ("OM", 23),
+    ("PK", 24),
+    ("PL", 28),
+    ("PS", 29),
+    ("PT", 25),
+    ("QA", 29),
+    ("RO", 24),
+    ("RS", 22),
+    ("RU", 33),
+    ("SA", 24),
+    ("SC", 31),
+    ("SD", 18),
+    ("SE", 24),
+    ("SI", 19),
+    ("SK", 24),
+    ("SM", 27),
+    ("SO", 23),
+    ("ST", 25),
+    ("SV", 28),
+    ("TL", 23),
+    ("TN", 24),
+    ("TR", 26),
+    ("UA", 29),
+    ("VA", 22),
+    ("VG", 24),
+    ("XK", 20),
+    ("YE", 30),
+];
+
+/// The IBAN a text is, spaces and dashes aside, in capitals; None when its
+/// length is not its country's or its check digits do not hold.
+pub fn iban(t: &str) -> Option<String> {
+    let s: String = t
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect::<String>()
+        .to_uppercase();
+    if s.len() < 5 || !s.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let (country, check) = (&s[..2], &s[2..4]);
+    let len = IBAN_LENGTHS.iter().find(|(c, _)| *c == country)?.1;
+    if s.len() != len || !check.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    // The four first characters put last, each letter a number (A is 10):
+    // what the whole makes, divided by 97, leaves 1.
+    let mut rest = 0u32;
+    for c in s[4..].chars().chain(s[..4].chars()) {
+        let v = c.to_digit(36)?;
+        rest = if v >= 10 {
+            (rest * 100 + v) % 97
+        } else {
+            (rest * 10 + v) % 97
+        };
+    }
+    (rest == 1).then_some(s)
+}
+
+/// The first IBAN a text writes, however it spaces it.
+fn iban_in(t: &str) -> Option<String> {
+    let chars: Vec<char> = t.chars().collect();
+    for start in 0..chars.len() {
+        // Where one may begin: two capitals or small letters, then two digits,
+        // not inside a word.
+        let at = |i: usize| chars.get(start + i).copied().unwrap_or(' ');
+        if !(at(0).is_ascii_alphabetic() && at(1).is_ascii_alphabetic())
+            || !(at(2).is_ascii_digit() && at(3).is_ascii_digit())
+            || (start > 0 && chars[start - 1].is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let mut compact = String::new();
+        for &c in &chars[start..] {
+            if c.is_ascii_alphanumeric() {
+                compact.push(c);
+            } else if c != ' ' && c != '-' {
+                break;
+            }
+            if compact.len() > 34 {
+                break;
+            }
+            if let Some(found) = iban(&compact) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+trait DigitsOnly {
+    fn is_digits_only(&self) -> bool;
+}
+
+impl DigitsOnly for str {
+    fn is_digits_only(&self) -> bool {
+        !self.is_empty() && self.chars().all(|c| c.is_ascii_digit())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,12 +577,53 @@ mod tests {
         assert_eq!(ask("digits", json!("CHF 1'250.50"), &[]), json!("125050"));
         assert_eq!(ask("is_digits", json!("0042"), &[]), json!(true));
         assert_eq!(ask("is_digits", json!(""), &[]), json!(false));
+        assert_eq!(ask("is_decimal", json!("18.50"), &[json!(2)]), json!(true));
+        assert_eq!(ask("is_decimal", json!("1.555"), &[json!(2)]), json!(false));
+        assert_eq!(ask("is_decimal", json!("5."), &[json!(2)]), json!(false));
+        assert_eq!(ask("is_decimal", json!("12"), &[json!(2)]), json!(true));
+        assert_eq!(
+            ask("without", json!("1'060,00"), &[json!("',.")]),
+            json!("106000")
+        );
         assert_eq!(ask("is_date", json!("2027-02-30"), &[]), json!(false));
         assert_eq!(
             ask("is_email", json!("compta@corvel.example"), &[]),
             json!(true)
         );
         assert_eq!(ask("is_upper", json!("JURA IMPORTS AG"), &[]), json!(true));
+        assert_eq!(
+            ask("is_iban", json!("GB82 WEST 1234 5698 7654 32"), &[]),
+            json!(true)
+        );
+        assert_eq!(
+            ask("is_iban", json!("GB82 WEST 1234 5698 7654 33"), &[]),
+            json!(false)
+        );
+        assert_eq!(
+            ask("is_iban", json!("FR14 2004 1010 0505 0001 3M02 606"), &[]),
+            json!(true)
+        );
+        assert_eq!(
+            ask("is_iban", json!("CH93 0076 2011 6238 5295 7"), &[]),
+            json!(true)
+        );
+        assert_eq!(
+            ask(
+                "to_iban",
+                json!("Pay to IBAN: de89 3704 0044 0532 0130 00, thank you"),
+                &[]
+            ),
+            json!("DE89370400440532013000")
+        );
+        assert_eq!(ask("to_iban", json!("no bank details"), &[]), Value::Null);
+        assert_eq!(
+            ask("iban_country", json!("DE89370400440532013000"), &[]),
+            json!("DE")
+        );
+        assert_eq!(
+            ask("iban_printed", json!("DE89370400440532013000"), &[]),
+            json!("DE89 3704 0044 0532 0130 00")
+        );
         assert_eq!(
             ask("find", json!("été en août"), &[json!("août")]),
             json!(8)

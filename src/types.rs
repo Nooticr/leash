@@ -2345,6 +2345,61 @@ impl<'a> Typer<'a> {
                             item.map(|t| Type::List(Box::new(t)))
                         };
                     }
+                    (
+                        "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by",
+                        [Arg::Lambda(p, body)],
+                    ) => {
+                        let item = match &of {
+                            Some(Type::List(inner)) => Some((**inner).clone()),
+                            Some(other) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.{method}` goes through a list, and this is {}",
+                                        article(other)
+                                    ),
+                                );
+                                None
+                            }
+                            None => None,
+                        };
+                        locals.push((p.clone(), item.clone()));
+                        let made = self.expr(body, scopes, locals, line);
+                        locals.pop();
+                        let what = format!("what `.{method}` is given for each item");
+                        return match method.as_str() {
+                            "find" | "position" => {
+                                self.boolean(&made, line, &format!("the condition of `.{method}`"));
+                                if method == "find" {
+                                    item.map(|t| Type::Optional(Box::new(t)))
+                                } else {
+                                    Some(Type::Optional(Box::new(Type::Int)))
+                                }
+                            }
+                            "sum_by" => {
+                                self.fits(&made, &Type::Int, line, &what);
+                                Some(Type::Int)
+                            }
+                            _ => {
+                                if let Some(k) = made.as_ref().map(plain) {
+                                    if !matches!(k, Type::Int | Type::Text) {
+                                        self.err(
+                                            line,
+                                            format!(
+                                                "{what} is {}: it compares numbers or texts",
+                                                article(k)
+                                            ),
+                                        );
+                                    }
+                                }
+                                if method == "sort_by" {
+                                    item.map(|t| Type::List(Box::new(t)))
+                                } else {
+                                    item.map(|t| Type::Optional(Box::new(t)))
+                                }
+                            }
+                        };
+                    }
                     ("count", [Arg::Lambda(p, body)]) => {
                         let item = match &of {
                             Some(Type::List(inner)) => Some((**inner).clone()),

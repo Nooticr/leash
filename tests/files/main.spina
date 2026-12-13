@@ -1,0 +1,11 @@
+// Files read where they are needed: a PDF and a Word file, by their text.
+workflow main() -> Text {
+  let inv = read("data/invoice.pdf")
+  let cn = read("data/credit.docx")
+  let all = files("data/*")
+  return "{labelled(inv, "Total").or("")} | {inv.to_iban.or("none")} | {inv.to_date.or("")} | {cn.lines.last.or("")} | {all.len} {file_exists("data/x.pdf")}"
+}
+test "files" {
+  run main()
+  expect result == "GBP 1,340.00 | GB82WEST12345698765432 | 2027-03-12 | Amount: EUR 120,00 & no VAT | 2 false"
+}

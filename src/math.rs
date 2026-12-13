@@ -31,6 +31,7 @@ pub enum Kind {
     IntList,
     Rows,
     TextList,
+    Bool,
     /// Any value at all.
     Any,
 }
@@ -45,6 +46,7 @@ impl Kind {
             Kind::MaybeText => Type::Optional(Box::new(Type::Text)),
             Kind::Rows => Type::List(Box::new(Type::List(Box::new(Type::Text)))),
             Kind::TextList => Type::List(Box::new(Type::Text)),
+            Kind::Bool => Type::Bool,
             Kind::Any => Type::Param("T".into()),
         }
     }
@@ -73,7 +75,22 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "csv_rows", params: &[("text", Text)], gives: Rows, says: "the rows of a CSV text under its header, each a list of its fields (quoted fields read whole, blank lines left out)" },
     Function { name: "csv_header", params: &[("text", Text)], gives: TextList, says: "the names in the first row of a CSV text" },
     Function { name: "labelled", params: &[("text", Text), ("label", Text)], gives: MaybeText, says: "what follows a label on the first line that starts with it: labelled(email, \"Received\") reads \"Received: 2027-03-09\" as \"2027-03-09\"; none if no line starts with it" },
+    // Files of the program's directory, read where they are needed.
+    Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs" },
+    Function { name: "files", params: &[("pattern", Text)], gives: TextList, says: "the paths of the program's files that match a pattern, * for any characters: files(\"data/invoices/*\")" },
+    Function { name: "file_exists", params: &[("path", Text)], gives: Bool, says: "whether a file or folder of the program's directory exists" },
 ];
+
+/// The functions that read the program's files, each with the engine's
+/// file tool that does it.
+pub fn reads_files(name: &str) -> Option<&'static str> {
+    match name {
+        "read" => Some("read_file"),
+        "files" => Some("find_files"),
+        "file_exists" => Some("file_exists"),
+        _ => None,
+    }
+}
 
 pub fn function(name: &str) -> Option<&'static Function> {
     FUNCTIONS.iter().find(|f| f.name == name)

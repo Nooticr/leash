@@ -96,6 +96,95 @@ fn inside(root: &Path, given: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// A file read as text: a text file as it is, a PDF by the text it shows,
+/// a Word file (`.docx`) by its paragraphs.
+pub fn text_of(path: &str, bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.starts_with(b"%PDF") {
+        return pdf_text(path, &bytes);
+    }
+    if bytes.starts_with(b"PK\x03\x04") {
+        if let Some(t) = docx_text(&bytes) {
+            return Ok(t);
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        format!("`{path}` is not a text file (text, PDF and Word .docx files are read)")
+    })
+}
+
+/// The text a PDF shows, page after page. One that holds only pictures of
+/// pages (a scan) shows none: that is said, rather than an empty text.
+fn pdf_text(path: &str, bytes: &[u8]) -> Result<String, String> {
+    // A PDF the reader cannot follow ends in an error, not in a stopped run.
+    let read = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(bytes));
+    let t = match read {
+        Ok(Ok(t)) => t,
+        Ok(Err(e)) => return Err(format!("`{path}`: the PDF could not be read: {e}")),
+        Err(_) => return Err(format!("`{path}`: the PDF could not be read")),
+    };
+    // Lines as the pages set them, without the blank runs between.
+    let mut out = String::new();
+    let mut blank = 0;
+    for line in t.lines().map(str::trim_end) {
+        if line.trim().is_empty() {
+            blank += 1;
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(if blank > 0 { "\n\n" } else { "\n" });
+        }
+        blank = 0;
+        out.push_str(line);
+    }
+    if out.trim().is_empty() {
+        return Err(format!(
+            "`{path}` is a PDF with no text in it (pictures of pages, perhaps a scan): give it to an agent that reads images"
+        ));
+    }
+    Ok(out)
+}
+
+/// The paragraphs of a Word file, one a line; None when it is another zip.
+fn docx_text(bytes: &[u8]) -> Option<String> {
+    use std::io::Read;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .ok()?
+        .read_to_string(&mut xml)
+        .ok()?;
+    let mut out = String::new();
+    let mut rest = xml.as_str();
+    while let Some(i) = rest.find('<') {
+        let Some(j) = rest[i..].find('>') else { break };
+        let tag = &rest[i + 1..i + j];
+        let after = &rest[i + j + 1..];
+        let name = tag.split([' ', '/']).next().unwrap_or("");
+        match name {
+            "w:t" if !tag.ends_with('/') => {
+                let end = after.find("</w:t>").unwrap_or(after.len());
+                out.push_str(&unescape(&after[..end]));
+                rest = &after[end..];
+                continue;
+            }
+            "w:tab" => out.push('\t'),
+            "w:br" | "w:cr" => out.push('\n'),
+            "" if tag == "/w:p" => out.push('\n'),
+            _ => {}
+        }
+        rest = after;
+    }
+    Some(out.trim_end().to_string())
+}
+
+fn unescape(t: &str) -> String {
+    t.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
 fn relative(root: &Path, p: &Path) -> String {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     p.strip_prefix(&root)
@@ -163,8 +252,7 @@ pub fn call(
                 ));
             }
             let bytes = std::fs::read(&p).map_err(|e| format!("`{}`: {e}", text("path")))?;
-            let t = String::from_utf8(bytes)
-                .map_err(|_| format!("`{}` is not a text file", text("path")))?;
+            let t = text_of(&text("path"), bytes)?;
             Ok(json!(if t.chars().count() > MOST_TEXT {
                 let kept: String = t.chars().take(MOST_TEXT).collect();
                 format!("{kept}\n… (cut: more than {MOST_TEXT} characters)")

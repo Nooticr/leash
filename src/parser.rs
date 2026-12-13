@@ -5020,6 +5020,12 @@ impl<'s> Parser<'s> {
                 self.bump();
                 let mut items = vec![];
                 while !self.is_sym("}") {
+                    // `{ ...doc, file: f }`: every field of a value, then more.
+                    if self.eat_sym("...") {
+                        items.push(StructItem::Spread(self.expr()?));
+                        self.eat_sym(",");
+                        continue;
+                    }
                     let f = self.ident()?;
                     self.expect_sym(":")?;
                     items.push(StructItem::Field(f, self.expr()?));

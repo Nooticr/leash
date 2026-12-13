@@ -3652,6 +3652,8 @@ impl<'a> Checker<'a> {
                     "all" | "any" | "filter" | "map" if lambda => {}
                     "all" | "any" | "filter" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
                     "map" => self.err(line, "`.map` takes what each item becomes: `.map(x => ...)`".into()),
+                    "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by" if lambda => {}
+                    "sum_by" | "max_by" | "min_by" | "sort_by" | "position" => self.err(line, format!("`.{method}` takes what each item gives: `.{method}(x => ...)`")),
                     "count" if lambda => {}
                     "count" => self.err(line, "`.count` takes a condition: `.count(x => ...)`".into()),
                     "or" | "split" | "take" | "skip" | "first_words" | "pieces" | "section" if value => {}

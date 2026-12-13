@@ -34,6 +34,10 @@ pub const OWN_METHODS: [&str; 18] = [
     "skip",
 ];
 
+/// The language's methods that take `x => ...` and that came later: a
+/// program may still have a method of the name, called with values.
+pub const LAMBDA_METHODS: [&str; 6] = ["find", "position", "sum_by", "max_by", "min_by", "sort_by"];
+
 /// How many types one program may make from those that take types: more
 /// is a type that makes a larger one of itself without end.
 const MOST_TYPES: usize = 2000;
@@ -475,6 +479,8 @@ pub fn mark(e: &mut Expr, file: &File, next: &mut usize) {
     match e {
         Expr::Call(_, m, args)
             if !OWN_METHODS.contains(&m.as_str())
+                && !(LAMBDA_METHODS.contains(&m.as_str())
+                    && matches!(args.as_slice(), [Arg::Lambda(..)]))
                 && (!file.methods(m).is_empty()
                     || file
                         .traits

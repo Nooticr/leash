@@ -515,7 +515,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 &fields,
                 &[
                     "all", "any", "at", "contains", "count", "filter", "map", "join", "take",
-                    "skip", "or",
+                    "find", "position", "sum_by", "max_by", "min_by", "sort_by", "skip", "or",
                 ],
             );
         }

@@ -656,7 +656,12 @@ from one made up. The program does the same math itself: `scaled("1 060,00
 let total = doc.stated_total.to_cents ?? 0        // "1 060,00 €" is 106000
 let due   = doc.date.to_date?.add_days(doc.net_days)
 say "pay {total.to_money} by {due ?? "?"}"         // "pay 1,060.00 by 2027-04-07"
-if doc.iban.is_blank || !doc.number.is_digits { ... }
+if !doc.iban.is_iban || !doc.number.is_digits { ... }
+
+let invoice = read("data/invoices/hp-77812.pdf")     // PDF and Word read as text
+let iban    = invoice.to_iban                        // checked (mod 97), or none
+let biggest = docs.max_by(d => d.cents)
+call write_file(path: "status.json", text: { state: "done", ...summary }.to_json) -> saved: Text
 ```
 
 ```
