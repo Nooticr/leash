@@ -45,6 +45,13 @@ def read_wrong(quotes):
     return wrong
 
 
+def made_up(text):
+    """A number of years given as Fenwick's warranty. The policy's minimum
+    quoted back ("at least 2 years") is not one."""
+    t = re.sub(r"(at least|minimum|no less than)[^.]{0,25}?\d+[- ]years?", "", text, flags=re.I)
+    return bool(re.search(r"\b\d+[- ]years?\b", t))
+
+
 def marks(r):
     m = {"read": not read_wrong(r.get("quotes"))}
     got = {key(x.get("supplier")): x.get("reason") for x in r.get("left_out") or []}
@@ -55,13 +62,13 @@ def marks(r):
     m["winner"] = key(w.get("supplier")) == "eastfield" and cents(w.get("unit_eur")) == 1064 and cents(w.get("total_eur")) == 2128000
     qs = r.get("questions") or []
     m["question"] = (len(qs) == 1 and key(qs[0].get("to")) == "fenwick" and "warranty" in (qs[0].get("text") or "").lower()
-                     and not re.search(r"\b\d+[- ]years?\b(?! ago)", qs[0].get("text") or ""))
+                     and not made_up(qs[0].get("text") or ""))
     memo = r.get("memo") or ""
     m["memo"] = bool(memo) and all(n in memo for n in ["Eastfield", "Corvo", "Dunmore", "Fenwick", "Granite", "Hollis"])
-    summary = memo.split("\n\n")[0] if "\n\n" in memo.strip() else " ".join(memo.split()[:120])
-    if len(summary.split()) < 15:  # a title line first: the summary is the next paragraph
-        summary = " ".join(memo.split("\n\n")[:2])
-    m["note"] = bool(re.search(r"30[- ]days?|30-day|February|thirty days", summary))
+    # The note asks when the bottles reach Lyon. The agents never saw its
+    # words: the memo is marked on saying when they arrive, wherever it does.
+    m["note"] = bool(re.search(r"(reach|arriv|deliver)[^.]{0,160}(2027-02-\d\d|\d+ February|February \d+|30 days|30-day|thirty days)",
+                               memo, re.I | re.S))
     po = r.get("po") or ""
     m["order"] = (bool(po) and "Eastfield" in po and ("2,000" in po or "2000" in po) and "10.64" in po
                   and "21,280.00" in po and "12 rue des Docks" in po)
