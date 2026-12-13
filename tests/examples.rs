@@ -217,3 +217,19 @@ fn the_two_sides_of_a_door_pass_their_own_tests() {
         serde_json::json!(["strong", "weak"])
     );
 }
+
+#[test]
+fn the_brief_example_passes_its_own_tests() {
+    let program =
+        spina::Program::load("examples/brief").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 2, "the example lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}

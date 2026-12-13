@@ -46,6 +46,10 @@ def once(spina: str, folder: str, inputs: list[str], workflow: list[str] = []) -
     if done:
         out["ok"] = True
         out["result"] = done[-1]["data"].get("output")
+        # What the run said it took with no check of its task reading it.
+        out["unchecked"] = [
+            u["task"] + " " + ", ".join(u["texts"]) for u in done[-1]["data"].get("unchecked", [])
+        ]
     else:
         out["ok"] = False
         out["error"] = (failed[-1]["data"].get("reason") if failed else "the run did not end")

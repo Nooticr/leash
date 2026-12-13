@@ -35,7 +35,7 @@ workflow main(report: Text = "Q3 Performance Summary:\nOur customer satisfaction
   agent: reader
 
   task extract -> metrics: List<Metric> {
-    goal: "List every metric this report gives a current value for: its name, its value as a whole number, and its unit.\n{report}"
+    goal: "List every metric this report gives a current value for: its name, its value as a whole number, and its unit.\n{report}\nIt is accepted only if:\n{checks}"
     ensure metrics.len >= 2                                              else "more than one metric"
     // A number of the report, whole: `report.contains("3")` was passed by
     // "Q3", and a churn of 3% (8 less 5, worked out by the model) with it.

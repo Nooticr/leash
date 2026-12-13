@@ -42,6 +42,7 @@ pub mod testing;
 pub mod tools;
 pub mod tools_lock;
 pub mod types;
+pub mod unchecked;
 pub mod unsaid;
 
 pub use host::{Call, Host};
@@ -896,6 +897,12 @@ pub struct Run {
     pub pending: Vec<Value>,
     /// Events the journal already held when this process started.
     pub resumed_from: usize,
+    /// The texts this run took as they were handed in: no check of their
+    /// task read them (`unchecked: ok` aside). "Done" says nothing of them.
+    pub unchecked: Vec<unchecked::Unchecked>,
+    /// Handlers of the application that failed while the run went on, each
+    /// with what it said.
+    pub handlers_failed: Vec<(String, String)>,
 }
 
 pub struct Engine<'a> {
@@ -1089,10 +1096,17 @@ impl<'a> Engine<'a> {
         if let (Some(why), Outcome::Waiting) = (&refused, &outcome) {
             return Err(why.clone());
         }
+        let unchecked = match outcome {
+            Outcome::Done(_) => rt.journal.with(|j| unchecked::of(&j.events)),
+            _ => vec![],
+        };
+        let handlers_failed = rt.journal.with(|j| unchecked::handlers_failed(&j.events));
         Ok(Run {
             outcome,
             pending: rt.journal.pending(),
             resumed_from,
+            unchecked,
+            handlers_failed,
         })
     }
 }
@@ -1300,6 +1314,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
     // since: anything the run does afterwards means it is no longer held.
     let mut held = Value::Null;
     let mut cancelled = Value::Null;
+    // What a run that ended took as it was handed in.
+    let mut unchecked = Value::Null;
     for ev in &j.events {
         let p = ev["path"].as_str().unwrap_or("").to_string();
         match ev["kind"].as_str().unwrap_or("") {
@@ -1312,6 +1328,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
             "run.done" => {
                 run = "done";
                 output = ev["data"]["output"].clone();
+                unchecked = ev["data"]["unchecked"].clone();
                 continue;
             }
             "run.failed" => {
@@ -1411,6 +1428,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "unread_lines": j.unread,
         "pending": pending, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
+        "unchecked": unchecked,
     }))
 }
 

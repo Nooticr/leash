@@ -32,7 +32,7 @@ workflow main(groups: List<Group> = [
 
   analyses = for group in groups parallel 3 {
     task analyse -> found: Analysis {
-      goal: "Analyze how market changes will impact this stakeholder group: the specific impacts on it, and the actions recommended, the most important first.\n{group.name}: {group.concerns.join("; ")}"
+      goal: "Analyze how market changes will impact this stakeholder group: the specific impacts on it, and the actions recommended, the most important first.\n{group.name}: {group.concerns.join("; ")}\nIt is accepted only if:\n{checks}"
       ensure found.impacts.len >= 3 && found.impacts.len <= 6   else "three to six impacts"
       ensure found.actions.len >= 3 && found.actions.len <= 6   else "three to six actions"
       ensure (found.impacts + found.actions).all(x => x.words >= 6 && x.words <= 60)   else "each is a sentence: six to sixty words"

@@ -37,13 +37,13 @@ workflow main(ticket: Text) -> Text {
   agent: desk
 
   task select -> team: Team {
-    goal: "Which support team should answer this ticket? Consider key terms, user intent, and urgency level.\n{ticket}"
+    goal: "Which support team should answer this ticket? Consider key terms, user intent, and urgency level.\n{ticket}\nIt is accepted only if:\n{checks}"
     ensure team.exists
   }
 
   task answer -> reply: Text {
     system: "{rules(team)}"
-    goal:   "Answer this support ticket. Begin with \"{opening(team)}\"\n{ticket}"
+    goal:   "Answer this support ticket. Begin with \"{opening(team)}\"\n{ticket}\nIt is accepted only if:\n{checks}"
     ensure reply.starts_with(opening(team))   else "the reply begins with \"{opening(team)}\""
     ensure reply.words >= 30                  else "a reply, not a heading"
     ensure reply.words <= 400                 else "at most four hundred words"

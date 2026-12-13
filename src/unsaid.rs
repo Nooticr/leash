@@ -137,9 +137,10 @@ fn steps(
                 };
                 let mut made = vec![];
                 tasks_of(&r.steps, &mut made);
+                // A task whose goal names `{rounds}` says it itself.
                 let told: Vec<String> = made
                     .iter()
-                    .filter(|t| !measures.contains(&&t.out_name))
+                    .filter(|t| !measures.contains(&&t.out_name) && !names(t, "rounds"))
                     .map(|t| format!("`{}`", t.name))
                     .collect();
                 let silent: Vec<String> = made
@@ -201,6 +202,32 @@ fn steps(
     }
 }
 
+/// Whether the task's goal names this value: `{checks}`, `{rounds}`.
+pub fn names(t: &Task, name: &str) -> bool {
+    let mut read = vec![];
+    expr::parts_read(&t.goal, &mut vec![], &mut read);
+    read.iter().any(|n| n == name)
+}
+
+/// The tasks of a `repeat` that the engine tells of its rounds (what the
+/// loop aims for, what the rounds before handed in) though no line of
+/// them says so: not the ones that measure the round's work, which are
+/// told nothing of it, and not the ones whose goal names `{rounds}`.
+pub fn told_unsaid(r: &crate::ast::Repeat) -> Vec<&Task> {
+    let mut aims = vec![];
+    expr::reads(&r.until, &mut vec![], &mut aims);
+    let mut yielded = vec![];
+    yields_read(&r.steps, &mut yielded);
+    let mut made = vec![];
+    tasks_of(&r.steps, &mut made);
+    made.into_iter()
+        .filter(|t| {
+            yielded.is_empty() || !aims.contains(&t.out_name) || yielded.contains(&t.out_name)
+        })
+        .filter(|t| !names(t, "rounds"))
+        .collect()
+}
+
 /// The tasks of these steps, those of the blocks they hold included.
 fn tasks_of<'a>(list: &'a [Step], out: &mut Vec<&'a Task>) {
     for s in list {
@@ -232,6 +259,16 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: Option<&[Action]>) -
                 other => format!("`{}`", expr::type_name(other)),
             }
         ));
+    }
+    if crate::unchecked::bare(t, file) {
+        lines.push(
+            "a run says at its end that no check read it (`unchecked: ok` to mean it)".to_string(),
+        );
+    } else if t.unchecked_ok {
+        lines.push(
+            "`unchecked: ok`: a text no check reads is taken as it comes, and the run does not say so"
+                .to_string(),
+        );
     }
     if t.on_fail.is_none() {
         let theirs = by.and_then(|a| file.agent_policy(a).map(|p| (a, p)));

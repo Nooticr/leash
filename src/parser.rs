@@ -4502,6 +4502,7 @@ impl<'s> Parser<'s> {
             fixes: vec![],
             example: None,
             allow_empty: false,
+            unchecked_ok: false,
             ensures: vec![Ensure::Expr(
                 within,
                 format!("{choice} >= 1 && {choice} <= {count}"),
@@ -4597,6 +4598,7 @@ impl<'s> Parser<'s> {
             fixes: vec![],
             example: None,
             allow_empty: false,
+            unchecked_ok: false,
             ensures: vec![],
             on_fail: None,
             line,
@@ -4627,6 +4629,12 @@ impl<'s> Parser<'s> {
                     return self.err("`empty: ok` is the one thing to say of an empty result");
                 }
                 t.allow_empty = true;
+            } else if self.setting("unchecked")? {
+                if self.ident()? != "ok" {
+                    return self
+                        .err("`unchecked: ok` is the one thing to say of a result no check reads");
+                }
+                t.unchecked_ok = true;
             } else if self.setting("by")? {
                 t.by = Some(self.agent_ref()?);
             } else if self.setting("system")? {
@@ -4661,7 +4669,7 @@ impl<'s> Parser<'s> {
                 t.on_fail = Some(self.actions_block()?);
             } else {
                 return self.err(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `autonomy`, `fix`, `example`, `empty: ok`, `ensure` and `on fail`",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`",
                 );
             }
         }

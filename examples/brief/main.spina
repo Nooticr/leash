@@ -1,0 +1,135 @@
+// A brief written from a page of notes: the facts are read, the brief is
+// planned, its sections are written side by side, and a lead and a title
+// close it. Eight model calls or so, five kinds of task: the size of a
+// small real job. `compare/README.md` says how it went, played ten times
+// and killed ten times.
+//
+//   spina test examples/brief
+//   spina run  examples/brief topic="the third quarter" notes=@examples/brief/notes/q3.md --journal run.jsonl
+//
+// The same line again after a crash goes on from the journal: what was
+// done is not done again.
+
+use roles { owner }
+
+agent writer {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  max_tokens: 4096
+  on fail {
+    retry 2
+    notify owner "The brief could not be written"
+    abort
+  }
+}
+
+type Fact { text: Text, figure: Text }
+
+type Section { title: Text, angle: Text }
+
+// The numbers a text writes, each as it writes it: "6.2% from 7.5%" has
+// 6.2 and 7.5. A year or a count the notes never gave is one of them.
+fn numbers(text: Text) -> List<Text> = "{text} ".replace("%", " ").replace("\n", " ").replace("(", " ").replace(")", " ").replace("-", " ").replace(". ", " ").replace(", ", " ").replace("; ", " ").replace(": ", " ").split(" ").filter(w => ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].any(d => w.starts_with(d)))
+
+main(topic: Text, notes: Text, reader: Text = "the board") -> Text {
+  agent: writer
+
+  task collect -> facts: List<Fact> {
+    goal: "List the facts in these notes that a brief on {topic} needs: each in a sentence of its own words, with its figure exactly as the notes write it (an empty figure where a fact has none).\n{notes}\nThe list is kept only if:\n{checks}"
+    ensure facts.len >= 5                                               else "five facts or more"
+    ensure facts.all(f => f.figure == "" || notes.contains(f.figure))   else "every figure is written exactly as the notes write it"
+    ensure facts.all(f => f.text.words >= 4 && f.text.words <= 40)      else "a fact is a sentence: four to forty words"
+    ensure facts.map(f => f.text.lower).unique.len == facts.len         else "each fact once"
+    ensure facts.all(f => f.figure.words <= 4)                          else "a figure is a number and its unit, not a sentence"
+    ensure facts.all(f => f.text.lower.split(" ").any(w => w.len > 4 && notes.lower.contains(w)))   else "every fact says something the notes say"
+  }
+
+  let listed = facts.map(f => "- {f.text}").join("\n")
+
+  task plan -> sections: List<Section> {
+    goal: "Plan a brief on {topic} for {reader}: three or four sections, each a title and the angle it takes, so that every fact below has a section to go in.\n{listed}\nThe plan is kept only if:\n{checks}"
+    ensure sections.len >= 3 && sections.len <= 4                             else "three or four sections"
+    ensure sections.map(s => s.title.lower).unique.len == sections.len        else "each title once"
+    ensure sections.all(s => s.title.words >= 1 && s.title.words <= 6)        else "a title is one to six words"
+    ensure sections.all(s => s.title.lower != topic.lower)                    else "a section's title, not the brief's"
+    ensure sections.all(s => s.angle.words >= 5 && s.angle.words <= 40)       else "an angle a writer can follow: five to forty words"
+  }
+
+  let written = for s in sections parallel 3 {
+    task write -> body: Text {
+      goal: "Write the section \"{s.title}\" of a brief on {topic} for {reader}. Its angle: {s.angle}\nWork from these facts and no others, and take from them what belongs under this title:\n{listed}\nThe section is kept only if:\n{checks}"
+      ensure body.words >= 50                                    else "fifty words or more"
+      ensure body.words <= 200                                   else "two hundred words at most"
+      ensure !body.contains("#") && !body.contains("**")         else "plain prose: no heading, no bold"
+      ensure numbers(body).all(n => numbers(notes).contains(n))  else "every number in it is a number the notes give"
+    }
+    yield "## {s.title}\n\n{body}"
+  }
+
+  let titles = sections.map(s => s.title).join(", ")
+
+  task lead -> opening: Text {
+    goal: "Write the opening paragraph of a brief on {topic} for {reader}: what the quarter was, and the decisions asked of them. The sections that follow are: {titles}. The facts:\n{listed}\nThe paragraph is kept only if:\n{checks}"
+    ensure opening.words >= 30                                    else "thirty words or more"
+    ensure opening.words <= 110                                   else "a hundred and ten words at most"
+    ensure opening.lines.len == 1                                 else "one paragraph"
+    ensure numbers(opening).all(n => numbers(notes).contains(n))  else "every number in it is a number the notes give"
+  }
+
+  task name -> title: Text {
+    goal: "Give this brief a title.\n{opening}\nThe title is kept only if:\n{checks}"
+    fix: title.trim
+    ensure title.words >= 2 && title.words <= 10   else "two to ten words"
+    ensure !title.ends_with(".")                   else "no full stop"
+    ensure title.lines.len == 1                    else "one line"
+  }
+
+  ensure written.len == sections.len
+  return "# {title}\n\n{opening}\n\n{written.join("\n\n")}"
+}
+
+test "a brief is planned, written side by side and put together" {
+  run main(topic: "the quarter", notes: "Orders rose to 120 from 100. Returns fell to 6%. Two agents left. The lease runs 3 years. A second carrier quoted 5 euros.") as owner
+  task collect returns [
+    { text: "Orders rose over the quarter", figure: "120" },
+    { text: "The return rate fell again", figure: "6%" },
+    { text: "Two support agents left the team", figure: "" },
+    { text: "The lease is renewed for years", figure: "3 years" },
+    { text: "A second carrier gave a quote", figure: "5 euros" }
+  ]
+  task plan returns [
+    { title: "Orders", angle: "what was sold and what came back" },
+    { title: "People", angle: "who left and what that costs the team" },
+    { title: "Decisions", angle: "what the board is asked to settle now" }
+  ]
+  task write returns "Orders rose to 120 over the quarter, and fewer of them came back than before. The team that answers customers lost two of its people and has not replaced them. The lease is settled, and a second carrier has made an offer that the board is asked to weigh before the winter peak, when every late parcel costs a customer."
+  task lead returns "The quarter was a good one for orders and a thin one for the team that serves them. The board is asked to settle two things: a second carrier, and two people to hire."
+  task name returns "  A good quarter, two decisions  "
+  expect done
+  expect result.starts_with("# A good quarter, two decisions\n\nThe quarter was")
+  expect result.headings == ["A good quarter, two decisions", "Orders", "People", "Decisions"]
+}
+
+test "a number the notes do not give is handed back" {
+  run main(topic: "the quarter", notes: "Orders rose to 120 from 100. Returns fell to 6%. Two agents left. The lease runs 3 years. A second carrier quoted 5 euros.") as owner
+  task collect returns [
+    { text: "Orders rose over the quarter", figure: "120" },
+    { text: "The return rate fell again", figure: "6%" },
+    { text: "Two support agents left the team", figure: "" },
+    { text: "The lease is renewed for years", figure: "3 years" },
+    { text: "A second carrier gave a quote", figure: "5 euros" }
+  ]
+  task plan returns [
+    { title: "Orders", angle: "what was sold and what came back" },
+    { title: "People", angle: "who left and what that costs the team" },
+    { title: "Decisions", angle: "what the board is asked to settle now" }
+  ]
+  task write returns "Orders rose to 120 over the quarter, and fewer of them came back than before. The team that answers customers lost two of its people and has not replaced them. The lease is settled, and a second carrier has made an offer that the board is asked to weigh before the winter peak, when every late parcel costs a customer."
+  task lead
+    returns "Orders rose by 20% over the quarter, which nobody wrote down, and the team that serves them grew thin. The board is asked to settle two things: a second carrier, and two people to hire."
+    then returns "The quarter was a good one for orders and a thin one for the team that serves them. The board is asked to settle two things: a second carrier, and two people to hire."
+  task name returns "A good quarter, two decisions"
+  expect done
+  expect event ensure.failed in lead
+}

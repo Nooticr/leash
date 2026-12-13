@@ -26,7 +26,7 @@ workflow main(job: Text = "Implement a Stack with push(x), pop() and getMin(). A
 
   code = repeat up to 4 until report.starts_with("OK") {
     task write -> draft: Text {
-      goal: "Write this in Python, as a class named Stack: {job} Hand in the code alone: no markdown fence, no explanation."
+      goal: "Write this in Python, as a class named Stack: {job} Hand in the code alone: no markdown fence, no explanation.\n{rounds}\nIt is accepted only if:\n{checks}"
       fix: draft.trim
       ensure draft.contains("class Stack")   else "a class named Stack"
       ensure draft.contains("def push") && draft.contains("def pop") && draft.contains("def getMin")   else "the three methods, by their names: push, pop, getMin"
