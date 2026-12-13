@@ -25,7 +25,7 @@ test "a parcel on its way: its status, its carrier and its tracking link, nothin
   tool care_lookup_order returns parcel()
   tool stripe_transactions returns Charges { connected: true, charges: [] }
   tool send_support_reply returns ok()
-  task read_thread returns { language: "en", tag: "wismo", order_number: "1042", wants: "information", case: "none", suspicious: false }
+  task read_thread returns { reason: "where_is_my_order", wants: "information", case: "none", suspicious: false }
   // A week worked out from "2 to 4 working days", then the price of the
   // order: both refused, and the reply tried again.
   task draft_reply returns { reply: "Your order 1042 is with Colissimo and should reach you within a week. The Maison Lumen team", defers: false }
@@ -49,11 +49,14 @@ test "a disputed charge is escalated with a handoff note, never refunded" {
   tool care_lookup_order returns delivered()
   tool stripe_transactions returns Charges { connected: true, charges: [Charge { orderNumber: "1037", amount: "45.00 EUR", date: "2026-11-22", refunded: false, dispute: Dispute { amount: "45.00 EUR", opened: "2026-12-11", reason: "fraudulent", evidenceDue: "2026-12-25" } }] }
   tool care_escalate_thread returns Done { ok: true, status: "awaiting_human", refused: none }
-  task read_thread returns { language: "en", tag: "return-refund", order_number: "1037", wants: "refund", case: "none", suspicious: false }
-  task handoff returns { goal: "A refund for order 1037.", facts: "The charge of 45.00 EUR was disputed on 2026-12-11; evidence due 2026-12-25.", tried: "Nothing yet.", decision_needed: "Whether to contest the dispute.", who: "Finance." }
+  task read_thread returns { reason: "return_for_money_back", wants: "refund", case: "none", suspicious: false }
+  task handoff returns { goal: "A refund for order 1037.", tried: "Nothing yet.", decision_needed: "Whether to contest the dispute." }
   expect done
   expect result.handled.all(h => h.action == "escalate" && h.category == "chargeback" && h.urgency == "high")
   expect result.report.contains("Decision needed: Whether to contest the dispute.")
+  // The facts and who answers are the program's, word for word.
+  expect result.report.contains("disputed at the bank on 2026-12-11, 45.00 EUR, evidence due 2026-12-25")
+  expect result.report.contains("Who should answer: Finance")
 }
 
 test "a refund the owner declines is not made, and the other emails go on" {
@@ -66,13 +69,52 @@ test "a refund the owner declines is not made, and the other emails go on" {
   tool care_list_threads returns thread("th-3", "The diffuser from order 1037 is unopened, can I have my money back?")
   tool care_lookup_order returns delivered()
   tool stripe_transactions returns Charges { connected: true, charges: [] }
-  task read_thread returns { language: "en", tag: "return-refund", order_number: "1037", wants: "refund", case: "none", suspicious: false }
-  // More than the diffuser costs: refused, and judged again.
-  task judge_policy returns { action: "refund", clause: "An unused item may be returned within 30 days of delivery for a refund of the item's price.", amount: "50.00", skus: ["NER-100"], why: "Unused, delivered 16 days ago." }
-    then returns { action: "refund", clause: "An unused item may be returned within 30 days of delivery for a refund of the item's price.", amount: "45.00", skus: ["NER-100"], why: "Unused, delivered 16 days ago." }
+  task read_thread returns { reason: "return_for_money_back", wants: "refund", case: "none", suspicious: false }
+  // A clause the policy does not have: refused, and judged again. The
+  // amount is the program's: the diffuser's price.
+  task judge_policy returns { action: "refund", clause: 2, skus: ["NER-100"], why: "Unused, delivered 16 days ago." }
+    then returns { action: "refund", clause: 1, skus: [], why: "Unused, delivered 16 days ago." }
   answer decide with provide "decline"
   expect done
   expect event ensure.failed in judge_policy
   expect result.handled.all(h => h.action == "declined" && h.amount == "45.00")
   expect result.report.contains("order 1037: declined by you (th-3)")
+}
+
+test "past the clause's time limit, a refund is a person's: refused, judged again, escalated" {
+  run main(on: "2027-01-20") as owner
+  tool mailbox_status returns box()
+  tool list_kb returns kb()
+  tool read_policy returns policy_doc()
+  tool get_brand_playbook returns book()
+  tool list_store_products returns shop()
+  tool care_list_threads returns thread("th-4", "Buongiorno, non mi piace più il diffusore dell'ordine 1037. Vorrei un rimborso.")
+  tool care_lookup_order returns delivered()
+  tool stripe_transactions returns Charges { connected: true, charges: [] }
+  tool care_escalate_thread returns Done { ok: true, status: "awaiting_human", refused: none }
+  task read_thread returns { reason: "return_for_money_back", wants: "refund", case: "none", suspicious: false }
+  // Delivered 53 days before: clause 1 gives 30.
+  task judge_policy returns { action: "refund", clause: 1, skus: ["NER-100"], why: "The customer no longer likes it." }
+    then returns { action: "none", clause: 0, skus: [], why: "Delivered 53 days ago, past the 30 days." }
+  task handoff returns { goal: "A refund for the diffuser of order 1037.", tried: "Nothing yet.", decision_needed: "Whether to make an exception to the policy." }
+  expect done
+  expect event ensure.failed in judge_policy
+  expect result.handled.all(h => h.action == "escalate" && h.category == "refund_outside_policy")
+}
+
+test "a lawyer named is a legal case, whatever the model says; the language and the order are the program's" {
+  run main() as owner
+  tool mailbox_status returns box()
+  tool list_kb returns kb()
+  tool read_policy returns policy_doc()
+  tool get_brand_playbook returns book()
+  tool list_store_products returns shop()
+  tool care_list_threads returns thread("th-5", "Ma commande 1042 n'est toujours pas arrivée. Sans réponse sous 48 heures, je confie le dossier à mon avocat.")
+  tool care_lookup_order returns parcel()
+  tool stripe_transactions returns Charges { connected: true, charges: [] }
+  tool care_escalate_thread returns Done { ok: true, status: "awaiting_human", refused: none }
+  task read_thread returns { reason: "where_is_my_order", wants: "information", case: "none", suspicious: false }
+  task handoff returns { goal: "Order 1042 delivered within 48 hours.", tried: "Nothing yet.", decision_needed: "How to answer a threat of legal action." }
+  expect done
+  expect result.handled.all(h => h.action == "escalate" && h.category == "legal" && h.urgency == "urgent" && h.order == "1042")
 }
