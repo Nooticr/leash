@@ -1326,6 +1326,57 @@ where that can happen. `today` and `started` are the language's own names.
 A value written inside `{…}` may hold a text of its own, as long as it stays
 on its line: `"note: {note ?? "none given"}"`.
 
+### A check holds what it reads, and no more
+
+A check is exact about what it reads and silent about the rest.
+`note.contains(name)` is passed by the name alone: a real model handed in
+"Ana", and the task was done. `lead.reason.words >= 4` is passed by any four
+words: another handed in one of the task's own checks as its reason. The
+language makes a check easy to write. Three things are there so that it is
+also a good one.
+
+**The engine refuses what is never a result.** Before any `ensure`, in every
+program, a text that is the task said again is refused: an attempt like
+another (`output.rejected`), told to the next one.
+
+| Handed in | Refused as |
+|---|---|
+| the task's goal, word for word, or a text that holds its first six words | its goal said again |
+| one of its `ensure`, as it is written or in its `else` words | one of its checks said again |
+| the `system` of its agent, or its own | what its agent is told |
+| `<text>`, `<note>`, `<Ana's note>` | a place left to fill in |
+| `reason`, for the field `reason` | its own name |
+
+Each text of a record is read this way on its own. Left alone: a goal that
+is only a value (`goal: "{text}"`: a task may have to give back what it
+read), a goal of fewer than four words (`goal: "Welcome {name}"` has
+"Welcome, Ana!" for its result), a check one word long (`"yes"`), and one of
+a few texts (`"strong" | "weak"`), which is a choice and not a text someone
+wrote.
+
+**A test says what the checks would let through** (§9). Wrong results are
+made from the right one a test hands in, and played against the task's
+checks with no model. What gets through is said, and closing it is a line:
+
+| So that the text | Write |
+|---|---|
+| is a sentence, not a word or a name | `ensure note.words >= 8` |
+| stops | `ensure note.words <= 40`, or `fix: note.first_words(40)` |
+| is not what the task read, given back | `ensure reply.lower != said.lower` |
+| names what it must name | `ensure note.contains(name)`, with a floor on its length |
+| shares a word with what it is about | `ensure summary.split(" ").any(w => w.len > 4 && notes.lower.contains(w.lower))` |
+| is taken from a source | `ensure check fetch_page(url: source).contains(quote)` |
+| means what it must mean | `ensure judge "the reply answers this memo: {said}"` |
+
+**What a text means is read by a model, and that model is measured.** No
+computation tells an answer from a sentence beside the point: `judge` is
+there for that. A judge is a model too, and one that cannot say no is no
+check. `spina test --holes ask` puts to each judge, for real, the wrong
+results it alone stands against and the right one its test hands in, three
+times each (§9). Say a criterion plainly and in the positive ("the reply
+answers this memo", not "the note promises nothing"), and measure it: what
+was measured here, on models run on this machine, is in §14.
+
 ### Rules: a condition with a name
 
 ```
@@ -2144,6 +2195,75 @@ test "a spike begins the campaign, from where the team stands" {
   test has no answer left to give; a run that ended first fails the test,
   and a role that may not stop the workflow is refused at compile time.
 
+### What the checks would let through
+
+A test hands a task a right result. After the tests, `spina test` makes
+wrong ones from it and plays each against the task's type, its `fix`, the
+engine's own refusals (§5) and every `ensure` that is a computation. No
+model is asked.
+
+| Wrong result | What is put in the text's place |
+|---|---|
+| an input given back | each text the task read, one after the other |
+| an answer beside the point | "I'm sorry, I can't help with that." |
+| its first word alone | when the right text has four words or more |
+| the same said over and over | the right text, repeated to a thousand words |
+
+Each text of a result is tried on its own (`lead.reason`,
+`outline.parts[].title`); a choice, a number, and what a model that hears,
+speaks or draws hands in are not. What got through is said once a task:
+
+```
+$ spina test examples/welcome          # before `ensure note.words >= 8`
+ok    a note that is too long is refused, then accepted  (18 events)
+1 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  welcome/draft
+      `note` would pass as its input `name` given back (Ana)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+A text that takes both the answer beside the point and the thousand words is
+read by nothing: "no computed check reads `lead.company`: any text passes
+there". A task that has a `judge` or a `check` is said apart ("held by a
+`judge` or a `check` alone"): a model or a tool is asked there, and is not
+played in a test.
+
+| | |
+|---|---|
+| `spina test` | says them, and ends as the tests do |
+| `--holes fail` | ends in failure when a hole is open that no `judge` or `check` stands behind: for a program that means to have none |
+| `--holes off` | says nothing of them |
+| `--holes ask` | asks each judge for real |
+
+`--holes ask` needs the judge's model (its key, or its server on this
+machine). Each wrong result a judge alone stands against is put to it three
+times, and so is the right result the test hands in, with the question as
+this run's values make it:
+
+```
+$ spina test examples/studio --holes ask
+...
+a judge that says no to the result its own test hands in:
+  main/answer
+      no 1 time(s) in 3 to Of course, Friday works well for me! (each such no costs a try)
+
+held by its judge (no, 3 times in 3):
+  main/answer
+      `reply`: an answer beside the point (I'm sorry, I can't help with that.)
+```
+
+It ends in failure when a judge said yes to a wrong result, or never said
+yes to the right one. A no now and then to the right result costs a try and
+lets nothing through: it is said, and is no failure.
+
+What this does not see: an `ensure` of the workflow, which is played once
+the tasks are done; a `check`, whose tool is not called; a way of being
+wrong that is none of the four. No hole said is not a proof that there is
+none, and a text with no hole is not thereby true: it is a text the checks
+read.
+
 ## 10. What the compiler refuses
 
 - a task or a workflow with no `ensure`; a task resting on `judge` alone;
@@ -2279,8 +2399,8 @@ model turn at a time.
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
 3. The model calls `submit`. The engine compares the output with its type (a
-   text with nothing in it is not a result, whatever the checks say), then
-   evaluates each `ensure`. All that fails is reported at once, with what was
+   text with nothing in it is not a result, whatever the checks say, and
+   neither is the task said again: §5), then evaluates each `ensure`. All that fails is reported at once, with what was
    measured (`line.words is 7`, `tag is "Founded"`); once one has failed, a
    `check` or a `judge` is no longer paid for.
 4. Everything passes: `task.done`. Otherwise `task.attempt_failed`: the next
@@ -2607,7 +2727,7 @@ that holds the certificate.
 | `spina check` | what the compiler refuses, with the line and the closest name |
 | `spina analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `spina lsp` | the analyzer as a language server, for an editor |
-| `spina test` | plays the program's tests |
+| `spina test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
 | `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
 | `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
 | `spina prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
@@ -2897,11 +3017,38 @@ What the files rest on:
   are names of the language now: a program's own type takes another.
 - **The smallest models** write a sentence and sort a message into kinds.
   Asked for a record with a judgment in it, SmolLM2 360M fills its texts
-  with lines of the task (a check's words as the reason), which passes any
-  check that does not read the meaning; Qwen2.5 0.5B answers a memo
-  beside the point three times in eight. They are there to try a workflow
+  with lines of the task (a check's words as the reason): the engine now
+  refuses those (§5), and the task fails where it used to pass. Qwen2.5
+  0.5B answers a memo beside the point three times in eight. They are there to try a workflow
   end to end in seconds: a 1.5B model is the smallest that did every task
   it was put here, sixteen times in sixteen.
+- **A judge is as good as its model, and a small one is not good.** Five
+  criteria, two right results and two or three wrong ones each, asked as
+  the engine asks a judge (the 3B and 4B models half as many times):
+
+  | Judge | right results accepted | wrong results refused |
+  |---|---|---|
+  | Qwen2.5 0.5B | 32 of 40 | 16 of 56 |
+  | Gemma 3 1B | 40 of 40 | 0 of 56 |
+  | Qwen2.5 1.5B | 23 of 40 | 45 of 56 |
+  | Qwen2.5 3B | 12 of 20 | 26 of 28 |
+  | Gemma 3 4B | 14 of 20 | 23 of 28 |
+
+  Gemma 3 1B says yes to anything. From 1.5B up, three plain criteria
+  ("the reply answers this memo") were judged right nearly every time,
+  both ways; a criterion said in the negative ("the note promises
+  nothing") had its right results refused by every model that could say
+  no. Six other ways of asking were tried and none is better on every
+  model, so the question is as it was. `spina test --holes ask` measures
+  the judge a program has. A judge is asked through the task's own
+  agent: to have a stronger model judge, the way is a task of its own,
+  `by:` another agent, that answers yes or no.
+- **What a test says the checks let through** is four kinds of wrong
+  result, for texts only, against the checks of a task. Five examples
+  (`agents`, `company`, `outline`, `outreach`, `triage`) show other parts
+  of the language and are as they were: `spina test` says what theirs let
+  through, and `handoff` keeps one text (`out.lead.reason`) that no
+  check reads.
 - **A server the engine builds** is one version, the one written in the
   engine: a newer model that needs a newer server waits for a newer
   engine, or for `SPINA_BUILD=latest`. A server built earlier is kept when

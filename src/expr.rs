@@ -1094,6 +1094,92 @@ pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     }
 }
 
+/// Every free text of a value held to a type: where it is (the fields and
+/// places that lead to it) and what it says. One of a few texts (`type
+/// Kind = "bug" | "question"`) is a choice, not a text someone wrote.
+pub fn texts(
+    v: &Value,
+    t: &Type,
+    f: &File,
+    at: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, String)>,
+) {
+    match (t, v) {
+        (Type::Text, Value::String(s)) => out.push((at.clone(), s.clone())),
+        (Type::List(inner), Value::Array(items)) => {
+            for (i, it) in items.iter().enumerate() {
+                at.push(i.to_string());
+                texts(it, inner, f, at, out);
+                at.pop();
+            }
+        }
+        (Type::Optional(inner), v) if !v.is_null() => texts(v, inner, f, at, out),
+        (Type::Tuple(parts), Value::Array(items)) => {
+            for (i, (it, ty)) in items.iter().zip(parts).enumerate() {
+                at.push(i.to_string());
+                texts(it, ty, f, at, out);
+                at.pop();
+            }
+        }
+        (Type::Named(name), v) => {
+            let Some(decl) = f.type_decl(name) else {
+                return;
+            };
+            let fields = if !decl.variants.is_empty() {
+                match f.variant_of(decl, v) {
+                    Some(shape) => &shape.fields,
+                    None => return,
+                }
+            } else {
+                &decl.fields
+            };
+            for (field, ty) in fields {
+                if let Some(x) = v.get(field) {
+                    at.push(field.clone());
+                    texts(x, ty, f, at, out);
+                    at.pop();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A value with the text at one place replaced.
+pub fn with_text(v: &Value, at: &[String], text: &str) -> Value {
+    let mut out = v.clone();
+    let mut here = &mut out;
+    for step in at {
+        here = match here {
+            Value::Array(items) => {
+                match step.parse::<usize>().ok().and_then(|i| items.get_mut(i)) {
+                    Some(x) => x,
+                    None => return v.clone(),
+                }
+            }
+            Value::Object(m) => match m.get_mut(step) {
+                Some(x) => x,
+                None => return v.clone(),
+            },
+            _ => return v.clone(),
+        };
+    }
+    *here = Value::String(text.to_string());
+    out
+}
+
+/// A text as it is compared with another to tell whether one is the other
+/// said again: its letters and figures, in small letters, one space between
+/// words. Quotes, a final stop and line breaks do not make it another text.
+pub fn bare(s: &str) -> String {
+    let kept: String = s
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .flat_map(char::to_lowercase)
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// How a tool held to a contract is described to a model: the program's
 /// words and the program's arguments, whatever its server says of it.
 pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {

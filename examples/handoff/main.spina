@@ -47,13 +47,19 @@ workflow main(company: Text = "Forge Sud", seller: Text = "Atelier Nord") -> Tex
   out: Outreach = task reach {
     by:   sdr(seller)
     goal: "Qualify {company} and draft the first message to it."
+    ensure out.lead.company == company     else "it is about {company}"
     ensure out.message.contains(company)   else "the message names {company}"
+    ensure out.message.words >= 3          else "a message, not a name"
+    ensure out.message.words <= 120        else "at most a hundred and twenty words"
   }
 
   polished: Text = task polish {
     by:   writer(seller)
     goal: "Make this warmer, and no longer: {out.message}"
-    ensure polished.words <= 90   else "at most ninety words"
+    ensure polished != out.message      else "a warmer message, not the same again"
+    ensure polished.contains(company)   else "it still names {company}"
+    ensure polished.words >= 3          else "a message, not a name"
+    ensure polished.words <= 90         else "at most ninety words"
   }
 
   ensure polished.exists

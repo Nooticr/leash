@@ -16,6 +16,9 @@ pub struct TestReport {
     pub name: String,
     pub failures: Vec<String>,
     pub events: usize,
+    /// Wrong results the checks of the tasks this test played would let
+    /// through: made from what the test handed in, played with no model.
+    pub holes: Vec<crate::runtime::Hole>,
 }
 
 struct TestHost<'a> {
@@ -188,7 +191,9 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         name: test.name.clone(),
         failures: vec![],
         events: 0,
+        holes: vec![],
     };
+    let holes: Arc<Mutex<Vec<crate::runtime::Hole>>> = Arc::default();
     let fail = |report: &mut TestReport, m: String| report.failures.push(m);
     let Some(wf) = file.workflow(&test.workflow) else {
         fail(&mut report, format!("no workflow `{}`", test.workflow));
@@ -255,6 +260,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             Ok(())
         }));
         rt.board(board.clone());
+        rt.holes = Some(holes.clone());
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
@@ -333,6 +339,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         journal.rewind();
     }
     report.events = journal.events.len();
+    report.holes = holes.lock().unwrap().clone();
 
     let (state, result, reason) = match (&refusal, &outcome) {
         (Some(m), _) => ("refused", Value::Null, m.clone()),

@@ -65,7 +65,11 @@ workflow main(
   lead: Lead = task qualify {
     goal:  "Who is asked about, and is it a fit for {seller}? The request: {goal} Its site, if one was given: {site}"
     tools: [fetch_page]
+    ensure lead.reason.words >= 4    else "a reason, not a word"
     ensure lead.reason.words <= 40   else "one sentence of reason"
+    // What is computed holds the form of the reason. That it is about the
+    // company asked about is a meaning: a model reads it.
+    ensure judge "{lead.company} is the company this request asks about, and the reason says why it is or is not a fit for {seller}. The request: {goal}"
   }
 
   // A weak fit is the caller's to decide on: the run waits for its answer,
@@ -82,6 +86,7 @@ workflow main(
   message: Text = task draft {
     goal: "Write the first message from {seller} to {lead.company}. Why it fits: {lead.reason}"
     ensure message.contains(lead.company)   else "the message names the company"
+    ensure message.words >= 8               else "a message, not a name"
     ensure message.words <= 90              else "at most ninety words"
   }
 
@@ -94,6 +99,7 @@ test "a strong fit gets its message" {
   tool fetch_page returns "Forge Sud builds steel bikes in Lyon."
   task qualify calls fetch_page(url: "https://forgesud.example")
     returns { company: "Forge Sud", fit: "strong", reason: "They build by hand, as our customers do." }
+  judge qualify returns true
   task draft returns "Hello Forge Sud, we saw your steel frames."
   expect done
   expect result.lead.fit == "strong"
@@ -101,6 +107,7 @@ test "a strong fit gets its message" {
 
 test "a weak fit waits for its caller" {
   run main(goal: "A bank") as client
-  task qualify returns { company: "Banque Est", fit: "weak", reason: "Not a maker." }
+  task qualify returns { company: "Banque Est", fit: "weak", reason: "A bank is not a maker." }
+  judge qualify returns true
   expect waiting
 }

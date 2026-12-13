@@ -65,12 +65,16 @@ main(memo: Audio = "memo.wav") -> Card {
   }
 
   // A small model is tempted to say the memo again: asked for an answer
-  // and held to it, it gives one.
+  // and held to it, it gives one. What is computed holds the form; whether
+  // the sentence answers the memo is a meaning, and a model reads it
+  // (`spina test` says so, and `--holes ask` asks that model for real).
   task answer -> reply: Text {
     goal: "Someone left you this voice memo: \"{said}\" Write the one friendly sentence you answer them with."
+    ensure reply.words >= 3          else "a sentence, not a word"
     ensure reply.words <= 30         else "at most thirty words"
     ensure reply.lines.len == 1      else "one line"
     ensure reply.lower != said.lower else "an answer to the memo, not the memo again"
+    ensure judge "the reply answers this voice memo: \"{said}\""
   }
 
   // A model that speaks reads its task's goal aloud, and hands in a
@@ -96,6 +100,7 @@ test "a memo is heard, answered, read aloud and given a card" {
   run main(memo: "memo.wav") as owner
   task hear   returns "Can we move the meeting to Friday?"
   task answer returns "Of course, Friday works well for me!"
+  judge answer returns true
   task say    returns "out/say.wav"
   task draw   returns "out/card.png"
   expect done
@@ -109,6 +114,7 @@ test "an answer that runs on is asked for again" {
   task answer
     returns "Yes.\nAnd also here is everything else I think about meetings."
     then returns "Friday it is."
+  judge answer returns true
   task say    returns "out/say.wav"
   task draw   returns "out/card.png"
   expect done
@@ -121,6 +127,7 @@ test "the memo said again is not an answer" {
   task answer
     returns "Can we move the meeting to Friday?"
     then returns "Friday works for me!"
+  judge answer returns true
   task say    returns "out/say.wav"
   task draw   returns "out/card.png"
   expect done

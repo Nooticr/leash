@@ -13,9 +13,11 @@ workflow main(company: Text) -> Text {
   agent: worker
   on fail { retry 1 then notify owner "It did not get there" then abort }
   task read -> fact: Text {
-    goal:  "Read https://{company}.example/about with fetch_page and give one sentence about the company"
+    goal:  "Read https://{company}.example/about with fetch_page and quote the one sentence of it that says the most about the company"
     tools: [fetch_page]
-    ensure fact.words <= 40
+    ensure fact.words >= 3    else "a sentence, not a word"
+    ensure fact.words <= 40   else "one sentence"
+    ensure check fetch_page(url: "https://{company}.example/about").contains(fact)   else "a sentence of the page itself"
   }
   ensure fact.exists
   return fact

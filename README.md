@@ -144,6 +144,24 @@ spina test examples/welcome     # 1 test, 0 failed: no model, no network
 spina plan examples/welcome     # the fixed plan: 1.1 draft, 1.2 ok, and its fingerprint
 ```
 
+A check holds what it reads and no more: `note.contains(name)` alone is
+passed by "Ana", and a real model handed in just that. So `spina test` also
+says which wrong results a task's checks would let through. It makes them
+from the right result the test hands in (an input given back, an answer
+beside the point, one word, a thousand words) and plays them with no model:
+
+```
+checks that would let a wrong result through (...):
+  welcome/draft
+      `note` would pass as its input `name` given back (Ana)
+```
+
+`ensure note.words >= 8` closes that one, and the example has it. The engine
+itself refuses what is never a result (the task's goal or one of its checks
+handed back as the answer). What a text means takes a model, `ensure judge
+"..."`, and `spina test --holes ask` asks that judge for real whether it can
+say no. `--holes fail` makes an open hole a failure, for CI.
+
 To play it with a real model, put `ANTHROPIC_API_KEY=…` in
 `examples/welcome/.env`, then:
 
@@ -175,7 +193,9 @@ and it ends `cancelled`, which is neither `done` nor `failed` (SPEC §11).
 2. **A task is done when its checks pass.** A result must have the declared
    type and satisfy every `ensure`. A check is an expression, a call the engine
    makes itself (`check fetch_page(…)`), or a judge. The compiler refuses a task
-   with no `ensure`, and one that rests on a judge alone.
+   with no `ensure`, and one that rests on a judge alone. A result that is
+   the task said again is refused by the engine, and `spina test` says which
+   wrong results the checks of each task would still let through.
 3. **Nothing is skipped without a person knowing.** A failure retries, then
    notifies or asks a declared role. The compiler refuses an `on fail` that
    tells nobody.
@@ -596,7 +616,7 @@ missing.
 |---|---|
 | `spina new <name>` | a program to start from |
 | `spina check <program>` | what the compiler refuses, with the reason |
-| `spina test <program>` | plays the tests written in Spina |
+| `spina test <program> [--holes fail\|off\|ask]` | plays the tests written in Spina, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
 | `spina run [program] [workflow] [name=value…]` | plays a workflow; `--journal` keeps the run so it can resume, `--background yes` returns at once |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
@@ -815,6 +835,9 @@ suite is about a hundred tests, and there is no CI yet.
   in credits and time.
 - **An open task needs every candidate to pass** before one is picked.
 - **In a test, a spawned or signalled workflow is recorded, not played.**
+- **A judge is as good as its model.** On this machine, models under 3B
+  were not good judges (one said yes to every wrong result it was shown):
+  `spina test --holes ask` measures the one a program has.
 
 SPEC §14 has the full list.
 

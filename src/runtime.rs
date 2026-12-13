@@ -381,6 +381,37 @@ pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 
 
 /// `'a` is how long the program lives, `'h` how long this host is lent for:
 /// a loop played side by side lends each item's runtime a host of its own.
+/// A wrong result a task's checks would let through: found by a test,
+/// which makes it from the result the test hands in and plays it against
+/// the checks, with no model.
+#[derive(Debug, Clone)]
+pub struct Hole {
+    /// Where the task is: `main/welcome`.
+    pub path: String,
+    /// Which text of the result: `note`, `lead.reason`.
+    pub text: String,
+    /// Which kind of wrong result: one is reported a text, whatever the
+    /// number of tests and inputs that show it.
+    pub kind: &'static str,
+    /// What was put there, in words: "its input `name` given back".
+    pub what: String,
+    /// What was put there, cut short.
+    pub shown: String,
+    /// Whether a check that costs a model turn or a tool call stands behind
+    /// the ones played here: a `judge`, a `check`.
+    pub judged: bool,
+    /// The task's name, and the agent its judge is asked through.
+    pub task: String,
+    pub agent: Option<AgentDecl>,
+    /// What each `judge` of the task is asked, with this run's values.
+    pub judges: Vec<String>,
+    /// Whether a `check` (a tool call) stands behind them too.
+    pub checked: bool,
+    /// The wrong result whole, and the right one the test handed in.
+    pub made: Value,
+    pub good: Value,
+}
+
 pub struct Runtime<'a, 'h> {
     file: &'a File,
     host: &'h mut (dyn Host + 'h),
@@ -436,6 +467,9 @@ pub struct Runtime<'a, 'h> {
     pub skew_ms: u64,
     /// In a test, time is said, not spent: a `wait` returns at once.
     pub no_sleep: bool,
+    /// In a test: the wrong results each task's checks would let through,
+    /// written here as the tasks are played.
+    pub holes: Option<Arc<Mutex<Vec<Hole>>>>,
     yields: Vec<Vec<Value>>,
     in_hook: bool,
     /// What tells apart the events a hook writes: the event that set it off.
@@ -502,6 +536,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             rounds: vec![],
             skew_ms: 0,
             no_sleep: false,
+            holes: None,
             yields: vec![],
             in_hook: false,
             trigger: 0,
@@ -641,6 +676,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_turns: vec![],
             skew_ms: self.skew_ms,
             no_sleep: self.no_sleep,
+            holes: self.holes.clone(),
             yields: vec![],
             in_hook: false,
             trigger: 0,
@@ -3936,7 +3972,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(handed) = submitted {
                 let output = self.fixed(t, handed.clone(), a, p, attempt);
                 return match self.validate(t, Some(agent), &output, a, p, attempt) {
-                    Ok(()) => Ok((output, turns)),
+                    Ok(()) => {
+                        self.find_holes(t, Some(agent), &output, &inputs, p);
+                        Ok((output, turns))
+                    }
                     // Refused for what it became, not for what was written:
                     // the agent is told which.
                     Err(m) if output != handed => Err(Fault::Attempt(
@@ -4525,6 +4564,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(a, p, "output.rejected", n, json!({"reason": m}));
             return Err(m);
         }
+        // The task said again is not its result: a model that hands in its
+        // own instructions has done nothing, whatever the checks then read.
+        if let Some(m) = self.own_words(t, agent, v) {
+            self.emit(a, p, "output.rejected", n, json!({"reason": m}));
+            return Err(m);
+        }
         self.scopes
             .push(HashMap::from([(t.out_name.clone(), v.clone())]));
         // All that fails is said at once. After a first failure, what costs a
@@ -4582,6 +4627,318 @@ impl<'a, 'h> Runtime<'a, 'h> {
         } else {
             Err(failed.join("; "))
         }
+    }
+
+    /// Why a result is the task itself said again, if it is: one of its
+    /// texts is the goal, a check, what the agent is told, the place the
+    /// engine left for it (`<text>`), or its own name. Seen with models
+    /// under a billion weights, and with larger ones on a bad day; none of
+    /// it is ever a result, so no program has to write a check for it.
+    fn own_words(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Option<String> {
+        let mut found = vec![];
+        expr::texts(v, &t.out_type, self.file, &mut vec![], &mut found);
+        if found.is_empty() {
+            return None;
+        }
+        let mut own: Vec<(String, &str)> = vec![];
+        // A goal that is only a value (`goal: "{text}"`) is what the task
+        // reads, and a task may have to give that back.
+        let worded = t
+            .goal
+            .iter()
+            .any(|p| matches!(p, Part::Lit(l) if l.chars().any(char::is_alphabetic)));
+        // Word for word, and of some length: `goal: "Welcome {name}"` is
+        // an order, and "Welcome, Ana!" its result.
+        let close = |s: &str| {
+            s.trim()
+                .trim_matches(['"', '\'', '`'])
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let goal = if worded {
+            close(&self.render(&t.goal))
+        } else {
+            String::new()
+        };
+        let goal = Some(goal).filter(|g| g.split(' ').count() >= 4);
+        // A model that says its task again begins as the task begins: the
+        // first six words the program wrote there, found in a result, are
+        // the task and not its answer. (Seen for real: "One sentence on
+        // what is left to do in these programs: ['main.spina']", which a
+        // judge of the same size then called a summary.)
+        let opening = match t.goal.first() {
+            Some(Part::Lit(l)) => {
+                let words: Vec<String> = expr::bare(l).split(' ').map(str::to_string).collect();
+                Some(words)
+                    .filter(|w| w.len() >= 6)
+                    .map(|w| format!(" {} ", w[..6].join(" ")))
+            }
+            _ => None,
+        };
+        for en in &t.ensures {
+            own.push((expr::bare(&en.src()), "one of its checks"));
+            let words = self.said_before(en, &t.out_name);
+            own.push((expr::bare(&words), "one of its checks"));
+        }
+        for told in agent.iter().flat_map(|a| a.system.iter()) {
+            own.push((expr::bare(told), "what its agent is told"));
+        }
+        if let Some(told) = &t.system {
+            let told = self.render(told);
+            own.push((expr::bare(&told), "what its agent is told"));
+        }
+        own.push(("what you can read".into(), "the engine's own words"));
+        for (at, text) in found {
+            let name = match at.last() {
+                Some(last) if last.parse::<usize>().is_err() => last.clone(),
+                _ => t.out_name.clone(),
+            };
+            let shown = std::iter::once(t.out_name.clone())
+                .chain(at.iter().cloned())
+                .collect::<Vec<_>>()
+                .join(".");
+            if goal.as_ref().is_some_and(|g| *g == close(&text)) {
+                return Some(format!(
+                    "`{shown}` is its goal said again, not a result: write the result itself"
+                ));
+            }
+            let said = expr::bare(&text);
+            if let Some(o) = opening
+                .as_ref()
+                .filter(|o| format!(" {said} ").contains(*o))
+            {
+                return Some(format!(
+                    "`{shown}` says its goal again (\"{}...\"), not a result: write the result itself",
+                    o.trim()
+                ));
+            }
+            // One word may be a result and a check at once (`"yes"`): a
+            // text of several is not there by chance.
+            let several = said.contains(' ');
+            if let Some((_, what)) = own.iter().find(|(o, _)| several && *o == said) {
+                return Some(format!(
+                    "`{shown}` is {what} said again, not a result: write the result itself"
+                ));
+            }
+            let whole = text.trim();
+            let inside = whole
+                .strip_prefix('<')
+                .and_then(|x| x.strip_suffix('>'))
+                .filter(|x| !x.contains(['<', '>']));
+            if let Some(inside) = inside {
+                let inside = expr::bare(inside);
+                let places = ["text", "value", "number", "whole number", "true or false"];
+                let names = [expr::bare(&name), expr::bare(&t.out_name)];
+                if places.contains(&inside.as_str())
+                    || inside.split(' ').any(|w| names.iter().any(|n| n == w))
+                {
+                    return Some(format!(
+                        "`{shown}` is a place left to fill in (`{whole}`), not a result: write the result itself"
+                    ));
+                }
+            }
+            if said == expr::bare(&name) && !said.is_empty() {
+                return Some(format!(
+                    "`{shown}` is its own name (\"{}\"), not a result: write the result itself",
+                    text.trim()
+                ));
+            }
+        }
+        None
+    }
+
+    /// In a test, once a task's result has passed: wrong results made from
+    /// it, each played against the task's checks. One that passes is a
+    /// hole in the checks, and the test's report says so. What a model does
+    /// wrong most often can be made without one: it gives back what it
+    /// read, answers beside the point, stops after a word, or never stops.
+    fn find_holes(
+        &mut self,
+        t: &'a Task,
+        agent: Option<&AgentDecl>,
+        v: &Value,
+        inputs: &Value,
+        p: &str,
+    ) {
+        let Some(holes) = self.holes.clone() else {
+            return;
+        };
+        // A model that hears, speaks or draws does not answer beside the
+        // point: what it gets wrong is not made up this way.
+        if agent.is_some_and(|a| a.does.is_some()) {
+            return;
+        }
+        let mut found = vec![];
+        expr::texts(v, &t.out_type, self.file, &mut vec![], &mut found);
+        // What the task read, text by text, by the name it has there.
+        let mut read: Vec<(String, String)> = vec![];
+        fn gather(v: &Value, at: &str, out: &mut Vec<(String, String)>) {
+            match v {
+                Value::String(s) if !s.trim().is_empty() => out.push((at.to_string(), s.clone())),
+                Value::Array(items) => {
+                    for (i, it) in items.iter().enumerate() {
+                        gather(it, &format!("{at}[{i}]"), out);
+                    }
+                }
+                Value::Object(m) => {
+                    for (k, x) in m {
+                        let at = if at.is_empty() {
+                            k.clone()
+                        } else {
+                            format!("{at}.{k}")
+                        };
+                        gather(x, &at, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        gather(inputs, "", &mut read);
+        let judged = t.ensures.iter().any(|en| match en {
+            Ensure::Judge(..) => true,
+            Ensure::Expr(e, _, _) => expr::has_check(e),
+        });
+        // One place for every item of a list and every round of a loop:
+        // `outline.parts[].title`, `main/read[]`.
+        let p = &{
+            let mut said = String::new();
+            let mut inside = false;
+            for c in p.chars() {
+                match c {
+                    '[' => {
+                        inside = true;
+                        said.push_str("[]");
+                    }
+                    ']' => inside = false,
+                    c if !inside => said.push(c),
+                    _ => {}
+                }
+            }
+            said
+        };
+        for (at, text) in found {
+            let mut shown = t.out_name.clone();
+            for step in &at {
+                if step.parse::<usize>().is_ok() {
+                    shown.push_str("[]");
+                } else {
+                    shown.push('.');
+                    shown.push_str(step);
+                }
+            }
+            let was = expr::bare(&text);
+            let mut wrong: Vec<(&'static str, String, String)> = vec![];
+            for (name, given) in &read {
+                if expr::bare(given) != was && given.len() <= 4000 {
+                    wrong.push((
+                        "given back",
+                        format!("its input `{name}` given back"),
+                        given.clone(),
+                    ));
+                }
+            }
+            wrong.push((
+                "beside",
+                "an answer beside the point".into(),
+                "I'm sorry, I can't help with that.".into(),
+            ));
+            let words: Vec<&str> = text.split_whitespace().collect();
+            if words.len() >= 4 {
+                wrong.push((
+                    "one word",
+                    "its first word alone".into(),
+                    words[0].to_string(),
+                ));
+            }
+            // Long past any length a check could mean: a thousand words.
+            let times = (1000 / words.len().max(1)).max(20);
+            wrong.push((
+                "twenty",
+                "the same said over and over, a thousand words long".into(),
+                vec![text.trim(); times].join(" "),
+            ));
+            for (kind, what, put) in wrong {
+                // One hole a kind: the first input that gets through says
+                // it for the others, and the first test for the next.
+                let known = |all: &[Hole]| {
+                    all.iter()
+                        .any(|h| h.path == *p && h.text == shown && h.kind == kind)
+                };
+                if known(&holes.lock().unwrap()) {
+                    continue;
+                }
+                let made = expr::with_text(v, &at, &put);
+                // A `fix` that cuts a text to its length has bounded it.
+                if kind == "twenty" {
+                    let cut = self.fix_quietly(t, made.clone());
+                    if cut.to_string().len() * 2 < made.to_string().len() {
+                        continue;
+                    }
+                }
+                if self.would_slip(t, agent, &made) {
+                    // What its judges would be asked about it: for
+                    // `spina test --holes ask`, which asks them for real.
+                    let made = self.fix_quietly(t, made);
+                    self.scopes
+                        .push(HashMap::from([(t.out_name.clone(), made.clone())]));
+                    let judges: Vec<String> = t
+                        .ensures
+                        .iter()
+                        .filter_map(|en| match en {
+                            Ensure::Judge(parts, _) => Some(self.render(parts)),
+                            _ => None,
+                        })
+                        .collect();
+                    self.scopes.pop();
+                    let checked = t
+                        .ensures
+                        .iter()
+                        .any(|en| matches!(en, Ensure::Expr(e, _, _) if expr::has_check(e)));
+                    holes.lock().unwrap().push(Hole {
+                        path: p.clone(),
+                        text: shown.clone(),
+                        kind,
+                        what,
+                        shown: expr::short(&Value::String(put), 48),
+                        judged,
+                        task: t.name.clone(),
+                        agent: agent.cloned(),
+                        judges,
+                        checked,
+                        made,
+                        good: v.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Whether a made-up result gets past everything that can be played
+    /// with no model and no tool: its type, the engine's own refusals, the
+    /// task's `fix` and every check that is a computation.
+    fn would_slip(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> bool {
+        let v = &self.fix_quietly(t, v.clone());
+        if conform(v, &t.out_type, self.file).is_err() {
+            return false;
+        }
+        if !t.allow_empty && v.as_str().is_some_and(|s| s.trim().is_empty()) {
+            return false;
+        }
+        if self.own_words(t, agent, v).is_some() {
+            return false;
+        }
+        self.scopes
+            .push(HashMap::from([(t.out_name.clone(), v.clone())]));
+        let ok = t.ensures.iter().all(|en| match en {
+            Ensure::Expr(e, _, _) if !expr::has_check(e) => {
+                matches!(self.eval(e), Ok(Value::Bool(true)))
+            }
+            _ => true,
+        });
+        self.scopes.pop();
+        ok
     }
 
     /// Whether `v`, handed in, would be the task's result: its type, and

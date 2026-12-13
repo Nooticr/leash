@@ -48,6 +48,7 @@ workflow main(message: Text = "Hello, I ordered 12 clamps at 899 cents each and 
     goal: "Write one friendly sentence to the customer. It says that {total} cents will be refunded."
     fix: reply.trim
     fix: reply.first_words(30)
+    ensure reply.words >= 4        else "a sentence, not the number alone"
     ensure reply.words <= 30       else "at most thirty words"
     ensure reply.contains(total)   else "the sentence names the amount, {total}"
   }

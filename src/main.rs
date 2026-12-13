@@ -9,7 +9,7 @@ const USAGE: &str = "spina: a workflow language for agents
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
   spina lsp                              a language server on stdin and stdout, for an editor
-  spina test   <program>                 play the program's `test` blocks
+  spina test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
   spina plan   <program> [--workflow NAME]
   spina new    <dir>                     a program to start from
   spina run    [program] [workflow] [name=value ...]
@@ -159,7 +159,7 @@ fn real_main() -> i32 {
             );
             0
         }),
-        Some("test") if pos.len() == 2 => cmd_test(&pos[1]),
+        Some("test") if pos.len() == 2 => cmd_test(&pos[1], flags.get("holes").map(String::as_str)),
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
         Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
@@ -707,7 +707,10 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
     Ok(if check && changed > 0 { 1 } else { 0 })
 }
 
-fn cmd_test(path: &str) -> Result<i32, String> {
+fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
+    if !matches!(holes, None | Some("show" | "fail" | "off" | "ask")) {
+        return Err("--holes takes `show` (the default), `fail`, `off` or `ask`".into());
+    }
     let program = load(path)?;
     let reports = program.test();
     if reports.is_empty() {
@@ -727,7 +730,250 @@ fn cmd_test(path: &str) -> Result<i32, String> {
         }
     }
     println!("{} test(s), {} failed", reports.len(), failed);
-    Ok(if failed == 0 { 0 } else { 1 })
+    // What the checks would let through: once a task, a text and a kind,
+    // whatever the number of tests that show it.
+    let mut found: Vec<&spina::runtime::Hole> = vec![];
+    for h in reports.iter().flat_map(|r| &r.holes) {
+        let known = found
+            .iter()
+            .any(|k| k.path == h.path && k.text == h.text && k.kind == h.kind);
+        if !known {
+            found.push(h);
+        }
+    }
+    if holes == Some("off") || found.is_empty() {
+        return Ok(if failed == 0 { 0 } else { 1 });
+    }
+    // What a model reads is said apart: the author chose it, and a
+    // `judge` is the only check there is for what a text means.
+    let (judged, open): (Vec<&spina::runtime::Hole>, Vec<&spina::runtime::Hole>) =
+        found.into_iter().partition(|h| h.judged);
+    if !open.is_empty() {
+        println!();
+        println!("checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):");
+        show_holes(&open, false);
+        println!("  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge \"...\"`)");
+    }
+    if holes == Some("ask") {
+        let blind = ask_judges(&program, &judged);
+        return Ok(if failed > 0 || blind { 1 } else { 0 });
+    }
+    if !judged.is_empty() {
+        println!();
+        println!("held by a `judge` or a `check` alone (a model or a tool is asked, and is not played here; nothing computed stands in the way):");
+        show_holes(&judged, true);
+        if judged.iter().any(|h| !h.judges.is_empty()) {
+            println!(
+                "  to know whether a judge holds them: `spina test --holes ask` asks it for real"
+            );
+        }
+    }
+    Ok(
+        if failed > 0 || (holes == Some("fail") && !open.is_empty()) {
+            1
+        } else {
+            0
+        },
+    )
+}
+
+/// How many times each question is asked: a small model's verdict is not
+/// the same twice.
+const ASKED: u32 = 3;
+
+/// `spina test --holes ask`: the wrong results only a `judge` stands
+/// against are put to that judge, for real. Says whether one let any
+/// through, or refused the result its own test hands in.
+fn ask_judges(program: &spina::Program, judged: &[&spina::runtime::Hole]) -> bool {
+    use spina::Host;
+    let ask: Vec<&&spina::runtime::Hole> = judged
+        .iter()
+        .filter(|h| !h.judges.is_empty() && h.agent.is_some())
+        .collect();
+    let rest: Vec<&spina::runtime::Hole> = judged
+        .iter()
+        .filter(|h| h.judges.is_empty() || h.agent.is_none())
+        .copied()
+        .collect();
+    println!();
+    if ask.is_empty() {
+        println!("no judge to ask: no wrong result rests on a `judge` alone");
+    } else {
+        println!(
+            "asking each judge, for real, about the wrong results it alone stands against ({ASKED} times each)..."
+        );
+    }
+    let mut host = spina::live::LiveHost::new(&program.file);
+    // Yes to all of a task's judges is what lets a result through.
+    let mut times = |h: &spina::runtime::Hole, about: &serde_json::Value| -> (u32, u32) {
+        let agent = h.agent.as_ref().expect("an agent");
+        let (mut yes, mut silent) = (0, 0);
+        for _ in 0..ASKED {
+            let said: Vec<Option<bool>> = h
+                .judges
+                .iter()
+                .map(|q| host.judge(agent, &h.task, q, about))
+                .collect();
+            if said.iter().any(Option::is_none) {
+                silent += 1;
+            } else if said.iter().all(|s| *s == Some(true)) {
+                yes += 1;
+            }
+        }
+        (yes, silent)
+    };
+    let mut through: Vec<String> = vec![];
+    let mut held: Vec<String> = vec![];
+    let mut refused: Vec<String> = vec![];
+    let mut silent: Vec<String> = vec![];
+    let mut tasks: Vec<&str> = vec![];
+    let mut never = false;
+    for h in &ask {
+        if !tasks.contains(&h.path.as_str()) {
+            tasks.push(&h.path);
+            // The other side: a judge that says no to the right result
+            // holds nothing either.
+            let (yes, none) = times(h, &h.good);
+            if none > 0 {
+                silent.push(format!("  {}", h.path));
+            } else if yes < ASKED {
+                // Never a yes: it holds nothing. Now and then a no: each
+                // costs a try, and lets nothing wrong through.
+                never |= yes == 0;
+                refused.push(format!(
+                    "  {}\n      no {} time(s) in {ASKED} to {}{}",
+                    h.path,
+                    ASKED - yes,
+                    spina::expr::short(&h.good, 60),
+                    if yes == 0 {
+                        ""
+                    } else {
+                        " (each such no costs a try)"
+                    }
+                ));
+            }
+        }
+        let (yes, none) = times(h, &h.made);
+        let what = match h.kind {
+            "twenty" => h.what.clone(),
+            _ => format!("{} ({})", h.what, h.shown),
+        };
+        if none > 0 {
+            if !silent.iter().any(|s| s.trim() == h.path) {
+                silent.push(format!("  {}", h.path));
+            }
+        } else if yes > 0 {
+            let behind = if h.checked {
+                " (a `check` is still asked after it)"
+            } else {
+                ""
+            };
+            through.push(format!(
+                "  {}\n      `{}`: yes {yes} time(s) in {ASKED} to {what}{behind}",
+                h.path, h.text
+            ));
+        } else {
+            held.push(format!("  {}\n      `{}`: {what}", h.path, h.text));
+        }
+    }
+    let blind = !through.is_empty() || never;
+    if !through.is_empty() {
+        println!();
+        println!("a judge that says yes to a wrong result:");
+        for l in &through {
+            println!("{l}");
+        }
+        println!("  a judge that cannot say no is no check: have a stronger model judge (a task `by:` another agent, which answers yes or no), or find what can be computed");
+    }
+    if !refused.is_empty() {
+        println!();
+        println!("a judge that says no to the result its own test hands in:");
+        for l in &refused {
+            println!("{l}");
+        }
+    }
+    if !held.is_empty() {
+        println!();
+        println!("held by its judge (no, {ASKED} times in {ASKED}):");
+        for l in &held {
+            println!("{l}");
+        }
+    }
+    if !silent.is_empty() {
+        println!();
+        println!("a judge that gave no answer (its model could not be reached, or said neither yes nor no):");
+        for l in &silent {
+            println!("{l}");
+        }
+    }
+    if !rest.is_empty() {
+        println!();
+        println!("held by a `check` alone (a tool is asked, and is not played here):");
+        show_holes(&rest, true);
+    }
+    blind
+}
+
+/// The holes of each task, a line a text.
+fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
+    let mut tasks: Vec<&str> = vec![];
+    for h in found {
+        if !tasks.contains(&h.path.as_str()) {
+            tasks.push(&h.path);
+        }
+    }
+    for task in &tasks {
+        println!("  {task}");
+        let mut texts: Vec<&str> = vec![];
+        for h in found.iter().filter(|h| h.path == *task) {
+            if !texts.contains(&h.text.as_str()) {
+                texts.push(&h.text);
+            }
+        }
+        let of = |text: &str| -> Vec<&&spina::runtime::Hole> {
+            found
+                .iter()
+                .filter(|h| h.path == *task && h.text == text)
+                .collect()
+        };
+        // A text that takes a sentence about something else, and takes it
+        // twenty times over, is read by no check at all.
+        let open = |text: &str| {
+            let kinds: Vec<&str> = of(text).iter().map(|h| h.kind).collect();
+            kinds.contains(&"beside") && kinds.contains(&"twenty")
+        };
+        let unread: Vec<String> = texts
+            .iter()
+            .filter(|t| open(t))
+            .map(|t| format!("`{t}`"))
+            .collect();
+        if !unread.is_empty() {
+            println!(
+                "      no computed check reads {}{}",
+                unread.join(", "),
+                if judged {
+                    ""
+                } else {
+                    ": any text passes there"
+                }
+            );
+        }
+        for text in texts.iter().filter(|t| !open(t)) {
+            let ways: Vec<String> = of(text)
+                .iter()
+                .map(|h| match h.kind {
+                    "twenty" => h.what.clone(),
+                    _ => format!("{} ({})", h.what, h.shown),
+                })
+                .collect();
+            let verb = if judged {
+                "is held by it against"
+            } else {
+                "would pass as"
+            };
+            println!("      `{text}` {verb} {}", ways.join("; "));
+        }
+    }
 }
 
 fn cmd_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {

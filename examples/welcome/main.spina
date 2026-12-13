@@ -21,6 +21,7 @@ workflow welcome(name: Text, company: Text) -> Text {
   note: Text = task draft {
     goal: "A two-sentence welcome note for {name}, who just joined {company}"
     ensure note.contains(name)   else "the note names the person"
+    ensure note.words >= 8       else "two sentences, not a name"
     ensure note.words <= 40      else "at most forty words"
   }
 
