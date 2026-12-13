@@ -609,25 +609,19 @@ impl LiveHost {
         if !req.system.is_empty() {
             body["system"] = json!(req.system);
         }
-        // Depth is an effort level; the model decides when to think. `off`
-        // and unset both leave the model's own default in place.
-        if let Some(level) = a.thinking.as_deref().filter(|l| *l != "off") {
-            if thinks_by_budget(&a.model) {
-                // The models from before adaptive thinking take a number of
-                // tokens, which must stay under `max_tokens`.
-                let budget: u64 = match level {
-                    "low" => 1024,
-                    "medium" => 4000,
-                    "high" => 10000,
-                    _ => 16000,
-                };
-                body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
-                let room = a.max_tokens.unwrap_or(16000) as u64;
-                body["max_tokens"] = json!(room.max(budget + 2000));
-            } else {
-                body["thinking"] = json!({"type": "adaptive"});
-                body["output_config"]["effort"] = json!(level);
-            }
+        // Depth is an effort level; the model decides when to think. Unset
+        // leaves the model's own default in place; `off` turns thinking off,
+        // or fails the call on a model that always thinks.
+        let (thinking, effort, room) =
+            thinking_fields(&a.model, a.thinking.as_deref(), a.max_tokens)?;
+        if let Some(t) = thinking {
+            body["thinking"] = t;
+        }
+        if let Some(e) = effort {
+            body["output_config"]["effort"] = json!(e);
+        }
+        if let Some(r) = room {
+            body["max_tokens"] = json!(r);
         }
         let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
         if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
@@ -1704,6 +1698,72 @@ fn thinks_by_budget(model: &str) -> bool {
         .any(|old| model.contains(old))
 }
 
+/// The Claude models that think on every call: they refuse a request that
+/// turns thinking off, whatever its effort.
+pub fn always_thinks(model: &str) -> bool {
+    ["opus-5-5", "fable-5", "mythos-5"]
+        .iter()
+        .any(|m| model.contains(m))
+}
+
+/// The `thinking` field, the effort and the raised `max_tokens` of a request.
+pub type ThinkingFields = (Option<Value>, Option<&'static str>, Option<u64>);
+
+/// What a request to an Anthropic model carries for an agent's `thinking`:
+/// the `thinking` field, the effort, and a `max_tokens` raised to leave room
+/// for a token budget. `off` sends the form each model accepts, since some
+/// models think when nothing is said.
+pub fn thinking_fields(
+    model: &str,
+    level: Option<&str>,
+    max_tokens: Option<i64>,
+) -> Result<ThinkingFields, String> {
+    let Some(level) = level else {
+        return Ok((None, None, None));
+    };
+    if level == "off" {
+        if thinks_by_budget(model) {
+            // These think only when asked to.
+            return Ok((None, None, None));
+        }
+        if always_thinks(model) {
+            return Err(format!(
+                "`thinking: off` cannot be kept: {model} thinks on every call; use `thinking: low` for the least thinking"
+            ));
+        }
+        let off = if model.contains("sonnet-5-5") {
+            "between_tools"
+        } else {
+            "disabled"
+        };
+        return Ok((Some(json!({"type": off})), None, None));
+    }
+    let effort: &'static str = match level {
+        "low" => "low",
+        "medium" => "medium",
+        "high" => "high",
+        "xhigh" => "xhigh",
+        _ => "max",
+    };
+    if thinks_by_budget(model) {
+        // The models from before adaptive thinking take a number of
+        // tokens, which must stay under `max_tokens`.
+        let budget: u64 = match level {
+            "low" => 1024,
+            "medium" => 4000,
+            "high" => 10000,
+            _ => 16000,
+        };
+        let room = max_tokens.unwrap_or(16000).max(0) as u64;
+        return Ok((
+            Some(json!({"type": "enabled", "budget_tokens": budget})),
+            None,
+            Some(room.max(budget + 2000)),
+        ));
+    }
+    Ok((Some(json!({"type": "adaptive"})), Some(effort), None))
+}
+
 /// How long one call to a tool server or a handler may take.
 fn call_limit(ep: &Endpoint) -> Duration {
     let ms = ep
@@ -1796,5 +1856,49 @@ fn brief(schema: &Value) -> Value {
         }
         Value::Array(items) => Value::Array(items.iter().map(brief).collect()),
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod thinking_tests {
+    use super::*;
+
+    #[test]
+    fn off_turns_thinking_off_where_the_model_thinks_by_default() {
+        let (t, e, _) = thinking_fields("claude-haiku-5-5", Some("off"), None).unwrap();
+        assert_eq!(t, Some(json!({"type": "disabled"})));
+        assert_eq!(e, None);
+        let (t, _, _) = thinking_fields("claude-sonnet-5-5", Some("off"), None).unwrap();
+        assert_eq!(t, Some(json!({"type": "between_tools"})));
+        let (t, _, _) = thinking_fields("claude-opus-4-8", Some("off"), None).unwrap();
+        assert_eq!(t, Some(json!({"type": "disabled"})));
+    }
+
+    #[test]
+    fn off_is_refused_where_the_model_always_thinks() {
+        for m in ["claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-1"] {
+            let err = thinking_fields(m, Some("off"), None).unwrap_err();
+            assert!(err.contains("thinks on every call"), "{err}");
+        }
+    }
+
+    #[test]
+    fn unset_says_nothing_and_old_models_take_a_budget() {
+        assert_eq!(
+            thinking_fields("claude-haiku-5-5", None, None).unwrap(),
+            (None, None, None)
+        );
+        assert_eq!(
+            thinking_fields("claude-haiku-4-5", Some("off"), None).unwrap(),
+            (None, None, None)
+        );
+        let (t, e, room) = thinking_fields("claude-haiku-4-5", Some("medium"), Some(1000)).unwrap();
+        assert_eq!(t, Some(json!({"type": "enabled", "budget_tokens": 4000})));
+        assert_eq!((e, room), (None, Some(6000)));
+        let (t, e, room) = thinking_fields("claude-opus-5-5", Some("high"), None).unwrap();
+        assert_eq!(
+            (t, e, room),
+            (Some(json!({"type": "adaptive"})), Some("high"), None)
+        );
     }
 }

@@ -264,7 +264,10 @@ agent writer {
   provider:   anthropic              // anthropic | openai | local | http | remote
   model:      "claude-opus-5-5"
   thinking:   medium                 // off | low | medium | high | xhigh | max
-                                     // (a token budget on Claude models before 4.6)
+                                     // (a token budget on Claude models before 4.6;
+                                     // unset keeps the model's default, which on
+                                     // recent models is to think; `off` is refused
+                                     // for a model that thinks on every call)
   system:     "You write plainly."   // or: system: writer_voice
   tool_calls: native                 // native | json (see below)
   price { input: "4.00" output: "20.00" currency: USD }   // per million tokens

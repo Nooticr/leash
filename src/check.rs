@@ -1871,6 +1871,15 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
+                if t == "off" && a.provider == "anthropic" && crate::live::always_thinks(&a.model) {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: {} thinks on every call, so `thinking: off` cannot be kept; use `thinking: low`",
+                            a.name, a.model
+                        ),
+                    );
+                }
             }
         }
     }

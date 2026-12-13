@@ -574,6 +574,15 @@ main(company: Text = "Nord") {
     };
     let w = r#"agent w(company: Text) { provider: http url: "http://a.invalid" system: "For {company}" }"#;
     let cases: &[(String, &str)] = &[
+        // A model that thinks on every call cannot be told not to.
+        (
+            with(
+                r#"agent w { provider: anthropic model: "claude-opus-5-5" thinking: off }"#,
+                "agent: w",
+                "",
+            ),
+            "claude-opus-5-5 thinks on every call, so `thinking: off` cannot be kept",
+        ),
         // Its text reads something it is not given.
         (
             with(
