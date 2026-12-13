@@ -3698,6 +3698,38 @@ fn a_handler_that_failed_on_the_way_is_said_at_the_end() {
 // --------------------------------------------- what the spec still owed
 
 #[test]
+fn a_large_value_only_the_checks_read_is_named_not_sent() {
+    let p = accepted(&program(
+        r#"
+  let orders = range(1, 80).map(i => "BR-{10000 + i}, a kettle, delivered in March")
+  let small = ["BR-10001"]
+  task t -> out: Text {
+    goal:  "Write a reply"
+    tools: []
+    ensure !orders.any(o => out.contains(o.split(",").first.or("?")))
+    ensure !small.any(o => out.contains(o))
+  }
+  ensure out.exists
+  return out"#,
+    ));
+    let mut host = Listening(vec!["value-of-it"], vec![]);
+    let r = Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let told = host.1.last().unwrap();
+    let read = told.split("What you can read:").nth(1).unwrap();
+    assert!(
+        read.contains("(a list of 80 items, which the checks below look in: not shown here)"),
+        "{read}"
+    );
+    assert!(!read.contains("BR-10042"), "{read}");
+    // A small one is still given whole, and the checks are still said.
+    assert!(read.contains("\"BR-10001\""), "{read}");
+    assert!(told.contains("orders.any"), "{told}");
+}
+
+#[test]
 fn an_agent_is_given_what_its_task_mentions_and_no_more() {
     let p = accepted(&program(
         r#"

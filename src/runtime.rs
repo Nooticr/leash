@@ -3214,6 +3214,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 wanted.extend(names.iter().cloned());
             }
         }
+        let said = wanted.len();
         let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
             match en {
@@ -3221,10 +3222,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Ensure::Judge(parts, _) => expr::parts_read(parts, &mut bound, &mut wanted),
             }
         }
+        // A large value only the checks read (a whole table a check looks
+        // things up in) is named, not written out: the checks are given in
+        // words, and a model needs the table no more to keep to them than
+        // to write the result. Written out, twenty orders came to four
+        // thousand tokens on every call.
+        let only_checked: Vec<String> = wanted[said..]
+            .iter()
+            .filter(|n| !wanted[..said].contains(n))
+            .cloned()
+            .collect();
         let inputs = Value::Object(
             wanted
                 .iter()
-                .filter_map(|n| scope.get(n).map(|v| (n.clone(), v.clone())))
+                .filter_map(|n| {
+                    let v = scope.get(n)?;
+                    if only_checked.contains(n) {
+                        if let Some(note) = checked_only(v) {
+                            return Some((n.clone(), Value::String(note)));
+                        }
+                    }
+                    Some((n.clone(), v.clone()))
+                })
                 .collect(),
         );
         let mut tools: Vec<ToolSpec> = vec![];
@@ -5762,4 +5781,26 @@ fn turn_of(v: &Value) -> crate::host::Turn {
         input_tokens: 0,
         output_tokens: 0,
     }
+}
+
+/// What a model is told of a large value only a task's checks read: what
+/// it is and how large, not the value. `None` when it is small enough to
+/// be given whole.
+fn checked_only(v: &Value) -> Option<String> {
+    const WHOLE: usize = 1200;
+    let size = serde_json::to_string(v).map(|t| t.len()).unwrap_or(0);
+    if size <= WHOLE {
+        return None;
+    }
+    Some(match v {
+        Value::Array(items) => format!(
+            "(a list of {} items, which the checks below look in: not shown here)",
+            items.len()
+        ),
+        Value::String(t) => format!(
+            "(a text of {} words, which the checks below read: not shown here)",
+            t.split_whitespace().count()
+        ),
+        _ => "(a value the checks below read: not shown here)".to_string(),
+    })
 }
