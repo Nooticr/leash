@@ -994,6 +994,99 @@ pub fn eval(
                     }
                     lambda_member(method, keyed)?
                 }
+                (
+                    "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while"
+                    | "unique_by" | "partition",
+                    [Arg::Lambda(p, body)],
+                ) => {
+                    let Value::Array(items) = recv else {
+                        return Err(format!("`.{method}` needs a list"));
+                    };
+                    let mut out: Vec<Value> = vec![];
+                    let mut rest: Vec<Value> = vec![];
+                    let mut groups: Vec<(Value, Vec<Value>)> = vec![];
+                    let mut seen: Vec<Value> = vec![];
+                    let mut skipping = true;
+                    for it in items {
+                        if method == "skip_while" && !skipping {
+                            out.push(it);
+                            continue;
+                        }
+                        locals.push((p.clone(), it.clone()));
+                        let r = eval(body, env, locals, host);
+                        locals.pop();
+                        let r = r?;
+                        match method.as_str() {
+                            "flat_map" => match r {
+                                Value::Array(more) => out.extend(more),
+                                other => {
+                                    return Err(format!(
+                                        "`.flat_map` makes lists, and was given {other}"
+                                    ))
+                                }
+                            },
+                            "filter_map" => {
+                                if !r.is_null() {
+                                    out.push(r);
+                                }
+                            }
+                            "group_by" => {
+                                match groups.iter_mut().find(|(k, _)| same(k, &r, env.file)) {
+                                    Some((_, g)) => g.push(it),
+                                    None => groups.push((r, vec![it])),
+                                }
+                            }
+                            "take_while" => {
+                                if !boolean(r, "the condition")? {
+                                    break;
+                                }
+                                out.push(it);
+                            }
+                            "skip_while" => {
+                                if !boolean(r, "the condition")? {
+                                    skipping = false;
+                                    out.push(it);
+                                }
+                            }
+                            "unique_by" => {
+                                if !seen.iter().any(|k| same(k, &r, env.file)) {
+                                    seen.push(r);
+                                    out.push(it);
+                                }
+                            }
+                            _ => {
+                                if boolean(r, "the condition")? {
+                                    out.push(it);
+                                } else {
+                                    rest.push(it);
+                                }
+                            }
+                        }
+                    }
+                    match method.as_str() {
+                        "group_by" => Value::Array(
+                            groups
+                                .into_iter()
+                                .map(|(k, g)| Value::Array(vec![k, Value::Array(g)]))
+                                .collect(),
+                        ),
+                        "partition" => Value::Array(vec![Value::Array(out), Value::Array(rest)]),
+                        _ => Value::Array(out),
+                    }
+                }
+                // Two lists side by side, as far as the shorter goes.
+                ("zip", [Arg::Expr(x)]) => {
+                    let other = eval(x, env, locals, host)?;
+                    match (&recv, &other) {
+                        (Value::Array(a), Value::Array(b)) => Value::Array(
+                            a.iter()
+                                .zip(b)
+                                .map(|(x, y)| Value::Array(vec![x.clone(), y.clone()]))
+                                .collect(),
+                        ),
+                        _ => return Err("`.zip` puts two lists side by side".into()),
+                    }
+                }
                 ("count", [Arg::Lambda(p, body)]) => {
                     let Value::Array(items) = recv else {
                         return Err("`.count` needs a list".into());

@@ -3652,7 +3652,10 @@ impl<'a> Checker<'a> {
                     "all" | "any" | "filter" | "map" if lambda => {}
                     "all" | "any" | "filter" => self.err(line, format!("`.{method}` takes a condition: `.{method}(x => ...)`")),
                     "map" => self.err(line, "`.map` takes what each item becomes: `.map(x => ...)`".into()),
-                    "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by" if lambda => {}
+                    "find" | "position" | "sum_by" | "max_by" | "min_by" | "sort_by" | "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while" | "unique_by" | "partition" if lambda => {}
+                    "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while" | "unique_by" | "partition" => self.err(line, format!("`.{method}` takes `x => ...`: `.{method}(x => ...)`")),
+                    "zip" if value => {}
+                    "zip" => self.err(line, "`.zip` takes the other list: `.zip(other)`".into()),
                     "sum_by" | "max_by" | "min_by" | "sort_by" | "position" => self.err(line, format!("`.{method}` takes what each item gives: `.{method}(x => ...)`")),
                     "count" if lambda => {}
                     "count" => self.err(line, "`.count` takes a condition: `.count(x => ...)`".into()),

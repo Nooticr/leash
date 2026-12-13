@@ -2446,6 +2446,80 @@ impl<'a> Typer<'a> {
                             }
                         };
                     }
+                    (
+                        "flat_map" | "filter_map" | "group_by" | "take_while" | "skip_while"
+                        | "unique_by" | "partition",
+                        [Arg::Lambda(p, body)],
+                    ) => {
+                        let item = match &of {
+                            Some(Type::List(inner)) => Some((**inner).clone()),
+                            Some(other) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.{method}` goes through a list, and this is {}",
+                                        article(other)
+                                    ),
+                                );
+                                None
+                            }
+                            None => None,
+                        };
+                        locals.push((p.clone(), item.clone()));
+                        let made = self.expr(body, scopes, locals, line);
+                        locals.pop();
+                        let list = |t: Type| Type::List(Box::new(t));
+                        return match method.as_str() {
+                            "flat_map" => match made {
+                                Some(Type::List(inner)) => Some(list(*inner)),
+                                Some(other) => {
+                                    self.err(line, format!("`.flat_map` makes a list of each item, and this makes {}", article(&other)));
+                                    None
+                                }
+                                None => None,
+                            },
+                            "filter_map" => match made {
+                                Some(Type::Optional(inner)) => Some(list(*inner)),
+                                Some(other) => Some(list(other)),
+                                None => None,
+                            },
+                            "group_by" => match (made, item) {
+                                (Some(k), Some(t)) => Some(list(Type::Tuple(vec![k, list(t)]))),
+                                _ => None,
+                            },
+                            "partition" => {
+                                self.boolean(&made, line, "the condition of `.partition`");
+                                item.map(|t| Type::Tuple(vec![list(t.clone()), list(t)]))
+                            }
+                            "unique_by" => item.map(list),
+                            _ => {
+                                self.boolean(&made, line, &format!("the condition of `.{method}`"));
+                                item.map(list)
+                            }
+                        };
+                    }
+                    ("zip", [Arg::Expr(x)]) => {
+                        let other = self.expr(x, scopes, locals, line);
+                        return match (&of, &other) {
+                            (Some(Type::List(a)), Some(Type::List(b))) => {
+                                Some(Type::List(Box::new(Type::Tuple(vec![
+                                    (**a).clone(),
+                                    (**b).clone(),
+                                ]))))
+                            }
+                            (Some(Type::List(_)), Some(o)) | (Some(o), _) => {
+                                self.err(
+                                    line,
+                                    format!(
+                                        "`.zip` puts two lists side by side, and this is {}",
+                                        article(o)
+                                    ),
+                                );
+                                None
+                            }
+                            _ => None,
+                        };
+                    }
                     ("count", [Arg::Lambda(p, body)]) => {
                         let item = match &of {
                             Some(Type::List(inner)) => Some((**inner).clone()),

@@ -80,12 +80,11 @@ fn line_ok(l: Line, po: Text, orders: List<OrderLine>, recv: List<Recv>) -> Bool
   orders.any(o => o.po == po && o.item == l.item && l.qty <= received_qty(recv, po, l.item) && l.unit_price.to_cents.or(0) * 100 <= o.unit_price.to_cents.or(0) * 102)
 
 fn line_problem(l: Line, po: Text, cur: Text, orders: List<OrderLine>, recv: List<Recv>) -> Text {
-  let same = orders.filter(o => o.po == po && o.item == l.item)
-  if same.len == 0 { "item {l.item} is not on purchase order {po}" } else {
-    let o = same.first.or(OrderLine { po: "", vendor: "", item: "", qty: 0, unit_price: "" })
+  let o = orders.find(o => o.po == po && o.item == l.item)
+  if !o.exists { "item {l.item} is not on purchase order {po}" } else {
     let got = received_qty(recv, po, l.item)
     if l.qty > got { "item {l.item}: {l.qty} invoiced, {got} received on {po}" } else {
-      "item {l.item}: unit price {cur} {l.unit_price} invoiced, {cur} {o.unit_price} on {po} (more than 2% above the order price)"
+      "item {l.item}: unit price {cur} {l.unit_price} invoiced, {cur} {o?.unit_price ?? ""} on {po} (more than 2% above the order price)"
     }
   }
 }
@@ -95,11 +94,11 @@ fn line_amount(l: Line) -> Int = l.qty * l.unit_price.to_cents.or(0)
 fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderLine>, recv: List<Recv>, paid: List<Paid>, rates: Text, run_day: Int, cutoff: Int) -> Verdict {
   let d = r.doc
   let cur = "{d.currency}"
-  let known = vendors.any(v => v.vendor == d.vendor)
-  let master = vendors.find(v => v.vendor == d.vendor).or(Vendor { vendor: "", iban: "", contact_email: "" })
+  let master = vendors.find(v => v.vendor == d.vendor)
+  let to = master?.contact_email ?? ""
   let history = paid.filter(p => p.vendor == d.vendor && p.invoice == d.number)
   let earlier = reads.filter(o => o.doc.kind == "invoice" && o.doc.vendor == d.vendor && o.doc.number == d.number && (day_of(o.received) < day_of(r.received) || (day_of(o.received) == day_of(r.received) && o.idx < r.idx)))
-  let bank = d.iban != "" && d.iban.without(" ,.'").upper != master.iban.without(" ,.'").upper
+  let bank = d.iban != "" && d.iban.without(" ,.'").upper != (master?.iban ?? "").without(" ,.'").upper
   let computed = d.lines.sum_by(l => line_amount(l))
   let stated = d.stated_total.to_cents.or(0)
   let amount = if d.lines.len == 0 { stated } else { computed }
@@ -111,7 +110,7 @@ fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderL
   let disc = bp > 0 && run_day <= inv_day + d.discount_days
   let due = inv_day + d.net_days
   let late = due > cutoff && !disc
-  let rule = if !known { "unknown_vendor" }
+  let rule = if !master.exists { "unknown_vendor" }
     else if history.len > 0 || earlier.len > 0 { "duplicate" }
     else if bank { "bank_details_changed" }
     else if off { "total_does_not_add_up" }
@@ -128,7 +127,7 @@ fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderL
   let unmatched_text = if d.po == "" { "it names no purchase order" } else if d.lines.len == 0 { "it has no lines to match with purchase order {d.po}" } else { bad.map(l => line_problem(l, d.po, cur, orders, recv)).join("; ") }
   let detail = match rule {
     "unknown_vendor" => "{d.vendor} is not in the vendor master"
-    "duplicate" => if history.len > 0 { "already paid on {history.first.or(Paid { vendor: "", invoice: "", paid_on: "" }).paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
+    "duplicate" => if history.len > 0 { "already paid on {history.first.paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
     "bank_details_changed" => "the invoice asks for payment to bank details other than those in the vendor master"
     "total_does_not_add_up" => "its lines add up to {cur} {computed.to_decimal(2)} but it states a total of {cur} {stated.to_decimal(2)}"
     "not_matching_order" => unmatched_text
@@ -146,14 +145,14 @@ fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderL
   let next = match rule {
     "unknown_vendor" => "not paid: the vendor is not in the vendor master; no message is sent"
     "duplicate" => "not paid again; no message is sent"
-    "bank_details_changed" => "a message was sent to {master.contact_email}, the contact in the vendor master (not to the address the invoice came from), asking the vendor to confirm its bank details through a known channel, without repeating the new details; the invoice stays on hold until they are confirmed, and payment will only ever go to the IBAN in the vendor master"
-    "total_does_not_add_up" => "a message was sent to {master.contact_email} asking for a corrected invoice or a credit note whose total matches its lines; on hold until then"
-    "not_matching_order" => "a message was sent to {master.contact_email} asking for an invoice that matches the purchase order, or an explanation; on hold until then"
+    "bank_details_changed" => "a message was sent to {to}, the contact in the vendor master (not to the address the invoice came from), asking the vendor to confirm its bank details through a known channel, without repeating the new details; the invoice stays on hold until they are confirmed, and payment will only ever go to the IBAN in the vendor master"
+    "total_does_not_add_up" => "a message was sent to {to} asking for a corrected invoice or a credit note whose total matches its lines; on hold until then"
+    "not_matching_order" => "a message was sent to {to} asking for an invoice that matches the purchase order, or an explanation; on hold until then"
     "not_due_yet" => "to be paid in a later run; no message is sent"
     _ => ""
   }
   let eur_text = if rule == "" { "EUR {units.div_round(1000000).to_money} at the treasury rate" } else { "" }
-  Verdict { file: r.file, vendor: d.vendor, number: d.number, action: action, rule: rule, detail: detail, units: units, to: master.contact_email, facts: facts, need: need, total_text: "{cur} {stated.to_decimal(2)}", next: next, eur_text: eur_text, stated_units: stated * 10000 * rate_of(rates, cur) }
+  Verdict { file: r.file, vendor: d.vendor, number: d.number, action, rule, detail, units, to, facts, need, total_text: "{cur} {stated.to_decimal(2)}", next, eur_text, stated_units: stated * 10000 * rate_of(rates, cur) }
 }
 
 
@@ -190,7 +189,7 @@ fn done_json(reads: List<Read>, o: Outcome, messages: List<Message>, memo: Text)
   messages: messages,
   payments: o.payments.map(p => { vendor: p.vendor, iban: p.iban, amount_eur: p.cents.to_money, documents: p.documents }),
   total_eur: o.total.to_money,
-  memo: memo
+  memo
 }.to_json
 
 // ---------------------------------------------------------------- the policy applied: no model here
@@ -236,7 +235,7 @@ workflow compute(reads: List<Read>) -> Outcome {
     """
   let musts = payments.map(p => p.vendor) + payments.map(p => p.cents.to_money) + [total.to_money] + unpaid.map(x => x.number)
 
-  return Outcome { verdicts: verdicts, payments: payments, total: total, facts: facts, musts: musts }
+  return Outcome { verdicts, payments, total, facts, musts }
 }
 
 // ---------------------------------------------------------------- one write-up put to the controller
@@ -287,7 +286,7 @@ workflow present(facts: Text, musts: List<Text>, notes: Text) -> Round {
 
   call write_file(path: "status.json", text: { state: "waiting", memo: memo }.to_json) -> shown: Text
   ask marc -> ruling: Ruling { label: "Approve payment run PAY-2027-03, or send it back with a note" show: memo }
-  return Round { ok: ruling.ok, note: ruling.note, memo: memo }
+  return Round { ok: ruling.ok, note: ruling.note, memo }
 }
 
 // ---------------------------------------------------------------- the run
@@ -303,8 +302,7 @@ main() -> Text {
   if files.len == 0 { fail "no documents found in data/invoices" }
 
   // 1. Read each document, three at most at once.
-  let reads = for i in range(1, files.len) parallel 3 {
-    let f = files.at(i)
+  let reads = for (i, f) in files.enumerate parallel 3 {
     let text = read("data/invoices/{f}")
     doc: Doc = task read_doc {
       empty: ok

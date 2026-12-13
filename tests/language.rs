@@ -12925,6 +12925,65 @@ test "members" {
 }
 
 #[test]
+fn lists_have_the_iterator_methods_of_rust() {
+    plays(
+        r#"type Inv { vendor: Text, cents: Int }
+workflow main() -> Text {
+  let xs = [Inv { vendor: "b", cents: 300 }, Inv { vendor: "a", cents: 500 }, Inv { vendor: "b", cents: 100 }]
+  let groups = xs.group_by(x => x.vendor).map(g => "{g.0}={g.1.sum_by(x => x.cents)}").join(",")
+  let (big, small) = xs.partition(x => x.cents >= 300)
+  let flat = [[1, 2], [3]].flatten.sum
+  let names = xs.flat_map(x => [x.vendor, x.vendor]).join("")
+  let some = ["1", "x", "3"].filter_map(t => t.to_int).sum
+  let firsts = [1, 2, 5, 1].take_while(n => n < 5).len
+  let after = [1, 2, 5, 1].skip_while(n => n < 5).len
+  let uniq = xs.unique_by(x => x.vendor).len
+  let zipped = ["a", "b"].zip([1, 2]).map(p => "{p.0}{p.1}").join("")
+  let chunks = range(1, 5).chunks(2).len
+  let total = xs.sum_by(x => x.cents)
+  let rec = { total, uniq }.to_json.len > 5
+  let lines = xs.enumerate.map(p => "{p.0}:{p.1.vendor}").join(" ")
+  return "{groups} {big.len}/{small.len} {flat} {names} {some} {firsts} {after} {uniq} {zipped} {chunks} {rec} {lines}"
+}
+test "t" {
+  run main()
+  expect result == "b=400,a=500 2/1 6 bbaabb 4 2 2 2 a1b2 3 true 1:b 2:a 3:b"
+}
+"#,
+    );
+    plays(
+        r#"workflow main() -> Text {
+  let files = ["x.md", "y.md"]
+  let out = for (i, f) in files.enumerate {
+    yield "{i}-{f}"
+  }
+  return out.join(" ")
+}
+test "t" {
+  run main()
+  expect result == "1-x.md 2-y.md"
+}
+"#,
+    );
+    let wrong = |body: &str, why: &str| {
+        refused(
+            &format!("workflow main() -> Text {{\n  let v = {body}\n  return \"{{v}}\"\n}}\n"),
+            why,
+        )
+    };
+    wrong("[1, 2].flatten", "`.flatten` is asked of a list of lists");
+    wrong(
+        "[1, 2].partition(x => x + 1)",
+        "the condition of `.partition` is an Int",
+    );
+    wrong("[1, 2].zip(3)", "`.zip` puts two lists side by side");
+    wrong(
+        "[1, 2].chunks(\"a\")",
+        "value 1 given to `.chunks` is a Text",
+    );
+}
+
+#[test]
 fn a_program_method_comes_before_the_language_member_of_its_name() {
     plays(
         r#"type Money { cents: Int }

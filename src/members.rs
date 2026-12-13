@@ -30,6 +30,12 @@ enum G {
     TextList,
     /// An item of the list, or none.
     MaybeItem,
+    /// Each item with its place, from 1: `List<(Int, T)>`.
+    Enumerated,
+    /// The lists of a list, end to end.
+    Flat,
+    /// The list cut into lists of so many.
+    Chunked,
 }
 
 #[derive(Clone, Copy)]
@@ -108,6 +114,9 @@ const MEMBERS: &[M] = &[
     M { name: "is_empty", on: On::List, params: &[], gives: G::Bool, says: "it has no item" },
     M { name: "min", on: On::List, params: &[], gives: G::MaybeItem, says: "its smallest number, or none" },
     M { name: "max", on: On::List, params: &[], gives: G::MaybeItem, says: "its largest number, or none" },
+    M { name: "enumerate", on: On::List, params: &[], gives: G::Enumerated, says: "each item with its place, from 1: `for (i, f) in files.enumerate { ... }`" },
+    M { name: "flatten", on: On::List, params: &[], gives: G::Flat, says: "the lists of a list, end to end" },
+    M { name: "chunks", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists of so many (the last may hold fewer)" },
     // Anything.
     M { name: "to_text", on: On::Any, params: &[], gives: G::Text, says: "written as text, as `\"{x}\"` writes it" },
     M { name: "to_json", on: On::Any, params: &[], gives: G::Text, says: "written as JSON: a record as an object, a list as an array, a text quoted and escaped" },
@@ -165,6 +174,20 @@ fn gives(m: &M, recv: &Type) -> Type {
             Type::List(inner) => Type::Optional(inner.clone()),
             _ => Type::Optional(Box::new(Type::Int)),
         },
+        G::Enumerated => match recv {
+            Type::List(inner) => {
+                Type::List(Box::new(Type::Tuple(vec![Type::Int, (**inner).clone()])))
+            }
+            _ => Type::hole(),
+        },
+        G::Flat => match recv {
+            Type::List(inner) => match &**inner {
+                Type::List(_) => (**inner).clone(),
+                _ => Type::hole(),
+            },
+            _ => Type::hole(),
+        },
+        G::Chunked => Type::List(Box::new(recv.clone())),
     }
 }
 
@@ -173,11 +196,16 @@ fn gives(m: &M, recv: &Type) -> Type {
 /// given another number.
 pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>, Type), String>> {
     let m = find(name, on_of(recv))?;
-    if m.on == On::List && name != "is_empty" {
+    if m.on == On::List && matches!(name, "min" | "max") {
         if let Type::List(inner) = recv {
             if **inner != Type::Int {
                 return Some(Err(format!("`.{name}` is asked of a list of numbers")));
             }
+        }
+    }
+    if let (true, Type::List(inner)) = (name == "flatten", recv) {
+        if !matches!(**inner, Type::List(_)) {
+            return Some(Err("`.flatten` is asked of a list of lists".into()));
         }
     }
     if given != m.params.len() {
@@ -382,6 +410,34 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     if let Value::Array(items) = recv {
         return Ok(match name {
             "is_empty" => Value::Bool(items.is_empty()),
+            "enumerate" => Value::Array(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| Value::Array(vec![Value::from(i as i64 + 1), x.clone()]))
+                    .collect(),
+            ),
+            "flatten" => {
+                let mut out = vec![];
+                for x in items {
+                    match x {
+                        Value::Array(inner) => out.extend(inner.iter().cloned()),
+                        other => {
+                            return Err(format!(
+                                "`.flatten` takes a list of lists, and holds {other}"
+                            ))
+                        }
+                    }
+                }
+                Value::Array(out)
+            }
+            "chunks" => {
+                let n = usize::try_from(int_arg(0)?)
+                    .ok()
+                    .filter(|n| *n > 0)
+                    .ok_or("`.chunks` takes a number from 1")?;
+                Value::Array(items.chunks(n).map(|c| Value::Array(c.to_vec())).collect())
+            }
             "min" | "max" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();
                 let pick = if name == "min" {
@@ -745,6 +801,15 @@ mod tests {
         assert_eq!(ask("max", json!([3, 9, 2]), &[]), json!(9));
         assert_eq!(ask("min", json!([]), &[]), Value::Null);
         assert_eq!(ask("is_empty", json!([]), &[]), json!(true));
+        assert_eq!(
+            ask("enumerate", json!(["a", "b"]), &[]),
+            json!([[1, "a"], [2, "b"]])
+        );
+        assert_eq!(ask("flatten", json!([[1], [2, 3]]), &[]), json!([1, 2, 3]));
+        assert_eq!(
+            ask("chunks", json!([1, 2, 3]), &[json!(2)]),
+            json!([[1, 2], [3]])
+        );
         assert_eq!(
             ask("to_json", json!({"a": [1, "b"]}), &[]),
             json!("{\n  \"a\": [\n    1,\n    \"b\"\n  ]\n}")

@@ -1523,7 +1523,18 @@ name comes first.
 Lists also take, as Rust's iterators do: `.find(x => …)` (the first item a
 condition keeps, or none), `.position(x => …)` (where it stands, from 1),
 `.sum_by(x => …)`, `.max_by(x => …)`, `.min_by(x => …)` (the item that gives
-the most or the least, or none) and `.sort_by(x => …)` (by a number or a text).
+the most or the least, or none) and `.sort_by(x => …)` (by a number or a text);
+`.flat_map(x => [...])`, `.filter_map(x => …)` (keeps what is not none),
+`.take_while(x => …)`, `.skip_while(x => …)`, `.unique_by(x => …)` (the first of
+each key), `.group_by(x => key)` (`List<(K, List<T>)>`, in the order keys come)
+and `.partition(x => …)` (`(kept, left)`: `let (paid, open) = xs.partition(…)`);
+and without a function: `.enumerate` (`List<(Int, T)>`, counted from 1, as
+lists are: `for (i, f) in files.enumerate`), `.zip(other)` (pairs, as long as the
+shorter), `.flatten` (a list of lists made one) and `.chunks(n)`.
+
+A record written with braces takes a name alone for a field of that name, as
+Rust does: `{ rule, detail }` is `{ rule: rule, detail: detail }`, and so does a
+named one (`Verdict { rule, ok: true }`).
 
 **Files.** `read_file`, for a model as for a program, reads PDFs (the text
 they show) and Word `.docx` files (their paragraphs) as it reads text. A PDF

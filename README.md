@@ -662,6 +662,9 @@ let invoice = read("data/invoices/hp-77812.pdf")     // PDF and Word read as tex
 let iban    = invoice.to_iban                        // checked (mod 97), or none
 let orders  = OrderLine.from_csv(read("data/orders.csv"))   // typed rows, by column name
 let biggest = docs.max_by(d => d.cents)
+let (paid, open) = docs.partition(d => d.paid)          // Rust's iterators
+for (i, f) in files.enumerate parallel 3 { ... }        // counted from 1
+let verdict = { rule, detail, ok: false }               // field shorthand
 call write_file(path: "status.json", text: { state: "done", ...summary }.to_json) -> saved: Text
 ```
 

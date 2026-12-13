@@ -36,7 +36,21 @@ pub const OWN_METHODS: [&str; 18] = [
 
 /// The language's methods that take `x => ...` and that came later: a
 /// program may still have a method of the name, called with values.
-pub const LAMBDA_METHODS: [&str; 6] = ["find", "position", "sum_by", "max_by", "min_by", "sort_by"];
+pub const LAMBDA_METHODS: [&str; 13] = [
+    "find",
+    "position",
+    "sum_by",
+    "max_by",
+    "min_by",
+    "sort_by",
+    "flat_map",
+    "filter_map",
+    "group_by",
+    "take_while",
+    "skip_while",
+    "unique_by",
+    "partition",
+];
 
 /// How many types one program may make from those that take types: more
 /// is a type that makes a larger one of itself without end.

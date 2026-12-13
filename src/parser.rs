@@ -5027,8 +5027,13 @@ impl<'s> Parser<'s> {
                         continue;
                     }
                     let f = self.ident()?;
-                    self.expect_sym(":")?;
-                    items.push(StructItem::Field(f, self.expr()?));
+                    // `{ rule, detail }`: a field and the name it is read from.
+                    let v = if self.eat_sym(":") {
+                        self.expr()?
+                    } else {
+                        Expr::Var(f.clone())
+                    };
+                    items.push(StructItem::Field(f, v));
                     self.eat_sym(",");
                 }
                 self.expect_sym("}")?;
