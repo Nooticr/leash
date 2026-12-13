@@ -3,9 +3,12 @@ gave to a file.
 
     python3 compare/harness/batch.py spina    qwen_3b 5 results.jsonl chain route ...
     python3 compare/harness/batch.py original qwen_3b 5 results.jsonl chain route ...
+    python3 compare/harness/batch.py short    qwen_3b 5 results.jsonl chain route ...
 
 `spina`: the programs of compare/spina are copied, and played with the
 engine built in target/release on the model named (one of the catalogue's).
+`short`: the same with the programs of compare/spina-short, the notebooks
+as published with no check added.
 `original`: the published cells fetched under compare/.work/orig are played
 by `run_original.py` against the server `util.py` names, which has to be
 running; the model's name is only written down.
@@ -24,10 +27,10 @@ WORK = os.path.join(os.path.dirname(HERE), ".work")
 def main(side: str, model: str, n: int, out: str, workflows: list[str]) -> None:
     if side == "original":
         cmd = [sys.executable, os.path.join(HERE, "run_original.py"), os.path.join(WORK, "orig")]
-    elif side == "spina":
-        run = os.path.join(WORK, "spina-run")
+    elif side in ("spina", "short"):
+        run = os.path.join(WORK, side + "-run")
         shutil.rmtree(run, ignore_errors=True)
-        shutil.copytree(os.path.join(os.path.dirname(HERE), "spina"), run)
+        shutil.copytree(os.path.join(os.path.dirname(HERE), "spina" if side == "spina" else "spina-short"), run)
         if model != "qwen_3b":
             for wf in os.listdir(run):
                 p = os.path.join(run, wf, "main.spina")
@@ -35,10 +38,11 @@ def main(side: str, model: str, n: int, out: str, workflows: list[str]) -> None:
                 open(p, "w").write(src)
         cmd = [sys.executable, os.path.join(HERE, "run_spina.py"), os.path.join(ROOT, "target", "release", "spina"), run]
     else:
-        raise SystemExit("a side is `spina` or `original`")
+        raise SystemExit("a side is `spina`, `short` or `original`")
+    more = ["short"] if side == "short" else []
     for wf in workflows:
         for i in range(n):
-            p = subprocess.run([*cmd, wf], capture_output=True, text=True)
+            p = subprocess.run([*cmd, wf, *more], capture_output=True, text=True)
             try:
                 r = json.loads(p.stdout.strip().split("\n")[-1])
             except (ValueError, IndexError):

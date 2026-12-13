@@ -1,0 +1,61 @@
+// The cookbook's `orchestrator_workers` notebook as it is published, and
+// nothing more: one call breaks a writing task into two or three approaches,
+// and each approach is written out. The notebook reads the approaches out of
+// the model's text line by line; here they are a list with a shape. No check
+// is added (compare/spina/orchestrator holds the plan and the pieces).
+// The notebook also hands over an audience and three features that neither
+// of its prompts reads; `spina analyze` says so of an input nothing reads,
+// and they are left out here.
+//
+//   spina test    compare/spina-short/orchestrator
+//   spina explain compare/spina-short/orchestrator      what each call sends
+//   spina run     compare/spina-short/orchestrator
+
+agent model { provider: local  model: hub::text::qwen_3b  max_tokens: 700 }
+
+type Approach { type: Text, description: Text }
+type Plan { analysis: Text, tasks: List<Approach> }
+type Piece { type: Text, description: Text, result: Text }
+
+workflow main(job: Text = "Write a product description for a new eco-friendly water bottle") -> List<Piece> {
+  let plan: Plan = task """
+    Analyze this task and break it down into 2-3 distinct approaches:
+
+    Task: {job}
+
+    `analysis` explains your understanding of the task and which variations
+    would be valuable. Focus on how each approach serves different aspects of
+    the task. Each of `tasks` is an approach, such as:
+    type: formal, description: Write a precise, technical version that emphasizes specifications
+    type: conversational, description: Write an engaging, friendly version that connects with readers
+    """
+  say "Identified {plan.tasks.len} approaches: {plan.analysis}"
+
+  let pieces = for approach in plan.tasks {
+    let content = task """
+      Generate content based on:
+      Task: {job}
+      Style: {approach.type}
+      Guidelines: {approach.description}
+
+      Hand in your content, maintaining the specified style and fully addressing requirements.
+      """
+    yield Piece { type: approach.type, description: approach.description, result: content }
+  }
+  return pieces
+}
+
+test "two approaches planned, two pieces written" {
+  run main()
+  task plan returns Plan {
+    analysis: "A formal and a friendly version serve different readers.",
+    tasks: [
+      Approach { type: "formal", description: "Write a precise, technical version that emphasizes specifications" },
+      Approach { type: "conversational", description: "Write an engaging, friendly version that connects with readers" },
+    ],
+  }
+  task content returns "A bottle with no plastic in it, insulated, and guaranteed for life."
+  expect done
+  expect result.len == 2
+  expect result.map(p => p.type) == ["formal", "conversational"]
+}

@@ -1917,6 +1917,22 @@ parallel {
   it hold, the round number, and what every earlier round produced with what
   the condition measured on it (`draft.words is 5`).
 
+  A round yields its work. When the condition reads something the round
+  does not yield (a verdict another task gives on the work, a report a tool
+  makes of it), that is a measure of the work. The task that makes it is
+  told nothing of the loop: asked to make `verdict.evaluation == "PASS"`
+  hold, a judge would say PASS. The others are told that what they hand in
+  is then measured, and on the next round they are given the measure whole
+  (the verdict with its reasons, not only the word the condition read).
+
+  ```
+  code = repeat up to 4 until verdict.evaluation == "PASS" {
+    let attempt: Attempt = task "Write it: {job}"
+    let verdict: Verdict = task "Evaluate this code: {attempt.response}"
+    yield attempt.response
+  }
+  ```
+
 There is no `while`, and a workflow does not run itself: the plan stays
 finite. An `fn` may call itself, since it adds nothing to the plan (§5).
 
@@ -2638,6 +2654,48 @@ main/answer  (agent desk, attempt 2)
 
 `--test NAME` and `--task NAME` show one test or one task.
 
+Before the turns, it says what the program leaves to the engine: what no
+line of the file says, and a reader of the file alone would have to guess.
+Who does a task when no agent is written, what a result is held to when no
+`ensure` is, what happens when it fails and no `on fail` says, how a loop
+keeps what its items yield, what a `repeat` tells each of its tasks.
+`--unsaid yes` prints that part alone, and needs no test:
+
+```
+$ spina explain compare/spina-short/evaluator --unsaid yes
+what this program leaves to the engine: no line of it says these
+
+  every task
+      the model is sent the task's goal, the values the goal names, the checks in words
+      and the shape of what to hand in (below, word for word, as the tests play it)
+      an answer is refused when it is not of the task's type (another shape, a value its
+      type does not list, a text with nothing in it) or when an `ensure` does not hold
+      a refused answer is said back to the model with the reason, and that attempt is over
+
+  workflow main: no `agent:` written, its tasks are done by `model`, the program's only agent
+    repeat up to 4 until verdict.evaluation == "PASS"
+        the condition is read at the end of each round; when it does not hold after
+        round 4, the workflow fails
+        `attempt` is told the condition, the round it is, and what every earlier round
+        yielded with what was said of it (`verdict`, whole)
+        `verdict` measures the round's work (the condition reads it, the round does not
+        yield it): told nothing of the loop, so that it says what is so
+      attempt
+          no `ensure` written: any `Attempt` is accepted, provided something is handed in
+          no `on fail` written: 3 attempts in all, then the run fails with the last reason and whoever began it is told
+      ...
+```
+
+Three readers who had never seen the language were given the short programs
+of `compare/spina-short` and seven questions on what they do; three others
+the same questions on the published Python. The Python was read whole in
+its own lines. Of the Spina, four answers in seven were read in the file,
+and three were guesses, the same three for every reader: the order a
+parallel loop gives its results back in, what becomes of an answer outside
+its type or with nothing in it, and what the second round of a loop knows of
+the first. They are what this listing says (compare/README.md has the
+figures, before and after).
+
 The contract is told, not discovered. Run on fourteen Claude models, from Haiku
 4.5 to the largest, a task whose rules had to be found one refusal at a time
 failed on every one of them; told its checks, what it measured and all it had
@@ -2963,7 +3021,7 @@ that holds the certificate.
 | `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
 | `spina prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `spina models` | the catalogue: the models a program can name, by what they do |
-| `spina explain [--test NAME] [--task NAME]` | what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
+| `spina explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `spina migrate` | carries a waiting run over to a changed program |

@@ -1,0 +1,268 @@
+//! What a program leaves to the engine. A short program is short because
+//! it does not say who does a task, what its result is held to, or what
+//! happens when it fails: the engine has a rule for each. A reader of the
+//! file alone cannot read those rules in it, so `spina explain` begins by
+//! saying them, for this program, in the order it is written.
+
+use crate::ast::{Action, Ensure, File, Hook, Step, Task, Workflow};
+use crate::expr;
+use crate::runtime::yields_read;
+
+/// The rules, as lines to print.
+pub fn unsaid(file: &File) -> Vec<String> {
+    let mut out = vec![
+        "every task".to_string(),
+        "    the model is sent the task's goal, the values the goal names, the checks in words"
+            .to_string(),
+        "    and the shape of what to hand in (below, word for word, as the tests play it)"
+            .to_string(),
+        "    an answer is refused when it is not of the task's type (another shape, a value its"
+            .to_string(),
+        "    type does not list, a text with nothing in it) or when an `ensure` does not hold"
+            .to_string(),
+        "    a refused answer is said back to the model with the reason, and that attempt is over"
+            .to_string(),
+    ];
+    for w in &file.workflows {
+        workflow(file, w, None, 0, &mut out);
+    }
+    out
+}
+
+fn workflow(
+    file: &File,
+    w: &Workflow,
+    around: Option<&[Action]>,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    let pad = "  ".repeat(depth);
+    let own = w.body.hooks.iter().find_map(|h| match h {
+        Hook::OnFail(acts, _) => Some(acts.as_slice()),
+        _ => None,
+    });
+    let policy = own.or(around);
+    let agent = w.body.agents.first().map(|a| a.name.clone());
+    out.push(String::new());
+    out.push(match (&agent, w.body.agent_unsaid) {
+        (Some(a), true) => format!(
+            "{pad}workflow {}: no `agent:` written, its tasks are done by `{a}`, the program's only agent",
+            w.name
+        ),
+        _ => format!("{pad}workflow {}", w.name),
+    });
+    let mut notes: Vec<(Vec<String>, Vec<String>)> = vec![];
+    steps(
+        file,
+        &w.body.steps,
+        agent.as_deref(),
+        policy,
+        depth + 1,
+        &mut notes,
+        out,
+    );
+    flush(depth + 1, &mut notes, out);
+}
+
+/// Tasks that follow each other with the same things left unsaid are said
+/// together.
+fn flush(depth: usize, notes: &mut Vec<(Vec<String>, Vec<String>)>, out: &mut Vec<String>) {
+    let pad = "  ".repeat(depth);
+    for (names, lines) in notes.drain(..) {
+        out.push(format!("{pad}{}", names.join(", ")));
+        for l in lines {
+            out.push(format!("{pad}    {l}"));
+        }
+    }
+}
+
+fn steps(
+    file: &File,
+    list: &[Step],
+    agent: Option<&str>,
+    policy: Option<&[Action]>,
+    depth: usize,
+    notes: &mut Vec<(Vec<String>, Vec<String>)>,
+    out: &mut Vec<String>,
+) {
+    let pad = "  ".repeat(depth);
+    for s in list {
+        match s {
+            Step::Task(t) => {
+                let lines = task(file, t, agent, policy);
+                match notes.last_mut() {
+                    Some((names, same)) if *same == lines => names.push(t.name.clone()),
+                    _ => notes.push((vec![t.name.clone()], lines)),
+                }
+            }
+            Step::Workflow(w) => {
+                flush(depth, notes, out);
+                workflow(file, w, policy, depth, out);
+            }
+            Step::For(f) => {
+                flush(depth, notes, out);
+                out.push(format!(
+                    "{pad}for {} in …{}",
+                    f.var,
+                    f.parallel
+                        .map(|n| format!(" parallel {n}"))
+                        .unwrap_or_default()
+                ));
+                match f.parallel {
+                    Some(n) => {
+                        out.push(format!("{pad}    up to {n} items at a time; what they yield is kept in the order of the list,"));
+                        out.push(format!("{pad}    whichever ends first; once an item fails, no new one begins and the loop fails"));
+                    }
+                    None => out.push(format!(
+                        "{pad}    one item after the other, in the order of the list; once an item fails, the loop fails"
+                    )),
+                }
+                let mut inner = vec![];
+                steps(file, &f.steps, agent, policy, depth + 1, &mut inner, out);
+                flush(depth + 1, &mut inner, out);
+            }
+            Step::Repeat(r) => {
+                flush(depth, notes, out);
+                out.push(format!("{pad}repeat up to {} until {}", r.max, r.src));
+                out.push(format!("{pad}    the condition is read at the end of each round; when it does not hold after"));
+                out.push(format!("{pad}    round {}, the workflow fails", r.max));
+                let mut aims = vec![];
+                expr::reads(&r.until, &mut vec![], &mut aims);
+                let mut yielded = vec![];
+                yields_read(&r.steps, &mut yielded);
+                let measures: Vec<&String> = if yielded.is_empty() {
+                    vec![]
+                } else {
+                    aims.iter().filter(|n| !yielded.contains(n)).collect()
+                };
+                let mut made = vec![];
+                tasks_of(&r.steps, &mut made);
+                let told: Vec<String> = made
+                    .iter()
+                    .filter(|t| !measures.contains(&&t.out_name))
+                    .map(|t| format!("`{}`", t.name))
+                    .collect();
+                let silent: Vec<String> = made
+                    .iter()
+                    .filter(|t| measures.contains(&&t.out_name))
+                    .map(|t| format!("`{}`", t.name))
+                    .collect();
+                if !told.is_empty() {
+                    out.push(format!(
+                        "{pad}    {} {} told the condition, the round it is, and what every earlier round",
+                        told.join(", "),
+                        if told.len() == 1 { "is" } else { "are" }
+                    ));
+                    out.push(if measures.is_empty() {
+                        format!("{pad}    yielded with what the condition measured on it")
+                    } else {
+                        format!(
+                            "{pad}    yielded with what was said of it ({}, whole)",
+                            measures
+                                .iter()
+                                .map(|m| format!("`{m}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    });
+                }
+                if !silent.is_empty() {
+                    out.push(format!(
+                        "{pad}    {} {} the round's work (the condition reads it, the round does not",
+                        silent.join(", "),
+                        if silent.len() == 1 { "measures" } else { "measure" }
+                    ));
+                    out.push(format!(
+                        "{pad}    yield it): told nothing of the loop, so that it says what is so"
+                    ));
+                }
+                let mut inner = vec![];
+                steps(file, &r.steps, agent, policy, depth + 1, &mut inner, out);
+                flush(depth + 1, &mut inner, out);
+            }
+            Step::Parallel(..) => {
+                flush(depth, notes, out);
+                out.push(format!("{pad}parallel"));
+                out.push(format!(
+                    "{pad}    its steps run side by side; none reads what another makes"
+                ));
+                for b in s.blocks() {
+                    let mut inner = vec![];
+                    steps(file, b, agent, policy, depth + 1, &mut inner, out);
+                    flush(depth + 1, &mut inner, out);
+                }
+            }
+            other => {
+                for b in other.blocks() {
+                    steps(file, b, agent, policy, depth, notes, out);
+                }
+            }
+        }
+    }
+}
+
+/// The tasks of these steps, those of the blocks they hold included.
+fn tasks_of<'a>(list: &'a [Step], out: &mut Vec<&'a Task>) {
+    for s in list {
+        match s {
+            Step::Task(t) => out.push(t),
+            Step::Workflow(_) => {}
+            other => {
+                for b in other.blocks() {
+                    tasks_of(b, out);
+                }
+            }
+        }
+    }
+}
+
+fn task(file: &File, t: &Task, agent: Option<&str>, around: Option<&[Action]>) -> Vec<String> {
+    let mut lines = vec![];
+    let by = t.by.as_ref().map(|r| r.name.as_str()).or(agent);
+    // The check a short task is given when it writes none.
+    let implied = matches!(
+        t.ensures.as_slice(),
+        [Ensure::Expr(_, src, Some(_))] if *src == format!("{}.exists", t.out_name)
+    );
+    if implied {
+        lines.push(format!(
+            "no `ensure` written: any {} is accepted, provided something is handed in",
+            match &t.out_type {
+                crate::ast::Type::Text => "text".to_string(),
+                other => format!("`{}`", expr::type_name(other)),
+            }
+        ));
+    }
+    if t.on_fail.is_none() {
+        let theirs = by.and_then(|a| file.agent_policy(a).map(|p| (a, p)));
+        lines.push(match (theirs, around) {
+            (Some((a, acts)), _) => format!("when it fails, agent `{a}`'s `on fail`: {}", said(acts)),
+            (None, Some(acts)) => format!("when it fails, its workflow's `on fail`: {}", said(acts)),
+            (None, None) => "no `on fail` written: 3 attempts in all, then the run fails with the last reason and whoever began it is told".to_string(),
+        });
+    }
+    lines
+}
+
+/// A failure policy in words.
+fn said(acts: &[Action]) -> String {
+    let attempts: u32 = 1 + acts
+        .iter()
+        .map(|a| if let Action::Retry(n) = a { *n } else { 0 })
+        .sum::<u32>();
+    let mut parts = vec![format!(
+        "{attempts} attempt{} in all",
+        if attempts == 1 { "" } else { "s" }
+    )];
+    for a in acts {
+        match a {
+            Action::Retry(_) | Action::Log(_) => {}
+            Action::Notify(role, _) => parts.push(format!("`{role}` is told")),
+            Action::Escalate(r) => parts.push(format!("the task goes to agent `{}`", r.name)),
+            Action::Ask(role, _, _) => parts.push(format!("`{role}` is asked what to do")),
+            Action::Abort => parts.push("the run fails".to_string()),
+            Action::Call(name) => parts.push(format!("the host's `{name}` is called")),
+        }
+    }
+    parts.join(", then ")
+}

@@ -11,10 +11,12 @@ const USAGE: &str = "spina: a workflow language for agents
   spina lsp                              a language server on stdin and stdout, for an editor
   spina test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
   spina plan   <program> [--workflow NAME]
-  spina explain <program> [--test NAME] [--task NAME]
-                                         what each agent is sent, word for word, as the tests play it:
-                                         its task as the engine words it, the shape it hands in, and
-                                         what it is told after a refusal
+  spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]
+                                         what the program leaves to the engine (who does a task, what
+                                         its result is held to, what happens when it fails), then what
+                                         each agent is sent, word for word, as the tests play it: its
+                                         task as the engine words it, the shape it hands in, and what
+                                         it is told after a refusal. `--unsaid yes`: the first part alone
   spina new    <dir>                     a program to start from
   spina run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--input JSON] [--context JSON]
@@ -987,12 +989,25 @@ fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
 /// and what it is told after a refusal.
 fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
+    let (only_test, only_task) = (flags.get("test"), flags.get("task"));
+    // What no line of the program says comes first: who does a task, what
+    // its result is held to, what happens when it fails, what a loop tells.
+    let rules_only = flags.contains_key("unsaid");
+    if rules_only || (only_test.is_none() && only_task.is_none()) {
+        println!("what this program leaves to the engine: no line of it says these\n");
+        for l in spina::unsaid::unsaid(&program.file) {
+            println!("  {l}");
+        }
+        println!();
+    }
+    if rules_only {
+        return Ok(0);
+    }
     let reports = program.test();
     if reports.is_empty() {
         println!("no test in this program: `spina explain` shows what the agents are sent as a test plays them");
         return Ok(0);
     }
-    let (only_test, only_task) = (flags.get("test"), flags.get("task"));
     let lines = |head: &str, text: &str| {
         println!("  {head}");
         for l in text.lines() {

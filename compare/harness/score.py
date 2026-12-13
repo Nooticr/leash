@@ -107,7 +107,7 @@ def orchestrator(r: dict) -> dict:
     if isinstance(res, dict):  # as the cookbook returns it
         pieces = [w.get("result", "") for w in res.get("worker_results", [])]
     else:
-        pieces = [p.get("text", "") for p in res if isinstance(p, dict)]
+        pieces = [p.get("text") or p.get("result") or "" for p in res if isinstance(p, dict)]
     whole = [p for p in pieces if words(p) >= 40 and not p.startswith("[Error")]
     featured = [p for p in pieces if all(f in p.lower() for f in INPUTS["features"])]
     return {

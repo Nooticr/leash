@@ -373,6 +373,52 @@ fn what_an_agent_is_sent_is_shown_word_for_word() {
     assert!(!said.contains("main/answer"), "{said}");
 }
 
+/// What a short program does not say, the engine does by a rule: `spina
+/// explain` says each of those rules for the program at hand. Fresh readers
+/// of the file alone guessed exactly these.
+#[test]
+fn what_a_program_leaves_to_the_engine_is_said() {
+    let (code, said) = spina(&["explain", "compare/spina-short/basic", "--unsaid", "yes"]);
+    assert_eq!(code, Some(0), "{said}");
+    for part in [
+        "workflow chain: no `agent:` written, its tasks are done by `model`, the program's only agent",
+        "    values, percents, sorted, answer",
+        "no `ensure` written: any text is accepted, provided something is handed in",
+        "no `on fail` written: 3 attempts in all, then the run fails with the last reason and whoever began it is told",
+        "a text with nothing in it",
+        "up to 3 items at a time; what they yield is kept in the order of the list,",
+        "no `ensure` written: any `Choice` is accepted",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    // Nothing is played: that part needs no test.
+    assert!(!said.contains("test \""), "{said}");
+    let (_, said) = spina(&[
+        "explain",
+        "compare/spina-short/evaluator",
+        "--unsaid",
+        "yes",
+    ]);
+    assert!(
+        said.contains("`verdict` measures the round's work")
+            && said.contains("told nothing of the loop"),
+        "{said}"
+    );
+    // What is written is not said again.
+    let (_, said) = spina(&["explain", "compare/spina/orchestrator", "--unsaid", "yes"]);
+    assert!(!said.contains("no `agent:` written"), "{said}");
+    assert!(
+        said.contains("when it fails, agent `writer`'s `on fail`: 3 attempts in all, then `owner` is told, then the run fails"),
+        "{said}"
+    );
+    // The whole command begins with it.
+    let (_, said) = spina(&["explain", "compare/spina-short/basic"]);
+    assert!(
+        said.starts_with("what this program leaves to the engine"),
+        "{said}"
+    );
+}
+
 /// A server that answers every request with a reply cut at its limit.
 fn cut_server() -> String {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -437,14 +483,53 @@ main {{
 }
 
 #[test]
-fn the_notebook_as_published_is_shorter_than_it_and_passes_its_tests() {
-    let p =
-        Program::load("compare/spina-short/basic").unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let reports = p.test();
-    assert_eq!(reports.len(), 3);
-    for r in &reports {
-        assert!(r.failures.is_empty(), "{:?}", r.failures);
+fn the_notebooks_as_published_are_shorter_than_them_and_pass_their_tests() {
+    for (name, tests) in [("basic", 3), ("evaluator", 2), ("orchestrator", 1)] {
+        let p = Program::load(&format!("compare/spina-short/{name}"))
+            .unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
+        let reports = p.test();
+        assert_eq!(reports.len(), tests, "{name}");
+        for r in &reports {
+            assert!(r.failures.is_empty(), "{name}: {:?}", r.failures);
+        }
     }
+}
+
+/// In a loop that ends on a verdict, the one who gives the verdict is not
+/// asked to make the loop end: that would be asking a judge to say yes. The
+/// writer is told the loop, and on the next round the verdict whole.
+#[test]
+fn a_loop_judged_by_a_task_does_not_ask_its_judge_to_say_yes() {
+    let p = Program::load("compare/spina-short/evaluator")
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    let said = &reports[0].said;
+    let first = |task: &str, round: usize| -> String {
+        said.iter()
+            .filter(|x| x.task == task)
+            .nth(round)
+            .map(|x| {
+                x.messages
+                    .iter()
+                    .map(|m| m.1.clone())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .unwrap_or_else(|| panic!("no `{task}` in round {round}"))
+    };
+    for round in 0..2 {
+        let judge = first("verdict", round);
+        assert!(!judge.contains("repeated until"), "{judge}");
+        assert!(!judge.contains("must make this hold"), "{judge}");
+    }
+    let writer = first("attempt", 0);
+    assert!(
+        writer.contains("What you hand in is then measured (`verdict`), and this step is repeated until this holds: verdict.evaluation == \"PASS\". This is round 1 of 4."),
+        "{writer}"
+    );
+    let again = first("attempt", 1);
+    assert!(again.contains("round 1: class Stack: pass"), "{again}");
+    assert!(again.contains("getMin is missing."), "{again}");
 }
 
 #[test]

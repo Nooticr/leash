@@ -662,6 +662,9 @@ pub struct Body {
     /// `agent: writer(company)`, or `agents: [small(company), senior]`. The
     /// first performs the tasks below, unless a task names another (`by:`).
     pub agents: Vec<AgentRef>,
+    /// The workflow names no agent: the one above is the program's only
+    /// agent, put there because no other could do its tasks.
+    pub agent_unsaid: bool,
     /// The system prompt every task below receives, outermost first.
     pub system: Option<Vec<Part>>,
     pub budget: Option<Budget>,

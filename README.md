@@ -392,7 +392,9 @@ main(doc: Text, period: Text = "third quarter", reader: Text = "the board") {
 **Nothing the agent is told is hidden** (SPEC §11). `spina explain` plays
 the tests and prints each turn as the engine made it: the message word for
 word, the shape the model is held to, and what a refusal adds to the next
-attempt.
+attempt. It begins with what the program leaves to the engine and no line
+of it says: who does a task, what holds its result, what happens when it
+fails, what a loop tells its tasks (`--unsaid yes` for that part alone).
 
 **Values with a shape** (SPEC §5, [`examples/triage`](examples/triage/main.spina)).
 Four things borrowed from Rust, for the part of a program that works values
@@ -684,7 +686,7 @@ missing.
 | `spina new <name>` | a program to start from |
 | `spina check <program>` | what the compiler refuses, with the reason |
 | `spina test <program> [--holes fail\|off\|ask]` | plays the tests written in Spina, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
-| `spina explain <program> [--test NAME] [--task NAME]` | what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
+| `spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
 | `spina run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |

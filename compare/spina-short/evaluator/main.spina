@@ -1,0 +1,75 @@
+// The cookbook's `evaluator_optimizer` notebook as it is published, and
+// nothing more: one call writes, another judges, and the writer goes again
+// with the verdict until it reads PASS. The notebook's loop has no end; this
+// one has four rounds. No check is added (compare/spina/evaluator has a
+// program judge the code instead of a model).
+//
+//   spina test    compare/spina-short/evaluator
+//   spina explain compare/spina-short/evaluator      what each call sends
+//   spina run     compare/spina-short/evaluator
+
+agent model { provider: local  model: hub::text::qwen_3b  max_tokens: 700 }
+
+type Attempt { thoughts: Text, response: Text }
+type Grade = "PASS" | "NEEDS_IMPROVEMENT" | "FAIL"
+type Verdict { evaluation: Grade, feedback: Text }
+
+workflow main(job: Text = stack()) -> Text {
+  code = repeat up to 4 until verdict.evaluation == "PASS" {
+    let attempt: Attempt = task """
+      Your goal is to complete the task based on <user input>. If there are feedback
+      from your previous generations, you should reflect on them to improve your solution.
+      `thoughts` is your understanding of the task and feedback and how you plan to
+      improve; `response` is your code implementation.
+      Task: {job}
+      """
+    let verdict: Verdict = task """
+      Evaluate this following code implementation for:
+      1. code correctness
+      2. time complexity
+      3. style and best practices
+
+      You should be evaluating only and not attemping to solve the task.
+      Only output "PASS" if all criteria are met and you have no further suggestions for improvements.
+      `feedback` is what needs improvement and why.
+      Original task: {job}
+      Content to evaluate: {attempt.response}
+      """
+    yield attempt.response
+  }
+  return code
+}
+
+// The notebook's example.
+fn stack() -> Text = """
+  <user input>
+  Implement a Stack with:
+  1. push(x)
+  2. pop()
+  3. getMin()
+  All operations should be O(1).
+  </user input>
+  """
+
+test "judged not good enough, the code is written again with the verdict" {
+  run main()
+  task attempt returns if round == 1 {
+    Attempt { thoughts: "A list will do.", response: "class Stack: pass" }
+  } else {
+    Attempt { thoughts: "Keep the minimums beside the items.", response: "class Stack:\n    def __init__(self):\n        self.items, self.mins = [], []" }
+  }
+  task verdict returns if round == 1 {
+    Verdict { evaluation: "NEEDS_IMPROVEMENT", feedback: "getMin is missing." }
+  } else {
+    Verdict { evaluation: "PASS", feedback: "" }
+  }
+  expect done
+  expect result.contains("self.mins")
+}
+
+test "never judged good, the loop ends after four rounds" {
+  run main()
+  task attempt returns Attempt { thoughts: "A list.", response: "class Stack: pass" }
+  task verdict returns Verdict { evaluation: "FAIL", feedback: "Nothing is implemented." }
+  expect failed
+}

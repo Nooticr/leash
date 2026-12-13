@@ -296,6 +296,7 @@ fn sole_agent(file: &mut File) {
     let (name, line) = (only.name.clone(), only.line);
     for w in &mut file.workflows {
         if !w.from_task && w.body.agents.is_empty() && unassigned(&w.body.steps) {
+            w.body.agent_unsaid = true;
             w.body.agents.push(AgentRef {
                 name: name.clone(),
                 args: vec![],

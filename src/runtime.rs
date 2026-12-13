@@ -386,6 +386,22 @@ const LONG_TEXT: usize = 200;
 
 /// What happens to a task that fails where no `on fail` says, on it, on its
 /// agent or on a workflow above.
+/// The names a round's `yield`s read, in its own steps and the blocks they
+/// hold (a loop inside yields for itself).
+pub fn yields_read(steps: &[Step], out: &mut Vec<String>) {
+    for s in steps {
+        match s {
+            Step::Yield(e, _) => expr::reads(e, &mut vec![], out),
+            Step::For(_) | Step::Repeat(_) => {}
+            other => {
+                for b in other.blocks() {
+                    yields_read(b, out);
+                }
+            }
+        }
+    }
+}
+
 static UNSAID: [Action; 2] = [Action::Retry(2), Action::Abort];
 
 /// A wrong result a task's checks would let through: found by a test,
@@ -472,6 +488,10 @@ pub struct Runtime<'a, 'h> {
     judge_turns: Vec<Value>,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
+    /// For each enclosing `repeat`, the results that measure its round's
+    /// work: read by the condition, and not what the round yields. The task
+    /// that makes one is told nothing of the loop: it says what is so.
+    round_measures: Vec<Vec<String>>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
     /// In a test, time is said, not spent: a `wait` returns at once.
@@ -543,6 +563,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             role: String::new(),
             spawner: None,
             rounds: vec![],
+            round_measures: vec![],
             skew_ms: 0,
             no_sleep: false,
             holes: None,
@@ -681,6 +702,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             role: self.role.clone(),
             spawner: self.spawner.clone(),
             rounds: self.rounds.clone(),
+            round_measures: self.round_measures.clone(),
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
             skew_ms: self.skew_ms,
@@ -926,6 +948,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.budgets.truncate(marks.8);
             self.round_reads.clear();
             self.rounds.clear();
+            self.round_measures.clear();
             self.yields.clear();
             self.checks.clear();
             self.early.clear();
@@ -2225,18 +2248,45 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Every round so far, not the last alone: shown only the
                     // last, a model hands the one before it in again.
                     let mut tried: Vec<String> = vec![];
+                    let mut aims = vec![];
+                    expr::reads(&r.until, &mut vec![], &mut aims);
+                    // A round yields its work. What the condition reads and
+                    // the round does not yield is a measure of that work: a
+                    // verdict, a report. Whoever makes it is not asked to
+                    // make the condition hold, which would be asking a judge
+                    // to say yes.
+                    let mut yielded = vec![];
+                    yields_read(&r.steps, &mut yielded);
+                    let measures: Vec<String> = if yielded.is_empty() {
+                        vec![]
+                    } else {
+                        aims.iter()
+                            .filter(|n| !yielded.contains(n))
+                            .cloned()
+                            .collect()
+                    };
                     for round in 0..r.max.max(0) as usize {
                         self.scopes
                             .push(HashMap::from([("round".to_string(), json!(round + 1))]));
                         self.yields.push(vec![]);
                         // An agent cannot aim at a condition it was never shown.
-                        let mut note = format!(
-                            "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {} of {}.",
-                            r.src,
-                            r.src,
-                            round + 1,
-                            r.max
-                        );
+                        let mut note = if measures.is_empty() {
+                            format!(
+                                "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {} of {}.",
+                                r.src,
+                                r.src,
+                                round + 1,
+                                r.max
+                            )
+                        } else {
+                            format!(
+                                "What you hand in is then measured ({}), and this step is repeated until this holds: {}. This is round {} of {}.",
+                                measures.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
+                                r.src,
+                                round + 1,
+                                r.max
+                            )
+                        };
                         if !tried.is_empty() {
                             note.push_str(" No round so far met it. They produced:");
                             for t in &tried {
@@ -2247,12 +2297,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             );
                         }
                         self.rounds.push(note);
-                        let mut aims = vec![];
-                        expr::reads(&r.until, &mut vec![], &mut aims);
-                        self.round_reads.push(aims);
+                        self.round_reads.push(aims.clone());
+                        self.round_measures.push(measures.clone());
                         let body = self.steps(&r.steps, addr, path, &format!("{idx}[{round}]"));
                         self.rounds.pop();
                         self.round_reads.pop();
+                        self.round_measures.pop();
                         let at = format!("{addr}{idx}");
                         let key = key_of(&[&r.seq.to_string(), &round.to_string()]);
                         let verdict = match (&body, self.journal.recorded(&at, "repeat.round", key))
@@ -2262,7 +2312,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             (Ok(_), Some(ev)) => Some(Ok(ev["data"]["met"].clone())),
                             (Ok(_), None) => Some(self.eval(&r.until)),
                         };
-                        let was = self.measured(&r.until);
+                        let mut was = self.measured(&r.until);
+                        // A measure with more to it than the part the
+                        // condition reads (a verdict and its reasons) is said
+                        // whole: the reasons are what the next round needs.
+                        let scope = self.snapshot();
+                        for name in &measures {
+                            if let Some(v @ Value::Object(_)) = scope.get(name) {
+                                was.push_str(&format!("; `{name}` was {}", expr::short(v, 400)));
+                            }
+                        }
                         self.scopes.pop();
                         let out = self.yields.pop().unwrap();
                         body?;
@@ -3009,8 +3068,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // What the `repeat`s around it are aiming for, it is told: so it is
         // given the values that aim is written with.
-        for names in &self.round_reads {
-            wanted.extend(names.iter().cloned());
+        for (names, measures) in self.round_reads.iter().zip(&self.round_measures) {
+            if !measures.contains(&t.out_name) {
+                wanted.extend(names.iter().cloned());
+            }
         }
         let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
@@ -3103,7 +3164,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 t.out_name
             )
         };
-        for note in &self.rounds {
+        for (note, measures) in self.rounds.iter().zip(&self.round_measures) {
+            if measures.contains(&t.out_name) {
+                continue;
+            }
             prompt.push_str("\n\n");
             prompt.push_str(note);
         }
