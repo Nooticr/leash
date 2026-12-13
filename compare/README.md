@@ -531,10 +531,22 @@ of a killed run were those of a whole one. What a kill cut short in the
 middle of a call (a section being written when the process died) was
 asked again: it had not been handed in.
 
-No run of this page ended with a text no check of its task read: every
-task of these programs holds its texts. The short orchestrator, which
-holds nothing, says it at its end (`main/plan` and `main/content[]`), and
-ends in failure with `--unchecked fail`.
+**What a run says it took unread.** No run of the held programs or of the
+brief ended with a text no check of its task read: every task there holds
+its texts. The short forms, which hold nothing but a type, were played ten
+times each again (50 runs): 39 right on every mark, 11 wrong (the
+orchestrator's ten, which cannot name features nobody sends, and one chain
+that dropped a metric). Before this page those eleven ended `done` and said
+nothing more. Now each of the fifty says at its end which texts no check
+read (`chain/values`, `main/plan`, `main/content[]`…), and with
+`--unchecked fail` each ends in failure.
+
+That is all it says: the right runs said it too. The engine cannot tell a
+wrong text from a right one; nothing but a check can. What it no longer
+does is let `done` stand for "looked at": a run that took a text on trust
+says so, in the journal, on the screen and in its exit code when asked,
+and the line goes away only when a check is written or `unchecked: ok`
+says, in the file, that it is meant.
 
 ### What the two models say together
 
