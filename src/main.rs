@@ -949,12 +949,12 @@ fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
             .collect();
         if !unread.is_empty() {
             println!(
-                "      no computed check reads {}{}",
+                "      nothing computed reads what {} says{}",
                 unread.join(", "),
                 if judged {
                     ""
                 } else {
-                    ": any text passes there"
+                    ": an answer beside the point passes there, and so do a thousand words"
                 }
             );
         }

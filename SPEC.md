@@ -2154,6 +2154,7 @@ test "a note that is too long goes up to the owner" {
   task find calls search_people(segment: segment.name) returns [ Lead { … } ]
   task write returns "…too long…"                   // what the agent does
        then returns "Hello {lead.name}"             // on the next attempt
+  judge write returns true                          // what a `judge` of that task says
 
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
@@ -2183,6 +2184,16 @@ test "a spike begins the campaign, from where the team stands" {
   expect signups_this_week == 520
 }
 ```
+
+`returns … then returns …` is counted by attempts: the first for a task's
+first attempt, the next for its second, the last for every attempt after.
+Each item of a `for` and each round of a `repeat` begins the sequence again,
+so a result refused once is refused once an item. A `judge` has one answer
+for the whole test; a task with a `judge` and no such line fails there ("no
+judge answered"). `expect event` takes the journal's names: `task.done`,
+`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
+`output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
+`gate.blocked`, `notify.sent`, `branch.taken`.
 
 `spina test` plays them all. A test cannot pass by accident:
 
@@ -2225,8 +2236,7 @@ checks that would let a wrong result through (wrong results made from what the t
 ```
 
 A text that takes both the answer beside the point and the thousand words is
-read by nothing: "no computed check reads `lead.company`: any text passes
-there". A task that has a `judge` or a `check` is said apart ("held by a
+read by nothing: "nothing computed reads what `lead.company` says". A task that has a `judge` or a `check` is said apart ("held by a
 `judge` or a `check` alone"): a model or a tool is asked there, and is not
 played in a test.
 
@@ -2401,8 +2411,9 @@ model turn at a time.
 3. The model calls `submit`. The engine compares the output with its type (a
    text with nothing in it is not a result, whatever the checks say, and
    neither is the task said again: §5), then evaluates each `ensure`. All that fails is reported at once, with what was
-   measured (`line.words is 7`, `tag is "Founded"`); once one has failed, a
-   `check` or a `judge` is no longer paid for.
+   measured (`line.words is 7`, `tag is "Founded"`), and for a check over a
+   list (`metrics.all(m => ...)`) with the first item it does not hold for;
+   once one has failed, a `check` or a `judge` is no longer paid for.
 4. Everything passes: `task.done`. Otherwise `task.attempt_failed`: the next
    attempt is given every refusal so far, not the last alone, then the failure
    policy applies.

@@ -1,0 +1,46 @@
+"""Plays the Spina programs several times over, for real, and appends what
+each run gave to a file.
+
+    python3 compare/harness/batch.py spina qwen_3b 5 results.jsonl chain route ...
+
+The programs of compare/spina are copied, and played with the engine built
+in target/release on the model named (one of the catalogue's).
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+WORK = os.path.join(os.path.dirname(HERE), ".work")
+
+
+def main(side: str, model: str, n: int, out: str, workflows: list[str]) -> None:
+    if side != "spina":
+        raise SystemExit("only the Spina side is played by this script")
+    run = os.path.join(WORK, "spina-run")
+    shutil.rmtree(run, ignore_errors=True)
+    shutil.copytree(os.path.join(os.path.dirname(HERE), "spina"), run)
+    if model != "qwen_3b":
+        for wf in os.listdir(run):
+            p = os.path.join(run, wf, "main.spina")
+            src = open(p).read().replace("hub::text::qwen_3b", "hub::text::" + model)
+            open(p, "w").write(src)
+    cmd = [sys.executable, os.path.join(HERE, "run_spina.py"), os.path.join(ROOT, "target", "release", "spina"), run]
+    for wf in workflows:
+        for i in range(n):
+            p = subprocess.run([*cmd, wf], capture_output=True, text=True)
+            try:
+                r = json.loads(p.stdout.strip().split("\n")[-1])
+            except (ValueError, IndexError):
+                r = {"workflow": wf, "ok": False, "error": (p.stderr or "nothing was printed").strip()[-400:]}
+            r.update(side=side, model=model, run=i + 1)
+            with open(out, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            print(side, model, wf, i + 1, "ok" if r.get("ok") else "FAILED: " + str(r.get("error"))[:100], flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5:])

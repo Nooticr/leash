@@ -504,3 +504,35 @@ test "t" {{
         "{said}"
     );
 }
+
+/// A check over a list says which item it does not hold for. Told only
+/// "every metric is named with a word of the report", Qwen2.5 3B handed in
+/// the same list three times.
+#[test]
+fn a_check_over_a_list_names_the_item_it_fails_for() {
+    let list = r#"  task t -> words: List<Text> {
+    goal: "List three words about {name}."
+    ensure words.all(w => w.len <= 5) else "short words"
+  }"#;
+    let why = played(list, r#"["warm", "considerate", "kind"]"#);
+    assert!(
+        why.contains("short words") && why.contains("it does not hold for item 2: considerate"),
+        "{why}"
+    );
+    assert_eq!(played(list, r#"["warm", "calm", "kind"]"#), "");
+}
+
+/// The five published workflows written again in `compare/spina` compile,
+/// and their tests pass with no model.
+#[test]
+fn the_compared_workflows_compile_and_pass_their_tests() {
+    for name in ["chain", "parallel", "route", "evaluator", "orchestrator"] {
+        let p = Program::load(&format!("compare/spina/{name}"))
+            .unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
+        let reports = p.test();
+        assert!(!reports.is_empty(), "{name}");
+        for r in &reports {
+            assert!(r.failures.is_empty(), "{name}: {:?}", r.failures);
+        }
+    }
+}

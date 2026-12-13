@@ -1,0 +1,65 @@
+// The cookbook's `route`: a support ticket is sorted to one of four teams,
+// then answered by that team's rules.
+//
+//   spina test compare/spina/route
+//   spina run  compare/spina/route ticket="Subject: ..."
+
+use roles { owner }
+
+agent desk {
+  provider:   local
+  model:      hub::text::qwen_3b
+  max_tokens: 700
+  on fail { retry 2 then notify owner "A ticket was not answered" then abort }
+}
+
+// One of four words: no fifth can be handed in, so no reply is looked up
+// under a team that does not exist.
+type Team = "billing" | "technical" | "account" | "product"
+
+// What each team's reply begins with: the first of its rules, and the one
+// a program can hold it to.
+fn opening(team: Team) -> Text = match team {
+  "billing" => "Billing Support Response:"
+  "technical" => "Technical Support Response:"
+  "account" => "Account Support Response:"
+  "product" => "Product Support Response:"
+}
+
+fn rules(team: Team) -> Text = match team {
+  "billing" => "You are a billing support specialist. First acknowledge the specific billing issue. Explain any charges or discrepancies clearly. List concrete next steps with timeline. End with payment options if relevant. Keep responses professional but friendly."
+  "technical" => "You are a technical support engineer. List exact steps to resolve the issue. Include system requirements if relevant. Provide workarounds for common problems. End with escalation path if needed. Use clear, numbered steps and technical details."
+  "account" => "You are an account security specialist. Prioritize account security and verification. Provide clear steps for account recovery/changes. Include security tips and warnings. Set clear expectations for resolution time. Maintain a serious, security-focused tone."
+  "product" => "You are a product specialist. Focus on feature education and best practices. Include specific examples of usage. Link to relevant documentation sections. Suggest related features that might help. Be educational and encouraging in tone."
+}
+
+workflow main(ticket: Text) -> Text {
+  agent: desk
+
+  task select -> team: Team {
+    goal: "Which support team should answer this ticket? Consider key terms, user intent, and urgency level.\n{ticket}"
+    ensure team.exists
+  }
+
+  task answer -> reply: Text {
+    system: "{rules(team)}"
+    goal:   "Answer this support ticket. Begin with \"{opening(team)}\"\n{ticket}"
+    ensure reply.starts_with(opening(team))   else "the reply begins with \"{opening(team)}\""
+    ensure reply.words >= 30                  else "a reply, not a heading"
+    ensure reply.words <= 400                 else "at most four hundred words"
+  }
+
+  ensure reply.exists
+  return "{team}\n{reply}"
+}
+
+test "a ticket is sorted, then answered by its team's rules" {
+  run main(ticket: "Subject: Unexpected charge on my card. I was charged $49.99 but I am on the $29.99 plan.") as owner
+  task select returns "billing"
+  task answer
+    returns "Thanks for writing in, we will look into the charge."
+    then returns "Billing Support Response: I am sorry about the unexpected charge of $49.99. You are on the $29.99 plan, so the difference of $20 is refunded within five working days. Nothing more is needed from you, and you can reply here if the refund has not arrived by then."
+  expect done
+  expect result.starts_with("billing\nBilling Support Response:")
+  expect event ensure.failed in answer
+}

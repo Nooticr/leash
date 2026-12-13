@@ -1,0 +1,63 @@
+// The cookbook's evaluator and optimizer: code is written, evaluated, and
+// written again with the evaluation until it passes. The cookbook has a
+// model evaluate, in a loop with no end. Here the evaluator is a program
+// (`check_stack.py` runs the code and reads it for loops), and the loop
+// has four rounds.
+//
+//   spina test compare/spina/evaluator
+//   spina run  compare/spina/evaluator
+
+use roles { owner }
+
+agent coder {
+  provider:   local
+  model:      hub::text::qwen_3b
+  max_tokens: 700
+  on fail { retry 1 then notify owner "No stack was written" then abort }
+}
+
+use tools { write_file }
+
+// The evaluator: a program of the machine, listed, run without a shell.
+tools cli { allow: [python3] root: "." timeout: 30s }
+
+workflow main(job: Text = "Implement a Stack with push(x), pop() and getMin(). All operations should be O(1).") -> Text {
+  agent: coder
+
+  code = repeat up to 4 until report.starts_with("OK") {
+    task write -> draft: Text {
+      goal: "Write this in Python, as a class named Stack: {job} Hand in the code alone: no markdown fence, no explanation."
+      fix: draft.trim
+      ensure draft.contains("class Stack")   else "a class named Stack"
+      ensure draft.contains("def push") && draft.contains("def pop") && draft.contains("def getMin")   else "the three methods, by their names: push, pop, getMin"
+      ensure !draft.contains("```")          else "the code alone, with no markdown fence"
+      ensure draft.lines.len >= 8            else "a whole class, not a line"
+      ensure draft.lines.len <= 80           else "one class, once"
+    }
+    call write_file(path: "out/stack.py", text: draft) -> saved: Text
+    call python3(args: ["-I", "check_stack.py", "out/stack.py"]) -> report: Text
+    yield draft
+  }
+
+  ensure code.exists
+  return code
+}
+
+test "code that fails its tests is written again, and the loop ends" {
+  run main() as owner
+  task write
+    returns "class Stack: pass"
+    then returns "class Stack:\n    def __init__(self):\n        self.items = []\n        self.mins = []\n\n    def push(self, x):\n        self.items.append(x)\n        self.mins.append(x if not self.mins else min(x, self.mins[-1]))\n\n    def pop(self):\n        self.mins.pop()\n        return self.items.pop()\n\n    def getMin(self):\n        return self.mins[-1]"
+  tool write_file returns "wrote out/stack.py"
+  tool python3 returns "OK"
+  expect done
+  expect event ensure.failed in write
+}
+
+test "a stack that never passes ends the run, and the owner is told" {
+  run main() as owner
+  task write returns "class Stack:\n    def __init__(self):\n        self.items = []\n\n    def push(self, x):\n        self.items.append(x)\n\n    def pop(self):\n        return self.items.pop()\n\n    def getMin(self):\n        return min(self.items)"
+  tool write_file returns "wrote out/stack.py"
+  tool python3 returns "FAILED: getMin calls min() over the stack: it is not O(1)"
+  expect failed
+}

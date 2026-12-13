@@ -2534,10 +2534,47 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         said.extend(self.spelled_out(e));
+        said.extend(self.first_failing(e));
         if said.is_empty() {
             String::new()
         } else {
             format!(" ({})", said.join(", "))
+        }
+    }
+
+    /// For `list.all(x => ...)` that does not hold: the first item it does
+    /// not hold for. "Every metric is named as the report names it" says
+    /// nothing of which one is not, and a model told nothing hands in the
+    /// same list again.
+    fn first_failing(&mut self, e: &Expr) -> Vec<String> {
+        match e {
+            Expr::Binary(l, "&&", r) => {
+                let mut found = self.first_failing(l);
+                found.extend(self.first_failing(r));
+                found
+            }
+            Expr::Call(o, m, args) if m == "all" && !expr::has_check(e) => {
+                let [Arg::Lambda(x, body)] = args.as_slice() else {
+                    return vec![];
+                };
+                let Ok(Value::Array(items)) = self.eval(o) else {
+                    return vec![];
+                };
+                for (i, item) in items.iter().enumerate() {
+                    self.scopes.push(HashMap::from([(x.clone(), item.clone())]));
+                    let held = self.eval(body);
+                    self.scopes.pop();
+                    if !matches!(held, Ok(Value::Bool(true))) {
+                        return vec![format!(
+                            "it does not hold for item {}: {}",
+                            i + 1,
+                            expr::short(item, 120)
+                        )];
+                    }
+                }
+                vec![]
+            }
+            _ => vec![],
         }
     }
 

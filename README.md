@@ -877,6 +877,7 @@ SPEC §14 has the full list.
 | `src/offers.rs` | what could be written at a place (completion) |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
+| [`compare/`](compare/README.md) | five published agent workflows written again in Spina, played for real, and what their checks got wrong on the way |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
 
 ```bash

@@ -1,0 +1,69 @@
+// The cookbook's `parallel`: the same question asked of several inputs at
+// once, here the impact of market changes on four stakeholder groups.
+//
+//   spina test compare/spina/parallel
+//   spina run  compare/spina/parallel
+
+use roles { owner }
+
+agent analyst {
+  provider:   local
+  model:      hub::text::qwen_3b
+  max_tokens: 700
+  on fail { retry 2 then notify owner "A stakeholder group was not analysed" then abort }
+}
+
+type Group { name: Text, concerns: List<Text> }
+
+// "Clear sections and priorities" is a shape, so it is asked for as one.
+// (Asked for as a text with line breaks, and checked with `.lines.len`,
+// the 3B model wrote one paragraph, and five runs in five failed.)
+type Analysis { impacts: List<Text>, actions: List<Text> }
+
+fn listed(items: List<Text>) -> Text = items.map(i => "- {i}").join("\n")
+
+workflow main(groups: List<Group> = [
+    Group { name: "Customers", concerns: ["Price sensitive", "Want better tech", "Environmental concerns"] },
+    Group { name: "Employees", concerns: ["Job security worries", "Need new skills", "Want clear direction"] },
+    Group { name: "Investors", concerns: ["Expect growth", "Want cost control", "Risk concerns"] },
+    Group { name: "Suppliers", concerns: ["Capacity constraints", "Price pressures", "Tech transitions"] }
+]) -> List<Text> {
+  agent: analyst
+
+  analyses = for group in groups parallel 3 {
+    task analyse -> found: Analysis {
+      goal: "Analyze how market changes will impact this stakeholder group: the specific impacts on it, and the actions recommended, the most important first.\n{group.name}: {group.concerns.join("; ")}"
+      ensure found.impacts.len >= 3 && found.impacts.len <= 6   else "three to six impacts"
+      ensure found.actions.len >= 3 && found.actions.len <= 6   else "three to six actions"
+      ensure (found.impacts + found.actions).all(x => x.words >= 6 && x.words <= 60)   else "each is a sentence: six to sixty words"
+      ensure (found.impacts + found.actions).map(x => x.lower).unique.len == found.impacts.len + found.actions.len   else "nothing is said twice"
+      ensure (found.impacts + found.actions).map(x => x.words).sum >= 60   else "sixty words or more in all"
+    }
+    yield "{group.name}\n\nImpacts:\n{listed(found.impacts)}\n\nRecommended actions:\n{listed(found.actions)}"
+  }
+
+  ensure analyses.len == groups.len
+  return analyses
+}
+
+test "each group gets impacts and actions, laid out by the engine" {
+  run main(groups: [Group { name: "Customers", concerns: ["Price sensitive"] }]) as owner
+  task analyse
+    returns Analysis { impacts: ["Prices will rise."], actions: ["Hold prices."] }
+    then returns Analysis {
+    impacts: [
+      "Prices rise with costs, and the price sensitive among them look elsewhere first.",
+      "Newer technology reaches them later than it reaches the customers of larger rivals.",
+      "Those who care for the environment ask where each part comes from, and want an answer."
+    ],
+    actions: [
+      "Hold the entry price for a year, and say so in public before anyone asks.",
+      "Offer a cheaper plan with fewer features, so that nobody has to leave to pay less.",
+      "Publish where each part is made, on the page where the product is sold."
+    ]
+  }
+  expect done
+  expect result.len == 1
+  expect result.first.starts_with("Customers\n\nImpacts:\n- Prices rise")
+  expect event ensure.failed in analyse
+}
