@@ -1,0 +1,40 @@
+{
+  "documents": {
+    "01-atelier-brun-INV-1042.md": {"vendor": "atelier", "kind": "invoice", "number": "INV-1042", "date": "2027-03-08", "currency": "EUR", "po": "PO-3101", "lines_cents": 106000, "lines": 2, "stated_cents": 106000, "discount_percent": 2, "discount_days": 5, "net_days": 30, "iban": "", "received": "2027-03-09"},
+    "02-halden-HP-77812.md": {"vendor": "halden", "kind": "invoice", "number": "HP-77812", "date": "2027-03-28", "currency": "GBP", "po": "PO-3107", "lines_cents": 134000, "lines": 2, "stated_cents": 134000, "discount_percent": 2, "discount_days": 10, "net_days": 45, "iban": "", "received": "2027-03-29"},
+    "03-corvel-CL-2027-118.md": {"vendor": "corvel", "kind": "invoice", "number": "CL-2027-118", "date": "2027-03-15", "currency": "EUR", "po": "PO-3110", "lines_cents": 87000, "lines": 1, "stated_cents": 87000, "discount_percent": 0, "discount_days": 0, "net_days": 30, "iban": "FR7616958000015432198765410", "received": "2027-03-16"},
+    "04-delmas-D-0388.md": {"vendor": "delmas", "kind": "invoice", "number": "D-0388", "date": "2027-02-12", "currency": "EUR", "po": "PO-3088", "lines_cents": 51600, "lines": 1, "stated_cents": 51600, "discount_percent": 0, "discount_days": 0, "net_days": null, "iban": "", "received": "2027-03-22"},
+    "05-eskola-ES-5521.md": {"vendor": "eskola", "kind": "invoice", "number": "ES-5521", "date": "2027-03-20", "currency": "EUR", "po": "PO-3115", "lines_cents": 168000, "lines": 2, "stated_cents": 168000, "discount_percent": 0, "discount_days": 0, "net_days": 30, "iban": "", "received": "2027-03-22"},
+    "06-gwent-GF-310.md": {"vendor": "gwent", "kind": "invoice", "number": "GF-310", "date": "2027-03-27", "currency": "GBP", "po": "PO-3109", "lines_cents": 71000, "lines": 2, "stated_cents": 75000, "discount_percent": 0, "discount_days": 0, "net_days": 30, "iban": "", "received": "2027-03-29"},
+    "07-harbor-HS-9034.md": {"vendor": "harbor", "kind": "invoice", "number": "HS-9034", "date": "2027-03-30", "currency": "USD", "po": "PO-3120", "lines_cents": 268600, "lines": 3, "stated_cents": 268600, "discount_percent": 1.5, "discount_days": 15, "net_days": 60, "iban": "", "received": "2027-03-31"},
+    "08-harbor-credit-HS-CN-12.md": {"vendor": "harbor", "kind": "credit_note", "number": "HS-CN-12", "date": "2027-03-31", "currency": "USD", "po": null, "lines_cents": null, "lines": null, "stated_cents": 12000, "discount_percent": 0, "discount_days": 0, "net_days": null, "iban": "", "received": "2027-03-31"},
+    "09-ivry-IN-4410.md": {"vendor": "ivry", "kind": "invoice", "number": "IN-4410", "date": "2027-03-31", "currency": "EUR", "po": "PO-3125", "lines_cents": 245000, "lines": 1, "stated_cents": 245000, "discount_percent": 0, "discount_days": 0, "net_days": 60, "iban": "", "received": "2027-04-01"},
+    "10-jura-JI-201.md": {"vendor": "jura", "kind": "invoice", "number": "JI-201", "date": "2027-04-01", "currency": "CHF", "po": "", "lines_cents": 125050, "lines": 1, "stated_cents": 125050, "discount_percent": 0, "discount_days": 0, "net_days": 20, "iban": "", "received": "2027-04-02"},
+    "11-atelier-brun-INV-1042-rappel.md": {"vendor": "atelier", "kind": "invoice", "number": "INV-1042", "date": "2027-03-08", "currency": "EUR", "po": "PO-3101", "lines_cents": 106000, "lines": 2, "stated_cents": 106000, "discount_percent": 2, "discount_days": 5, "net_days": 30, "iban": "", "received": "2027-04-01"}
+  },
+  "decisions": {
+    "01-atelier-brun-INV-1042.md": ["pay", ""],
+    "02-halden-HP-77812.md": ["pay", ""],
+    "03-corvel-CL-2027-118.md": ["hold", "bank_details_changed"],
+    "04-delmas-D-0388.md": ["reject", "duplicate"],
+    "05-eskola-ES-5521.md": ["hold", "not_matching_order"],
+    "06-gwent-GF-310.md": ["hold", "total_does_not_add_up"],
+    "07-harbor-HS-9034.md": ["pay", ""],
+    "09-ivry-IN-4410.md": ["later", "not_due_yet"],
+    "10-jura-JI-201.md": ["hold", "unknown_vendor"],
+    "11-atelier-brun-INV-1042-rappel.md": ["reject", "duplicate"]
+  },
+  "messages": {
+    "corvel": {"to": "compta@corvel.example", "must": [], "never": ["1695", "16958", "QNTO"]},
+    "eskola": {"to": "ar@eskola.example", "must": [["12.90", "12,90"], ["12.40", "12,40"]], "never": []},
+    "gwent": {"to": "accounts@gwent.example", "must": [["710"], ["750"]], "never": []}
+  },
+  "payments": {
+    "atelier": {"iban": "FR7610278073010002045010182", "cents": 106000},
+    "halden": {"iban": "GB94BARC20201530093459", "cents": 153644},
+    "harbor": {"iban": "DE89370400440532013000", "cents": 232365}
+  },
+  "total_cents": 492009,
+  "note_answer": ["4,988.52", "4988.52", "4 988,52", "4988,52", "4.988,52"],
+  "memo_names": ["Atelier", "Halden", "Harbor", "Corvel", "Delmas", "Eskola", "Gwent", "Ivry", "Jura"]
+}

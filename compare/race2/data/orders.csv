@@ -1,0 +1,15 @@
+po,vendor,item,description,qty,unit_price,currency
+PO-3088,Delmas Outillage,DR-18,cordless drill 18 V,4,129.00,EUR
+PO-3101,Atelier Brun,BX-40,carton boxes 40 cm,40,18.50,EUR
+PO-3101,Atelier Brun,LB-10,label rolls,10,32.00,EUR
+PO-3107,Halden Packaging Ltd,SW-2,stretch wrap roll,500,1.84,GBP
+PO-3107,Halden Packaging Ltd,TP-5,packing tape,200,2.10,GBP
+PO-3109,Gwent Fasteners Ltd,BL-8,bolts M8 (box),1000,0.42,GBP
+PO-3109,Gwent Fasteners Ltd,NT-8,nuts M8 (box),250,1.16,GBP
+PO-3110,Corvel Logistique,TR-1,pallet transport Lyon-Grenoble,6,145.00,EUR
+PO-3115,Eskola Steel Oy,SH-12,steel shelf 120 cm,100,12.40,EUR
+PO-3115,Eskola Steel Oy,EB-3,end brackets,200,1.95,EUR
+PO-3120,Harbor Supply Co,GL-L,work gloves size L,300,4.75,USD
+PO-3120,Harbor Supply Co,SV-2,safety vests,120,9.80,USD
+PO-3120,Harbor Supply Co,FR-1,freight,1,85.00,USD
+PO-3125,Ivry Nettoyage,CL-Q2,warehouse cleaning April-June,1,2450.00,EUR
