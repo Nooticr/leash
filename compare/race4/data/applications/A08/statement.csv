@@ -1,0 +1,47 @@
+Kontoauszug;Sparkasse
+IBAN;DE89 7015 0000 0012 3456 78
+Zeitraum;01.03.2027 - 31.05.2027
+
+Buchungstag;Valuta;Verwendungszweck;Betrag;Währung
+01.03.2027;01.03.2027;Dauerauftrag Miete Gewerbepark Vaihingen;-1.500,00;EUR
+03.03.2027;03.03.2027;SEPA-Gutschrift Logistik Neckar Rechnung 9133;3.187,72;EUR
+04.03.2027;04.03.2027;Telekom Deutschland GmbH;-124,12;EUR
+09.03.2027;09.03.2027;Gutschrift Bosch Rexroth RE 7602;3.217,82;EUR
+15.03.2027;15.03.2027;SEPA-Gutschrift Logistik Neckar Rechnung 4365;1.468,68;EUR
+17.03.2027;17.03.2027;Allianz Versicherungs-AG Beitrag;-100,57;EUR
+20.03.2027;20.03.2027;Finanzamt USt-Vorauszahlung;-900,00;EUR
+20.03.2027;20.03.2027;Kontofuehrungsentgelt;-175,31;EUR
+22.03.2027;22.03.2027;Lastschrift Mouser;-674,79;EUR
+23.03.2027;23.03.2027;Kartenzahlung Conrad Electronic;-836,38;EUR
+23.03.2027;23.03.2027;Kartenzahlung igus GmbH;-888,36;EUR
+23.03.2027;23.03.2027;SEPA-Gutschrift Bosch Rexroth Rechnung 7911;1.445,28;EUR
+26.03.2027;26.03.2027;SEPA-Gutschrift Fraunhofer IPA Rechnung 4358;3.165,81;EUR
+27.03.2027;27.03.2027;Gehaelter MAERZ 2027;-7.000,00;EUR
+01.04.2027;01.04.2027;Dauerauftrag Miete Gewerbepark Vaihingen;-1.500,00;EUR
+04.04.2027;04.04.2027;Kartenzahlung Mouser;-948,51;EUR
+06.04.2027;06.04.2027;Gutschrift Fraunhofer IPA RE 2764;2.939,91;EUR
+14.04.2027;14.04.2027;Gutschrift Logistik Neckar RE 9164;2.767,80;EUR
+14.04.2027;14.04.2027;Kontofuehrungsentgelt;-149,91;EUR
+14.04.2027;14.04.2027;Telekom Deutschland GmbH;-140,56;EUR
+15.04.2027;15.04.2027;Gutschrift Bosch Rexroth RE 4861;2.766,46;EUR
+20.04.2027;20.04.2027;Finanzamt USt-Vorauszahlung;-900,00;EUR
+20.04.2027;20.04.2027;Kartenzahlung Mouser;-871,48;EUR
+24.04.2027;24.04.2027;Allianz Versicherungs-AG Beitrag;-109,53;EUR
+25.04.2027;25.04.2027;Gutschrift Fraunhofer IPA RE 2172;2.763,26;EUR
+25.04.2027;25.04.2027;Kartenzahlung Mouser;-674,04;EUR
+27.04.2027;27.04.2027;Gehaelter APRIL 2027;-7.000,00;EUR
+27.04.2027;27.04.2027;SEPA-Gutschrift Fraunhofer IPA Rechnung 3659;1.766,90;EUR
+01.05.2027;01.05.2027;Dauerauftrag Miete Gewerbepark Vaihingen;-1.500,00;EUR
+02.05.2027;02.05.2027;Gutschrift Fraunhofer IPA RE 9921;2.490,44;EUR
+06.05.2027;06.05.2027;Kontofuehrungsentgelt;-151,47;EUR
+07.05.2027;07.05.2027;SEPA-Gutschrift Logistik Neckar Rechnung 7452;2.296,39;EUR
+08.05.2027;08.05.2027;Kartenzahlung Mouser;-936,86;EUR
+08.05.2027;08.05.2027;Kartenzahlung igus GmbH;-1.021,19;EUR
+09.05.2027;09.05.2027;Gutschrift Fraunhofer IPA RE 5638;3.555,20;EUR
+10.05.2027;10.05.2027;Telekom Deutschland GmbH;-139,01;EUR
+13.05.2027;13.05.2027;Allianz Versicherungs-AG Beitrag;-109,52;EUR
+20.05.2027;20.05.2027;Finanzamt USt-Vorauszahlung;-900,00;EUR
+21.05.2027;21.05.2027;Gutschrift Fraunhofer IPA RE 9513;1.739,82;EUR
+24.05.2027;24.05.2027;SEPA-Gutschrift Fraunhofer IPA Rechnung 3210;3.445,92;EUR
+26.05.2027;26.05.2027;Kartenzahlung Mouser;-649,86;EUR
+27.05.2027;27.05.2027;Gehaelter MAI 2027;-7.000,00;EUR

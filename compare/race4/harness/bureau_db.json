@@ -1,0 +1,194 @@
+{
+ "companies": {
+  "GB/09876543": {
+   "name": "Harrow & Finch Joinery Ltd",
+   "registered_on": "2014-05-12",
+   "status": "active",
+   "country": "GB",
+   "flaky": false
+  },
+  "DE/HRB48812": {
+   "name": "Brauerei Kessler GmbH",
+   "registered_on": "1998-02-02",
+   "status": "active",
+   "country": "DE",
+   "flaky": true
+  },
+  "FR/812345678": {
+   "name": "Boulangeries Marchand SAS",
+   "registered_on": "2015-09-01",
+   "status": "active",
+   "country": "FR",
+   "flaky": false
+  },
+  "CH/CHE109322716": {
+   "name": "Tipografia Bernasconi SA",
+   "registered_on": "2003-11-20",
+   "status": "active",
+   "country": "CH",
+   "flaky": false
+  },
+  "ES/B48217733": {
+   "name": "Conservas Iriarte S.L.",
+   "registered_on": "2006-03-14",
+   "status": "active",
+   "country": "ES",
+   "flaky": false
+  },
+  "FR/803512447": {
+   "name": "Atelier Vasseur SARL",
+   "registered_on": "2012-04-02",
+   "status": "active",
+   "country": "FR",
+   "flaky": false
+  },
+  "GB/11203398": {
+   "name": "Northgate Digital Ltd",
+   "registered_on": "2018-02-19",
+   "status": "active",
+   "country": "GB",
+   "flaky": false
+  },
+  "DE/HRB271104": {
+   "name": "Lindner Robotik UG",
+   "registered_on": "2025-10-02",
+   "status": "active",
+   "country": "DE",
+   "flaky": false
+  },
+  "ES/A20488127": {
+   "name": "Transportes Galdós S.A.",
+   "registered_on": "1991-07-01",
+   "status": "active",
+   "country": "ES",
+   "flaky": false
+  },
+  "IT/02817460359": {
+   "name": "Ceramiche Fontana S.r.l.",
+   "registered_on": "2009-05-05",
+   "status": "active",
+   "country": "IT",
+   "flaky": false
+  },
+  "GB/08551207": {
+   "name": "Peregrine Events Ltd",
+   "registered_on": "2013-06-03",
+   "status": "active",
+   "country": "GB",
+   "flaky": false
+  },
+  "FR/390117562": {
+   "name": "Imprimerie Royer SAS",
+   "registered_on": "1993-01-15",
+   "status": "struck_off",
+   "country": "FR",
+   "flaky": false
+  },
+  "IT/01993320168": {
+   "name": "Officine Ruggeri S.p.A.",
+   "registered_on": "1987-10-10",
+   "status": "active",
+   "country": "IT",
+   "flaky": true
+  },
+  "DE/HRB30917": {
+   "name": "Café Sommer GmbH",
+   "registered_on": "2011-08-08",
+   "status": "active",
+   "country": "DE",
+   "flaky": false
+  }
+ },
+ "reports": {
+  "GB/09876543": {
+   "score": 781,
+   "eds": "900.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "DE/HRB48812": {
+   "score": 764,
+   "eds": "2400.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "FR/812345678": {
+   "score": 701,
+   "eds": "600.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "CH/CHE109322716": {
+   "score": 612,
+   "eds": "750.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "ES/B48217733": {
+   "score": 590,
+   "eds": "1100.00",
+   "defaults": [],
+   "flaky": true
+  },
+  "FR/803512447": {
+   "score": 688,
+   "eds": "1450.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "GB/11203398": {
+   "score": 745,
+   "eds": "0.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "DE/HRB271104": {
+   "score": 702,
+   "eds": "0.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "ES/A20488127": {
+   "score": 702,
+   "eds": "3100.00",
+   "defaults": [
+    {
+     "year": 2024,
+     "amount_eur": "18400.00",
+     "creditor": "Kutxabank"
+    }
+   ],
+   "flaky": false
+  },
+  "IT/02817460359": {
+   "score": 720,
+   "eds": "800.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "GB/08551207": {
+   "score": 730,
+   "eds": "500.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "FR/390117562": {
+   "score": 690,
+   "eds": "1200.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "IT/01993320168": {
+   "score": 531,
+   "eds": "2600.00",
+   "defaults": [],
+   "flaky": false
+  },
+  "DE/HRB30917": {
+   "score": 668,
+   "eds": "2100.00",
+   "defaults": [],
+   "flaky": false
+  }
+ }
+}

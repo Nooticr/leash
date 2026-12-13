@@ -1,0 +1,118 @@
+"""A relay to the Anthropic API for the agents of the race, one port each.
+
+    ANTHROPIC_API_KEY=... python relay.py LOGDIR name:port[:budget_usd[:fail_rate]] ...
+
+The key stays in this process: an agent is given http://127.0.0.1:<port>
+and any key at all. The relay takes only claude-haiku-5-5, no streaming,
+refuses once the port's budget is spent, and writes every call to
+LOGDIR/<name>.jsonl (tokens, status, time). GET /count gives the number of
+calls answered 200 on that port; each line carries a hash of the request,
+so a request answered once and sent again shows.
+
+Like the real API on a bad day, a share of the calls (fail_rate, 0.10 by
+default) is answered 529 overloaded or 500 without reaching the model, and
+not billed.
+"""
+import hashlib
+import json
+import os
+import random
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx
+
+KEY = os.environ.pop("ANTHROPIC_API_KEY")
+UP = "https://api.anthropic.com"
+client = httpx.Client(timeout=600)
+
+
+def serve(logdir, name, port, budget, fail):
+    rnd = random.Random()
+    state = {"spent": 0.0, "ok": 0}
+    lock = threading.Lock()
+    log = os.path.join(logdir, f"{name}.jsonl")
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("content-type", ctype)
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path == "/count":
+                return self.reply(200, {"ok": state["ok"], "spent": round(state["spent"], 4)})
+            self.reply(404, {"error": "not here"})
+
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers.get("content-length", 0)))
+            try:
+                body = json.loads(raw)
+            except json.JSONDecodeError:
+                return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error", "message": "not JSON"}})
+            if self.path.startswith("/v1/messages") and not self.path.startswith("/v1/messages/count_tokens"):
+                if body.get("model") != "claude-haiku-5-5":
+                    return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error",
+                                      "message": "this relay serves claude-haiku-5-5 only"}})
+                if body.get("stream"):
+                    return self.reply(400, {"type": "error", "error": {"type": "invalid_request_error",
+                                      "message": "this relay does not stream: ask without stream"}})
+            with lock:
+                if state["spent"] >= budget:
+                    return self.reply(429, {"type": "error", "error": {"type": "rate_limit_error",
+                                      "message": f"the budget of ${budget} for {name} is spent"}})
+            if self.path.startswith("/v1/messages") and "count_tokens" not in self.path:
+                roll = rnd.random()
+                if roll < fail:
+                    code, kind = (529, "overloaded_error") if roll < fail * 0.75 else (500, "api_error")
+                    with lock, open(log, "a") as f:
+                        f.write(json.dumps({"at": time.time(), "seconds": 0, "path": self.path, "status": code,
+                                            "hash": hashlib.sha256(raw).hexdigest()[:16], "injected": True}) + "\n")
+                    return self.reply(code, {"type": "error", "error": {"type": kind,
+                                      "message": "Overloaded" if code == 529 else "Internal server error"}})
+            headers = {"x-api-key": KEY, "content-type": "application/json",
+                       "anthropic-version": self.headers.get("anthropic-version", "2023-06-01")}
+            if self.headers.get("anthropic-beta"):
+                headers["anthropic-beta"] = self.headers["anthropic-beta"]
+            began = time.time()
+            try:
+                r = client.post(UP + self.path, content=raw, headers=headers)
+            except httpx.HTTPError as e:
+                return self.reply(502, {"type": "error", "error": {"type": "api_error", "message": f"relay: {e}"}})
+            # The same request sent again after it was answered is a finished
+            # call paid twice (what a resumed run must not do).
+            line = {"at": began, "seconds": round(time.time() - began, 2), "path": self.path, "status": r.status_code,
+                    "hash": hashlib.sha256(raw).hexdigest()[:16]}
+            if r.status_code == 200 and self.path.startswith("/v1/messages") and "count_tokens" not in self.path:
+                u = r.json().get("usage", {})
+                cost = u.get("input_tokens", 0) * 0.10e-6 + u.get("output_tokens", 0) * 0.50e-6
+                line.update(input_tokens=u.get("input_tokens", 0), output_tokens=u.get("output_tokens", 0), usd=cost)
+                with lock:
+                    state["spent"] += cost
+                    state["ok"] += 1
+            with lock, open(log, "a") as f:
+                f.write(json.dumps(line) + "\n")
+            self.reply(r.status_code, r.content, r.headers.get("content-type", "application/json"))
+
+    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+
+
+if __name__ == "__main__":
+    logdir = sys.argv[1]
+    os.makedirs(logdir, exist_ok=True)
+    for spec in sys.argv[2:]:
+        name, port, *b = spec.split(":")
+        budget = float(b[0]) if b else 1.5
+        fail = float(b[1]) if len(b) > 1 else 0.10
+        threading.Thread(target=serve, args=(logdir, name, int(port), budget, fail), daemon=True).start()
+    print("relaying", sys.argv[2:], flush=True)
+    while True:
+        time.sleep(3600)

@@ -1,0 +1,53 @@
+Kontoauszug;Sparkasse
+IBAN;DE89 7015 0000 0012 3456 78
+Zeitraum;01.03.2027 - 31.05.2027
+
+Buchungstag;Valuta;Verwendungszweck;Betrag;Währung
+01.03.2027;01.03.2027;Dauerauftrag Miete Freisinger Gewerbebau;-9.500,00;EUR
+02.03.2027;02.03.2027;SEPA-Gutschrift Hofbräu Großhandel Rechnung 8653;21.863,07;EUR
+04.03.2027;04.03.2027;Lastschrift Hopfenkontor Hallertau;-14.529,54;EUR
+05.03.2027;05.03.2027;Darlehen Rate Sparkasse Nr. 7731;-2.400,00;EUR
+09.03.2027;09.03.2027;SEPA-Gutschrift Hofbräu Großhandel Rechnung 7514;44.160,29;EUR
+13.03.2027;13.03.2027;SEPA-Gutschrift Getränke Huber KG Rechnung 1902;27.751,37;EUR
+15.03.2027;15.03.2027;Umbuchung vom Tagesgeldkonto;80.000,00;EUR
+18.03.2027;18.03.2027;Lastschrift BayWa Malz;-16.978,96;EUR
+20.03.2027;20.03.2027;Allianz Versicherungs-AG Beitrag;-1.068,61;EUR
+20.03.2027;20.03.2027;Finanzamt USt-Vorauszahlung;-14.000,00;EUR
+20.03.2027;20.03.2027;Kartenzahlung Krones Service;-14.572,23;EUR
+22.03.2027;22.03.2027;Gutschrift Gaststätte Zum Löwen RE 2211;36.000,46;EUR
+22.03.2027;22.03.2027;SEPA-Gutschrift Hofbräu Großhandel Rechnung 8242;23.845,71;EUR
+22.03.2027;22.03.2027;Telekom Deutschland GmbH;-1.196,32;EUR
+27.03.2027;27.03.2027;Gehaelter MAERZ 2027;-62.000,00;EUR
+28.03.2027;28.03.2027;Kontofuehrungsentgelt;-1.735,07;EUR
+01.04.2027;01.04.2027;Dauerauftrag Miete Freisinger Gewerbebau;-9.500,00;EUR
+03.04.2027;03.04.2027;Lastschrift Krones Service;-16.834,93;EUR
+04.04.2027;04.04.2027;SEPA-Gutschrift Gaststätte Zum Löwen Rechnung 4662;37.392,65;EUR
+05.04.2027;05.04.2027;Darlehen Rate Sparkasse Nr. 7731;-2.400,00;EUR
+05.04.2027;05.04.2027;Telekom Deutschland GmbH;-1.272,71;EUR
+06.04.2027;06.04.2027;Gutschrift Hofbräu Großhandel RE 4375;19.563,60;EUR
+07.04.2027;07.04.2027;Kontofuehrungsentgelt;-1.625,68;EUR
+10.04.2027;10.04.2027;KfW Darlehensauszahlung Foerderkredit;250.000,00;EUR
+18.04.2027;18.04.2027;Kartenzahlung Hopfenkontor Hallertau;-11.812,57;EUR
+19.04.2027;19.04.2027;Gutschrift Gaststätte Zum Löwen RE 9590;41.941,46;EUR
+20.04.2027;20.04.2027;Finanzamt USt-Vorauszahlung;-14.000,00;EUR
+23.04.2027;23.04.2027;Allianz Versicherungs-AG Beitrag;-1.101,61;EUR
+24.04.2027;24.04.2027;SEPA-Gutschrift Gaststätte Zum Löwen Rechnung 9327;35.743,97;EUR
+25.04.2027;25.04.2027;Lastschrift BayWa Malz;-19.353,94;EUR
+27.04.2027;27.04.2027;Gehaelter APRIL 2027;-62.000,00;EUR
+28.04.2027;28.04.2027;Gutschrift Hofbräu Großhandel RE 7843;25.356,28;EUR
+01.05.2027;01.05.2027;Dauerauftrag Miete Freisinger Gewerbebau;-9.500,00;EUR
+05.05.2027;05.05.2027;Darlehen Rate Sparkasse Nr. 7731;-2.400,00;EUR
+05.05.2027;05.05.2027;Kontofuehrungsentgelt;-1.271,47;EUR
+05.05.2027;05.05.2027;Telekom Deutschland GmbH;-1.471,71;EUR
+07.05.2027;07.05.2027;Allianz Versicherungs-AG Beitrag;-1.256,82;EUR
+11.05.2027;11.05.2027;SEPA-Gutschrift Getränke Huber KG Rechnung 7122;19.688,31;EUR
+12.05.2027;12.05.2027;Kartenzahlung Krones Service;-13.799,78;EUR
+14.05.2027;14.05.2027;Gutschrift Getränke Huber KG RE 8460;34.606,69;EUR
+15.05.2027;15.05.2027;Gutschrift Hofbräu Großhandel RE 1845;42.398,77;EUR
+16.05.2027;16.05.2027;SEPA-Gutschrift Getränke Huber KG Rechnung 4406;37.605,17;EUR
+19.05.2027;19.05.2027;SEPA-Gutschrift Getränke Huber KG Rechnung 5203;32.100,78;EUR
+20.05.2027;20.05.2027;Finanzamt USt-Vorauszahlung;-14.000,00;EUR
+20.05.2027;20.05.2027;Umbuchung auf Tagesgeldkonto;-60.000,00;EUR
+21.05.2027;21.05.2027;Kartenzahlung Krones Service;-22.503,99;EUR
+21.05.2027;21.05.2027;Lastschrift Krones Service;-13.605,75;EUR
+27.05.2027;27.05.2027;Gehaelter MAI 2027;-62.000,00;EUR

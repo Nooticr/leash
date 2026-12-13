@@ -1,0 +1,50 @@
+Kontoauszug;Sparkasse
+IBAN;DE89 7015 0000 0012 3456 78
+Zeitraum;01.03.2027 - 31.05.2027
+
+Buchungstag;Valuta;Verwendungszweck;Betrag;Währung
+01.03.2027;01.03.2027;Dauerauftrag Miete Hausverwaltung Plagwitz;-6.000,00;EUR
+03.03.2027;03.03.2027;SEPA-Gutschrift Catering Messe Leipzig Rechnung 6342;8.204,67;EUR
+05.03.2027;05.03.2027;Darlehen Rate Sparkasse Nr. 7731;-2.100,00;EUR
+06.03.2027;06.03.2027;Kartenzahlung Röstwerk Leipzig;-3.228,61;EUR
+08.03.2027;08.03.2027;Lastschrift Molkerei Wurzen;-2.794,71;EUR
+10.03.2027;10.03.2027;Kontofuehrungsentgelt;-181,74;EUR
+13.03.2027;13.03.2027;Kartenzahlung Metro Großmarkt;-2.146,12;EUR
+15.03.2027;15.03.2027;SEPA-Gutschrift Catering Messe Leipzig Rechnung 3112;7.833,22;EUR
+16.03.2027;16.03.2027;Gutschrift Büro Zentrum Süd RE 9090;8.853,13;EUR
+16.03.2027;16.03.2027;Telekom Deutschland GmbH;-330,73;EUR
+17.03.2027;17.03.2027;Allianz Versicherungs-AG Beitrag;-187,53;EUR
+19.03.2027;19.03.2027;Gutschrift Kartenzahlungen SumUp RE 7005;4.797,20;EUR
+20.03.2027;20.03.2027;Finanzamt USt-Vorauszahlung;-1.800,00;EUR
+25.03.2027;25.03.2027;SEPA-Gutschrift Büro Zentrum Süd Rechnung 8022;4.878,86;EUR
+27.03.2027;27.03.2027;Gehaelter MAERZ 2027;-16.000,00;EUR
+01.04.2027;01.04.2027;Dauerauftrag Miete Hausverwaltung Plagwitz;-6.000,00;EUR
+02.04.2027;02.04.2027;Gutschrift Kartenzahlungen SumUp RE 2611;8.225,21;EUR
+05.04.2027;05.04.2027;Allianz Versicherungs-AG Beitrag;-325,17;EUR
+05.04.2027;05.04.2027;Darlehen Rate Sparkasse Nr. 7731;-2.100,00;EUR
+15.04.2027;15.04.2027;Kontofuehrungsentgelt;-153,38;EUR
+16.04.2027;16.04.2027;Kartenzahlung Röstwerk Leipzig;-2.885,46;EUR
+18.04.2027;18.04.2027;Kartenzahlung Molkerei Wurzen;-2.271,04;EUR
+20.04.2027;20.04.2027;Finanzamt USt-Vorauszahlung;-1.800,00;EUR
+20.04.2027;20.04.2027;Kartenzahlung Molkerei Wurzen;-3.334,75;EUR
+20.04.2027;20.04.2027;SEPA-Gutschrift Catering Messe Leipzig Rechnung 2968;9.585,22;EUR
+20.04.2027;20.04.2027;SEPA-Gutschrift Kartenzahlungen SumUp Rechnung 4885;4.792,97;EUR
+21.04.2027;21.04.2027;SEPA-Gutschrift Büro Zentrum Süd Rechnung 9180;6.511,22;EUR
+22.04.2027;22.04.2027;SEPA-Gutschrift Catering Messe Leipzig Rechnung 7316;6.858,20;EUR
+25.04.2027;25.04.2027;Telekom Deutschland GmbH;-221,45;EUR
+27.04.2027;27.04.2027;Gehaelter APRIL 2027;-16.000,00;EUR
+01.05.2027;01.05.2027;Dauerauftrag Miete Hausverwaltung Plagwitz;-6.000,00;EUR
+03.05.2027;03.05.2027;Allianz Versicherungs-AG Beitrag;-155,35;EUR
+05.05.2027;05.05.2027;Darlehen Rate Sparkasse Nr. 7731;-2.100,00;EUR
+05.05.2027;05.05.2027;Telekom Deutschland GmbH;-278,20;EUR
+07.05.2027;07.05.2027;Lastschrift Molkerei Wurzen;-2.593,74;EUR
+13.05.2027;13.05.2027;Kontofuehrungsentgelt;-266,45;EUR
+15.05.2027;15.05.2027;SEPA-Gutschrift Büro Zentrum Süd Rechnung 8071;5.966,65;EUR
+17.05.2027;17.05.2027;Gutschrift Catering Messe Leipzig RE 8559;8.561,87;EUR
+20.05.2027;20.05.2027;Finanzamt USt-Vorauszahlung;-1.800,00;EUR
+20.05.2027;20.05.2027;Kartenzahlung Metro Großmarkt;-2.883,30;EUR
+23.05.2027;23.05.2027;Gutschrift Büro Zentrum Süd RE 2167;7.443,76;EUR
+24.05.2027;24.05.2027;Gutschrift Büro Zentrum Süd RE 9361;10.728,63;EUR
+24.05.2027;24.05.2027;Lastschrift Molkerei Wurzen;-3.349,17;EUR
+27.05.2027;27.05.2027;Gehaelter MAI 2027;-16.000,00;EUR
+27.05.2027;27.05.2027;Gutschrift Catering Messe Leipzig RE 7115;4.723,02;EUR
