@@ -744,7 +744,12 @@ impl LiveHost {
         // model may work a figure out, and then answer under the shape.
         let submit = req.tools.iter().find(|t| t.name == "submit");
         let shape = match submit {
-            Some(s) if req.tools.iter().all(|t| t.name == "submit" || t.name == "calc") => {
+            Some(s)
+                if req
+                    .tools
+                    .iter()
+                    .all(|t| t.name == "submit" || t.name == "calc") =>
+            {
                 strict_shape(&s.schema)
             }
             _ => None,
@@ -813,8 +818,14 @@ impl LiveHost {
         let tool = |t: &ToolSpec| json!({"name": t.name, "description": t.description, "input_schema": t.schema});
         match shape {
             Some(schema) => {
-                body["output_config"] = json!({"format": {"type": "json_schema", "schema": schema}});
-                let beside: Vec<Value> = req.tools.iter().filter(|t| t.name != "submit").map(tool).collect();
+                body["output_config"] =
+                    json!({"format": {"type": "json_schema", "schema": schema}});
+                let beside: Vec<Value> = req
+                    .tools
+                    .iter()
+                    .filter(|t| t.name != "submit")
+                    .map(tool)
+                    .collect();
                 if !beside.is_empty() {
                     body["tools"] = json!(beside);
                 }

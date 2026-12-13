@@ -135,7 +135,14 @@ pub fn of_type(t: &Type) -> Vec<(&'static str, String, &'static str, bool)> {
     MEMBERS
         .iter()
         .filter(|m| m.on == on || m.on == On::Any)
-        .map(|m| (m.name, crate::expr::type_name(&gives(m, t)), m.says, !m.params.is_empty()))
+        .map(|m| {
+            (
+                m.name,
+                crate::expr::type_name(&gives(m, t)),
+                m.says,
+                !m.params.is_empty(),
+            )
+        })
         .collect()
 }
 
@@ -194,15 +201,28 @@ pub fn call(name: &str, recv: &Value, args: &[Value]) -> Option<Result<Value, St
     };
     let m = find(name, on)?;
     if args.len() != m.params.len() {
-        return Some(Err(format!("`.{name}` takes {} value(s), got {}", m.params.len(), args.len())));
+        return Some(Err(format!(
+            "`.{name}` takes {} value(s), got {}",
+            m.params.len(),
+            args.len()
+        )));
     }
     Some(run(m, recv, args))
 }
 
 fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     let name = m.name;
-    let int_arg = |i: usize| args[i].as_i64().ok_or_else(|| format!("`.{name}` takes a whole number, not {}", args[i]));
-    let text_arg = |i: usize| args[i].as_str().map(str::to_string).ok_or_else(|| format!("`.{name}` takes a text, not {}", args[i]));
+    let int_arg = |i: usize| {
+        args[i]
+            .as_i64()
+            .ok_or_else(|| format!("`.{name}` takes a whole number, not {}", args[i]))
+    };
+    let text_arg = |i: usize| {
+        args[i]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| format!("`.{name}` takes a text, not {}", args[i]))
+    };
     let some = |v: Option<Value>| v.unwrap_or(Value::Null);
     let lib = |f: &str, a: Vec<Value>| math::call(f, &a);
     if m.on == On::Any {
@@ -231,33 +251,57 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                     && !t.chars().any(char::is_whitespace)
             }),
             "is_url" => Value::Bool(
-                (t.starts_with("http://") || t.starts_with("https://")) && t.len() > 8 && !t.chars().any(char::is_whitespace),
+                (t.starts_with("http://") || t.starts_with("https://"))
+                    && t.len() > 8
+                    && !t.chars().any(char::is_whitespace),
             ),
-            "is_upper" => Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_lowercase())),
-            "is_lower" => Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_uppercase())),
+            "is_upper" => {
+                Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_lowercase()))
+            }
+            "is_lower" => {
+                Value::Bool(!letters.is_empty() && letters.iter().all(|c| !c.is_uppercase()))
+            }
             "to_int" => some(t.trim().parse::<i64>().ok().map(Value::from)),
             "to_cents" => some(math::scaled(t, 2).map(Value::from)),
             "to_scaled" => some(math::scaled(t, int_arg(0)?).map(Value::from)),
             "to_date" => some(math::date_in(t).map(Value::String)),
             "to_upper" => Value::String(t.to_uppercase()),
             "to_lower" => Value::String(t.to_lowercase()),
-            "to_words" => Value::Array(t.split_whitespace().map(|w| Value::String(w.into())).collect()),
+            "to_words" => Value::Array(
+                t.split_whitespace()
+                    .map(|w| Value::String(w.into()))
+                    .collect(),
+            ),
             "to_chars" => Value::Array(t.chars().map(|c| Value::String(c.to_string())).collect()),
             "digits" => Value::String(t.chars().filter(char::is_ascii_digit).collect()),
             "trim_start" => Value::String(t.trim_start().into()),
             "trim_end" => Value::String(t.trim_end().into()),
-            "strip_prefix" => some(t.strip_prefix(text_arg(0)?.as_str()).map(|r| Value::String(r.into()))),
-            "strip_suffix" => some(t.strip_suffix(text_arg(0)?.as_str()).map(|r| Value::String(r.into()))),
+            "strip_prefix" => some(
+                t.strip_prefix(text_arg(0)?.as_str())
+                    .map(|r| Value::String(r.into())),
+            ),
+            "strip_suffix" => some(
+                t.strip_suffix(text_arg(0)?.as_str())
+                    .map(|r| Value::String(r.into())),
+            ),
             "find" => {
                 let needle = text_arg(0)?;
-                some(t.find(&needle).map(|at| Value::from(t[..at].chars().count() as i64 + 1)))
+                some(
+                    t.find(&needle)
+                        .map(|at| Value::from(t[..at].chars().count() as i64 + 1)),
+                )
             }
             "count_of" => {
                 let needle = text_arg(0)?;
-                Value::from(if needle.is_empty() { 0 } else { t.matches(&needle).count() })
+                Value::from(if needle.is_empty() {
+                    0
+                } else {
+                    t.matches(&needle).count()
+                })
             }
             "repeat" => {
-                let n = usize::try_from(int_arg(0)?).map_err(|_| "`.repeat` takes a number from 0".to_string())?;
+                let n = usize::try_from(int_arg(0)?)
+                    .map_err(|_| "`.repeat` takes a number from 0".to_string())?;
                 if t.len().saturating_mul(n) > 1_000_000 {
                     return Err("`.repeat`: the text would be over a million characters".into());
                 }
@@ -303,7 +347,11 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
             "is_empty" => Value::Bool(items.is_empty()),
             "min" | "max" => {
                 let ns: Vec<i64> = items.iter().filter_map(Value::as_i64).collect();
-                let pick = if name == "min" { ns.iter().min() } else { ns.iter().max() };
+                let pick = if name == "min" {
+                    ns.iter().min()
+                } else {
+                    ns.iter().max()
+                };
                 some(pick.map(|v| Value::from(*v)))
             }
             _ => return Err(format!("a list has no `.{name}`")),
@@ -318,7 +366,9 @@ mod tests {
     use serde_json::json;
 
     fn ask(name: &str, recv: Value, args: &[Value]) -> Value {
-        call(name, &recv, args).expect("a member").expect("an answer")
+        call(name, &recv, args)
+            .expect("a member")
+            .expect("an answer")
     }
 
     #[test]
@@ -326,19 +376,44 @@ mod tests {
         assert_eq!(ask("to_cents", json!("1 060,00 €"), &[]), json!(106000));
         assert_eq!(ask("to_cents", json!("no amount"), &[]), Value::Null);
         assert_eq!(ask("to_scaled", json!("1.5"), &[json!(2)]), json!(150));
-        assert_eq!(ask("to_date", json!("Date : 8 mars 2027"), &[]), json!("2027-03-08"));
+        assert_eq!(
+            ask("to_date", json!("Date : 8 mars 2027"), &[]),
+            json!("2027-03-08")
+        );
         assert_eq!(ask("to_int", json!(" 42 "), &[]), json!(42));
         assert_eq!(ask("digits", json!("CHF 1'250.50"), &[]), json!("125050"));
         assert_eq!(ask("is_digits", json!("0042"), &[]), json!(true));
         assert_eq!(ask("is_digits", json!(""), &[]), json!(false));
         assert_eq!(ask("is_date", json!("2027-02-30"), &[]), json!(false));
-        assert_eq!(ask("is_email", json!("compta@corvel.example"), &[]), json!(true));
+        assert_eq!(
+            ask("is_email", json!("compta@corvel.example"), &[]),
+            json!(true)
+        );
         assert_eq!(ask("is_upper", json!("JURA IMPORTS AG"), &[]), json!(true));
-        assert_eq!(ask("find", json!("été en août"), &[json!("août")]), json!(8));
-        assert_eq!(ask("strip_prefix", json!("PO-3101"), &[json!("PO-")]), json!("3101"));
-        assert_eq!(ask("labelled", json!("From: x\nReceived: 2027-03-09"), &[json!("Received")]), json!("2027-03-09"));
-        assert_eq!(ask("add_days", json!("2027-03-30"), &[json!(15)]), json!("2027-04-14"));
-        assert_eq!(ask("days_until", json!("2027-03-08"), &[json!("2027-04-05")]), json!(28));
+        assert_eq!(
+            ask("find", json!("été en août"), &[json!("août")]),
+            json!(8)
+        );
+        assert_eq!(
+            ask("strip_prefix", json!("PO-3101"), &[json!("PO-")]),
+            json!("3101")
+        );
+        assert_eq!(
+            ask(
+                "labelled",
+                json!("From: x\nReceived: 2027-03-09"),
+                &[json!("Received")]
+            ),
+            json!("2027-03-09")
+        );
+        assert_eq!(
+            ask("add_days", json!("2027-03-30"), &[json!(15)]),
+            json!("2027-04-14")
+        );
+        assert_eq!(
+            ask("days_until", json!("2027-03-08"), &[json!("2027-04-05")]),
+            json!(28)
+        );
     }
 
     #[test]
@@ -346,13 +421,19 @@ mod tests {
         assert_eq!(ask("to_money", json!(492009), &[]), json!("4,920.09"));
         assert_eq!(ask("to_decimal", json!(-5), &[json!(2)]), json!("-0.05"));
         assert_eq!(ask("padded", json!(7), &[json!(2)]), json!("07"));
-        assert_eq!(ask("div_round", json!(1536444), &[json!(10)]), json!(153644));
+        assert_eq!(
+            ask("div_round", json!(1536444), &[json!(10)]),
+            json!(153644)
+        );
         assert_eq!(ask("clamp", json!(12), &[json!(0), json!(10)]), json!(10));
         assert_eq!(ask("is_even", json!(4), &[]), json!(true));
         assert_eq!(ask("max", json!([3, 9, 2]), &[]), json!(9));
         assert_eq!(ask("min", json!([]), &[]), Value::Null);
         assert_eq!(ask("is_empty", json!([]), &[]), json!(true));
-        assert_eq!(ask("to_json", json!({"a": [1, "b"]}), &[]), json!("{\n  \"a\": [\n    1,\n    \"b\"\n  ]\n}"));
+        assert_eq!(
+            ask("to_json", json!({"a": [1, "b"]}), &[]),
+            json!("{\n  \"a\": [\n    1,\n    \"b\"\n  ]\n}")
+        );
         assert_eq!(ask("to_text", json!(12), &[]), json!("12"));
     }
 }

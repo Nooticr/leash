@@ -350,7 +350,9 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
         match v {
             V::N(x) => Ok(x),
             V::Date(_) => Err(format!("{what} takes numbers, and was given a date")),
-            V::Day(_) => Err(format!("{what} takes numbers, and was given a day of the week")),
+            V::Day(_) => Err(format!(
+                "{what} takes numbers, and was given a day of the week"
+            )),
         }
     }
     fn date(v: V, what: &str) -> Result<i64, String> {
@@ -418,7 +420,11 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
 
         fn ws(&mut self) {
             // A currency sign beside a number says nothing to a sum.
-            while self.s.get(self.i).is_some_and(|c| c.is_whitespace() || matches!(c, '€' | '$' | '£')) {
+            while self
+                .s
+                .get(self.i)
+                .is_some_and(|c| c.is_whitespace() || matches!(c, '€' | '$' | '£'))
+            {
                 self.i += 1;
             }
         }
@@ -464,7 +470,9 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
             self.i += if two { 2 } else { 1 };
             let b = n(base, "`^`")?;
             let e = n(self.power(depth + 1)?, "`^`")?;
-            let e = whole(&e).filter(|e| (0..=200).contains(e)).ok_or("a power is a whole number from 0 to 200")?;
+            let e = whole(&e)
+                .filter(|e| (0..=200).contains(e))
+                .ok_or("a power is a whole number from 0 to 200")?;
             let mut out = Num { n: 1, d: 1 };
             for _ in 0..e {
                 out = apply(out, '*', b)?;
@@ -508,15 +516,24 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                         return Err(format!("`{name}` takes a number and, if you like, how many decimals: {name}(2.345, 2)"));
                     }
                     let places = match given.get(1) {
-                        Some(p) => whole(&n(p.clone(), &what)?).ok_or("the decimals are a whole number")?,
+                        Some(p) => {
+                            whole(&n(p.clone(), &what)?).ok_or("the decimals are a whole number")?
+                        }
                         None => 0,
                     };
-                    V::N(rounded(n(given[0].clone(), &what)?, places, name.chars().next().unwrap_or('r'))?)
+                    V::N(rounded(
+                        n(given[0].clone(), &what)?,
+                        places,
+                        name.chars().next().unwrap_or('r'),
+                    )?)
                 }
                 "abs" => {
                     count(1)?;
                     let v = n(given[0].clone(), &what)?;
-                    V::N(Num { n: v.n.checked_abs().ok_or(TOO_LARGE)?, d: v.d })
+                    V::N(Num {
+                        n: v.n.checked_abs().ok_or(TOO_LARGE)?,
+                        d: v.d,
+                    })
                 }
                 "min" | "max" | "sum" => {
                     if given.is_empty() {
@@ -530,7 +547,11 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                             "sum" => apply(acc, '+', x)?,
                             _ => {
                                 let below = apply(acc, '-', x)?.n < 0;
-                                if (name == "min") == below { acc } else { x }
+                                if (name == "min") == below {
+                                    acc
+                                } else {
+                                    x
+                                }
                             }
                         };
                     }
@@ -538,12 +559,22 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                 }
                 "add_days" => {
                     count(2)?;
-                    add(V::Date(date(given[0].clone(), &what)?), '+', given[1].clone())?
+                    add(
+                        V::Date(date(given[0].clone(), &what)?),
+                        '+',
+                        given[1].clone(),
+                    )?
                 }
                 "days_between" => {
                     count(2)?;
-                    let (a, b) = (date(given[0].clone(), &what)?, date(given[1].clone(), &what)?);
-                    V::N(Num { n: (b - a) as i128, d: 1 })
+                    let (a, b) = (
+                        date(given[0].clone(), &what)?,
+                        date(given[1].clone(), &what)?,
+                    );
+                    V::N(Num {
+                        n: (b - a) as i128,
+                        d: 1,
+                    })
                 }
                 "weekday" => {
                     count(1)?;
@@ -626,7 +657,18 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                     let name: String = self.s[start..self.i].iter().collect();
                     let at = self.i;
                     self.ws();
-                    let fun = ["round", "floor", "ceil", "abs", "min", "max", "sum", "add_days", "days_between", "weekday"];
+                    let fun = [
+                        "round",
+                        "floor",
+                        "ceil",
+                        "abs",
+                        "min",
+                        "max",
+                        "sum",
+                        "add_days",
+                        "days_between",
+                        "weekday",
+                    ];
                     if self.s.get(self.i) == Some(&'(') && fun.contains(&name.as_str()) {
                         self.i += 1;
                         return self.function(&name, depth + 1);
@@ -634,7 +676,9 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
                     self.i = at;
                     self.named(name)
                 }
-                Some(',') => Err("write numbers without a thousands mark: 1340.50, not 1,340.50".into()),
+                Some(',') => {
+                    Err("write numbers without a thousands mark: 1340.50, not 1,340.50".into())
+                }
                 Some(c) => Err(format!("`{c}` is not part of a sum: {ONLY}")),
                 None => Err("the expression stops too early".into()),
             }

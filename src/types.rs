@@ -1867,7 +1867,12 @@ impl<'a> Typer<'a> {
                 for (i, a) in args.iter().enumerate() {
                     let got = self.expr(a, scopes, locals, line);
                     if let Some((p, kind)) = f.params.get(i) {
-                        self.fits(&got, &kind.ty(), line, &format!("`{p}`, given to `{name}`,"));
+                        self.fits(
+                            &got,
+                            &kind.ty(),
+                            line,
+                            &format!("`{p}`, given to `{name}`,"),
+                        );
                     }
                 }
                 Some(f.gives.ty())
@@ -2514,7 +2519,10 @@ impl<'a> Typer<'a> {
                                 };
                             }
                             if crate::members::known(method) {
-                                self.err(line, format!("{} has no `.{method}(...)`", article(recv)));
+                                self.err(
+                                    line,
+                                    format!("{} has no `.{method}(...)`", article(recv)),
+                                );
                                 return None;
                             }
                         }

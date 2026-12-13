@@ -91,13 +91,20 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
     if args.len() != f.params.len() {
         return Err(format!(
             "`{name}` takes {}, got {} value(s)",
-            f.params.iter().map(|p| p.0).collect::<Vec<_>>().join(" and "),
+            f.params
+                .iter()
+                .map(|p| p.0)
+                .collect::<Vec<_>>()
+                .join(" and "),
             args.len()
         ));
     }
     let int = |i: usize| {
         args[i].as_i64().ok_or_else(|| {
-            format!("`{name}`: `{}` is a whole number, not {}", f.params[i].0, args[i])
+            format!(
+                "`{name}`: `{}` is a whole number, not {}",
+                f.params[i].0, args[i]
+            )
         })
     };
     let text = |i: usize| {
@@ -121,18 +128,23 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
         "abs" => Value::from(int(0)?.checked_abs().ok_or_else(big)?),
         "pow" => {
             let (n, e) = (int(0)?, int(1)?);
-            let e = u32::try_from(e).map_err(|_| format!("`pow`: the exponent {e} is below zero"))?;
+            let e =
+                u32::try_from(e).map_err(|_| format!("`pow`: the exponent {e} is below zero"))?;
             Value::from(n.checked_pow(e).ok_or_else(big)?)
         }
         "div_round" => {
             let (a, b) = (int(0)?, int(1)?);
-            Value::from(div_round(a as i128, b as i128).and_then(|v| i64::try_from(v).ok()).ok_or_else(|| {
-                if b == 0 {
-                    format!("div_round({a}, 0): nothing can be divided by zero")
-                } else {
-                    big()
-                }
-            })?)
+            Value::from(
+                div_round(a as i128, b as i128)
+                    .and_then(|v| i64::try_from(v).ok())
+                    .ok_or_else(|| {
+                        if b == 0 {
+                            format!("div_round({a}, 0): nothing can be divided by zero")
+                        } else {
+                            big()
+                        }
+                    })?,
+            )
         }
         "scaled" => match scaled(&text(0)?, int(1)?) {
             Some(v) => Value::from(v),
@@ -156,9 +168,16 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
         "date_in" => date_in(&text(0)?).map(Value::String).unwrap_or(Value::Null),
         "padded" => {
             let (n, w) = (int(0)?, int(1)?);
-            let w = usize::try_from(w).ok().filter(|w| *w <= 40).ok_or_else(|| format!("`padded`: a width of {w}: between 0 and 40"))?;
+            let w = usize::try_from(w)
+                .ok()
+                .filter(|w| *w <= 40)
+                .ok_or_else(|| format!("`padded`: a width of {w}: between 0 and 40"))?;
             let digits = n.unsigned_abs().to_string();
-            Value::String(format!("{}{digits:0>w$}", if n < 0 { "-" } else { "" }, w = w.saturating_sub(usize::from(n < 0))))
+            Value::String(format!(
+                "{}{digits:0>w$}",
+                if n < 0 { "-" } else { "" },
+                w = w.saturating_sub(usize::from(n < 0))
+            ))
         }
         "json" => Value::String(serde_json::to_string_pretty(&args[0]).unwrap_or_default()),
         "json_at" => {
@@ -167,7 +186,9 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
             };
             for key in text(1)?.split('.').filter(|k| !k.is_empty()) {
                 at = match (&at, key.parse::<usize>()) {
-                    (Value::Array(a), Ok(i)) if i >= 1 => a.get(i - 1).cloned().unwrap_or(Value::Null),
+                    (Value::Array(a), Ok(i)) if i >= 1 => {
+                        a.get(i - 1).cloned().unwrap_or(Value::Null)
+                    }
                     (Value::Object(m), _) => m.get(key).cloned().unwrap_or(Value::Null),
                     _ => Value::Null,
                 };
@@ -181,10 +202,21 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
         }
         "csv_rows" => {
             let rows = csv(&text(0)?);
-            Value::Array(rows.into_iter().skip(1).map(|r| Value::Array(r.into_iter().map(Value::String).collect())).collect())
+            Value::Array(
+                rows.into_iter()
+                    .skip(1)
+                    .map(|r| Value::Array(r.into_iter().map(Value::String).collect()))
+                    .collect(),
+            )
         }
         "csv_header" => Value::Array(
-            csv(&text(0)?).into_iter().next().unwrap_or_default().into_iter().map(Value::String).collect(),
+            csv(&text(0)?)
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+                .into_iter()
+                .map(Value::String)
+                .collect(),
         ),
         "labelled" => {
             let (t, label) = (text(0)?, text(1)?);
@@ -194,7 +226,10 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
                 .find_map(|l| {
                     let rest = l.strip_prefix(label)?;
                     let rest = rest.trim_start();
-                    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')).unwrap_or(rest);
+                    let rest = rest
+                        .strip_prefix(':')
+                        .or_else(|| rest.strip_prefix('='))
+                        .unwrap_or(rest);
                     (l.len() > label.len()).then(|| rest.trim().to_string())
                 })
                 .map(Value::String)
@@ -288,7 +323,10 @@ pub fn scaled(text: &str, places: i64) -> Option<i64> {
             run.push(c);
         } else if (c == ' ' || c == '\u{a0}' || c == '\u{202f}') && next_digit {
             // "1 060,00": a space between groups of three.
-            let after: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
+            let after: String = chars[i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
             if after.len() == 3 {
                 run.push('\'');
             } else {
@@ -299,13 +337,19 @@ pub fn scaled(text: &str, places: i64) -> Option<i64> {
         }
         i += 1;
     }
-    let marks: Vec<(usize, char)> = run.char_indices().filter(|(_, c)| matches!(c, '.' | ',')).collect();
+    let marks: Vec<(usize, char)> = run
+        .char_indices()
+        .filter(|(_, c)| matches!(c, '.' | ','))
+        .collect();
     let decimal_at = match marks.last() {
         None => None,
         Some(&(at, c)) => {
             let others_differ = marks.iter().any(|(_, o)| *o != c);
             let same_count = marks.iter().filter(|(_, o)| *o == c).count();
-            let after = run[at + 1..].chars().take_while(|c| c.is_ascii_digit()).count();
+            let after = run[at + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
             if others_differ {
                 Some(at)
             } else if same_count > 1 || (after == 3 && !run.starts_with('0')) {
@@ -320,9 +364,15 @@ pub fn scaled(text: &str, places: i64) -> Option<i64> {
     let (whole, part): (String, String) = match decimal_at {
         Some(at) => (
             run[..at].chars().filter(|c| c.is_ascii_digit()).collect(),
-            run[at + 1..].chars().filter(|c| c.is_ascii_digit()).collect(),
+            run[at + 1..]
+                .chars()
+                .filter(|c| c.is_ascii_digit())
+                .collect(),
         ),
-        None => (run.chars().filter(|c| c.is_ascii_digit()).collect(), String::new()),
+        None => (
+            run.chars().filter(|c| c.is_ascii_digit()).collect(),
+            String::new(),
+        ),
     };
     let part = part.trim_end_matches('0');
     if part.len() > places {
@@ -339,8 +389,15 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
     let mut rows = vec![];
     let (mut row, mut field, mut quoted, mut was_quoted) = (vec![], String::new(), false, false);
     let mut chars = text.chars().peekable();
-    let end_row = |row: &mut Vec<String>, field: &mut String, rows: &mut Vec<Vec<String>>, was_quoted: bool| {
-        row.push(if was_quoted { std::mem::take(field) } else { std::mem::take(field).trim().to_string() });
+    let end_row = |row: &mut Vec<String>,
+                   field: &mut String,
+                   rows: &mut Vec<Vec<String>>,
+                   was_quoted: bool| {
+        row.push(if was_quoted {
+            std::mem::take(field)
+        } else {
+            std::mem::take(field).trim().to_string()
+        });
         let r = std::mem::take(row);
         if !(r.len() == 1 && r[0].is_empty()) {
             rows.push(r);
@@ -359,7 +416,11 @@ pub fn csv(text: &str) -> Vec<Vec<String>> {
                 was_quoted = true;
             }
             ',' if !quoted => {
-                row.push(if was_quoted { std::mem::take(&mut field) } else { std::mem::take(&mut field).trim().to_string() });
+                row.push(if was_quoted {
+                    std::mem::take(&mut field)
+                } else {
+                    std::mem::take(&mut field).trim().to_string()
+                });
                 was_quoted = false;
             }
             '\n' if !quoted => {
@@ -382,23 +443,46 @@ fn month_named(w: &str) -> Option<i64> {
     let w = w.to_lowercase();
     let w = w.trim_end_matches(['.', ',']);
     const NAMES: [&[&str]; 12] = [
-        &["january", "janvier", "januar", "enero", "gennaio", "tammikuu", "jänner"],
-        &["february", "février", "fevrier", "februar", "febrero", "febbraio", "helmikuu"],
+        &[
+            "january", "janvier", "januar", "enero", "gennaio", "tammikuu", "jänner",
+        ],
+        &[
+            "february", "février", "fevrier", "februar", "febrero", "febbraio", "helmikuu",
+        ],
         &["march", "mars", "märz", "maerz", "marzo", "maaliskuu"],
         &["april", "avril", "abril", "aprile", "huhtikuu"],
         &["may", "mai", "mayo", "maggio", "toukokuu"],
         &["june", "juin", "juni", "junio", "giugno", "kesäkuu"],
         &["july", "juillet", "juli", "julio", "luglio", "heinäkuu"],
         &["august", "août", "aout", "agosto", "elokuu"],
-        &["september", "septembre", "septiembre", "settembre", "syyskuu"],
-        &["october", "octobre", "oktober", "octubre", "ottobre", "lokakuu"],
+        &[
+            "september",
+            "septembre",
+            "septiembre",
+            "settembre",
+            "syyskuu",
+        ],
+        &[
+            "october", "octobre", "oktober", "octubre", "ottobre", "lokakuu",
+        ],
         &["november", "novembre", "noviembre", "marraskuu"],
-        &["december", "décembre", "decembre", "dezember", "diciembre", "dicembre", "joulukuu"],
+        &[
+            "december",
+            "décembre",
+            "decembre",
+            "dezember",
+            "diciembre",
+            "dicembre",
+            "joulukuu",
+        ],
     ];
     for (i, names) in NAMES.iter().enumerate() {
         for n in *names {
             // Finnish months take endings ("maaliskuuta").
-            if w == *n || (w.len() >= 3 && n.starts_with(w)) || (n.ends_with("kuu") && w.starts_with(n)) {
+            if w == *n
+                || (w.len() >= 3 && n.starts_with(w))
+                || (n.ends_with("kuu") && w.starts_with(n))
+            {
                 return Some(i as i64 + 1);
             }
         }
@@ -419,15 +503,24 @@ pub fn date_in(text: &str) -> Option<String> {
         .collect();
     let num = |w: &str| -> Option<i64> {
         let w = w.trim_end_matches('.');
-        let w = ["st", "nd", "rd", "th", "er"].iter().find_map(|s| w.strip_suffix(s)).unwrap_or(w);
-        (w.len() <= 4 && !w.is_empty() && w.chars().all(|c| c.is_ascii_digit())).then(|| w.parse().ok()).flatten()
+        let w = ["st", "nd", "rd", "th", "er"]
+            .iter()
+            .find_map(|s| w.strip_suffix(s))
+            .unwrap_or(w);
+        (w.len() <= 4 && !w.is_empty() && w.chars().all(|c| c.is_ascii_digit()))
+            .then(|| w.parse().ok())
+            .flatten()
     };
     let year = |w: &str| num(w).filter(|y| (1000..=9999).contains(y));
     for (i, w) in words.iter().enumerate() {
         // 2027-03-08, 20.3.2027, 03/30/2027, 2027/03/08
         for sep in ['-', '.', '/'] {
             let parts: Vec<&str> = w.split(sep).collect();
-            if parts.len() != 3 || parts.iter().any(|p| p.is_empty() || p.len() > 4 || !p.chars().all(|c| c.is_ascii_digit())) {
+            if parts.len() != 3
+                || parts
+                    .iter()
+                    .any(|p| p.is_empty() || p.len() > 4 || !p.chars().all(|c| c.is_ascii_digit()))
+            {
                 continue;
             }
             let n: Vec<i64> = parts.iter().filter_map(|p| p.parse().ok()).collect();
@@ -455,10 +548,17 @@ pub fn date_in(text: &str) -> Option<String> {
         if let Some(m) = month_named(w) {
             let before = i.checked_sub(1).and_then(|j| num(&words[j]));
             let before = before.or_else(|| {
-                (i >= 2 && matches!(words[i - 1].to_lowercase().as_str(), "of" | "de")).then(|| num(&words[i - 2])).flatten()
+                (i >= 2 && matches!(words[i - 1].to_lowercase().as_str(), "of" | "de"))
+                    .then(|| num(&words[i - 2]))
+                    .flatten()
             });
             let after = words.get(i + 1).and_then(|x| num(x));
-            let (day, y) = match (before, after, words.get(i + 1).and_then(|x| year(x)), words.get(i + 2).and_then(|x| year(x))) {
+            let (day, y) = match (
+                before,
+                after,
+                words.get(i + 1).and_then(|x| year(x)),
+                words.get(i + 2).and_then(|x| year(x)),
+            ) {
                 (Some(d), _, Some(y), _) if d <= 31 => (d, y),
                 (_, Some(d), _, Some(y)) if d <= 31 => (d, y),
                 _ => continue,
@@ -478,7 +578,11 @@ pub fn day_number(t: &str) -> Option<i64> {
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
         return None;
     }
-    let (y, m, d): (i64, i64, i64) = (t[..4].parse().ok()?, t[5..7].parse().ok()?, t[8..].parse().ok()?);
+    let (y, m, d): (i64, i64, i64) = (
+        t[..4].parse().ok()?,
+        t[5..7].parse().ok()?,
+        t[8..].parse().ok()?,
+    );
     if !(1..=12).contains(&m) || d < 1 || d > month_days(y, m) {
         return None;
     }
@@ -521,7 +625,15 @@ pub fn iso(z: i64) -> String {
 
 pub fn weekday(z: i64) -> &'static str {
     // 1970-01-01 was a Thursday.
-    ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][z.rem_euclid(7) as usize]
+    [
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+    ][z.rem_euclid(7) as usize]
 }
 
 #[cfg(test)]
@@ -594,27 +706,68 @@ mod tests {
 
     #[test]
     fn data_files_are_read_and_values_written_as_json() {
-        let rows = call("csv_rows", &[json!("po,item,qty\nPO-1,BX-40,40\n\n\"PO-2\",\"a, b\",3\n")]).unwrap();
-        assert_eq!(rows, json!([["PO-1", "BX-40", "40"], ["PO-2", "a, b", "3"]]));
-        assert_eq!(call("csv_header", &[json!("po,item\n1,2")]).unwrap(), json!(["po", "item"]));
-        let rates = json!(r#"{"date": "2027-04-01", "to_eur_per_100": {"USD": 92}, "list": [5, 6]}"#);
-        assert_eq!(call("json_at", &[rates.clone(), json!("to_eur_per_100.USD")]).unwrap(), json!("92"));
-        assert_eq!(call("json_at", &[rates.clone(), json!("list.2")]).unwrap(), json!("6"));
-        assert_eq!(call("json_at", &[rates, json!("nothing")]).unwrap(), Value::Null);
-        assert_eq!(call("json", &[json!({"memo": "a \"b\"\nc"})]).unwrap(), json!("{\n  \"memo\": \"a \\\"b\\\"\\nc\"\n}"));
+        let rows = call(
+            "csv_rows",
+            &[json!("po,item,qty\nPO-1,BX-40,40\n\n\"PO-2\",\"a, b\",3\n")],
+        )
+        .unwrap();
+        assert_eq!(
+            rows,
+            json!([["PO-1", "BX-40", "40"], ["PO-2", "a, b", "3"]])
+        );
+        assert_eq!(
+            call("csv_header", &[json!("po,item\n1,2")]).unwrap(),
+            json!(["po", "item"])
+        );
+        let rates =
+            json!(r#"{"date": "2027-04-01", "to_eur_per_100": {"USD": 92}, "list": [5, 6]}"#);
+        assert_eq!(
+            call("json_at", &[rates.clone(), json!("to_eur_per_100.USD")]).unwrap(),
+            json!("92")
+        );
+        assert_eq!(
+            call("json_at", &[rates.clone(), json!("list.2")]).unwrap(),
+            json!("6")
+        );
+        assert_eq!(
+            call("json_at", &[rates, json!("nothing")]).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            call("json", &[json!({"memo": "a \"b\"\nc"})]).unwrap(),
+            json!("{\n  \"memo\": \"a \\\"b\\\"\\nc\"\n}")
+        );
         assert_eq!(call("padded", &[json!(7), json!(3)]).unwrap(), json!("007"));
         let mail = json!("From: a@b.example\nReceived: 2027-03-09\nSubject: x");
-        assert_eq!(call("labelled", &[mail.clone(), json!("Received")]).unwrap(), json!("2027-03-09"));
+        assert_eq!(
+            call("labelled", &[mail.clone(), json!("Received")]).unwrap(),
+            json!("2027-03-09")
+        );
         assert_eq!(call("labelled", &[mail, json!("Cc")]).unwrap(), Value::Null);
     }
 
     #[test]
     fn dates_count_days_across_months_and_years() {
-        assert_eq!(call("add_days", &[json!("2027-03-30"), json!(15)]).unwrap(), json!("2027-04-14"));
-        assert_eq!(call("add_days", &[json!("2024-02-28"), json!(1)]).unwrap(), json!("2024-02-29"));
-        assert_eq!(call("add_days", &[json!("2026-12-31"), json!(1)]).unwrap(), json!("2027-01-01"));
-        assert_eq!(call("days_between", &[json!("2027-03-08"), json!("2027-04-05")]).unwrap(), json!(28));
-        assert_eq!(call("weekday", &[json!("2027-04-05")]).unwrap(), json!("Monday"));
+        assert_eq!(
+            call("add_days", &[json!("2027-03-30"), json!(15)]).unwrap(),
+            json!("2027-04-14")
+        );
+        assert_eq!(
+            call("add_days", &[json!("2024-02-28"), json!(1)]).unwrap(),
+            json!("2024-02-29")
+        );
+        assert_eq!(
+            call("add_days", &[json!("2026-12-31"), json!(1)]).unwrap(),
+            json!("2027-01-01")
+        );
+        assert_eq!(
+            call("days_between", &[json!("2027-03-08"), json!("2027-04-05")]).unwrap(),
+            json!(28)
+        );
+        assert_eq!(
+            call("weekday", &[json!("2027-04-05")]).unwrap(),
+            json!("Monday")
+        );
         assert!(call("add_days", &[json!("2027-02-30"), json!(1)]).is_err());
     }
 }

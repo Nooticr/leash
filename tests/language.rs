@@ -3169,7 +3169,9 @@ fn the_anthropic_door_asks_for_a_result_under_its_shape_where_a_task_has_no_tool
     // No tool to hand it in: only `calc`, which every task is offered,
     // goes beside the shape.
     assert_eq!(
-        seen[0]["tools"].as_array().map(|t| t.iter().map(|t| t["name"].clone()).collect::<Vec<_>>()),
+        seen[0]["tools"]
+            .as_array()
+            .map(|t| t.iter().map(|t| t["name"].clone()).collect::<Vec<_>>()),
         Some(vec![json!("calc")]),
         "only calc is sent: {}",
         seen[0]
@@ -3225,7 +3227,14 @@ fn a_server_that_refuses_the_shape_is_handed_the_tool_from_then_on() {
     assert!(seen[0].get("output_config").is_some());
     for later in &seen[1..] {
         assert!(later.get("output_config").is_none(), "{later}");
-        assert!(later["tools"].as_array().unwrap().iter().any(|t| t["name"] == "submit"), "{later}");
+        assert!(
+            later["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "submit"),
+            "{later}"
+        );
     }
 }
 
@@ -3260,10 +3269,19 @@ fn a_shape_the_model_declines_to_answer_under_is_asked_for_through_the_tool() {
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 3);
     assert!(seen[0].get("output_config").is_some());
-    assert!(seen[1]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "submit"));
+    assert!(seen[1]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "submit"));
     // Another task, another shape: it is asked for under its own, with
     // only `calc` beside it.
-    assert_eq!(seen[2]["tools"].as_array().map(|t| t.len()), Some(1), "{}", seen[2]);
+    assert_eq!(
+        seen[2]["tools"].as_array().map(|t| t.len()),
+        Some(1),
+        "{}",
+        seen[2]
+    );
     assert_eq!(seen[2]["tools"][0]["name"], "calc");
 }
 
@@ -6836,7 +6854,10 @@ test "today is the day the run began" {
     );
     for (expr, why) in [
         ("range(1)", "`range` takes 2 (from, to), got 1"),
-        ("range(\"a\", 3)", "`from`, given to `range`, is a Text, where an Int is expected"),
+        (
+            "range(\"a\", 3)",
+            "`from`, given to `range`, is a Text, where an Int is expected",
+        ),
         ("[1, 2] + [\"x\"]", "cannot add"),
         ("\"abc\".split(3)", "what `.split` cuts at"),
         ("3.lower", "has no `.lower`"),
@@ -12895,7 +12916,10 @@ test "members" {
     wrong("raw.to_money", "a Text has no `.to_money`");
     wrong("5.to_date", "an Int has no `.to_date`");
     wrong("raw.clamp(1)", "a Text has no `.clamp(...)`");
-    wrong("raw.to_scaled(\"2\")", "value 1 given to `.to_scaled` is a Text");
+    wrong(
+        "raw.to_scaled(\"2\")",
+        "value 1 given to `.to_scaled` is a Text",
+    );
     wrong("raw.to_cents.is_zero", "which may be none");
     wrong("7.clamp(1)", "`.clamp` takes 2 value(s), got 1");
 }
