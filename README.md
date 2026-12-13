@@ -665,6 +665,7 @@ let biggest = docs.max_by(d => d.cents)
 let (paid, open) = docs.partition(d => d.paid)          // Rust's iterators
 for (i, f) in files.enumerate parallel 3 { ... }        // counted from 1
 let verdict = { rule, detail, ok: false }               // field shorthand
+let cents = lines.map(l => { let c = l.qty * l.unit_cents  c.to_money })   // block bodies
 type Line {
   unit_price: Text   /// "1250.50": told to the model that fills a Line in
 }

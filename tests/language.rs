@@ -12957,6 +12957,42 @@ test "members" {
 }
 
 #[test]
+fn a_function_given_to_a_method_may_be_a_block() {
+    plays(
+        r#"type Case { idx: Int, file: Text, double: Int }
+workflow main() -> Text {
+  let paths = ["a.md", "bb.md", "ccc.md"]
+  let cases = paths.enumerate.map((i, p) => {
+    let n = p.len
+    let d = n * 2
+    Case { idx: i, file: p, double: d }
+  })
+  let sums = [1, 2, 3].map(x => { let y = x * 10  y + 1 })
+  let recs = [1, 2].map(x => { x, sq: x * x })
+  let one = [4].map(x => { x * 3 })
+  let total = cases.sum_by(c => { let k = c.double  k + c.idx })
+  return "{cases.map(c => c.file + ":" + c.double.to_text).join(",")} {sums.join(",")} {recs.map(r => r.sq).join(",")} {one.join(",")} {total}"
+}
+test "t" {
+  run main()
+  expect result == "a.md:8,bb.md:10,ccc.md:12 11,21,31 1,4 12 36"
+}
+"#,
+    );
+    let wrong = |body: &str, why: &str| {
+        refused(
+            &format!("workflow main() -> Text {{\n  let v = {body}\n  return \"{{v}}\"\n}}\n"),
+            why,
+        )
+    };
+    wrong(
+        "[1].map(x => { let y = x })",
+        "the body of `x => { ... }` ends on the value it gives",
+    );
+    wrong("[1].map(x => { let y = x  y + z })", "z");
+}
+
+#[test]
 fn lists_have_the_iterator_methods_of_rust() {
     plays(
         r#"type Inv { vendor: Text, cents: Int }

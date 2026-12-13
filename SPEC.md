@@ -1532,6 +1532,11 @@ and without a function: `.enumerate` (`List<(Int, T)>`, counted from 1, as
 lists are: `for (i, f) in files.enumerate`), `.zip(other)` (pairs, as long as the
 shorter), `.flatten` (a list of lists made one) and `.chunks(n)`.
 
+A function given to a method may be a block, as a closure is in Rust:
+`lines.map(l => { let cents = l.qty * l.unit_cents  cents.to_money })`, its
+`let`s then the value it gives (`(i, p) => { ... }` too). Braces that open
+fields (`x => { x, double: x * 2 }`) are a record, not a block.
+
 A record written with braces takes a name alone for a field of that name, as
 Rust does: `{ rule, detail }` is `{ rule: rule, detail: detail }`, and so does a
 named one (`Verdict { rule, ok: true }`).

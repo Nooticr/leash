@@ -2459,6 +2459,32 @@ impl<'s> Parser<'s> {
         )
     }
 
+    /// What follows `x =>`: a value, or, as in Rust, a block of `let`s
+    /// ending on the value (`x => { let n = x.qty  n * 2 }`). A brace that
+    /// opens fields (`{ name, total: t }`, `{ ...r }`) is a record, not a
+    /// block. The block is kept as a `match` of one arm that takes
+    /// anything: names, then the value, as an arm's body is.
+    fn lambda_body(&mut self) -> PResult<Expr> {
+        let fields = matches!(self.peek_n(1), Tok::Sym("..." | "}"))
+            || (matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("," | ":" | "}")));
+        if !self.is_sym("{") || fields {
+            return self.expr();
+        }
+        let line = self.line();
+        let body = self.block_expr("the body of `x => { ... }`")?;
+        Ok(Expr::Match(
+            Box::new(Expr::Lit(Value::Bool(true))),
+            vec![Arm {
+                pats: vec![Pattern::Wild],
+                guard: None,
+                body,
+                line,
+            }],
+            None,
+        ))
+    }
+
     /// `{ let half = n / 2  half + 1 }`: names, then the value.
     fn block_expr(&mut self, of: &str) -> PResult<Block> {
         self.expect_sym("{")?;
@@ -4957,7 +4983,7 @@ impl<'s> Parser<'s> {
                     {
                         let p = self.ident()?;
                         self.bump();
-                        args.push(Arg::Lambda(p, self.expr()?));
+                        args.push(Arg::Lambda(p, self.lambda_body()?));
                     } else if matches!(self.peek(), Tok::Ident(_))
                         && matches!(self.peek_n(1), Tok::Sym(":"))
                     {
@@ -4971,7 +4997,7 @@ impl<'s> Parser<'s> {
                         let line = self.line();
                         let (whole, names) = self.tuple_names()?;
                         self.bump();
-                        let body = self.expr()?;
+                        let body = self.lambda_body()?;
                         let parts = names
                             .into_iter()
                             .map(|n| n.map(Pattern::Bind).unwrap_or(Pattern::Wild))
