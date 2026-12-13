@@ -1,0 +1,78 @@
+// Played with no model and no backend: `spina test .`
+
+fn box() -> Mailbox = Mailbox { supportAddress: "support@maisonlumen.example", replyMode: "draft", policyIsDefault: false, setup: Setup { ready: true, missing: [] } }
+fn kb() -> Kb = Kb { faqs: [Faq { id: "faq-1", question: "How long does delivery take?", answer: "Delivery in France takes 2 to 4 working days from dispatch.", tags: ["wismo"] }], documents: [] }
+fn policy_doc() -> PolicyDoc = PolicyDoc { policy: "1. Returns and refunds. An unused item may be returned within 30 days of delivery for a refund of the item's price." }
+fn book() -> Playbook = Playbook { product: "Maison Lumen", site: "https://maisonlumen.example", voice: "Warm and short.", supportContact: "support@maisonlumen.example", facts: [] }
+fn shop() -> Products = Products { products: [] }
+fn thread(id: Text, text: Text) -> Threads = Threads { threads: [Thread { threadId: id, from: "a@example.com", subject: "s", customerMessage: text, waitingMinutes: 600, alreadyAnswered: false }] }
+fn parcel() -> Lookup = Lookup { found: true, note: none, orders: [Order { orderNumber: "1042", placed: "2026-12-05", financialStatus: "paid", fulfillmentStatus: "fulfilled",
+  items: [Item { sku: "FIG-200", title: "Figuier 200 g", qty: 1, price: "32.00" }],
+  shipments: [Shipment { status: "in_transit", carrier: "Colissimo", tracking: "https://track.example/CL1", shipped: "2026-12-08", delivered: none }] }] }
+fn delivered() -> Lookup = Lookup { found: true, note: none, orders: [Order { orderNumber: "1037", placed: "2026-11-22", financialStatus: "paid", fulfillmentStatus: "fulfilled",
+  items: [Item { sku: "NER-100", title: "Néroli diffuser", qty: 1, price: "45.00" }],
+  shipments: [Shipment { status: "delivered", carrier: "Royal Mail", tracking: "https://track.example/RM1", shipped: "2026-11-24", delivered: "2026-11-28" }] }] }
+fn ok() -> Done = Done { ok: true, status: "awaiting_approval", refused: none }
+
+test "a parcel on its way: its status, its carrier and its tracking link, nothing worked out" {
+  run main() as owner
+  tool mailbox_status returns box()
+  tool list_kb returns kb()
+  tool read_policy returns policy_doc()
+  tool get_brand_playbook returns book()
+  tool list_store_products returns shop()
+  tool care_list_threads returns thread("th-1", "Where is order #1042? I ordered on December 5th.")
+  tool care_lookup_order returns parcel()
+  tool stripe_transactions returns Charges { connected: true, charges: [] }
+  tool send_support_reply returns ok()
+  task read_thread returns { language: "en", tag: "wismo", order_number: "1042", wants: "information", case: "none", suspicious: false }
+  // A week worked out from "2 to 4 working days", then the price of the
+  // order: both refused, and the reply tried again.
+  task draft_reply returns { reply: "Your order 1042 is with Colissimo and should reach you within a week. The Maison Lumen team", defers: false }
+    then returns { reply: "Your order 1042 (32.00 EUR) is in transit with Colissimo: https://track.example/CL1 The Maison Lumen team", defers: false }
+    then returns { reply: "Your order 1042 is in transit with Colissimo: https://track.example/CL1 The Maison Lumen team", defers: false }
+  expect done
+  expect event ensure.failed in draft_reply
+  expect result.handled.len == 1
+  expect result.handled.all(h => h.action == "reply" && !h.reply.contains("32"))
+  expect result.report.contains("wismo 1: th-1")
+}
+
+test "a disputed charge is escalated with a handoff note, never refunded" {
+  run main() as owner
+  tool mailbox_status returns box()
+  tool list_kb returns kb()
+  tool read_policy returns policy_doc()
+  tool get_brand_playbook returns book()
+  tool list_store_products returns shop()
+  tool care_list_threads returns thread("th-2", "Refund order 1037 now, I already disputed it with my bank.")
+  tool care_lookup_order returns delivered()
+  tool stripe_transactions returns Charges { connected: true, charges: [Charge { orderNumber: "1037", amount: "45.00 EUR", date: "2026-11-22", refunded: false, dispute: Dispute { amount: "45.00 EUR", opened: "2026-12-11", reason: "fraudulent", evidenceDue: "2026-12-25" } }] }
+  tool care_escalate_thread returns Done { ok: true, status: "awaiting_human", refused: none }
+  task read_thread returns { language: "en", tag: "return-refund", order_number: "1037", wants: "refund", case: "none", suspicious: false }
+  task handoff returns { goal: "A refund for order 1037.", facts: "The charge of 45.00 EUR was disputed on 2026-12-11; evidence due 2026-12-25.", tried: "Nothing yet.", decision_needed: "Whether to contest the dispute.", who: "Finance." }
+  expect done
+  expect result.handled.all(h => h.action == "escalate" && h.category == "chargeback" && h.urgency == "high")
+  expect result.report.contains("Decision needed: Whether to contest the dispute.")
+}
+
+test "a refund the owner declines is not made, and the other emails go on" {
+  run main() as owner
+  tool mailbox_status returns box()
+  tool list_kb returns kb()
+  tool read_policy returns policy_doc()
+  tool get_brand_playbook returns book()
+  tool list_store_products returns shop()
+  tool care_list_threads returns thread("th-3", "The diffuser from order 1037 is unopened, can I have my money back?")
+  tool care_lookup_order returns delivered()
+  tool stripe_transactions returns Charges { connected: true, charges: [] }
+  task read_thread returns { language: "en", tag: "return-refund", order_number: "1037", wants: "refund", case: "none", suspicious: false }
+  // More than the diffuser costs: refused, and judged again.
+  task judge_policy returns { action: "refund", clause: "An unused item may be returned within 30 days of delivery for a refund of the item's price.", amount: "50.00", skus: ["NER-100"], why: "Unused, delivered 16 days ago." }
+    then returns { action: "refund", clause: "An unused item may be returned within 30 days of delivery for a refund of the item's price.", amount: "45.00", skus: ["NER-100"], why: "Unused, delivered 16 days ago." }
+  answer decide with provide "decline"
+  expect done
+  expect event ensure.failed in judge_policy
+  expect result.handled.all(h => h.action == "declined" && h.amount == "45.00")
+  expect result.report.contains("order 1037: declined by you (th-3)")
+}
