@@ -6990,6 +6990,37 @@ workflow main() -> Text {{
 }
 
 #[test]
+fn a_tool_that_may_give_nothing_reads_a_404_as_none() {
+    let (url, seen) = http_service(vec![
+        (404, r#"{"error": "not_found"}"#),
+        (200, r#"{"name": "Brauerei Kessler GmbH"}"#),
+    ]);
+    let src = format!(
+        r#"
+type Company {{ name: Text }}
+api registry {{
+  url: "{url}"
+  tool company(country: Text, number: Text) -> Company? get "/companies/{{country}}/{{number}}" "A company at the registry."
+}}
+workflow main() -> Text {{
+  call company(country: "FR", number: "803512474") -> a: Company?
+  call company(country: "DE", number: "HRB48812") -> b: Company?
+  return "{{a?.name ?? "none"}} / {{b?.name ?? "none"}}"
+}}"#
+    );
+    let p = accepted(&src);
+    let r = Engine::live(&p)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "none / Brauerei Kessler GmbH"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(seen.lock().unwrap()[0].0, "GET /companies/FR/803512474");
+}
+
+#[test]
 fn a_tool_can_be_a_plain_http_request() {
     std::env::set_var("CRM_TOKEN_FOR_TESTS", "s3cret");
     let (url, seen) = http_service(vec![

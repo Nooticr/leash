@@ -3,7 +3,7 @@
 //! `anthropic`, `openai` (any endpoint that speaks that protocol) and `http`
 //! (any agent behind a URL that answers one turn at a time).
 
-use crate::ast::{AgentDecl, ApiTool, Endpoint, File};
+use crate::ast::{AgentDecl, ApiTool, Endpoint, File, Type};
 use crate::host::{open_spec, Call, Host, Msg, ToolCall, ToolSpec, Turn, TurnRequest};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -257,10 +257,17 @@ impl LiveHost {
                 }
                 // Busy or briefly down: asked again, under the same key.
                 Err(ureq::Error::Status(code, r))
-                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 4 =>
+                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 6 =>
                 {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     std::thread::sleep(Duration::from_secs(wait.unwrap_or(tries * 2).min(20)));
+                }
+                // A tool that may give nothing (`-> Company?`): "there is no
+                // such thing" is its answer, not a failure of the run.
+                Err(ureq::Error::Status(404 | 410, _))
+                    if matches!(tool.output, Some(Type::Optional(_))) =>
+                {
+                    return Ok(Value::Null);
                 }
                 Err(ureq::Error::Status(code, r)) => {
                     let text = r.into_string().unwrap_or_default();

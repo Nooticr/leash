@@ -915,7 +915,8 @@ an argument; it runs in `root` (a folder inside the program's directory, reached
 the call's key in `SPINA_CALL_KEY` and a mark of its own in `SPINA_CALL`; an argument holding a `..`, or a path
 from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
 one-letter options such as `-uo/x`), or one that goes through a link, is
-refused; at its `timeout` it is stopped with everything it started, and
+refused (a web address, `http://` or `https://`, is not a path: `curl
+http://host/x` is let through; `file:///x` is not); at its `timeout` it is stopped with everything it started, and
 it is read up to 400 KB. A program that leaves its group (`setsid`, a
 daemon) still carries the call's mark: on Linux, the engine finds it by that
 and stops it when the call ends. What runs without the mark is beyond its
@@ -2991,7 +2992,12 @@ A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
 in model turns and tool calls, not the wait for a person. A passing error from
 the service (429, 5xx, a dropped connection) is retried by the engine before it
-counts as a failed attempt.
+counts as a failed attempt, waiting as its `Retry-After` says.
+
+A tool that may give nothing, `tool company(...) -> Company? get
+"/companies/{country}/{number}"`, reads a 404 (or 410) as none: "there is no
+such company" is an answer to look at, not a failure of the run. A tool whose
+answer is not optional fails on it, with what the service said.
 
 ### One process plays a run
 

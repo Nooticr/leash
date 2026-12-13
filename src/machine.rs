@@ -58,8 +58,19 @@ pub fn arguments_in(args: &Value, dir: Option<&Path>) -> Result<Vec<String>, Str
         // after `=`, `:`, `@` or `,`, and anywhere in a cluster of
         // one-letter options (`-C..`, `-o/x`, `-uo/x`).
         let mut starts: Vec<&str> = vec![a];
+        // A web address (`curl http://host/path`) names no file: the `//`
+        // after its scheme is not a path from the root. Only http and https:
+        // `file:///etc` is a path all the same.
+        let web = ["http://", "https://"]
+            .iter()
+            .find(|w| a.len() > w.len() && a[..w.len()].eq_ignore_ascii_case(w))
+            .map(|w| w.len() - 3);
         for sep in ['=', ':', '@', ','] {
-            starts.extend(a.match_indices(sep).map(|(i, _)| &a[i + 1..]));
+            starts.extend(
+                a.match_indices(sep)
+                    .filter(|(i, _)| Some(*i) != web)
+                    .map(|(i, _)| &a[i + 1..]),
+            );
         }
         if a.starts_with('-') && !a.starts_with("--") {
             starts.extend(a.char_indices().skip(1).map(|(i, _)| &a[i..]));
@@ -279,4 +290,21 @@ pub fn found(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| {
         std::env::split_paths(&paths).any(|d| names.iter().any(|n| d.join(n).is_file()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_web_address_is_not_a_path_but_a_file_address_is() {
+        let ok = |a: &str| arguments(&json!({"args": [a]})).is_ok();
+        assert!(ok("http://127.0.0.1:18801/companies/GB/09876543"));
+        assert!(ok("HTTPS://example.org/a?b=c"));
+        assert!(!ok("file:///etc/passwd"));
+        assert!(!ok("http://example.org/../x"));
+        assert!(!ok("--output=/etc/x"));
+        assert!(!ok("/etc/passwd"));
+    }
 }
