@@ -22,6 +22,10 @@ const USAGE: &str = "spina: a workflow language for agents
                 [--as ROLE] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
+                [--view tree|lines]    the plan as a live tree (in a terminal, the
+                                       default: the run is then kept under .spina/runs
+                                       and its questions are answered right there), or
+                                       one line an event
                 [--background yes]     start it and return at once
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
@@ -1252,80 +1256,333 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     if flags.contains_key("background") {
         return run_in_background(flags);
     }
+    // In a terminal the run is shown as its plan, a tree kept up to date;
+    // anywhere else (a pipe, a log, `--view lines`) as one line an event.
+    let tree = !quiet
+        && match flags.get("view").map(String::as_str) {
+            Some("tree") => true,
+            Some("lines") => false,
+            Some(other) => return Err(format!("--view {other}: tree or lines")),
+            None => {
+                use std::io::IsTerminal;
+                std::io::stdout().is_terminal()
+                    && std::env::var("TERM").map_or(true, |t| t != "dumb")
+            }
+        };
+    // A run shown as a tree is kept: a question it asks can be answered
+    // right here, and the run goes on from where it stood.
+    let journal: Option<String> = match flags.get("journal") {
+        Some(j) => Some(j.clone()),
+        None if tree => {
+            let dir = std::path::Path::new(".spina").join("runs");
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            Some(
+                dir.join(format!("{}-{stamp}.jsonl", wf.name))
+                    .to_string_lossy()
+                    .to_string(),
+            )
+        }
+        None => None,
+    };
     // A `spawn` step begins a process of its own, on a journal beside this
     // run's, and this run goes on without it.
-    let beside = flags
-        .get("journal")
+    let beside = journal
+        .as_deref()
         .and_then(|j| std::path::Path::new(j).parent().map(|d| d.to_path_buf()))
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let env_file = flags.get("env-file").cloned();
     let program_path = path.to_string();
-    let board = spina::board::FileBoard(beside.join("board.json"));
-    let mut engine = Engine::live(&program)
-        .print_events(!quiet)
-        .on_event(move |ev| {
-            // With --quiet, only what the program says.
-            if quiet && ev["kind"] == "said" {
-                println!("{}", ev["data"]["text"].as_str().unwrap_or(""));
+    let origin = match flags.contains_key("origin") {
+        true => Some(json_flag(flags, "origin")?),
+        false => None,
+    };
+    let view = tree.then(|| {
+        let mut v = spina::view::View::new(&program.file, wf);
+        v.journal = journal.clone();
+        if let Some(j) = &journal {
+            v.load(j);
+        }
+        std::sync::Arc::new(std::sync::Mutex::new(v))
+    });
+    loop {
+        let beside = beside.clone();
+        let program_path = program_path.clone();
+        let env_file = env_file.clone();
+        let board = spina::board::FileBoard(beside.join("board.json"));
+        let seen = view.clone();
+        let mut engine = Engine::live(&program)
+            .print_events(!quiet && !tree)
+            .on_event(move |ev| {
+                // With --quiet, only what the program says.
+                if quiet && ev["kind"] == "said" {
+                    println!("{}", ev["data"]["text"].as_str().unwrap_or(""));
+                }
+                if let Some(v) = &seen {
+                    v.lock().unwrap_or_else(|e| e.into_inner()).apply(ev);
+                }
+            })
+            .board(board)
+            .on_spawn(move |req| {
+                let journal = beside.join(format!("{}.jsonl", req.id));
+                let mut args = vec![
+                    "run".to_string(),
+                    program_path.clone(),
+                    "--workflow".into(),
+                    req.workflow.clone(),
+                    "--as".into(),
+                    req.role.clone(),
+                    "--input".into(),
+                    req.inputs.to_string(),
+                    "--journal".into(),
+                    journal.to_string_lossy().to_string(),
+                ];
+                args.extend(["--origin".to_string(), req.origin.to_string()]);
+                if let Some(f) = &env_file {
+                    args.extend(["--env-file".to_string(), f.clone()]);
+                }
+                detached(&args, &journal.with_extension("log").to_string_lossy())
+            });
+        if let Some(o) = &origin {
+            engine = engine.origin(o.clone());
+        }
+        if let Some(j) = &journal {
+            engine = engine.journal(j);
+        }
+        let screen = view.clone().map(spina::view::Screen::start);
+        let run = engine.run(Some(&wf.name), &inputs, &context, role);
+        if let Some(s) = screen {
+            s.finish();
+        }
+        let run = run?;
+        if tree {
+            let code = told_in_tree(&program, path, journal.as_deref(), role, &run)?;
+            match code {
+                // Answered here: the run goes on, in this same view, which
+                // reads the answer from the journal it was written to.
+                None => {
+                    if let (Some(v), Some(j)) = (&view, &journal) {
+                        let mut fresh = spina::view::View::new(&program.file, wf);
+                        fresh.journal = Some(j.clone());
+                        fresh.load(j);
+                        *v.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
+                    }
+                    continue;
+                }
+                Some(code) => return Ok(code),
             }
-        })
-        .board(board)
-        .on_spawn(move |req| {
-            let journal = beside.join(format!("{}.jsonl", req.id));
-            let mut args = vec![
-                "run".to_string(),
-                program_path.clone(),
-                "--workflow".into(),
-                req.workflow.clone(),
-                "--as".into(),
-                req.role.clone(),
-                "--input".into(),
-                req.inputs.to_string(),
-                "--journal".into(),
-                journal.to_string_lossy().to_string(),
-            ];
-            args.extend(["--origin".to_string(), req.origin.to_string()]);
-            if let Some(f) = &env_file {
-                args.extend(["--env-file".to_string(), f.clone()]);
+        }
+        return match run.outcome {
+            Outcome::Done(v) => {
+                let shown = match &v {
+                    Value::String(t) if quiet => t.clone(),
+                    other => serde_json::to_string_pretty(other).unwrap_or_default(),
+                };
+                if quiet {
+                    println!("{shown}");
+                } else {
+                    println!("-- done\n{shown}");
+                }
+                Ok(0)
             }
-            detached(&args, &journal.with_extension("log").to_string_lossy())
-        });
-    if flags.contains_key("origin") {
-        engine = engine.origin(json_flag(flags, "origin")?);
+            Outcome::Waiting => {
+                println!("-- waiting for a human");
+                for ev in &run.pending {
+                    print_ask(&ev["data"]);
+                }
+                Ok(2)
+            }
+            Outcome::Failed(m) => {
+                println!("-- failed: {m}");
+                Ok(1)
+            }
+            Outcome::Cancelled(who) => {
+                println!("-- {}", who.told());
+                Ok(3)
+            }
+        };
     }
-    if let Some(j) = flags.get("journal") {
-        engine = engine.journal(j);
-    }
-    let run = engine.run(Some(&wf.name), &inputs, &context, role)?;
-    match run.outcome {
+}
+
+/// Under the tree, once the run stops: its result, or why it failed, or
+/// the questions it waits on, answered right here when a person is at the
+/// keyboard. `None`: answered, so the run goes on.
+fn told_in_tree(
+    program: &Program,
+    path: &str,
+    journal: Option<&str>,
+    role: &str,
+    run: &spina::Run,
+) -> Result<Option<i32>, String> {
+    const DIM: &str = "\x1b[2m";
+    const BOLD: &str = "\x1b[1m";
+    const OFF: &str = "\x1b[0m";
+    let kept = |label: &str| {
+        if let Some(j) = journal {
+            println!("{BOLD}{label:<8}{OFF} {j}");
+        }
+    };
+    let played = || {
+        if let Some(a) = journal.and_then(|j| program.audit(j).ok()) {
+            println!(
+                "{BOLD}played{OFF}   {} of {} planned step(s)",
+                a.done, a.planned
+            );
+        }
+    };
+    println!();
+    match &run.outcome {
         Outcome::Done(v) => {
-            let shown = match &v {
-                Value::String(t) if quiet => t.clone(),
+            let text = match v {
+                Value::String(t) => t.clone(),
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             };
-            if quiet {
-                println!("{shown}");
-            } else {
-                println!("-- done\n{shown}");
+            println!("{BOLD}result{OFF}");
+            let lines: Vec<&str> = text.lines().collect();
+            for l in lines.iter().take(40) {
+                println!("  {l}");
             }
-            Ok(0)
-        }
-        Outcome::Waiting => {
-            println!("-- waiting for a human");
-            for ev in &run.pending {
-                print_ask(&ev["data"]);
+            if lines.len() > 40 {
+                println!(
+                    "  {DIM}… {} more line(s): spina status shows the whole run{OFF}",
+                    lines.len() - 40
+                );
             }
-            Ok(2)
+            println!();
+            played();
+            kept("kept");
+            Ok(Some(0))
         }
         Outcome::Failed(m) => {
-            println!("-- failed: {m}");
-            Ok(1)
+            println!("\x1b[31m✗ {m}{OFF}");
+            println!();
+            kept("kept");
+            if let Some(j) = journal {
+                println!(
+                    "{BOLD}next{OFF}     spina status {j}   {DIM}every step and its state{OFF}"
+                );
+                println!("         spina explain {path}   {DIM}what each agent is told, word for word{OFF}");
+            }
+            Ok(Some(1))
         }
         Outcome::Cancelled(who) => {
-            println!("-- {}", who.told());
-            Ok(3)
+            println!("■ {}", who.told());
+            kept("kept");
+            Ok(Some(3))
         }
+        Outcome::Waiting => {
+            let Some(j) = journal else {
+                return Ok(Some(2));
+            };
+            use std::io::IsTerminal;
+            let here = std::io::stdin().is_terminal();
+            for ev in &run.pending {
+                let q = &ev["data"];
+                let id = q["id"].as_str().unwrap_or("");
+                let roles: Vec<&str> = q["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str())
+                    .collect();
+                let choices: Vec<&str> = q["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str())
+                    .collect();
+                let mine = roles.is_empty() || roles.contains(&role);
+                if !here || !mine {
+                    // Someone else answers, or later: how.
+                    let who = roles.first().copied().unwrap_or(role);
+                    println!(
+                        "\x1b[35m⏸{OFF} {id}  {DIM}answer with:{OFF} spina answer {j} {id} {} --as {who}",
+                        choices.first().copied().unwrap_or("approve")
+                    );
+                    continue;
+                }
+                let Some((answer, value)) = ask_here(id, &choices)? else {
+                    println!("{DIM}left waiting: answer later with{OFF} spina answer {j} {id} <{}> --as {role}", choices.join("|"));
+                    println!("{DIM}then go on with{OFF} spina run {path} --journal {j}");
+                    return Ok(Some(2));
+                };
+                spina::answer(j, id, &answer, value, role)?;
+            }
+            if here
+                && run.pending.iter().all(|ev| {
+                    let roles = &ev["data"]["roles"];
+                    roles
+                        .as_array()
+                        .is_none_or(|r| r.is_empty() || r.iter().any(|x| x == role))
+                })
+                && !run.pending.is_empty()
+            {
+                return Ok(None);
+            }
+            println!(
+                "{DIM}once answered, the run goes on with{OFF} spina run {path} --journal {j}"
+            );
+            Ok(Some(2))
+        }
+    }
+}
+
+/// Asks the person at the keyboard: a choice by its first letter or its
+/// name, and for `provide`, the value. `None`: they left it for later.
+fn ask_here(id: &str, choices: &[&str]) -> Result<Option<(String, Option<Value>)>, String> {
+    use std::io::{BufRead, Write};
+    let stdin = std::io::stdin();
+    loop {
+        let keys: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\x1b[1m{}\x1b[0m{}", &c[..1], &c[1..]))
+            .collect();
+        print!(
+            "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m(q: later)\x1b[0m › ",
+            keys.join(" · ")
+        );
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            println!();
+            return Ok(None);
+        }
+        let said = line.trim().to_lowercase();
+        if said.is_empty() {
+            continue;
+        }
+        if said == "q" || said == "later" {
+            return Ok(None);
+        }
+        let picked = choices
+            .iter()
+            .find(|c| **c == said)
+            .or_else(|| {
+                let first: Vec<&&str> = choices.iter().filter(|c| c.starts_with(&said)).collect();
+                (first.len() == 1).then(|| first[0])
+            })
+            .copied();
+        let Some(choice) = picked else {
+            println!("  \x1b[2mone of: {}\x1b[0m", choices.join(", "));
+            continue;
+        };
+        let value = if choice == "provide" {
+            print!("  the value (JSON, or plain text) › ");
+            let _ = std::io::stdout().flush();
+            let mut v = String::new();
+            stdin.lock().read_line(&mut v).map_err(|e| e.to_string())?;
+            let v = v.trim();
+            Some(serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string())))
+        } else {
+            None
+        };
+        return Ok(Some((choice.to_string(), value)));
     }
 }
 

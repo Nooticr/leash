@@ -194,6 +194,29 @@ spina audit examples/welcome run.jsonl         # was the whole plan played?
 The journal is the run. Kill the process at any point and the same command
 resumes it: steps already played are not played again.
 
+In a terminal, `spina run` shows the run as its plan: every step of it, as
+a tree, from the first instant, kept up to date as it goes.
+
+```
+◆ outreach  LinkedIn outreach                          credits 63/200 · 4m12s/30m
+├─ ✓ find                     Find the people · 2 ensure passed             1m08s
+├─ ⠋ prepare                  Prepare the contacts · parallel 5        ▰▰▰▰▱▱▱  2 of 7
+│  ├─ ✓ one_contact[0, 1]     2 done
+│  ├─ ↻ one_contact[3]
+│  │  └─ ↻ research           by researcher                            try 2 · turn 1
+│  │        ✗ ensure failed: fact.source.host == lead.company_domain  → asked again
+│  ├─ ⠋ one_contact[2]
+│  └─ ○ 2 more, not begun · waiting for a slot
+└─ ○ ask owner                Approve the contacts before sending
+```
+
+A refused try says what was measured; a question for a person opens in the
+tree, where it was asked, and is answered right there: the run then goes on
+in the same view. To answer it later, `q`: the run is kept in
+`.spina/runs/`, and the line printed says how to answer it and go on. In a
+pipe or a log, or with `--view lines`, the run is one line an event, as
+before.
+
 A run that should not go on is told to stop, whoever plays it:
 
 ```bash
@@ -692,7 +715,7 @@ missing.
 | `spina test <program> [--holes fail\|off\|ask]` | plays the tests written in Spina, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
-| `spina run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once |
+| `spina run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `spina status <journal>` | where a run stands, who is awaited, what it cost |

@@ -43,6 +43,7 @@ pub mod tools;
 pub mod tools_lock;
 pub mod types;
 pub mod unsaid;
+pub mod view;
 
 pub use host::{Call, Host};
 pub use journal::Journal;
