@@ -122,7 +122,15 @@ has the detail):
   run resumed without paying twice. Spina's runs cost two and a half times
   more, because the engine could not turn the model's thinking off; that
   is fixed, but the program its agent wrote needs the thinking (7 runs
-  right out of 20 without it). `race/README.md` has it all.
+  right out of 20 without it). After the race the language was given
+  `run_python` (the model works a figure out in code it writes, run
+  confined), `worked_out` (a check counts what the code printed as given),
+  `.numbers` read as values, and a turn answered before a crash read back
+  from the journal. The race's program, tuned with them (`race/spina-tuned/`,
+  31 lines of 546 changed), was right in 20 runs out of 20 with thinking on
+  and 20 out of 20 with it off, every killed run resumed without paying
+  twice. That is a tuned program, not a race result. `race/README.md` has
+  it all.
 
 ## What the published code lets through
 

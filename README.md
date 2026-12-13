@@ -615,6 +615,23 @@ call calc(expression: "{quantity} * {unit_cents}") -> total: Text   // no model 
 task slogan -> line: Text { goal: "…" tools: [word_count] ensure line.words <= 5 }
 ```
 
+**Code the model writes** (SPEC §3). With `run_python` the model works out
+anything exact (a date, a difference, a percentage) in Python it writes; the
+engine runs it confined (no network, an empty environment, limits on time
+and memory, Linux) and gives back what it printed, or the traceback to
+mend. In a task's checks, `worked_out` is what its tools answered, so a
+figure the code printed counts as given:
+
+```
+use tools { run_python }
+
+memo: Text = task recommend {
+  goal: "… A figure the facts do not give, work out with run_python and write as it printed."
+  tools: [run_python]
+  ensure memo.numbers.all(n => facts.numbers.contains(n) || worked_out.numbers.contains(n))
+}
+```
+
 **Time and background work** (SPEC §6). A workflow can start on a schedule,
 beside another step, or as a run of its own.
 
@@ -703,12 +720,14 @@ missing.
 | `spina test <program> [--holes fail\|off\|ask]` | plays the tests written in Spina, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
-| `spina run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once |
+| `spina run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--stream yes` shows the models' answers as they come (`thinking`: their thinking too) |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `spina status <journal>` | where a run stands, who is awaited, what it cost |
 | `spina audit <program> <journal>` | whether the whole plan was played |
-| `spina serve <program>` | the HTTP server, which also fires schedules |
+| `spina history <journal>` | the points a run can go back to: each step that ended, each question, each round |
+| `spina fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
+| `spina serve <program>` | the HTTP server, which also fires schedules; `--stream yes` sends the models' answers on the owner's feed as they come |
 | `spina schedule <program>` | when each schedule fires next |
 | `spina team <program>` | the team's goal and figures |
 | `spina emit <program> <signal> --as <role>` | a signal from outside |
@@ -967,7 +986,7 @@ SPEC §14 has the full list.
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
 | [`compare/`](compare/README.md) | five published agent workflows in four versions (the published Python, Spina's short forms, Python with checks, Spina with checks), each played for real on two models and marked the same way: what was right, what it cost, and what readers new to the language could and could not read in it |
 | [`compare/complex/`](compare/complex/README.md) | one workflow of real size (eight quotes, a policy, a review loop, a manager asked twice) in Spina, Python and LangGraph, played sixty times and killed thirty: what each got right, what it cost, how much code the requirements took, and what went wrong while writing it |
-| [`compare/race/`](compare/race/README.md) | the same workflow written by three agents from one spec, each alone, in Spina, Python and LangGraph: who handed in first, how each program did when played forty times by a harness it never saw, and what each agent found while writing |
+| [`compare/race/`](compare/race/README.md) | the same workflow written by three agents from one spec, each alone, in Spina, Python and LangGraph: who handed in first, how each program did when played forty times by a harness it never saw, and what each agent found while writing; then the Spina program tuned with `run_python` and `worked_out`, right in 20 runs of 20 with thinking on and with it off |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
 
 ```bash

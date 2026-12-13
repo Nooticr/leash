@@ -3704,3 +3704,19 @@ What the files rest on:
 - **A hook's message** is checked for names that exist nowhere in its
   workflow, not for whether each is there yet when the hook is played: a
   name produced further down shows as `{?}` until then.
+- **Code the model writes** (`run_python`) is Python only, and runs only on
+  Linux, where the engine can give it user and network namespaces of its
+  own; elsewhere it is refused, never run unconfined. What a task's tools
+  answered (`worked_out`) is counted as given by a check, whatever a tool
+  printed: a model that prints a number counts it as worked out. Played
+  for real, given `run_python` and told to use it, Claude Haiku 5.5 still
+  wrote a difference from its head in one run in ten, three attempts
+  running; the check refused it each time (compare/race/README.md).
+- **Streaming** covers models reached through the Anthropic and OpenAI
+  APIs; a local model in JSON mode and the models that hear, speak or draw
+  answer whole. A turn read back from the journal after a crash is not
+  streamed again.
+- **A fork** is a new run of the same program; a fork of a run played with
+  another version of the program is refused like any resume. A forked run
+  asks the model again whatever comes after the point it went back to:
+  what the run it came from was answered there is not reused.

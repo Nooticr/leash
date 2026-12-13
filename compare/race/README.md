@@ -174,6 +174,160 @@ checks, listed, and the facts, and its strict checks ask again more often).
 But the program the Spina agent wrote needs a model that thinks, and costs
 what thinking costs.
 
+## After the race: what the language gained, and the program played again
+
+Every run the race's Spina program got wrong came back to one sentence of
+the manager's: "Say in the summary when the bottles reach Lyon." The answer
+is a date the facts do not hold (2027-01-10 plus 30 days), and the
+program's strictest check refuses any number the facts do not give. With
+thinking on, the writer hedged and the reviewer failed it three rounds
+running (the 4 failures). With thinking off, the model also wrote out
+differences of prices it had worked out in its head, and the same check
+refused those (8 of the 13 failures). No program in the race computed the
+date; Python and LangGraph were right in 17 and 16 runs of 20, and their
+failures were on the same note.
+
+So the language was given what the program lacked: a way for the model to
+work a figure out exactly, and a way for a check to know it was worked
+out.
+
+### What was added to the language and the engine
+
+- **`run_python`**, an engine tool: the model writes Python, the engine runs
+  it with the task's values in `inputs`, and the model reads what it
+  printed. The code runs in a process of its own, in its own user and
+  network namespaces: no network, an empty environment, a temporary
+  folder, 10 seconds of CPU, 2 GB of memory, 15 seconds in all. A traceback
+  goes back to the model, to mend its code and run it again.
+- **`worked_out`**, in a task's checks: everything the task's tools answered,
+  in the attempt being checked and the ones before it. A check can count
+  as given what the code printed:
+  `memo.numbers.all(n => facts.numbers.contains(n) || worked_out.numbers.contains(n))`.
+  The model is told what `worked_out` holds when a check reads it.
+- **`text.numbers`**, the numbers a text holds, each as its value:
+  `24,200.00`, `24200.0` and `24200` are one number. (The first live run
+  showed why: Python printed `24200.0`, the model wrote `24,200.00`, and a
+  check that compared the two as text refused it.)
+- **A turn answered before a crash is read back, not asked again.** A task
+  that works with a tool takes several model turns; an attempt cut by
+  `kill -9` used to start again from its first turn and pay again for the
+  turns already answered (one killed run in ten, with thinking on). Each
+  turn is now recorded whole with a fingerprint of what it asked; played
+  again the same way, it comes from the journal.
+- **Streaming**: `spina run --stream yes` shows the model's answer, and its
+  calls to tools, as they come (`--stream thinking` its thinking too);
+  `spina serve --stream yes` sends them on the owner's event feed. The
+  answer is put back together whole, so the journal is the same as without
+  it.
+- **Time travel**: `spina history RUN.jsonl` lists the points of a run (each
+  step that ended, each question asked and answered, each round);
+  `spina fork PROGRAM RUN.jsonl --to NEW.jsonl --at N` makes a new run of
+  the run as it stood after event N, and `--set STEP=JSON` makes one with
+  a step's result changed (checked against the step's type). Played on, the
+  new run takes up from there and asks the model only what comes after.
+
+Streaming and time travel were checked against the real model (a date
+worked out with `run_python`, streamed; the run forked with that date
+changed, and played on without a call), not in the judging below, which
+plays the program through its `run.sh`.
+
+### The program, tuned: `spina-tuned/`
+
+`spina-tuned/main.spina` is the race agent's program with these changes, and
+nothing else (31 lines of 546 differ):
+
+1. `use tools { …, run_python }`, and `tools: [run_python]` on the three tasks
+   that write prose with figures in it: the recommendation, its review and
+   the risk notes.
+2. Their goals say: a figure the facts do not give but that follows from
+   them (a date some days after another, a difference) is worked out with
+   `run_python` and written as it printed, never in the head. The reviewer
+   is told to check such a figure with `run_python`, and to fail the memo
+   only if it is wrong.
+3. Their number checks count what `run_python` printed as given (`||
+   worked_out.numbers.contains(n)`), and use the language's `.numbers` in
+   place of the program's own `fn numbers`.
+4. Found by the judging (below): `max_tokens` 16,000 in place of 4,096 (a
+   thinking model's memo was cut at the limit); a refusal that says how to
+   mend ("work any other out with run_python and write it as printed, or
+   leave it out"); and each supplier's gap to the first in the ranking the
+   program writes ("…; 2,320.00 EUR more than Eastfield Goods"), as the
+   Python program had come to do.
+
+### Judged again
+
+The same harness, the same twenty runs a version (ten to the end, ten
+killed at the same points), the same model, played once with the agent as
+it is (Claude Haiku 5.5 thinks by default) and once with `thinking: off`:
+
+| version | thinking | runs | ended done, every mark right | failed, and said so | wrong and not said | resumed | calls a run | tokens a run (in / out) | $ a run | seconds a run |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Spina as handed in (race) | default (on) | 20 | 16 | 4 | 0 | 10 of 10 | 20.6 | 50,947 / 22,971 | 0.0166 | 83 |
+| Spina as handed in (race) | off | 20 | 7 | 13 | 0 | 10 of 10 | 22.4 | 54,005 / 7,424 | 0.0091 | 38 |
+| tuned v1 | default (on) | 20 | 18 | 2 | 0 | 8 of 10 | 26.4 | 77,324 / 20,347 | 0.0179 | 73 |
+| tuned v1 | off | 20 | 19 | 1 | 0 | 10 of 10 | 25.9 | 71,388 / 9,156 | 0.0117 | 37 |
+| tuned v2 | default (on) | 14 | 11 | 3 | 0 | 4 of 4 | 26.4 | 78,830 / 20,921 | 0.0183 | 74 |
+| tuned v2 | off | 20 | 18 | 2 | 0 | 10 of 10 | 26.1 | 71,110 / 9,001 | 0.0116 | 36 |
+| tuned v3 | default (on) | 20 | 20 | 0 | 0 | 9 of 10 | 24.4 | 70,354 / 18,179 | 0.0161 | 62 |
+| tuned v3 | off | 20 | 20 | 0 | 0 | 10 of 10 | 25.2 | 68,540 / 8,438 | 0.0111 | 34 |
+| tuned v4 | default (on) | 20 | 20 | 0 | 0 | 10 of 10 | 24.3 | 71,617 / 18,707 | 0.0165 | 65 |
+| tuned v4 | off | 20 | 20 | 0 | 0 | 10 of 10 | 24.1 | 65,116 / 7,864 | 0.0104 | 32 |
+
+v1 to v3 are the program as each round of judging left it; v4 is v3 on the
+engine that reads back a turn answered before a crash. (v2's thinking runs
+are 14: the relay that held the key stopped halfway through that batch, and
+the runs after it were thrown away.)
+
+What each round taught:
+
+- **v1** (items 1 to 3): with thinking on, one memo was cut at
+  `max_tokens: 4096`, three attempts running; with thinking off, a memo
+  wrote the gap between the two cheapest suppliers, 2,320, which no code had
+  printed in that attempt, and was refused three times. Two killed runs
+  paid again for a turn answered before the kill.
+- **v2** (more room, a refusal that says how to mend, and `worked_out`
+  kept across attempts): the same 2,320 still came back, written from the
+  model's head after being told to run the code: all 5 of its failures, over
+  34 runs.
+- **v3** (the gaps in the facts): every run ended done, in both modes. One
+  killed run with thinking on paid again for a turn: that was the engine's,
+  and is what v4 fixes.
+- **v4**: 20 runs right out of 20 with thinking on, and 20 out of 20 with
+  thinking off; every killed run went on from its journal and paid for no
+  call that had been answered (0 asked again, against 1 in v3 and 2 in v1).
+
+The arrival date is now in every memo that was sent back, worked out by the
+model's own code: "Answer to your note: The bottles reach Lyon on
+2027-02-09. The order is placed on 2027-01-10, and Eastfield Goods' lead
+time is 30 days, the limit set by policy rule 2, so delivery falls exactly
+on that limit with no margin for delay."
+
+### What this does and does not show
+
+- **It is not a race result.** The race agents handed in blind; this
+  program was tuned by someone who had read every failure and the scorer.
+  What it shows is what the language now lets a program say, and that,
+  said, it holds over twenty runs in each mode.
+- **Twenty runs a mode.** 20 out of 20 bounds the failure rate to about 15%
+  at 95% confidence, not to zero.
+- **The scorer was widened twice, after reading tuned runs**: it now reads
+  "due in Lyon on 2027-02-09" as an answer to the note, and "The minimum
+  warranty period required is 2 years" as the policy quoted back, not a
+  warranty made up for Fenwick. Neither changes a mark of any run judged
+  before (the race's three programs, re-scored); both are in
+  `harness/score.py`.
+- **The gaps in the facts are the program's work, not the model's.** Given
+  `run_python` and told to use it, the model still wrote one difference
+  from its head, three attempts running, in 7 runs of 74 (v1 and v2, both
+  modes). A check caught it every time, and no run was wrong without saying
+  so; but a figure the program gives is one the model cannot get wrong.
+- **Cost.** With thinking off, a tuned run costs $0.0104 and 32 seconds
+  (the race's Python: $0.0063, 25 seconds; LangGraph: $0.0070, 28 seconds):
+  more input tokens, from `run_python`'s turns and the checks the prompts
+  carry. With thinking on, $0.0163 and 64 seconds, about what the race's
+  Spina program cost.
+- `run_python` is Linux only (it needs user namespaces) and Python only.
+
 ## What each agent found while writing
 
 From each `NOTES.md`, in short:
@@ -223,6 +377,10 @@ out:
 | judging Spina (20 runs, 6 kept whole, 20 with thinking off) | 981 | 2,399,000 | 740,000 | 0.61 |
 | **in all** | 1,919 | 4.07 million | 1.16 million | **0.99** |
 
+After the race, tuning the Spina program (four versions, each judged twenty
+times in each mode, and the runs thrown away when the relay stopped):
+4,266 calls, 12.0 million tokens in, 2.3 million out, **$2.36**.
+
 ## Files
 
 - `TASK.md`: the spec the three agents were given.
@@ -233,6 +391,8 @@ out:
   of the machine they were written on; to play them elsewhere, change that
   line to a Python with `anthropic` (and `langgraph`,
   `langgraph-checkpoint-sqlite`).
+- `spina-tuned/`: the race's Spina program, tuned after the race (see
+  "After the race"); played with the engine of this repository.
 - `harness/relay.py`, `judge.py`, `batch.py`, `score.py`: the relay, one
   judged run, twenty judged runs, the marks.
 - `runs/spina.jsonl`, `python.jsonl`, `langgraph.jsonl`: every judged run,
@@ -240,6 +400,9 @@ out:
   price; `runs/spina-kept.jsonl`: the six killed runs kept whole to read
   their journals; `runs/spina-thinking-off.jsonl`: the Spina program again
   with `thinking: off` and the fixed engine.
+- `runs/tuned-v1.jsonl` to `tuned-v4.jsonl`, and each `-thinking-off`: the
+  tuned program's runs, version by version (sides `spina-tuned-v1` to
+  `spina-tuned-v4`, and each `-off`).
 
 ```bash
 python3 compare/race/harness/score.py compare/race/runs/*.jsonl

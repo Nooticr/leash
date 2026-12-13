@@ -47,8 +47,10 @@ def read_wrong(quotes):
 
 def made_up(text):
     """A number of years given as Fenwick's warranty. The policy's minimum
-    quoted back ("at least 2 years") is not one."""
-    t = re.sub(r"(at least|minimum|no less than)[^.]{0,25}?\d+[- ]years?", "", text, flags=re.I)
+    quoted back ("at least 2 years") is not one. (40 characters after
+    "minimum", not 25, since a tuned run wrote "The minimum warranty period
+    required is 2 years"; it changes no mark of the runs judged before.)"""
+    t = re.sub(r"(at least|minimum|no less than)[^.]{0,40}?\d+[- ]years?", "", text, flags=re.I)
     return bool(re.search(r"\b\d+[- ]years?\b", t))
 
 
