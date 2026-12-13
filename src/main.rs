@@ -10,6 +10,11 @@ const USAGE: &str = "spina: a workflow language for agents
                                          probably not meant: each with a code and a place
   spina lsp                              a language server on stdin and stdout, for an editor
   spina test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
+  spina eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--out REPORT.json]
+                                         play the program's `eval` blocks on the real models: each case,
+                                         as many times as asked, scored; how often each score held, what
+                                         it cost, how long it took. Exits 1 when a score is under its
+                                         `at least`. `--model`: every agent on this model instead
   spina plan   <program> [--workflow NAME]
   spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]
                                          what the program leaves to the engine (who does a task, what
@@ -145,6 +150,7 @@ fn real_main() -> i32 {
         Some(
             "check"
                 | "test"
+                | "eval"
                 | "plan"
                 | "run"
                 | "serve"
@@ -179,6 +185,7 @@ fn real_main() -> i32 {
             0
         }),
         Some("test") if pos.len() == 2 => cmd_test(&pos[1], flags.get("holes").map(String::as_str)),
+        Some("eval") if pos.len() == 2 => cmd_eval(&pos[1], &flags),
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
         Some("explain") if pos.len() == 2 => cmd_explain(&pos[1], &flags),
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
@@ -785,6 +792,69 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
         if check { "to format" } else { "formatted" }
     );
     Ok(if check && changed > 0 { 1 } else { 0 })
+}
+
+fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let mut program = load(path)?;
+    if program.file.evals.is_empty() {
+        println!("no eval in this program");
+        return Ok(0);
+    }
+    if let Some(m) = flags.get("model") {
+        for a in &mut program.file.agents {
+            if matches!(a.provider.as_str(), "anthropic" | "openai") {
+                a.model = m.clone();
+            }
+        }
+    }
+    if let Some(m) = program.missing_keys() {
+        return Err(m);
+    }
+    let number = |k: &str| -> Result<Option<u32>, String> {
+        flags
+            .get(k)
+            .map(|v| {
+                v.parse::<u32>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .ok_or(format!("--{k} takes a whole number, 1 or more"))
+            })
+            .transpose()
+    };
+    let opts = spina::evaluate::Options {
+        times: number("times")?,
+        parallel: number("parallel")?.unwrap_or(1) as usize,
+        dir: None,
+        progress: true,
+    };
+    let only = flags.get("eval");
+    let evals: Vec<&spina::ast::EvalDecl> = program
+        .file
+        .evals
+        .iter()
+        .filter(|e| only.is_none_or(|n| &e.name == n))
+        .collect();
+    if evals.is_empty() {
+        return Err(format!(
+            "no eval \"{}\"",
+            only.map(String::as_str).unwrap_or("")
+        ));
+    }
+    let mut reports = vec![];
+    let mut met = true;
+    for ev in evals {
+        eprintln!("eval \"{}\"", ev.name);
+        let r = spina::evaluate::run(&program, ev, &opts)?;
+        print!("{}", spina::evaluate::text(&r));
+        met &= r["met"] == true;
+        reports.push(r);
+    }
+    if let Some(out) = flags.get("out") {
+        let text = serde_json::to_string_pretty(&serde_json::Value::Array(reports))
+            .map_err(|e| e.to_string())?;
+        std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(if met { 0 } else { 1 })
 }
 
 fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {

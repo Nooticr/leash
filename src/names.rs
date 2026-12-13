@@ -372,6 +372,7 @@ fn builds(toks: &[Seen], o: usize, decls: &dyn Fn(&Seen) -> bool) -> bool {
                 | "rule"
                 | "fn"
                 | "test"
+                | "eval"
         ),
         Tok::Sym("->") => true,
         Tok::Sym(":") => h >= 3 && is(toks, h - 3, "->"),

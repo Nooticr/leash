@@ -1241,9 +1241,11 @@ impl<'s> Parser<'s> {
                 f.handler_sets.push(e);
             } else if self.is_kw("test") {
                 f.tests.push(self.test()?);
+            } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Str(_)) {
+                f.evals.push(self.eval_decl()?);
             } else {
                 return self.err(
-                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main` or `test`",
+                    "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main`, `test` or `eval`",
                 );
             }
         }
@@ -1971,6 +1973,107 @@ impl<'s> Parser<'s> {
             ));
         }
         Ok(t)
+    }
+
+    fn eval_decl(&mut self) -> PResult<EvalDecl> {
+        let line = self.line();
+        self.bump();
+        let name = self.string()?;
+        self.expect_sym("{")?;
+        let mut ev = EvalDecl {
+            name,
+            workflow: String::new(),
+            args: vec![],
+            role: String::new(),
+            cases: EvalCases::List(Expr::List(vec![])),
+            times: 1,
+            answers: vec![],
+            scores: vec![],
+            line,
+        };
+        let mut has_cases = false;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.eat_kw("run") {
+                ev.workflow = self.ident()?;
+                ev.args = self.named_args()?;
+                if self.eat_kw("as") {
+                    ev.role = self.ident()?;
+                }
+            } else if self.eat_kw("cases") {
+                has_cases = true;
+                ev.cases = if self.eat_kw("from") {
+                    EvalCases::File(self.string()?)
+                } else {
+                    EvalCases::List(self.expr()?)
+                };
+            } else if self.eat_kw("times") {
+                ev.times = match self.bump() {
+                    Tok::Int(n) if (1..=10_000).contains(&n) => n as u32,
+                    _ => return Err(format!("line {l}: `times` takes a whole number, 1 or more")),
+                };
+            } else if self.eat_kw("answer") {
+                let n = self.ident()?;
+                self.expect_kw("with")?;
+                let choice = self.ident()?;
+                let value = if choice == "provide" {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                ev.answers.push((n, choice, value));
+            } else if self.eat_kw("score") {
+                let name = self.string()?;
+                self.expect_sym(":")?;
+                let (cond, src) = self.expr_src()?;
+                let at_least = if self.is_kw("at")
+                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "least")
+                {
+                    self.bump();
+                    self.bump();
+                    let n = match self.bump() {
+                        Tok::Int(n) => Some(n as f64),
+                        Tok::Dec(d) => d.parse::<f64>().ok(),
+                        _ => None,
+                    };
+                    match (n, self.eat_sym("%")) {
+                        (Some(n), true) if (0.0..=100.0).contains(&n) => Some(n),
+                        _ => {
+                            return Err(format!(
+                                "line {l}: `at least` takes a share: `at least 90%`"
+                            ))
+                        }
+                    }
+                } else {
+                    None
+                };
+                ev.scores.push(Score {
+                    name,
+                    cond,
+                    src,
+                    at_least,
+                });
+            } else {
+                return self.err("an eval takes `run`, `cases`, `times`, `answer` and `score`");
+            }
+        }
+        self.expect_sym("}")?;
+        if ev.workflow.is_empty() {
+            return Err(format!(
+                "line {line}: this eval has no `run workflow(...) as role`"
+            ));
+        }
+        if !has_cases {
+            return Err(format!(
+                "line {line}: this eval has no `cases`: `cases from \"evals/cases.json\"` or `cases [ ... ]`"
+            ));
+        }
+        if ev.scores.is_empty() {
+            return Err(format!(
+                "line {line}: this eval scores nothing: `score \"name\": result... == case...`"
+            ));
+        }
+        Ok(ev)
     }
 
     fn ident_block(&mut self) -> PResult<Vec<String>> {

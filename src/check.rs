@@ -290,6 +290,81 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 impl<'a> Checker<'a> {
+    /// An eval names a workflow it may start, inputs it has, a role of the
+    /// program, questions the program asks, and scores read on `case` and
+    /// `result` alone.
+    fn evals(&mut self, asks: &HashSet<&str>) {
+        let mut seen = HashSet::new();
+        for ev in &self.f.evals {
+            let what = format!("eval \"{}\"", ev.name);
+            if !seen.insert(&ev.name) {
+                self.err(ev.line, format!("{what} is declared twice"));
+            }
+            if !ev.role.is_empty() {
+                self.role(&ev.role, ev.line);
+            }
+            match self.f.workflow(&ev.workflow) {
+                None => self.err(ev.line, format!("{what}: no workflow `{}`", ev.workflow)),
+                Some(w) => {
+                    if let Some(why) = w.not_startable() {
+                        self.err(ev.line, format!("{what}: {why}"));
+                    }
+                    for (arg, _) in &ev.args {
+                        if !w.params.iter().any(|p| &p.name == arg) {
+                            self.err(
+                                ev.line,
+                                format!("{what}: `{}` has no input `{arg}`", ev.workflow),
+                            );
+                        }
+                    }
+                }
+            }
+            for (n, _, _) in &ev.answers {
+                if !asks.contains(n.as_str()) {
+                    self.err(ev.line, format!("{what}: nothing asks `{n}`"));
+                }
+            }
+            let mut names = HashSet::new();
+            for sc in &ev.scores {
+                if !names.insert(&sc.name) {
+                    self.err(
+                        ev.line,
+                        format!("{what}: score \"{}\" is given twice", sc.name),
+                    );
+                }
+            }
+            // What each expression may read: the case, and for a score the
+            // run's result, besides what every step can read.
+            let globals: HashSet<String> = self.f.texts.iter().map(|t| t.name.clone()).collect();
+            let read = |e: &Expr, allowed: &[&str], line: usize, me: &mut Self| {
+                let mut out = vec![];
+                crate::expr::reads(e, &mut vec![], &mut out);
+                for n in out {
+                    if !allowed.contains(&n.as_str()) && !globals.contains(&n) && n != "none" {
+                        me.err(
+                            line,
+                            format!("{what}: `{n}` is not known here (an eval reads `case`, and a score `result` too)"),
+                        );
+                    }
+                }
+            };
+            for (_, e) in &ev.args {
+                read(e, &["case"], ev.line, self);
+            }
+            for (_, _, v) in &ev.answers {
+                if let Some(e) = v {
+                    read(e, &["case"], ev.line, self);
+                }
+            }
+            if let EvalCases::List(e) = &ev.cases {
+                read(e, &[], ev.line, self);
+            }
+            for sc in &ev.scores {
+                read(&sc.cond, &["case", "result"], ev.line, self);
+            }
+        }
+    }
+
     /// Why `previous(...)` cannot stand here, if it cannot: it takes one
     /// name, one the loop around it gives a value to, in a loop whose
     /// rounds or items come one after the other.
@@ -1965,6 +2040,7 @@ impl<'a> Checker<'a> {
         for w in &self.f.workflows {
             names(&w.body.steps, &mut tasks, &mut asks);
         }
+        self.evals(&asks);
         let mut seen = HashSet::new();
         for t in &self.f.tests {
             if !seen.insert(&t.name) {

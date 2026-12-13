@@ -15,6 +15,7 @@ pub mod check;
 pub mod code;
 pub mod container;
 pub mod endpoint;
+pub mod evaluate;
 pub mod expr;
 pub mod files;
 pub mod flow;
@@ -700,6 +701,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         merged.policy_gate_lines.extend(f.policy_gate_lines);
         merged.workflows.extend(f.workflows);
         merged.tests.extend(f.tests);
+        merged.evals.extend(f.evals);
     }
     // Each file may ask for some of the engine's own tools: one set.
     let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();

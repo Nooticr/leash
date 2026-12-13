@@ -4,6 +4,7 @@
 // what may not be there.
 //
 //   spina test examples/triage
+//   spina eval examples/triage            how often the desk sorts right, on real models
 //   spina run  examples/triage subject="Charged twice" body="Two charges on my card for May"
 
 use roles { owner, support }
@@ -12,6 +13,7 @@ agent desk {
   provider: anthropic
   model: "claude-haiku-5-5"
   key: ANTHROPIC_API_KEY
+  price { input: "0.10" output: "0.50" currency: USD }
   on fail {
     retry 2
     notify owner "The desk could not sort a message"
@@ -124,4 +126,15 @@ test "a shape the desk does not have is refused, and the task tried again" {
   expect done
   expect event task.attempt_failed in sort
   expect result == "bug, within 8h: handed to engineering (sent to engineering: crash on start)"
+}
+
+// How often the desk gets it right, played on the model itself: each
+// message of evals/messages.json, three times. `spina eval examples/triage`
+eval "the desk sorts each message right" {
+  cases from "evals/messages.json"
+  run main(subject: case.subject, body: case.body) as support
+  times 3
+  answer go with approve
+  score "kind": result.starts_with(case.kind) at least 90%
+  score "a refund only when one is asked": result.contains("refund") == case.refund
 }

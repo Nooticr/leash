@@ -420,9 +420,9 @@ struct Item {
     to: usize,
 }
 
-const ITEMS: [&str; 16] = [
+const ITEMS: [&str; 17] = [
     "workflow", "agent", "type", "enum", "rule", "fn", "tools", "api", "signal", "handlers",
-    "task", "test", "policy", "team", "use", "import",
+    "task", "test", "eval", "policy", "team", "use", "import",
 ];
 
 fn last(name: &str) -> &str {

@@ -194,6 +194,35 @@ spina audit examples/welcome run.jsonl         # was the whole plan played?
 The journal is the run. Kill the process at any point and the same command
 resumes it: steps already played are not played again.
 
+A test says the program does what it is written to do; an `eval` says how
+often the models get it right, and what that costs. It plays a workflow on
+the real models for each case of a dataset, as many times as asked, and
+scores each run:
+
+```
+eval "the desk sorts each message right" {
+  cases from "evals/messages.json"
+  run main(subject: case.subject, body: case.body) as support
+  times 3
+  answer go with approve
+  score "kind": result.starts_with(case.kind) at least 90%
+  score "a refund only when one is asked": result.contains("refund") == case.refund
+}
+```
+
+```
+$ spina eval examples/triage --parallel 4
+eval "the desk sorts each message right": 8 case(s), 24 run(s) of `main`
+  ended done                       24/24
+  kind                             24/24  100.0%  (at least 90%: met)
+  a refund only when one is asked  24/24  100.0%
+  cost: 0.003401 USD in all; 24 model turns, 4536 tokens in (27860 read back, 5572 written to the cache), 3970 out
+  time: 2.2 s a run
+```
+
+It exits with 1 when a score is under its `at least`, so it can hold a
+program in CI; `--model` plays every agent on another model, to compare.
+
 In a terminal, `spina run` shows the run as its plan: every step of it, as
 a tree, from the first instant, kept up to date as it goes.
 

@@ -1,0 +1,10 @@
+[
+  {"subject": "Charged twice", "body": "I see two charges of 19 EUR for my May subscription.", "kind": "billing", "refund": true},
+  {"subject": "Invoice address", "body": "Can you put my company's address on last month's invoice?", "kind": "billing", "refund": false},
+  {"subject": "App crashes", "body": "Since the last update the app closes as soon as I open a report.", "kind": "bug", "refund": false},
+  {"subject": "Export broken", "body": "Exporting to CSV gives an empty file, every time.", "kind": "bug", "refund": false},
+  {"subject": "Opening hours", "body": "When can I call your support line?", "kind": "question", "refund": false},
+  {"subject": "Two users", "body": "Can two people share one account?", "kind": "question", "refund": false},
+  {"subject": "Refund please", "body": "I cancelled within the trial but was charged 49 EUR. I want it back.", "kind": "billing", "refund": true},
+  {"subject": "Dark mode?", "body": "Is there a dark mode, and how do I turn it on?", "kind": "question", "refund": false}
+]

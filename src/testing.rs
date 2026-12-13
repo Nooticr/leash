@@ -58,7 +58,7 @@ struct TestHost<'a> {
     played: Arc<Mutex<Vec<usize>>>,
 }
 
-fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
+pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
     let scope: HashMap<String, Value> = vars
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
@@ -323,7 +323,7 @@ fn scope_after(file: &File, result: &Value, board: &dyn crate::board::Board) -> 
 }
 
 /// `prospection/prepare/one_contact[3]/write` -> `write`
-fn step_name(path: &str) -> &str {
+pub(crate) fn step_name(path: &str) -> &str {
     let last = path.rsplit('/').next().unwrap_or(path);
     last.split('[').next().unwrap_or(last)
 }

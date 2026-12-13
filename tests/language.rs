@@ -13431,3 +13431,100 @@ test "each page its own answer" {
 "#,
     );
 }
+
+/// An eval plays each case on the models as many times as asked, answers
+/// what the program asks a person as the eval says, and scores each run;
+/// a score under its `at least` is said so.
+#[test]
+fn an_eval_plays_each_case_and_says_how_often_each_score_held() {
+    let answer = |text: &str| {
+        json!({"content": [{"type": "text", "text": json!({"label": text}).to_string()}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 100, "output_tokens": 10}})
+    };
+    // Two cases, twice each, one after the other: the third answer is wrong.
+    let (url, _seen) = model_server(vec![
+        answer("positive"),
+        answer("negative"),
+        answer("negative"),
+        answer("negative"),
+    ]);
+    let src = format!(
+        r#"
+agent claude {{ provider: anthropic url: "{url}" model: "claude-haiku-5-5"
+  price {{ input: "1.00" output: "5.00" currency: USD }} }}
+use roles {{ owner }}
+workflow classify(text: Text) -> Text {{
+  agent: claude
+  access {{ decide: [owner] }}
+  on fail {{ notify owner "x" abort }}
+  task sort -> label: Text {{ goal: "Is this positive or negative? {{text}}" ensure label == "positive" || label == "negative" }}
+  ask owner -> ok: Approval {{ label: "Keep it?" }}
+  return label
+}}
+
+eval "labels" {{
+  cases [ {{ text: "I love it", expected: "positive" }}, {{ text: "I hate it", expected: "negative" }} ]
+  run classify(text: case.text) as owner
+  times 2
+  answer ok with approve
+  score "label": result == case.expected at least 80%
+  score "a word": result.words == 1
+}}
+"#
+    );
+    let p = accepted(&src);
+    let dir = std::env::temp_dir().join(format!("spina-eval-{}", std::process::id()));
+    let opts = spina::evaluate::Options {
+        dir: Some(dir.clone()),
+        parallel: 1,
+        ..Default::default()
+    };
+    let r = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    assert_eq!(r["runs"], 4, "{r}");
+    assert_eq!(r["done"], 4, "{r}");
+    assert_eq!(r["scores"][0]["held"], 3, "{r}");
+    assert_eq!(r["scores"][0]["share"], 75.0);
+    assert_eq!(r["scores"][0]["met"], false);
+    assert_eq!(r["scores"][1]["held"], 4);
+    assert_eq!(r["met"], false);
+    // Four turns of 100 in at 1.00 and 10 out at 5.00 a million.
+    assert_eq!(r["cost"]["input_tokens"], 400);
+    assert_eq!(r["cost"]["money"]["USD"], "0.000600");
+    // Read back case by case: the wrong one is the first case's second run.
+    let missed = &r["played"][1];
+    assert_eq!(
+        (missed["case"].clone(), missed["run"].clone()),
+        (json!(1), json!(2))
+    );
+    assert_eq!(missed["missed"][0]["score"], "label");
+    let text = spina::evaluate::text(&r);
+    assert!(
+        text.contains("label") && text.contains("3/4") && text.contains("NOT MET"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // An eval reads `case`, and a score `result` too; it names what exists.
+    let bad = |from: &str, to: &str, why: &str| refused(&src.replace(from, to), why);
+    bad(
+        "run classify(text: case.text)",
+        "run classify(text: other.text)",
+        "`other` is not known here",
+    );
+    bad(
+        "answer ok with approve",
+        "answer nope with approve",
+        "nothing asks `nope`",
+    );
+    bad(
+        "run classify(text: case.text)",
+        "run classify(txt: case.text)",
+        "has no input `txt`",
+    );
+    // An eval that scores nothing measures nothing.
+    bad(
+        "  score \"label\": result == case.expected at least 80%\n  score \"a word\": result.words == 1\n",
+        "",
+        "this eval scores nothing",
+    );
+}

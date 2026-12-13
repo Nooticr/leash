@@ -2674,6 +2674,50 @@ judge answered"). `expect event` takes the journal's names: `task.done`,
   test has no answer left to give; a run that ended first fails the test,
   and a role that may not stop the workflow is refused at compile time.
 
+### Evals: how often the models get it right
+
+A test plays the run with the agents written in, and says the program does
+what it is written to do. An `eval` plays it on the real models and
+measures how often they get it right:
+
+```
+eval "the desk sorts each message right" {
+  cases from "evals/messages.json"        // a JSON list, or one JSON value a line
+  run main(subject: case.subject, body: case.body) as support
+  times 3                                 // each case three times
+  answer go with approve                  // what a person answers, as in a test
+  score "kind": result.starts_with(case.kind) at least 90%
+  score "a refund only when one is asked": result.contains("refund") == case.refund
+}
+```
+
+- **`cases`**: `cases from "path"` reads a file beside the program (a JSON
+  list, or one JSON value a line); `cases [ ... ]` writes them in place.
+  Each is `case` where the eval reads it: in what the run is given, in what
+  a person answers, and in the scores.
+- **`answer`**: a run that asks a person is answered as the eval says, and
+  goes on. A question's lines are given in order, the last again once they
+  are used; a question no line answers fails the run.
+- **`score`**: a condition read on `case` and `result`, the value the run
+  returned. A run that did not end done holds no score. `at least N%` is
+  the share of runs it must hold on.
+
+`spina eval <program>` plays every eval (`--eval NAME` one of them),
+`--times N` in place of what each says, `--parallel N` runs side by side.
+For each score it says how many runs it held on; then what the runs cost
+(money, where the agents give a `price`; tokens, read back and written to
+the provider's cache apart) and how long a run took; then each run that
+missed, with why and the journal it left (under `.spina/evals/`, to read
+with `spina status` or `spina explain`). It exits with 1 when a score is
+under its `at least`. `--model MODEL` plays every agent reached over an API
+on that model, to compare two on the same cases; `--out FILE` writes the
+report as JSON. Played on Claude Haiku 5.5, the eval above held both scores
+on its 24 runs and cost 0.0034 dollar.
+
+The compiler holds an eval to what exists: its workflow and the workflow's
+inputs, its role, the questions it answers, scores it names once, and
+expressions that read `case` (and `result`, in a score) and nothing else.
+
 ### What the checks would let through
 
 A test hands a task a right result. After the tests, `spina test` makes

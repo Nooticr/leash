@@ -1462,6 +1462,44 @@ pub struct TestDecl {
     pub line: usize,
 }
 
+/// `eval "name" { ... }`: a workflow played on the real models, once or more
+/// for each case, and scored. Where a test says the program does what it is
+/// written to do, an eval measures how often the models get it right.
+#[derive(Debug, Clone)]
+pub struct EvalDecl {
+    pub name: String,
+    pub workflow: String,
+    /// What each run is given, written with `case`.
+    pub args: Vec<(String, Expr)>,
+    pub role: String,
+    pub cases: EvalCases,
+    /// How many times each case is played.
+    pub times: u32,
+    /// What a person answers, as in a test (`answer review with approve`).
+    pub answers: Vec<(String, String, Option<Expr>)>,
+    /// Each score: its name, the condition read on `case` and `result`, its
+    /// source, and the share of runs it must hold on, if the eval sets one.
+    pub scores: Vec<Score>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum EvalCases {
+    /// `cases from "evals/cases.json"`: a JSON list, or one JSON value a line.
+    File(String),
+    /// `cases [ { ... }, { ... } ]`: written in place.
+    List(Expr),
+}
+
+#[derive(Debug, Clone)]
+pub struct Score {
+    pub name: String,
+    pub cond: Expr,
+    pub src: String,
+    /// `at least 90%`: below that, `spina eval` says so and exits with 1.
+    pub at_least: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct File {
     /// `import "other.spina"`, relative to the importing file.
@@ -1497,6 +1535,7 @@ pub struct File {
     pub policy_gate_lines: Vec<usize>,
     pub workflows: Vec<Workflow>,
     pub tests: Vec<TestDecl>,
+    pub evals: Vec<EvalDecl>,
     /// `tools.lock`, read from beside the program: for each MCP tool that was
     /// locked, the fingerprint of what its server said of it that day. None:
     /// the program has no lock file.
