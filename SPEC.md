@@ -794,7 +794,7 @@ with no server behind them:
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `calc` | `expression: Text`: numbers, `+ - * / %`, `^` (a whole power), brackets; `round(x, places)` (a half away from zero), `floor`, `ceil`, `abs`, `min`, `max`, `sum(a, b, ...)`; dates written `YYYY-MM-DD` (`2027-03-30 + 15` is a date, `2027-04-05 - 2027-03-30` a number of days), `add_days`, `days_between`, `weekday` | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`), or a date, or a day's name. A division with no end is cut after twelve places and ends in `...`. Numbers too large to hold exactly are an error, never a rounded answer |
+| `calc` | `expression: Text`: numbers, `+ - * / %`, `^` (a whole power, -200 to 200: `(1 + 0.0045) ^ -60`), brackets; `round(x, places)` (a half away from zero), `floor`, `ceil`, `abs`, `min`, `max`, `sum(a, b, ...)`; dates written `YYYY-MM-DD` (`2027-03-30 + 15` is a date, `2027-04-05 - 2027-03-30` a number of days), `add_days`, `days_between`, `weekday` | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`), or a date, or a day's name. A division with no end is cut after twelve places and ends in `...`. A power whose exact fraction is too large to hold (`1.0045 ^ 60`, a loan's monthly payment) is held to 24 decimals, which no rounding to cents can tell apart; any other number too large to hold exactly is an error, never a rounded answer |
 | `sum` | `numbers: List<Int>` | `Int` |
 | `word_count` | `text: Text` | `Int` |
 | `char_count` | `text: Text` | `Int` |

@@ -279,6 +279,48 @@ fn apply(a: Num, op: char, b: Num) -> Result<Num, String> {
     out.ok_or_else(|| TOO_LARGE.to_string())
 }
 
+/// The number held to 24 decimals, a half away from zero.
+fn fine(v: Num) -> Result<Num, String> {
+    const SCALE: i128 = 1_000_000_000_000_000_000_000_000;
+    if v.d <= SCALE && SCALE % v.d == 0 {
+        return Ok(v);
+    }
+    // n/d = q + r/d; q * SCALE + r * SCALE / d, without the product of n
+    // and the scale, which would not fit.
+    let (q, r) = (v.n / v.d, v.n % v.d);
+    let d = v.d.unsigned_abs();
+    let mut frac: i128 = 0;
+    let mut rest = r.unsigned_abs();
+    // Ten times the rest, a digit at a time by adding: the rest is below
+    // the lower part, which may be too near the top to take a product.
+    let times = |rest: u128, k: u32| {
+        let (mut sum, mut digit) = (0u128, 0i128);
+        for _ in 0..k {
+            sum += rest;
+            if sum >= d {
+                sum -= d;
+                digit += 1;
+            }
+        }
+        (digit, sum)
+    };
+    for _ in 0..24 {
+        let (digit, next) = times(rest, 10);
+        frac = frac * 10 + digit;
+        rest = next;
+    }
+    if times(rest, 2).0 > 0 {
+        frac += 1;
+    }
+    let sign = if v.n < 0 { -1 } else { 1 };
+    let top = q
+        .checked_mul(SCALE)
+        .ok_or(TOO_LARGE)?
+        .checked_add(sign * frac)
+        .ok_or(TOO_LARGE)?;
+    num(top, SCALE).ok_or_else(|| TOO_LARGE.to_string())
+}
+
 /// Written out: whole when it is whole, an exact decimal when it has one,
 /// and otherwise cut after twelve places, with `...` to say it goes on.
 fn written(v: Num) -> String {
@@ -471,11 +513,25 @@ fn calc(src: &str, reads: &Value) -> Result<String, String> {
             let b = n(base, "`^`")?;
             let e = n(self.power(depth + 1)?, "`^`")?;
             let e = whole(&e)
-                .filter(|e| (0..=200).contains(e))
-                .ok_or("a power is a whole number from 0 to 200")?;
+                .filter(|e| (-200..=200).contains(e))
+                .ok_or("a power is a whole number from -200 to 200")?;
             let mut out = Num { n: 1, d: 1 };
-            for _ in 0..e {
-                out = apply(out, '*', b)?;
+            let mut held = false;
+            for _ in 0..e.abs() {
+                out = match apply(out, '*', b) {
+                    Ok(v) if !held => v,
+                    Ok(v) => fine(v)?,
+                    // `1.0045 ^ 60` has a lower part of 200^60: past what a
+                    // fraction holds. Held to 24 decimals from there on,
+                    // which no rounding to cents or rates can tell apart.
+                    Err(_) => {
+                        held = true;
+                        apply(fine(out)?, '*', fine(b)?).and_then(fine)?
+                    }
+                };
+            }
+            if e < 0 {
+                out = apply(Num { n: 1, d: 1 }, '/', out)?;
             }
             Ok(V::N(out))
         }
@@ -791,6 +847,16 @@ mod math_tests {
             ("€12.50 * 2", "25"),
             ("12 * 899", "10788"),
             ("10 / 4", "2.5"),
+            // A loan's monthly payment: the power is past an exact fraction.
+            (
+                "round(120000 * 0.0045 / (1 - 1 / (1.0045 ^ 60)), 2)",
+                "2286.6",
+            ),
+            (
+                "round(120000 * 0.0045 / (1 - (1 + 0.0045) ^ -60), 2)",
+                "2286.6",
+            ),
+            ("round(1.0045 ^ 200, 6)", "2.454642"),
         ] {
             assert_eq!(c(e).as_deref(), Ok(want), "{e}");
         }
