@@ -52,9 +52,10 @@ calendar (days since an epoch and back), month names, CSV rows, a JSON
 escaper and five JSON writers. All of that is now part of the language:
 `.to_cents`, `.to_money`, `.is_digits`, `.is_decimal(2)`, `.without(" ,.")`,
 `.to_date`, `.add_days`, `days_between`, `csv_rows`, `json_at`, `labelled`,
-`.sum_by`, `.find`, `.div_round`, records written with `.to_json`, files read
-with `read(...)` (PDF and Word included), and IBANs checked with `.is_iban`
-and `.to_iban`.
+`.sum_by`, `.find`, `.div_round`, records written with `.to_json`, records
+read with `OrderLine.from_csv(...)`, `.currencies`, files read with
+`read(...)` (PDF and Word included), and IBANs checked with `.is_iban` and
+`.to_iban`.
 
 `spina-lib/` is the agent's program with those helpers replaced by the
 language's own, and nothing else changed:
@@ -62,10 +63,13 @@ language's own, and nothing else changed:
 | | Lines |
 |---|---|
 | `spina/main.spina`, as the agent wrote it | 564 |
-| `spina-lib/main.spina` | 438 |
+| `spina-lib/main.spina` | 412 |
 
-On the same engine both play the same way. See the runs in `runs/spina-new.jsonl`
-and `runs/spina-lib.jsonl`: 5 runs each to the end, every mark right except the
-note. Every model task is also now offered `calc` by default, but that does
+On the same engine both play the same way (`runs/spina-new.jsonl`,
+`runs/spina-lib.jsonl`). The original was played 5 times to the end. The
+shortened versions were played 15 times to the end, at 466, 438 and 412 lines.
+All 20 runs ended done with every mark right except the note, but one: in a
+438-line run the model read "Terms: 2% 10 days" as no discount, and the
+program's checks let that through. Every model task is also now offered `calc` by default, but that does
 not fix the note on its own. The program's memo check still refuses any
 figure the facts don't give, so it needs race 1's `worked_out` change.

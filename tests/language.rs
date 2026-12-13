@@ -12980,3 +12980,45 @@ fn refused_at_run(e: &str) {
     let reports = p.test();
     assert!(reports.iter().any(|r| !r.failures.is_empty()), "read: {e}");
 }
+
+#[test]
+fn records_are_read_from_csv_and_json_by_their_field_names() {
+    plays(
+        r#"type Recv { po: Text, item: Text, qty_received: Int }
+type Rates { EUR: Int, GBP: Int }
+type Kind = "invoice" | "credit_note"
+type Row { kind: Kind, paid: Bool, note: Text? }
+
+workflow main() -> Text {
+  let rs = Recv.from_csv("po,item,qty_received,extra\nPO-1,BX,4,x\nPO-2,\"A, B\",7,y\n")
+  let r = Rates.from_json("\{\"EUR\": 100, \"GBP\": 117\}")
+  let k = Row.from_csv("Kind,Paid\ninvoice,yes\n")
+  return "{rs.len} {rs.sum_by(x => x.qty_received)} {rs.at(2).item} {r.GBP} {k.at(1).paid} {k.at(1).note ?? "-"} {"£1,340.00 (EUR 1,567.80)".currencies.join("+")}"
+}
+
+test "read" {
+  run main()
+  expect result == "2 11 A, B 117 true - GBP+EUR"
+}
+"#,
+    );
+    let wrong = |body: &str, why: &str| {
+        refused(
+            &format!("type R {{ a: Int, b: List<Text> }}\nworkflow main() -> Text {{\n  let v = {body}\n  return \"{{v}}\"\n}}\n"),
+            why,
+        )
+    };
+    wrong("R.from_csv(\"a\\n1\\n\").len", "`R.b` is a List<Text>");
+    wrong("Nope.from_json(\"\\{\\}\")", "type `Nope` is not declared");
+    // A cell that is not what its field is: said, with the row.
+    let p = accepted(
+        "type R { a: Int }\nworkflow main() -> Text {\n  let rs = R.from_csv(\"a\\nseven\\n\")\n  return \"{rs.len}\"\n}\n\ntest \"t\" {\n  run main()\n  expect done\n}\n",
+    );
+    let failures: Vec<String> = p.test().into_iter().flat_map(|r| r.failures).collect();
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.contains("row 1, `a`: `seven` is not a whole number")),
+        "{failures:?}"
+    );
+}

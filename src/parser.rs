@@ -5086,6 +5086,22 @@ impl<'s> Parser<'s> {
                     .next()
                     .and_then(|n| n.chars().next())
                     .is_some_and(|c| c.is_uppercase());
+                // `OrderLine.from_csv(text)`, `Rates.from_json(text)`: values of
+                // a type read out of a file's text, field by field.
+                if upper
+                    && self.is_sym(".")
+                    && matches!(self.peek_n(1), Tok::Ident(m) if m == "from_csv" || m == "from_json")
+                    && matches!(self.peek_n(2), Tok::Sym("("))
+                {
+                    self.bump();
+                    let Tok::Ident(how) = self.bump() else {
+                        unreachable!()
+                    };
+                    self.expect_sym("(")?;
+                    let text = self.expr()?;
+                    self.expect_sym(")")?;
+                    return Ok(Expr::Rule(how, vec![Expr::Lit(Value::String(name)), text]));
+                }
                 if upper && self.is_sym("{") {
                     self.bump();
                     let mut items = vec![];

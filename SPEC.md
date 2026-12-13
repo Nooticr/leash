@@ -1500,6 +1500,8 @@ functions of the language do the rest:
 | `labelled(text, label)` | `Text?`: what follows a label on the first line that starts with it: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"` |
 | `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
+| `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
+| `T.from_json(text)` | `T`: a JSON text as a value of a type, held to it: `Rates.from_json(read("rates.json"))` |
 
 A program's own `fn` of the same name comes first (`range`, `min` and `max`
 cannot be taken).
@@ -1511,7 +1513,7 @@ name comes first.
 
 | On | Asks | Turns into |
 |---|---|---|
-| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`) |
+| text | `.is_empty`, `.is_blank`, `.is_digits`, `.is_decimal(places)` (`"18.50".is_decimal(2)`), `.is_int`, `.is_number` (any written number, `"1 060,00 €"`), `.is_date` (`YYYY-MM-DD`, a real day), `.is_email`, `.is_url`, `.is_upper`, `.is_lower` | `.to_int` (`Int?`), `.to_cents` (`Int?`, as `scaled(t, 2)`), `.to_scaled(places)` (`Int?`), `.to_date` (`Text?`, as `date_in`), `.to_upper`, `.to_lower`, `.to_words`, `.to_chars`, `.digits` (the digits alone), `.without(chars)` (`"1'060,00".without("',")`), `.trim_start`, `.trim_end`, `.strip_prefix(p)` / `.strip_suffix(s)` (`Text?`), `.find(t)` (`Int?`, from 1), `.count_of(t)`, `.repeat(n)`, `.labelled(label)` (`Text?`), `.currencies` (`List<Text>`: the currencies it mentions, by code: `"£1,340.00 (EUR 1,567.80)"` gives `["GBP", "EUR"]`) |
 | date (a text `YYYY-MM-DD`) | | `.add_days(n)`, `.days_until(other)` (`Int`), `.weekday` |
 | IBAN (a text) | `.is_iban` (its country's length and its check digits, mod 97) | `.to_iban` (`Text?`: the first IBAN a text writes, checked, compact: `"Pay to: de89 3704 0044 0532 0130 00"` is `"DE89370400440532013000"`), `.iban_country`, `.iban_printed` (in groups of four) |
 | `Int` | `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)`, `.to_decimal(places)`, `.to_grouped(places)`, `.to_money` (cents written `"4,920.09"`), `.padded(width)` |

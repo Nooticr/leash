@@ -1862,6 +1862,52 @@ impl<'a> Typer<'a> {
             {
                 self.agent_made(name, args, &[], scopes, locals, line)
             }
+            Expr::Rule(name, args)
+                if matches!(name.as_str(), "from_csv" | "from_json")
+                    && matches!(args.first(), Some(Expr::Lit(serde_json::Value::String(_)))) =>
+            {
+                let Some(Expr::Lit(serde_json::Value::String(t))) = args.first() else {
+                    unreachable!()
+                };
+                if let Some(text) = args.get(1) {
+                    let got = self.expr(text, scopes, locals, line);
+                    self.fits(&got, &Type::Text, line, &format!("what `{t}.{name}` reads"));
+                }
+                let ok = match self.f.type_decl(t) {
+                    Some(d)
+                        if d.params.is_empty() && d.variants.is_empty() && d.choices.is_empty() =>
+                    {
+                        if name == "from_csv" {
+                            for (f, ty) in &d.fields {
+                                if crate::expr::from_cell(&Type::Text, "", ty, self.f).is_none() {
+                                    self.err(
+                                        line,
+                                        format!("`{t}.{f}` is {}: a CSV column gives a text, a whole number, a yes or no, or none", article(ty)),
+                                    );
+                                }
+                            }
+                        }
+                        true
+                    }
+                    Some(_) => {
+                        self.err(
+                            line,
+                            format!("`{t}.{name}` makes records: `{t}` is not a record type"),
+                        );
+                        false
+                    }
+                    None => {
+                        self.err(line, format!("type `{t}` is not declared"));
+                        false
+                    }
+                };
+                let one = Type::Named(t.clone());
+                match (ok, name.as_str()) {
+                    (false, _) => None,
+                    (true, "from_csv") => Some(Type::List(Box::new(one))),
+                    (true, _) => Some(one),
+                }
+            }
             Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
                 let f = crate::math::function(name).expect("just asked");
                 for (i, a) in args.iter().enumerate() {

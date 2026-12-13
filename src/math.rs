@@ -79,6 +79,9 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs" },
     Function { name: "files", params: &[("pattern", Text)], gives: TextList, says: "the paths of the program's files that match a pattern, * for any characters: files(\"data/invoices/*\")" },
     Function { name: "file_exists", params: &[("path", Text)], gives: Bool, says: "whether a file or folder of the program's directory exists" },
+    // `T.from_csv(text)` and `T.from_json(text)`, as the parser writes them.
+    Function { name: "from_csv", params: &[("type", Text), ("text", Text)], gives: Any, says: "the rows of a CSV text as values of a type, each field from the column of its name: `OrderLine.from_csv(read(\"data/orders.csv\"))`" },
+    Function { name: "from_json", params: &[("type", Text), ("text", Text)], gives: Any, says: "a JSON text as a value of a type: `Rates.from_json(json_at(text, \"to_eur_per_100\") ?? \"{}\")`" },
 ];
 
 /// The functions that read the program's files, each with the engine's

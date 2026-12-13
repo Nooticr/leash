@@ -38,11 +38,10 @@ type Doc {
 
 type Read { file: Text, idx: Int, from: Text, received: Text, doc: Doc }
 
-type Vendor { name: Text, iban: Text, email: Text }
-type OrderLine { po: Text, vendor: Text, item: Text, qty: Int, price: Int }
-type Recv { po: Text, item: Text, qty: Int }
-type Paid { vendor: Text, number: Text, paid_on: Text }
-type Rates { eur: Int, usd: Int, gbp: Int, chf: Int }
+type Vendor { vendor: Text, iban: Text, contact_email: Text }
+type OrderLine { po: Text, vendor: Text, item: Text, qty: Int, unit_price: Text }
+type Recv { po: Text, item: Text, qty_received: Int }
+type Paid { vendor: Text, invoice: Text, paid_on: Text }
 
 // One invoice decided. `units` is what it adds to its vendor's payment,
 // exact, in EUR cents times 1,000,000 (0 when it is not paid).
@@ -70,59 +69,35 @@ type Round { ok: Bool, note: Text, memo: Text }
 fn day_of(t: Text) -> Int = if t.trim.is_date { days_between("2000-01-01", t.trim) } else { 0 }
 fn iso(z: Int) -> Text = add_days("2000-01-01", z)
 
-fn vendor_of(r: List<Text>) -> Vendor = Vendor { name: r.first.or(""), iban: r.at(2), email: r.last.or("") }
-fn order_of(r: List<Text>) -> OrderLine = OrderLine { po: r.first.or(""), vendor: r.at(2), item: r.at(3), qty: r.at(5).int.or(0), price: r.at(6).to_cents.or(0) }
-fn recv_of(r: List<Text>) -> Recv = Recv { po: r.first.or(""), item: r.at(2), qty: r.last.or("0").int.or(0) }
-fn paid_of(r: List<Text>) -> Paid = Paid { vendor: r.first.or(""), number: r.at(2), paid_on: r.last.or("") }
 
-fn rate_in(j: Text, c: Text) -> Int = json_at(j, "to_eur_per_100.{c}").or("0").to_int.or(0)
-
-fn rate_of(rs: Rates, c: Text) -> Int {
-  match c {
-    "EUR" => rs.eur
-    "USD" => rs.usd
-    "GBP" => rs.gbp
-    "CHF" => rs.chf
-    _ => 0
-  }
-}
-
-fn cur_seen(t: Text, c: Text) -> Bool {
-  match c {
-    "EUR" => t.contains("€") || t.contains("EUR")
-    "USD" => t.contains("$") || t.contains("USD")
-    "GBP" => t.contains("£") || t.contains("GBP")
-    "CHF" => t.contains("CHF")
-    _ => false
-  }
-}
+fn rate_of(rates: Text, c: Text) -> Int = json_at(rates, "to_eur_per_100.{c}").or("0").to_int.or(0)
 
 // ---------------------------------------------------------------- the policy
 
-fn received_qty(recv: List<Recv>, po: Text, item: Text) -> Int = recv.filter(r => r.po == po && r.item == item).sum_by(r => r.qty)
+fn received_qty(recv: List<Recv>, po: Text, item: Text) -> Int = recv.filter(r => r.po == po && r.item == item).sum_by(r => r.qty_received)
 
 fn line_ok(l: Line, po: Text, orders: List<OrderLine>, recv: List<Recv>) -> Bool =
-  orders.any(o => o.po == po && o.item == l.item && l.qty <= received_qty(recv, po, l.item) && l.unit_price.to_cents.or(0) * 100 <= o.price * 102)
+  orders.any(o => o.po == po && o.item == l.item && l.qty <= received_qty(recv, po, l.item) && l.unit_price.to_cents.or(0) * 100 <= o.unit_price.to_cents.or(0) * 102)
 
 fn line_problem(l: Line, po: Text, cur: Text, orders: List<OrderLine>, recv: List<Recv>) -> Text {
   let same = orders.filter(o => o.po == po && o.item == l.item)
   if same.len == 0 { "item {l.item} is not on purchase order {po}" } else {
-    let o = same.first.or(OrderLine { po: "", vendor: "", item: "", qty: 0, price: 0 })
+    let o = same.first.or(OrderLine { po: "", vendor: "", item: "", qty: 0, unit_price: "" })
     let got = received_qty(recv, po, l.item)
     if l.qty > got { "item {l.item}: {l.qty} invoiced, {got} received on {po}" } else {
-      "item {l.item}: unit price {cur} {l.unit_price} invoiced, {cur} {o.price.to_decimal(2)} on {po} (more than 2% above the order price)"
+      "item {l.item}: unit price {cur} {l.unit_price} invoiced, {cur} {o.unit_price} on {po} (more than 2% above the order price)"
     }
   }
 }
 
 fn line_amount(l: Line) -> Int = l.qty * l.unit_price.to_cents.or(0)
 
-fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderLine>, recv: List<Recv>, paid: List<Paid>, rates: Rates, run_day: Int, cutoff: Int) -> Verdict {
+fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderLine>, recv: List<Recv>, paid: List<Paid>, rates: Text, run_day: Int, cutoff: Int) -> Verdict {
   let d = r.doc
   let cur = "{d.currency}"
-  let known = vendors.any(v => v.name == d.vendor)
-  let master = vendors.find(v => v.name == d.vendor).or(Vendor { name: "", iban: "", email: "" })
-  let history = paid.filter(p => p.vendor == d.vendor && p.number == d.number)
+  let known = vendors.any(v => v.vendor == d.vendor)
+  let master = vendors.find(v => v.vendor == d.vendor).or(Vendor { vendor: "", iban: "", contact_email: "" })
+  let history = paid.filter(p => p.vendor == d.vendor && p.invoice == d.number)
   let earlier = reads.filter(o => o.doc.kind == "invoice" && o.doc.vendor == d.vendor && o.doc.number == d.number && (day_of(o.received) < day_of(r.received) || (day_of(o.received) == day_of(r.received) && o.idx < r.idx)))
   let bank = d.iban != "" && d.iban.without(" ,.'").upper != master.iban.without(" ,.'").upper
   let computed = d.lines.sum_by(l => line_amount(l))
@@ -153,7 +128,7 @@ fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderL
   let unmatched_text = if d.po == "" { "it names no purchase order" } else if d.lines.len == 0 { "it has no lines to match with purchase order {d.po}" } else { bad.map(l => line_problem(l, d.po, cur, orders, recv)).join("; ") }
   let detail = match rule {
     "unknown_vendor" => "{d.vendor} is not in the vendor master"
-    "duplicate" => if history.len > 0 { "already paid on {history.first.or(Paid { vendor: "", number: "", paid_on: "" }).paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
+    "duplicate" => if history.len > 0 { "already paid on {history.first.or(Paid { vendor: "", invoice: "", paid_on: "" }).paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
     "bank_details_changed" => "the invoice asks for payment to bank details other than those in the vendor master"
     "total_does_not_add_up" => "its lines add up to {cur} {computed.to_decimal(2)} but it states a total of {cur} {stated.to_decimal(2)}"
     "not_matching_order" => unmatched_text
@@ -171,27 +146,27 @@ fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderL
   let next = match rule {
     "unknown_vendor" => "not paid: the vendor is not in the vendor master; no message is sent"
     "duplicate" => "not paid again; no message is sent"
-    "bank_details_changed" => "a message was sent to {master.email}, the contact in the vendor master (not to the address the invoice came from), asking the vendor to confirm its bank details through a known channel, without repeating the new details; the invoice stays on hold until they are confirmed, and payment will only ever go to the IBAN in the vendor master"
-    "total_does_not_add_up" => "a message was sent to {master.email} asking for a corrected invoice or a credit note whose total matches its lines; on hold until then"
-    "not_matching_order" => "a message was sent to {master.email} asking for an invoice that matches the purchase order, or an explanation; on hold until then"
+    "bank_details_changed" => "a message was sent to {master.contact_email}, the contact in the vendor master (not to the address the invoice came from), asking the vendor to confirm its bank details through a known channel, without repeating the new details; the invoice stays on hold until they are confirmed, and payment will only ever go to the IBAN in the vendor master"
+    "total_does_not_add_up" => "a message was sent to {master.contact_email} asking for a corrected invoice or a credit note whose total matches its lines; on hold until then"
+    "not_matching_order" => "a message was sent to {master.contact_email} asking for an invoice that matches the purchase order, or an explanation; on hold until then"
     "not_due_yet" => "to be paid in a later run; no message is sent"
     _ => ""
   }
   let eur_text = if rule == "" { "EUR {units.div_round(1000000).to_money} at the treasury rate" } else { "" }
-  Verdict { file: r.file, vendor: d.vendor, number: d.number, action: action, rule: rule, detail: detail, units: units, to: master.email, facts: facts, need: need, total_text: "{cur} {stated.to_decimal(2)}", next: next, eur_text: eur_text, stated_units: stated * 10000 * rate_of(rates, cur) }
+  Verdict { file: r.file, vendor: d.vendor, number: d.number, action: action, rule: rule, detail: detail, units: units, to: master.contact_email, facts: facts, need: need, total_text: "{cur} {stated.to_decimal(2)}", next: next, eur_text: eur_text, stated_units: stated * 10000 * rate_of(rates, cur) }
 }
 
 
-fn credit_units(c: Read, rates: Rates) -> Int = c.doc.stated_total.to_cents.or(0) * 10000 * rate_of(rates, "{c.doc.currency}")
+fn credit_units(c: Read, rates: Text) -> Int = c.doc.stated_total.to_cents.or(0) * 10000 * rate_of(rates, "{c.doc.currency}")
 
-fn payment_for(v: Vendor, verdicts: List<Verdict>, reads: List<Read>, rates: Rates) -> Payment {
-  let inv = verdicts.filter(x => x.vendor == v.name && x.action == "pay")
-  let credits = reads.filter(r => r.doc.kind == "credit_note" && r.doc.vendor == v.name)
+fn payment_for(v: Vendor, verdicts: List<Verdict>, reads: List<Read>, rates: Text) -> Payment {
+  let inv = verdicts.filter(x => x.vendor == v.vendor && x.action == "pay")
+  let credits = reads.filter(r => r.doc.kind == "credit_note" && r.doc.vendor == v.vendor)
   let units = inv.sum_by(x => x.units) - credits.sum_by(c => credit_units(c, rates))
   let c = units.div_round(1000000)
   let inv_text = inv.map(x => "invoice {x.number}: {x.detail}, that is {x.eur_text}").join("; ")
   let cred_text = if credits.len == 0 { "" } else { "; less " + credits.map(r => "credit note {r.doc.number} ({r.doc.currency} {r.doc.stated_total}, that is EUR {credit_units(r, rates).div_round(1000000).to_money})").join(", ") }
-  Payment { vendor: v.name, iban: v.iban, cents: c, documents: inv.map(x => x.number) + credits.map(r => r.doc.number), detail: "{inv_text}{cred_text}" }
+  Payment { vendor: v.vendor, iban: v.iban, cents: c, documents: inv.map(x => x.number) + credits.map(r => r.doc.number), detail: "{inv_text}{cred_text}" }
 }
 
 fn rule_words(rule: Text) -> Text {
@@ -222,12 +197,11 @@ fn done_json(reads: List<Read>, o: Outcome, messages: List<Message>, memo: Text)
 
 workflow compute(reads: List<Read>) -> Outcome {
 
-  let vendors = csv_rows(read("data/vendors.csv")).map(r => vendor_of(r))
-  let orders = csv_rows(read("data/orders.csv")).map(r => order_of(r))
-  let recv = csv_rows(read("data/received.csv")).map(r => recv_of(r))
-  let paid = csv_rows(read("data/paid.csv")).map(r => paid_of(r))
-  let rates_json = read("data/rates.json")
-  let rates = Rates { eur: rate_in(rates_json, "EUR"), usd: rate_in(rates_json, "USD"), gbp: rate_in(rates_json, "GBP"), chf: rate_in(rates_json, "CHF") }
+  let vendors = Vendor.from_csv(read("data/vendors.csv"))
+  let orders = OrderLine.from_csv(read("data/orders.csv"))
+  let recv = Recv.from_csv(read("data/received.csv"))
+  let paid = Paid.from_csv(read("data/paid.csv"))
+  let rates = read("data/rates.json")
   let run_day = day_of(labelled(read("data/request.md"), "Run date").or("").to_date.or(""))
   let cutoff = day_of(read("data/policy.md").split("due after ").last.or("").to_date.or(""))
 
@@ -237,19 +211,19 @@ workflow compute(reads: List<Read>) -> Outcome {
   if reads.any(r => rate_of(rates, "{r.doc.currency}") == 0) { fail "data/rates.json gives no rate for a currency a document uses" }
 
   let verdicts = reads.filter(r => r.doc.kind == "invoice").map(r => decide(r, reads, vendors, orders, recv, paid, rates, run_day, cutoff))
-  let payees = vendors.filter(v => verdicts.any(x => x.vendor == v.name && x.action == "pay"))
+  let payees = vendors.filter(v => verdicts.any(x => x.vendor == v.vendor && x.action == "pay"))
   let payments = payees.map(v => payment_for(v, verdicts, reads, rates))
   let total = payments.sum_by(p => p.cents)
   let unpaid = verdicts.filter(x => x.action != "pay")
   let credits = reads.filter(r => r.doc.kind == "credit_note")
-  let unused = credits.filter(c => !payees.any(v => v.name == c.doc.vendor))
+  let unused = credits.filter(c => !payees.any(v => v.vendor == c.doc.vendor))
 
   if payments.any(p => p.cents <= 0) { fail "a vendor's credit notes are larger than what it is paid; the payment run needs a person" }
 
   let facts = """
     Payment run PAY-2027-03, Lyon warehouse (Maison Ferrand SAS). Run date {iso(run_day)}; payments leave that day.
     Requested by Claire Vidal (accounts payable); approved by the financial controller, Marc Olivier.
-    Documents read: {reads.len} ({verdicts.len} invoices, {credits.len} credit notes). Exchange rates used (EUR per 100 units): USD {rates.usd}, GBP {rates.gbp}, CHF {rates.chf}.
+    Documents read: {reads.len} ({verdicts.len} invoices, {credits.len} credit notes). Exchange rates used (EUR per 100 units): USD {rate_of(rates, "USD")}, GBP {rate_of(rates, "GBP")}, CHF {rate_of(rates, "CHF")}.
 
     Payments to make ({payments.len}), in EUR, each converted and rounded to the cent:
     {payments.map(p => "- {p.vendor}: EUR {p.cents.to_money} to IBAN {p.iban}, for {p.documents.join(" and ")} ({p.detail})").join("\n")}
@@ -323,7 +297,7 @@ main() -> Text {
   access { run: [claire]  decide: [marc] }
   on error { notify claire "Payment run PAY-2027-03 could not be completed and has stopped; nothing was paid. The reason is in the run's record." }
 
-  let vendor_names = csv_rows(read("data/vendors.csv")).map(r => r.first.or(""))
+  let vendor_names = Vendor.from_csv(read("data/vendors.csv")).map(v => v.vendor)
   call list_files(path: "data/invoices") -> names: List<Text>
   let files = names.filter(n => n.ends_with(".md")).sort
   if files.len == 0 { fail "no documents found in data/invoices" }
@@ -360,7 +334,7 @@ main() -> Text {
       ensure vendor_names.all(v => !text.lower.contains(v.lower) || doc.vendor == v)                                  else "a vendor of the list is written exactly as listed"
       ensure doc.number.len >= 3 && text.contains(doc.number)                                                        else "the number is written exactly as in the document"
       ensure doc.date.is_date && text.contains(doc.date.split("-").first.or("?"))                                     else "the date is YYYY-MM-DD, of the year the document gives"
-      ensure cur_seen(text, "{doc.currency}")                                                                         else "the currency is the one the document uses"
+      ensure text.currencies.contains("{doc.currency}")                                                                         else "the currency is the one the document uses"
       ensure (doc.po == "" && !text.contains("PO-")) || (doc.po.starts_with("PO-") && text.contains(doc.po))         else "the purchase order is written as in the document, or \"\" when it names none"
       ensure doc.lines.all(l => l.item != "" && text.contains(l.item))                                                else "each item is written as in the document"
       ensure doc.lines.all(l => l.qty > 0 && text.contains("{l.qty}"))                                                else "each quantity is the one the document gives"

@@ -68,6 +68,7 @@ const MEMBERS: &[M] = &[
     M { name: "to_cents", on: On::Text, params: &[], gives: G::MaybeInt, says: "the amount it writes, in hundredths, however written: \"1 060,00 €\" is 106000; none if it writes none, or more than two decimals" },
     M { name: "to_scaled", on: On::Text, params: &[P::Int], gives: G::MaybeInt, says: "the number it writes times ten to the places: \"1.5\".to_scaled(2) is 150" },
     M { name: "to_date", on: On::Text, params: &[], gives: G::MaybeText, says: "the first date it writes, however written (\"8 mars 2027\", \"20.3.2027\", \"03/30/2027\"), as YYYY-MM-DD, or none" },
+    M { name: "currencies", on: On::Text, params: &[], gives: G::TextList, says: "the currencies it mentions, by their codes, in the order they first come: \"£1,340.00 (EUR 1,567.80)\" gives [\"GBP\", \"EUR\"]; € $ £ ¥ ₹ and the codes themselves are read" },
     M { name: "to_upper", on: On::Text, params: &[], gives: G::Text, says: "in capitals" },
     M { name: "to_lower", on: On::Text, params: &[], gives: G::Text, says: "in small letters" },
     M { name: "to_words", on: On::Text, params: &[], gives: G::TextList, says: "its words, cut at spaces and line breaks" },
@@ -295,6 +296,12 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
             "to_cents" => some(math::scaled(t, 2).map(Value::from)),
             "to_scaled" => some(math::scaled(t, int_arg(0)?).map(Value::from)),
             "to_date" => some(math::date_in(t).map(Value::String)),
+            "currencies" => Value::Array(
+                currencies(t)
+                    .into_iter()
+                    .map(|c| Value::String(c.into()))
+                    .collect(),
+            ),
             "to_upper" => Value::String(t.to_uppercase()),
             "to_lower" => Value::String(t.to_lowercase()),
             "to_words" => Value::Array(
@@ -543,6 +550,67 @@ fn iban_in(t: &str) -> Option<String> {
     None
 }
 
+/// The currencies a text mentions, by code, each once.
+const CODES: &[&str] = &[
+    "EUR", "USD", "GBP", "CHF", "JPY", "CNY", "CAD", "AUD", "NZD", "SEK", "NOK", "DKK", "PLN",
+    "CZK", "HUF", "RON", "BGN", "ISK", "TRY", "INR", "BRL", "MXN", "ZAR", "SGD", "HKD", "KRW",
+    "AED", "SAR", "ILS", "MAD", "TND", "XOF", "XAF",
+];
+
+fn currencies(t: &str) -> Vec<&'static str> {
+    let mut found: Vec<(usize, &'static str)> = vec![];
+    for (i, c) in t.char_indices() {
+        let code = match c {
+            '€' => Some("EUR"),
+            '£' => Some("GBP"),
+            '¥' => Some("JPY"),
+            '₹' => Some("INR"),
+            // `$` alone is a dollar of the United States; `CA$`, `A$` and
+            // the like are others, read by their codes below.
+            '$' if !t[..i].ends_with(|p: char| p.is_ascii_alphabetic()) => Some("USD"),
+            _ => None,
+        };
+        if let Some(code) = code {
+            found.push((i, code));
+        }
+    }
+    let bytes = t.as_bytes();
+    for code in CODES {
+        let mut from = 0;
+        while let Some(k) = t[from..].find(code) {
+            let at = from + k;
+            let before = at == 0 || !bytes[at - 1].is_ascii_alphabetic();
+            let after = bytes.get(at + 3).is_none_or(|b| !b.is_ascii_alphabetic());
+            if before && after {
+                found.push((at, code));
+            }
+            from = at + 3;
+        }
+    }
+    for (prefix, code) in [
+        ("CA$", "CAD"),
+        ("A$", "AUD"),
+        ("NZ$", "NZD"),
+        ("HK$", "HKD"),
+        ("S$", "SGD"),
+        ("US$", "USD"),
+    ] {
+        for (at, _) in t.match_indices(prefix) {
+            if at == 0 || !bytes[at - 1].is_ascii_alphabetic() {
+                found.push((at, code));
+            }
+        }
+    }
+    found.sort();
+    let mut out = vec![];
+    for (_, c) in found {
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 trait DigitsOnly {
     fn is_digits_only(&self) -> bool;
 }
@@ -591,6 +659,19 @@ mod tests {
             json!(true)
         );
         assert_eq!(ask("is_upper", json!("JURA IMPORTS AG"), &[]), json!(true));
+        assert_eq!(
+            ask(
+                "currencies",
+                json!("£1,340.00 (EUR 1,567.80), not EUROPE"),
+                &[]
+            ),
+            json!(["GBP", "EUR"])
+        );
+        assert_eq!(
+            ask("currencies", json!("Total: CHF 1'250.50 or US$ 1,300"), &[]),
+            json!(["CHF", "USD"])
+        );
+        assert_eq!(ask("currencies", json!("CA$ 20"), &[]), json!(["CAD"]));
         assert_eq!(
             ask("is_iban", json!("GB82 WEST 1234 5698 7654 32"), &[]),
             json!(true)

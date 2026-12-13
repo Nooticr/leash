@@ -711,6 +711,9 @@ pub fn eval(
                         .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
                         .map_err(|e| format!("`{name}`: {e}"))?
                 }
+                None if matches!(name.as_str(), "from_csv" | "from_json") => {
+                    from_text(name, &given, env.file)?
+                }
                 None => crate::math::call(name, &given)?,
             }
         }
@@ -1145,6 +1148,82 @@ pub fn eval(
 
 /// Does a value have the declared type? This is what makes an output "typed":
 /// the runtime checks it before any `ensure` reads it.
+/// One CSV cell as a value of a field's type; None when the type is not
+/// one a cell can give. (Asked by the types pass with an empty cell, to know
+/// whether the type is one of them.)
+pub fn from_cell(_: &Type, cell: &str, ty: &Type, f: &File) -> Option<Result<Value, String>> {
+    let c = cell.trim();
+    Some(match ty {
+        Type::Optional(inner) if c.is_empty() => {
+            from_cell(&Type::Text, "", inner, f)?.ok()?;
+            Ok(Value::Null)
+        }
+        Type::Optional(inner) => return from_cell(&Type::Text, c, inner, f),
+        Type::Text | Type::Url => Ok(Value::String(cell.to_string())),
+        Type::Int => c
+            .parse::<i64>()
+            .map(Value::from)
+            .map_err(|_| format!("`{c}` is not a whole number")),
+        Type::Bool => match c.to_lowercase().as_str() {
+            "true" | "yes" | "y" | "1" | "oui" | "ja" => Ok(Value::Bool(true)),
+            "false" | "no" | "n" | "0" | "non" | "nein" | "" => Ok(Value::Bool(false)),
+            _ => Err(format!("`{c}` is not a yes or a no")),
+        },
+        // One of a few texts: held to them by `conform`.
+        Type::Named(n) if f.type_decl(n).is_some_and(|d| !d.choices.is_empty()) => {
+            Ok(Value::String(c.to_string()))
+        }
+        _ => return None,
+    })
+}
+
+/// `T.from_csv(text)` and `T.from_json(text)`.
+fn from_text(how: &str, given: &[Value], f: &File) -> Result<Value, String> {
+    let t = given[0].as_str().unwrap_or("");
+    let text = given.get(1).and_then(Value::as_str).unwrap_or("");
+    let ty = Type::Named(t.to_string());
+    let decl = f
+        .type_decl(t)
+        .ok_or_else(|| format!("type `{t}` is not declared"))?;
+    if how == "from_json" {
+        let v: Value = serde_json::from_str(text)
+            .map_err(|e| format!("`{t}.from_json`: the text is not JSON: {e}"))?;
+        conform(&v, &ty, f).map_err(|e| format!("`{t}.from_json`: {e}"))?;
+        return Ok(v);
+    }
+    let rows = crate::math::csv(text);
+    let Some((header, body)) = rows.split_first() else {
+        return Ok(Value::Array(vec![]));
+    };
+    let key = |h: &str| h.trim().to_lowercase().replace([' ', '-'], "_");
+    let columns: Vec<String> = header.iter().map(|h| key(h)).collect();
+    let mut out = vec![];
+    for (n, row) in body.iter().enumerate() {
+        let mut obj = Map::new();
+        for (field, fty) in &decl.fields {
+            let at = columns.iter().position(|c| *c == key(field));
+            let cell = match at {
+                Some(i) => row.get(i).map(String::as_str).unwrap_or(""),
+                None if matches!(fty, Type::Optional(_)) => "",
+                None => {
+                    return Err(format!(
+                        "`{t}.from_csv`: no column `{field}` (the columns are {})",
+                        header.join(", ")
+                    ))
+                }
+            };
+            let v = from_cell(&Type::Text, cell, fty, f)
+                .unwrap_or_else(|| Err(format!("a column gives no {}", type_name(fty))))
+                .map_err(|e| format!("`{t}.from_csv`, row {}, `{field}`: {e}", n + 1))?;
+            obj.insert(field.clone(), v);
+        }
+        let v = Value::Object(obj);
+        conform(&v, &ty, f).map_err(|e| format!("`{t}.from_csv`, row {}: {e}", n + 1))?;
+        out.push(v);
+    }
+    Ok(Value::Array(out))
+}
+
 pub fn conform(v: &Value, t: &Type, f: &File) -> Result<(), String> {
     let ok = match t {
         Type::Text => v.is_string(),

@@ -660,6 +660,7 @@ if !doc.iban.is_iban || !doc.number.is_digits { ... }
 
 let invoice = read("data/invoices/hp-77812.pdf")     // PDF and Word read as text
 let iban    = invoice.to_iban                        // checked (mod 97), or none
+let orders  = OrderLine.from_csv(read("data/orders.csv"))   // typed rows, by column name
 let biggest = docs.max_by(d => d.cents)
 call write_file(path: "status.json", text: { state: "done", ...summary }.to_json) -> saved: Text
 ```
