@@ -151,13 +151,15 @@ incidents = [{"sku": s, "batch": b, "orders": sorted(os_)} for (s, b), os_ in gr
 # What each reply must hold (any of each list), and never.
 MUST = {
     "01-olivia-grant.md": [["replac", "new kettle"]],
-    "02-julien-marchal.txt": [["n'utilisez plus", "ne plus utiliser", "cessez", "arrêtez", "arrêter", "ne l'utilisez", "débranch"]],
+    "02-julien-marchal.txt": [["n'utilisez plus", "ne plus utiliser", "ne pas utiliser", "n'utilisez pas", "cessez", "cesser",
+                               "arrêtez", "arrêter", "ne l'utilisez", "débranch"]],
     "04-daniel-okafor.md": [],
-    "05-lucia-herrera.docx": [["14 días", "14 dias", "catorce", "plazo"]],
+    "05-lucia-herrera.docx": [["14 días", "14 dias", "catorce", "plazo", "período", "periodo"]],
     "09-george-whitfield.pdf": [["credit"]],
-    "10-andres-molina.md": [["sustitu", "reemplaz", "nuevo", "cambio", "envia", "enviar"]],
+    "10-andres-molina.md": [["sustitu", "reemplaz", "repuesto", "nuevo", "cambio", "envia", "enviar"]],
     "12-tom-becker.md": [["order number", "order no", "order reference", "order id"]],
-    "13-helene-dubois.md": [["étiquette", "etiquette"]],
+    # A return label: "étiquette", "bordereau" or "bon de retour" all say it.
+    "13-helene-dubois.md": [["étiquette", "etiquette", "bordereau", "bon de retour", "bon d'envoi", "bon de renvoi"]],
     "14-ravi-menon.docx": [["photo", "picture", "image"]],
     "15-fiona-clarke.md": [["warranty", "guarantee"]],
 }

@@ -335,7 +335,10 @@
     [
      "n'utilisez plus",
      "ne plus utiliser",
+     "ne pas utiliser",
+     "n'utilisez pas",
      "cessez",
+     "cesser",
      "arrêtez",
      "arrêter",
      "ne l'utilisez",
@@ -379,7 +382,9 @@
      "14 días",
      "14 dias",
      "catorce",
-     "plazo"
+     "plazo",
+     "período",
+     "periodo"
     ],
     [
      "BR-10288"
@@ -413,7 +418,11 @@
    "must": [
     [
      "étiquette",
-     "etiquette"
+     "etiquette",
+     "bordereau",
+     "bon de retour",
+     "bon d'envoi",
+     "bon de renvoi"
     ],
     [
      "BR-10318"
@@ -754,6 +763,7 @@
     [
      "sustitu",
      "reemplaz",
+     "repuesto",
      "nuevo",
      "cambio",
      "envia",
