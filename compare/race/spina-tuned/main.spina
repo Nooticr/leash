@@ -460,13 +460,15 @@ main -> Outcome {
     yield "{p.q.supplier}: {risk.level} risk. {risk.notes}"
   }
 
-  // 6. The ranking, worked out above.
+  // 6. The ranking, worked out above, with how much more each costs than
+  // the first: a memo compares, and a gap the program gives is one the
+  // model does not work out in its head.
   let winner = kept.first.or(kept.at(1).or(priced.first.or(Priced { q: quotes.first.or(Quote { file: "", supplier: "", currency: "EUR", price: "0.00", per_units: 1, lead_days: 0, warranty_years: 0, warranty_stated: false, iso9001: "none", discount_percent: 0, discount_min_units: 0, valid_until: "" }), text: "", total: 0, reason: "" })))
   let unit_cents = (2 * winner.total + qty) / (2 * qty)
   let total_text = money(winner.total)
   let unit_text = money(unit_cents)
   let qty_text = group(qty)
-  let ranking = range(1, kept.len).map(i => "{i}. {kept.at(i).or(winner).q.supplier}: {money(kept.at(i).or(winner).total)} EUR in all ({kept.at(i).or(winner).q.currency} {kept.at(i).or(winner).q.price} for {kept.at(i).or(winner).q.per_units} bottle(s){if kept.at(i).or(winner).q.discount_percent > 0 { ", less " } else { "" }}{if kept.at(i).or(winner).q.discount_percent > 0 { "{kept.at(i).or(winner).q.discount_percent}%" } else { "" }}), lead time {kept.at(i).or(winner).q.lead_days} days, warranty {kept.at(i).or(winner).q.warranty_years} years, quote valid until {kept.at(i).or(winner).q.valid_until}").join("\n")
+  let ranking = range(1, kept.len).map(i => "{i}. {kept.at(i).or(winner).q.supplier}: {money(kept.at(i).or(winner).total)} EUR in all ({kept.at(i).or(winner).q.currency} {kept.at(i).or(winner).q.price} for {kept.at(i).or(winner).q.per_units} bottle(s){if kept.at(i).or(winner).q.discount_percent > 0 { ", less " } else { "" }}{if kept.at(i).or(winner).q.discount_percent > 0 { "{kept.at(i).or(winner).q.discount_percent}%" } else { "" }}), lead time {kept.at(i).or(winner).q.lead_days} days, warranty {kept.at(i).or(winner).q.warranty_years} years, quote valid until {kept.at(i).or(winner).q.valid_until}{if i > 1 { "; {money(kept.at(i).or(winner).total - winner.total)} EUR more than {winner.q.supplier}" } else { "" }}").join("\n")
   let left_lines = out.map(p => "- {p.q.supplier}: left out, {reason_words(p.reason)}").join("\n")
   let asked_lines = if questions.len == 0 { "none" } else { questions.map(x => "- {x.to}: asked to state its warranty in writing").join("\n") }
   let facts = """

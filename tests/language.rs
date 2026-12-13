@@ -10586,8 +10586,15 @@ fn a_required_write_whose_answer_cannot_be_passed_on_is_never_followed_by_anothe
         assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
         assert_eq!(host.keys.len(), 2, "the first call, then the same again");
         assert_eq!(host.keys[0], host.keys[1], "and never another one");
+        // The model asked for another note, and was refused it: what it
+        // asked is on record (its turn, whole), and no call made it.
         let record = std::fs::read_to_string(&j).unwrap();
-        assert!(!record.contains("note v2"), "{record}");
+        assert!(
+            !record
+                .lines()
+                .any(|l| l.contains("\"tool.called\"") && l.contains("note v2")),
+            "{record}"
+        );
     }
 }
 
@@ -12490,6 +12497,67 @@ workflow main() -> Text {{
     );
     let text = std::fs::read_to_string(&journal).unwrap();
     assert_eq!(text.matches("\"ensure.failed\"").count(), 1, "{text}");
+}
+
+#[test]
+fn a_turn_answered_before_a_crash_is_not_asked_again() {
+    let call = |id: &str, name: &str, args: Value| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    };
+    let (url, seen) = model_server(vec![
+        call("a", "run_python", json!({"code": "print(23600 - 21280)"})),
+        call("b", "submit", json!({"gap": "2,320.00 EUR"})),
+        call("c", "submit", json!({"gap": "2,320.00 EUR"})),
+    ]);
+    let journal = scratch("turn-replayed.jsonl");
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}" model: "tiny" max_turns: 6 }}
+use roles {{ owner }}
+use tools {{ run_python }}
+workflow main() -> Text {{
+  agent: a
+  gap: Text = task difference {{
+    goal: "How much more is 23,600.00 than 21,280.00?"
+    tools: [run_python]
+    ensure gap.numbers.all(n => worked_out.numbers.contains(n))   else "the figure is one the code printed"
+  }}
+  return gap
+}}"#
+    ));
+    let play = || {
+        Engine::live(&p)
+            .journal(&journal)
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap()
+    };
+    assert!(matches!(play().outcome, Outcome::Done(_)));
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    // The process dies after the model's first answer was recorded, before
+    // the code it asked for was run.
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    let cut = lines
+        .iter()
+        .position(|l| l.contains("\"kind\":\"agent.turn\""))
+        .unwrap();
+    std::fs::write(&journal, format!("{}\n", lines[..=cut].join("\n"))).unwrap();
+    let r = play();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "2,320.00 EUR"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    // One request more, not two: the first turn came from the journal, and
+    // the one asked was the second, with what the code printed in it.
+    assert_eq!(seen.len(), 3);
+    assert!(seen[2].to_string().contains("2320"), "{}", seen[2]);
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.matches("\"replayed\":true").count(), 1, "{text}");
+    assert!(p.audit(&journal).unwrap().problems.is_empty());
 }
 
 #[test]

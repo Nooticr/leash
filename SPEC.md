@@ -2978,7 +2978,12 @@ run walks the plan again: what is done is not replayed, a decision already
 written (a branch taken, a round judged, an `ensure` passed) is read back and
 not made again, and nothing is written twice. An attempt cut short by a dying
 process is recorded (`task.attempt_interrupted`) and replayed in full, without
-counting as a failure. A half-written last line is removed on resume.
+counting as a failure; but each model turn is recorded whole, with a
+fingerprint of what it was asked, and a turn the dead process had been
+answered is read back, not asked again, as long as the attempt asks the
+same thing (`"replayed": true`, no tokens counted). A task that worked with
+a tool over several turns pays only for the turn it was cut in. A
+half-written last line is removed on resume.
 
 No failure is silent: if nothing told anyone on the way, the run tells those
 who decide as it ends, or failing that those named in its `on fail`.

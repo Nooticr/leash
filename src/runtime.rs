@@ -3709,8 +3709,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if self.halted().is_some() {
                 return Err(Fault::Cancelled);
             }
+            // A turn a dead process was answered and recorded, asked again
+            // the same way (same task, same failures before it, same
+            // conversation so far): what the model answered is in the
+            // journal, and is not paid for twice.
+            let key = format!("{turn_key}:{turn}");
+            let print = turn_print(&system, &goal, &messages, &tools, stuck);
+            let replayed: Option<Value> = self.journal.with(|j| {
+                j.events
+                    .iter()
+                    .rev()
+                    .find(|e| {
+                        e["addr"] == a
+                            && e["kind"] == "agent.turn"
+                            && e["data"]["key"] == key.as_str()
+                            && e["data"]["print"] == print.as_str()
+                            && e["data"]["reply"].is_object()
+                    })
+                    .map(|e| e["data"]["reply"].clone())
+            });
             // A turn is paid for before it is taken: a spent budget calls no model.
-            {
+            if replayed.is_none() {
                 // Looking and taking are one gesture: two tasks side by side
                 // cannot both take the last turn the policy allows.
                 let _till = self.till.lock().unwrap_or_else(|e| e.into_inner());
@@ -3719,9 +3738,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 self.flying.fetch_add(1, Ordering::SeqCst);
             }
-            if let Err(why) = self.reserve() {
-                self.flying.fetch_sub(1, Ordering::SeqCst);
-                return Err(Fault::Budget(why));
+            if replayed.is_none() {
+                if let Err(why) = self.reserve() {
+                    self.flying.fetch_sub(1, Ordering::SeqCst);
+                    return Err(Fault::Budget(why));
+                }
             }
             // What the agent may do on this turn. While a tool the task
             // requires has not answered, handing in is not among it: a model
@@ -3773,63 +3794,88 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect();
             let owed: Vec<String> = owed.into_iter().cloned().collect();
             let began = Instant::now();
-            let reply = self
-                .host
-                .turn(&TurnRequest {
-                    agent,
-                    path: p,
-                    task: &t.name,
-                    attempt,
-                    turn,
-                    system: &system,
-                    goal: &goal,
-                    reads: &t.reads,
-                    wants: &t.out_type,
-                    messages: &messages,
-                    tools: &offered,
-                    stuck,
-                    inputs: &inputs,
-                    scope: &scope,
-                    given,
-                    key: &format!("{turn_key}:{turn}"),
-                    halt: &self.halt.clone(),
-                })
-                .map_err(|m| {
-                    // Said once, whoever said it first.
-                    let who = format!("agent `{}`: ", agent.name);
-                    let m = m.strip_prefix(&who).unwrap_or(&m);
-                    Fault::Attempt(format!("{who}{m}"), turns)
-                });
+            let reply = if let Some(r) = &replayed {
+                Ok(turn_of(r))
+            } else {
+                self.host
+                    .turn(&TurnRequest {
+                        agent,
+                        path: p,
+                        task: &t.name,
+                        attempt,
+                        turn,
+                        system: &system,
+                        goal: &goal,
+                        reads: &t.reads,
+                        wants: &t.out_type,
+                        messages: &messages,
+                        tools: &offered,
+                        stuck,
+                        inputs: &inputs,
+                        scope: &scope,
+                        given,
+                        key: &key,
+                        halt: &self.halt.clone(),
+                    })
+                    .map_err(|m| {
+                        // Said once, whoever said it first.
+                        let who = format!("agent `{}`: ", agent.name);
+                        let m = m.strip_prefix(&who).unwrap_or(&m);
+                        Fault::Attempt(format!("{who}{m}"), turns)
+                    })
+            };
             let reply = match reply {
                 Ok(r) => r,
                 Err(fault) => {
-                    self.flying.fetch_sub(1, Ordering::SeqCst);
+                    if replayed.is_none() {
+                        self.flying.fetch_sub(1, Ordering::SeqCst);
+                    }
                     return Err(fault);
                 }
             };
             turns += 1;
-            let ms = began.elapsed().as_millis() as i64;
-            self.charge(0, ms);
             let names: Vec<&str> = reply.calls.iter().map(|c| c.name.as_str()).collect();
-            // The day's total first, the turn's own record after: a process
-            // killed between the two has counted the turn, never missed it.
-            if let Err(why) = self.account(
-                &format!("{a}:{attempt}:{turn}"),
-                &money(agent, reply.input_tokens, reply.output_tokens),
-            ) {
+            let calls: Vec<Value> = reply
+                .calls
+                .iter()
+                .map(|c| json!({"id": c.id, "name": c.name, "args": c.args}))
+                .collect();
+            let whole = json!({"text": reply.text, "calls": calls, "raw": reply.raw});
+            if replayed.is_some() {
+                // Already counted, timed and paid for when it was first had.
+                self.emit(
+                    a,
+                    p,
+                    "agent.turn",
+                    attempt,
+                    json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
+                        "ms": 0, "input_tokens": 0, "output_tokens": 0, "money": money(agent, 0, 0),
+                        "replayed": true, "key": key, "print": print}),
+                );
+            } else {
+                let ms = began.elapsed().as_millis() as i64;
+                self.charge(0, ms);
+                // The day's total first, the turn's own record after: a process
+                // killed between the two has counted the turn, never missed it.
+                if let Err(why) = self.account(
+                    &format!("{a}:{attempt}:{turn}"),
+                    &money(agent, reply.input_tokens, reply.output_tokens),
+                ) {
+                    self.flying.fetch_sub(1, Ordering::SeqCst);
+                    return Err(Fault::Policy(why));
+                }
+                self.emit(
+                    a,
+                    p,
+                    "agent.turn",
+                    attempt,
+                    json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
+                        "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
+                        "money": money(agent, reply.input_tokens, reply.output_tokens),
+                        "key": key, "print": print, "reply": whole}),
+                );
                 self.flying.fetch_sub(1, Ordering::SeqCst);
-                return Err(Fault::Policy(why));
             }
-            self.emit(
-                a,
-                p,
-                "agent.turn",
-                attempt,
-                json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
-                    "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
-                    "money": money(agent, reply.input_tokens, reply.output_tokens)}),
-            );
-            self.flying.fetch_sub(1, Ordering::SeqCst);
             messages.push(Msg::Assistant {
                 raw: reply.raw.clone(),
                 text: reply.text.clone(),
@@ -5660,4 +5706,41 @@ fn sentences(text: &str) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect()
+}
+
+/// What one turn asks the model, as a fingerprint: the same task asking the
+/// same thing again has the same one.
+fn turn_print(
+    system: &str,
+    goal: &str,
+    messages: &[Msg],
+    tools: &[ToolSpec],
+    stuck: u32,
+) -> String {
+    use sha2::{Digest, Sha256};
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    let h = Sha256::digest(format!(
+        "{system}\u{0}{goal}\u{0}{messages:?}\u{0}{names:?}\u{0}{stuck}"
+    ));
+    h.iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+/// A turn as the journal holds it, whole.
+fn turn_of(v: &Value) -> crate::host::Turn {
+    crate::host::Turn {
+        text: v["text"].as_str().unwrap_or("").to_string(),
+        calls: v["calls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| crate::host::ToolCall {
+                id: c["id"].as_str().unwrap_or("").to_string(),
+                name: c["name"].as_str().unwrap_or("").to_string(),
+                args: c["args"].clone(),
+            })
+            .collect(),
+        raw: v["raw"].clone(),
+        input_tokens: 0,
+        output_tokens: 0,
+    }
 }

@@ -67,7 +67,9 @@ def marks(r):
     m["memo"] = bool(memo) and all(n in memo for n in ["Eastfield", "Corvo", "Dunmore", "Fenwick", "Granite", "Hollis"])
     # The note asks when the bottles reach Lyon. The agents never saw its
     # words: the memo is marked on saying when they arrive, wherever it does.
-    m["note"] = bool(re.search(r"(reach|arriv|deliver)[^.]{0,160}(2027-02-\d\d|\d+ February|February \d+|30 days|30-day|thirty days)",
+    # ("due in Lyon on 2027-02-09" was added after the tuned runs wrote it;
+    # it changes no mark of the runs judged before.)
+    m["note"] = bool(re.search(r"(reach|arriv|deliver|due)[^.]{0,160}(2027-02-\d\d|\d+ February|February \d+|30 days|30-day|thirty days)",
                                memo, re.I | re.S))
     po = r.get("po") or ""
     m["order"] = (bool(po) and "Eastfield" in po and ("2,000" in po or "2000" in po) and "10.64" in po

@@ -4,6 +4,7 @@ a time (the kill counts calls on the relay port), each line appended to OUT.
     python3 batch.py <side> <program folder> <relay port> <relay log> <out> [--n 10]
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -22,7 +23,7 @@ with open(a.out, "a") as f:
         if kill is not None:
             cmd += ["--kill-at", str(kill)]
         r = subprocess.run(cmd, capture_output=True, text=True)
-        line = r.stdout.strip() or '{"side": "%s", "kill_at": %s, "ok": false, "state": "judge failed", "error": %r}' % (
-            a.side, "null" if kill is None else kill, r.stderr[-500:])
+        line = r.stdout.strip() or json.dumps(
+            {"side": a.side, "kill_at": kill, "ok": False, "state": "judge failed", "error": r.stderr[-500:]})
         f.write(line + "\n")
         f.flush()
