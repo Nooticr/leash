@@ -22,6 +22,10 @@ const USAGE: &str = "spina: a workflow language for agents
                 [--as ROLE] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
+                [--view tree|lines]    the plan as a live tree (in a terminal, the
+                                       default: the run is then kept under .spina/runs
+                                       and its questions are answered right there), or
+                                       one line an event
                 [--unchecked fail]     end in failure (4) when the run took a text no check read
                 [--background yes]     start it and return at once
                With no program, the one in this directory; with no workflow,
@@ -31,7 +35,10 @@ const USAGE: &str = "spina: a workflow language for agents
   spina cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
-  spina status <RUN.jsonl>
+  spina status <RUN.jsonl> [program] [--watch yes] [--view tree|lines]
+                                         the run; in a terminal, as the tree `spina run`
+                                         draws (its program named, or this directory's);
+                                         --watch: kept up to date until the run ends
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
@@ -173,7 +180,9 @@ fn real_main() -> i32 {
         Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
-        Some("status") if pos.len() == 2 => cmd_status(&pos[1]),
+        Some("status") if pos.len() == 2 || pos.len() == 3 => {
+            cmd_status(&pos[1], pos.get(2).map(String::as_str), &flags)
+        }
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
@@ -1257,104 +1266,499 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         return Err(m);
     }
     if flags.contains_key("background") {
-        return run_in_background(flags);
+        return run_in_background(path, flags);
     }
+    // In a terminal the run is shown as its plan, a tree kept up to date;
+    // anywhere else (a pipe, a log, `--view lines`) as one line an event.
+    let tree = !quiet
+        && match flags.get("view").map(String::as_str) {
+            Some("tree") => true,
+            Some("lines") => false,
+            Some(other) => return Err(format!("--view {other}: tree or lines")),
+            None => {
+                use std::io::IsTerminal;
+                std::io::stdout().is_terminal()
+                    && std::env::var("TERM").map_or(true, |t| t != "dumb")
+            }
+        };
+    // A run shown as a tree is kept: a question it asks can be answered
+    // right here, and the run goes on from where it stood.
+    let journal: Option<String> = match flags.get("journal") {
+        Some(j) => Some(j.clone()),
+        None if tree => {
+            let dir = std::path::Path::new(".spina").join("runs");
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            Some(
+                dir.join(format!("{}-{stamp}.jsonl", wf.name))
+                    .to_string_lossy()
+                    .to_string(),
+            )
+        }
+        None => None,
+    };
     // A `spawn` step begins a process of its own, on a journal beside this
     // run's, and this run goes on without it.
-    let beside = flags
-        .get("journal")
+    let beside = journal
+        .as_deref()
         .and_then(|j| std::path::Path::new(j).parent().map(|d| d.to_path_buf()))
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     let env_file = flags.get("env-file").cloned();
     let program_path = path.to_string();
-    let board = spina::board::FileBoard(beside.join("board.json"));
-    let mut engine = Engine::live(&program)
-        .print_events(!quiet)
-        .on_event(move |ev| {
-            // With --quiet, only what the program says.
-            if quiet && ev["kind"] == "said" {
-                println!("{}", ev["data"]["text"].as_str().unwrap_or(""));
+    let origin = match flags.contains_key("origin") {
+        true => Some(json_flag(flags, "origin")?),
+        false => None,
+    };
+    let view = tree.then(|| {
+        let mut v = spina::view::View::new(&program.file, wf);
+        v.journal = journal.clone();
+        if let Some(j) = &journal {
+            v.load(j);
+        }
+        std::sync::Arc::new(std::sync::Mutex::new(v))
+    });
+    // With a person at the keyboard: keys move through the tree, open a
+    // step, and answer the run's questions with one key.
+    let keyboard = match (&view, &journal) {
+        (Some(v), Some(j))
+            if {
+                use std::io::IsTerminal;
+                std::io::stdin().is_terminal()
+            } =>
+        {
+            spina::view::Keyboard::start(
+                v.clone(),
+                format!(
+                    "stopped here. The run is kept: go on with  spina run {path} --journal {j}"
+                ),
+            )
+        }
+        _ => None,
+    };
+    loop {
+        let beside = beside.clone();
+        let program_path = program_path.clone();
+        let env_file = env_file.clone();
+        let board = spina::board::FileBoard(beside.join("board.json"));
+        let seen = view.clone();
+        let mut engine = Engine::live(&program)
+            .print_events(!quiet && !tree)
+            .on_event(move |ev| {
+                // With --quiet, only what the program says.
+                if quiet && ev["kind"] == "said" {
+                    println!("{}", ev["data"]["text"].as_str().unwrap_or(""));
+                }
+                if let Some(v) = &seen {
+                    v.lock().unwrap_or_else(|e| e.into_inner()).apply(ev);
+                }
+            })
+            .board(board)
+            .on_spawn(move |req| {
+                let journal = beside.join(format!("{}.jsonl", req.id));
+                let mut args = vec![
+                    "run".to_string(),
+                    program_path.clone(),
+                    "--workflow".into(),
+                    req.workflow.clone(),
+                    "--as".into(),
+                    req.role.clone(),
+                    "--input".into(),
+                    req.inputs.to_string(),
+                    "--journal".into(),
+                    journal.to_string_lossy().to_string(),
+                ];
+                args.extend(["--origin".to_string(), req.origin.to_string()]);
+                if let Some(f) = &env_file {
+                    args.extend(["--env-file".to_string(), f.clone()]);
+                }
+                detached(&args, &journal.with_extension("log").to_string_lossy())
+            });
+        if let Some(o) = &origin {
+            engine = engine.origin(o.clone());
+        }
+        if let Some(j) = &journal {
+            engine = engine.journal(j);
+        }
+        let screen = view.clone().map(spina::view::Screen::start);
+        let run = engine.run(Some(&wf.name), &inputs, &context, role);
+        if let Some(s) = screen {
+            s.finish();
+        }
+        let run = run?;
+        if tree {
+            let code = told_in_tree(
+                &program,
+                path,
+                journal.as_deref(),
+                role,
+                &run,
+                keyboard.as_ref(),
+                flags.get("unchecked").is_some_and(|u| u == "fail"),
+            )?;
+            match code {
+                // Answered here: the run goes on, in this same view, which
+                // reads the answer from the journal it was written to.
+                None => {
+                    if let Some(v) = &view {
+                        v.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .reload(&program.file, wf);
+                    }
+                    continue;
+                }
+                Some(code) => return Ok(code),
             }
-        })
-        .board(board)
-        .on_spawn(move |req| {
-            let journal = beside.join(format!("{}.jsonl", req.id));
-            let mut args = vec![
-                "run".to_string(),
-                program_path.clone(),
-                "--workflow".into(),
-                req.workflow.clone(),
-                "--as".into(),
-                req.role.clone(),
-                "--input".into(),
-                req.inputs.to_string(),
-                "--journal".into(),
-                journal.to_string_lossy().to_string(),
-            ];
-            args.extend(["--origin".to_string(), req.origin.to_string()]);
-            if let Some(f) = &env_file {
-                args.extend(["--env-file".to_string(), f.clone()]);
+        }
+        // The application's own code that failed on the way: the run went
+        // on, and whoever reads its end alone is told. With --quiet the
+        // output is what the program says, and this is said beside it.
+        let aside = |line: String| {
+            if quiet {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
             }
-            detached(&args, &journal.with_extension("log").to_string_lossy())
-        });
-    if flags.contains_key("origin") {
-        engine = engine.origin(json_flag(flags, "origin")?);
+        };
+        let handlers = spina::unchecked::handlers_said(&run.handlers_failed);
+        return match run.outcome {
+            Outcome::Done(v) => {
+                let shown = match &v {
+                    Value::String(t) if quiet => t.clone(),
+                    other => serde_json::to_string_pretty(other).unwrap_or_default(),
+                };
+                if quiet {
+                    println!("{shown}");
+                } else {
+                    println!("-- done\n{shown}");
+                }
+                // What "done" does not cover. With --quiet the result alone
+                // is on the output, and this is said beside it.
+                handlers.into_iter().for_each(aside);
+                spina::unchecked::said(&run.unchecked)
+                    .into_iter()
+                    .for_each(aside);
+                match flags.get("unchecked").map(String::as_str) {
+                    Some("fail") if !run.unchecked.is_empty() => Ok(4),
+                    _ => Ok(0),
+                }
+            }
+            Outcome::Waiting => {
+                println!("-- waiting for a human");
+                for ev in &run.pending {
+                    print_ask(&ev["data"]);
+                }
+                Ok(2)
+            }
+            Outcome::Failed(m) => {
+                println!("-- failed: {m}");
+                handlers.into_iter().for_each(aside);
+                Ok(1)
+            }
+            Outcome::Cancelled(who) => {
+                println!("-- {}", who.told());
+                handlers.into_iter().for_each(aside);
+                Ok(3)
+            }
+        };
     }
-    if let Some(j) = flags.get("journal") {
-        engine = engine.journal(j);
-    }
-    let run = engine.run(Some(&wf.name), &inputs, &context, role)?;
-    // The application's own code that failed on the way: the run went on,
-    // and whoever reads its end alone is told. With --quiet the output is
-    // what the program says, and this is said beside it.
-    let aside = |line: String| {
-        if quiet {
-            eprintln!("{line}");
-        } else {
+}
+
+/// Under the tree, once the run stops: its result, or why it failed, or
+/// the questions it waits on, answered right here when a person is at the
+/// keyboard. `None`: answered, so the run goes on.
+fn told_in_tree(
+    program: &Program,
+    path: &str,
+    journal: Option<&str>,
+    role: &str,
+    run: &spina::Run,
+    keyboard: Option<&spina::view::Keyboard>,
+    unchecked_fail: bool,
+) -> Result<Option<i32>, String> {
+    const DIM: &str = "\x1b[2m";
+    const BOLD: &str = "\x1b[1m";
+    const OFF: &str = "\x1b[0m";
+    let kept = |label: &str| {
+        if let Some(j) = journal {
+            println!("{BOLD}{label:<8}{OFF} {j}");
+        }
+    };
+    let played = || {
+        if let Some(a) = journal.and_then(|j| program.audit(j).ok()) {
+            println!(
+                "{BOLD}played{OFF}   {} of {} planned step(s)",
+                a.done, a.planned
+            );
+        }
+    };
+    // What the end alone does not say: the application's code that failed
+    // on the way, and the texts no check read.
+    let handlers = || {
+        for line in spina::unchecked::handlers_said(&run.handlers_failed) {
             println!("{line}");
         }
     };
-    let handlers = spina::unchecked::handlers_said(&run.handlers_failed);
-    match run.outcome {
+    println!();
+    match &run.outcome {
         Outcome::Done(v) => {
-            let shown = match &v {
-                Value::String(t) if quiet => t.clone(),
+            let text = match v {
+                Value::String(t) => t.clone(),
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             };
-            if quiet {
-                println!("{shown}");
+            println!("{BOLD}result{OFF}");
+            let lines: Vec<&str> = text.lines().collect();
+            for l in lines.iter().take(40) {
+                println!("  {l}");
+            }
+            if lines.len() > 40 {
+                println!(
+                    "  {DIM}… {} more line(s): spina status shows the whole run{OFF}",
+                    lines.len() - 40
+                );
+            }
+            println!();
+            handlers();
+            for line in spina::unchecked::said(&run.unchecked) {
+                println!("{line}");
+            }
+            played();
+            kept("kept");
+            Ok(Some(if unchecked_fail && !run.unchecked.is_empty() {
+                4
             } else {
-                println!("-- done\n{shown}");
-            }
-            // What "done" does not cover. With --quiet the result alone is
-            // on the output, and this is said beside it.
-            handlers.into_iter().for_each(aside);
-            spina::unchecked::said(&run.unchecked)
-                .into_iter()
-                .for_each(aside);
-            match flags.get("unchecked").map(String::as_str) {
-                Some("fail") if !run.unchecked.is_empty() => Ok(4),
-                _ => Ok(0),
-            }
-        }
-        Outcome::Waiting => {
-            println!("-- waiting for a human");
-            for ev in &run.pending {
-                print_ask(&ev["data"]);
-            }
-            Ok(2)
+                0
+            }))
         }
         Outcome::Failed(m) => {
-            println!("-- failed: {m}");
-            handlers.into_iter().for_each(aside);
-            Ok(1)
+            println!("\x1b[31m✗ {m}{OFF}");
+            handlers();
+            println!();
+            kept("kept");
+            if let Some(j) = journal {
+                println!(
+                    "{BOLD}next{OFF}     spina status {j}   {DIM}every step and its state{OFF}"
+                );
+                println!("         spina explain {path}   {DIM}what each agent is told, word for word{OFF}");
+            }
+            Ok(Some(1))
         }
         Outcome::Cancelled(who) => {
-            println!("-- {}", who.told());
-            handlers.into_iter().for_each(aside);
-            Ok(3)
+            println!("■ {}", who.told());
+            handlers();
+            kept("kept");
+            Ok(Some(3))
         }
+        Outcome::Waiting => {
+            let Some(j) = journal else {
+                return Ok(Some(2));
+            };
+            use std::io::IsTerminal;
+            let here = std::io::stdin().is_terminal();
+            for ev in &run.pending {
+                let q = &ev["data"];
+                let id = q["id"].as_str().unwrap_or("");
+                let roles: Vec<&str> = q["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str())
+                    .collect();
+                let choices: Vec<&str> = q["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str())
+                    .collect();
+                let mine = roles.is_empty() || roles.contains(&role);
+                if !here || !mine {
+                    // Someone else answers, or later: how.
+                    let who = roles.first().copied().unwrap_or(role);
+                    println!(
+                        "\x1b[35m⏸{OFF} {id}  {DIM}answer with:{OFF} spina answer {j} {id} {} --as {who}",
+                        choices.first().copied().unwrap_or("approve")
+                    );
+                    continue;
+                }
+                let Some((answer, value)) = ask_here(id, &choices, keyboard)? else {
+                    println!("{DIM}left waiting: answer later with{OFF} spina answer {j} {id} <{}> --as {role}", choices.join("|"));
+                    println!("{DIM}then go on with{OFF} spina run {path} --journal {j}");
+                    return Ok(Some(2));
+                };
+                spina::answer(j, id, &answer, value, role)?;
+            }
+            if here
+                && run.pending.iter().all(|ev| {
+                    let roles = &ev["data"]["roles"];
+                    roles
+                        .as_array()
+                        .is_none_or(|r| r.is_empty() || r.iter().any(|x| x == role))
+                })
+                && !run.pending.is_empty()
+            {
+                return Ok(None);
+            }
+            println!(
+                "{DIM}once answered, the run goes on with{OFF} spina run {path} --journal {j}"
+            );
+            Ok(Some(2))
+        }
+    }
+}
+
+/// The same question, answered with keys as they are pressed: the first
+/// letter of a choice is enough, or as many as tell it from the others.
+fn ask_by_key(
+    id: &str,
+    choices: &[&str],
+    kb: &spina::view::Keyboard,
+) -> Option<(String, Option<Value>)> {
+    use spina::view::Key;
+    use std::io::Write;
+    let show = |s: &str| {
+        print!("{s}");
+        let _ = std::io::stdout().flush();
+    };
+    let keys: Vec<String> = choices
+        .iter()
+        .map(|c| format!("\x1b[1m{}\x1b[0m{}", &c[..1], &c[1..]))
+        .collect();
+    show(&format!(
+        "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m(a key; esc: later)\x1b[0m › ",
+        keys.join(" · ")
+    ));
+    let mut typed = String::new();
+    let choice = loop {
+        match kb.next()? {
+            Key::Esc => {
+                show("later\n");
+                return None;
+            }
+            Key::Backspace if !typed.is_empty() => {
+                typed.pop();
+                show("\x08 \x08");
+            }
+            Key::Char(c) => {
+                let c = c.to_ascii_lowercase();
+                let mut next = typed.clone();
+                next.push(c);
+                let fits: Vec<&&str> = choices.iter().filter(|x| x.starts_with(&next)).collect();
+                match fits.len() {
+                    0 if typed.is_empty() && c == 'q' => {
+                        show("later\n");
+                        return None;
+                    }
+                    0 => show("\x07"),
+                    1 => {
+                        show(&format!("{}\n", &fits[0][typed.len()..]));
+                        break fits[0].to_string();
+                    }
+                    _ => {
+                        show(&c.to_string());
+                        typed = next;
+                    }
+                }
+            }
+            _ => {}
+        }
+    };
+    if choice != "provide" {
+        return Some((choice, None));
+    }
+    show("  the value (JSON, or plain text) › ");
+    let mut line = String::new();
+    loop {
+        match kb.next()? {
+            Key::Enter => break,
+            Key::Esc => {
+                show("\n");
+                return None;
+            }
+            Key::Backspace => {
+                if line.pop().is_some() {
+                    show("\x08 \x08");
+                }
+            }
+            Key::Char(c) => {
+                line.push(c);
+                show(&c.to_string());
+            }
+            _ => {}
+        }
+    }
+    show("\n");
+    let v = line.trim();
+    Some((
+        choice,
+        Some(serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string()))),
+    ))
+}
+
+/// Asks the person at the keyboard: a choice by its first letter or its
+/// name, and for `provide`, the value. `None`: they left it for later.
+fn ask_here(
+    id: &str,
+    choices: &[&str],
+    keyboard: Option<&spina::view::Keyboard>,
+) -> Result<Option<(String, Option<Value>)>, String> {
+    if let Some(kb) = keyboard {
+        kb.asking(true);
+        let answer = ask_by_key(id, choices, kb);
+        kb.asking(false);
+        return Ok(answer);
+    }
+    use std::io::{BufRead, Write};
+    let stdin = std::io::stdin();
+    loop {
+        let keys: Vec<String> = choices
+            .iter()
+            .map(|c| format!("\x1b[1m{}\x1b[0m{}", &c[..1], &c[1..]))
+            .collect();
+        print!(
+            "\x1b[35m?\x1b[0m {id}  {}  \x1b[2m(q: later)\x1b[0m › ",
+            keys.join(" · ")
+        );
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if stdin
+            .lock()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?
+            == 0
+        {
+            println!();
+            return Ok(None);
+        }
+        let said = line.trim().to_lowercase();
+        if said.is_empty() {
+            continue;
+        }
+        if said == "q" || said == "later" {
+            return Ok(None);
+        }
+        let picked = choices
+            .iter()
+            .find(|c| **c == said)
+            .or_else(|| {
+                let first: Vec<&&str> = choices.iter().filter(|c| c.starts_with(&said)).collect();
+                (first.len() == 1).then(|| first[0])
+            })
+            .copied();
+        let Some(choice) = picked else {
+            println!("  \x1b[2mone of: {}\x1b[0m", choices.join(", "));
+            continue;
+        };
+        let value = if choice == "provide" {
+            print!("  the value (JSON, or plain text) › ");
+            let _ = std::io::stdout().flush();
+            let mut v = String::new();
+            stdin.lock().read_line(&mut v).map_err(|e| e.to_string())?;
+            let v = v.trim();
+            Some(serde_json::from_str(v).unwrap_or_else(|_| Value::String(v.to_string())))
+        } else {
+            None
+        };
+        return Ok(Some((choice.to_string(), value)));
     }
 }
 
@@ -1377,7 +1781,7 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
 }
 
 /// `spina run ... --background yes`: the run is begun and the command returns.
-fn run_in_background(flags: &HashMap<String, String>) -> Result<i32, String> {
+fn run_in_background(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let journal = flags.get("journal").ok_or(
         "--background needs --journal FILE: the journal is how the run is followed and answered",
     )?;
@@ -1399,6 +1803,7 @@ fn run_in_background(flags: &HashMap<String, String>) -> Result<i32, String> {
     println!("   journal: {journal}");
     println!("   output:  {log}");
     println!("   follow it with: spina status {journal}");
+    println!("   or watch it live: spina status {journal} {program} --watch yes");
     Ok(0)
 }
 
@@ -1491,7 +1896,35 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
     Ok(code)
 }
 
-fn cmd_status(path: &str) -> Result<i32, String> {
+/// `spina status RUN.jsonl [program]`: in a terminal, the run as the tree
+/// `spina run` shows, when its program is named or is this directory's;
+/// `--watch yes` keeps it up to date until the run ends. Otherwise, and with
+/// `--view lines`, the run as text.
+fn cmd_status(
+    path: &str,
+    program: Option<&str>,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
+    use std::io::IsTerminal;
+    let watch = flags
+        .get("watch")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    let tree = match flags.get("view").map(String::as_str) {
+        Some("tree") => true,
+        Some("lines") => false,
+        Some(other) => return Err(format!("--view {other}: tree or lines")),
+        None => watch || std::io::stdout().is_terminal(),
+    };
+    if tree {
+        if let Some(code) = status_tree(path, program, watch)? {
+            return Ok(code);
+        }
+        if watch || flags.get("view").is_some() {
+            return Err(format!(
+                "to draw this run as a tree, name its program: spina status {path} <program>"
+            ));
+        }
+    }
     let s = spina::status(path)?;
     println!(
         "plan {}   run: {}   {} event(s)",
@@ -1555,6 +1988,87 @@ fn cmd_status(path: &str) -> Result<i32, String> {
         print_ask(d);
     }
     Ok(0)
+}
+
+/// The run as a tree, once or until it ends. `None`: its program is not
+/// known (not named, and not this directory's), so it cannot be drawn.
+fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<i32>, String> {
+    let first = std::fs::read_to_string(path)
+        .map_err(|e| format!("{path}: {e}"))?
+        .lines()
+        .next()
+        .and_then(|l| serde_json::from_str::<Value>(l).ok())
+        .ok_or(format!("{path}: no run in this journal"))?;
+    let plan = first["plan"].as_str().unwrap_or("").to_string();
+    let program = match program {
+        Some(p) => {
+            let prog = load(p)?;
+            if prog.plan != plan {
+                return Err(format!(
+                    "{path} is a run of another program (plan {}), not of {p} (plan {})",
+                    plan.get(..12).unwrap_or(&plan),
+                    &prog.plan[..12]
+                ));
+            }
+            prog
+        }
+        None => match load(".") {
+            Ok(prog) if prog.plan == plan => prog,
+            _ => return Ok(None),
+        },
+    };
+    let wf = program.workflow(first["data"]["workflow"].as_str())?;
+    let make = || {
+        let mut v = spina::view::View::new(&program.file, wf);
+        v.journal = Some(path.to_string());
+        v.load(path);
+        v
+    };
+    // It goes no further on its own once it has ended, or waits on a person.
+    let ended = |v: &spina::view::View| {
+        v.outcome.is_some() || v.cancelled() || (!v.waiting().is_empty() && !v.busy())
+    };
+    let asks = |v: &spina::view::View| {
+        for q in v.waiting() {
+            println!(
+                "\x1b[35m⏸\x1b[0m {}  \x1b[2manswer with:\x1b[0m spina answer {path} {} <{}> --as {}",
+                q["id"].as_str().unwrap_or(""),
+                q["id"].as_str().unwrap_or(""),
+                strs(&q["choices"], "|"),
+                q["roles"][0].as_str().unwrap_or("ROLE")
+            );
+        }
+    };
+    if !watch {
+        use std::io::IsTerminal;
+        let (_, cols) = spina::view::term_size();
+        let v = make();
+        let colour = std::io::stdout().is_terminal();
+        println!(
+            "{}",
+            spina::view::render(&v, cols.saturating_sub(1), colour)
+        );
+        asks(&v);
+        return Ok(Some(0));
+    }
+    let view = std::sync::Mutex::new(make());
+    let drawn = std::sync::Mutex::new(0usize);
+    let mut tick = 0;
+    loop {
+        spina::view::draw(&view, &drawn, tick, true);
+        if ended(&view.lock().unwrap_or_else(|e| e.into_inner())) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        tick += 1;
+        if tick % 2 == 0 {
+            let fresh = make();
+            *view.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
+        }
+    }
+    spina::view::draw(&view, &drawn, 0, false);
+    asks(&view.lock().unwrap_or_else(|e| e.into_inner()));
+    Ok(Some(0))
 }
 
 fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
