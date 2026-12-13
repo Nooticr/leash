@@ -1,0 +1,547 @@
+// Choosing a supplier for purchase request PR-2027-014: the race program, tuned (see ../README.md).
+//
+//   ./run.sh                       plays the run, or goes on with it
+//   ./run.sh --answer '{"ok": true, "note": ""}'
+//
+// Every price, total, eligibility and the ranking are worked out here, by
+// the program. The model reads the quotes, writes the question, weighs the
+// risks, writes and reviews the recommendation, and writes the order.
+
+use roles { buyer, manager }
+use tools { read_file, find_files, run_python }
+
+agent clerk {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  url:        ANTHROPIC_BASE_URL
+  max_tokens: 4096
+  on fail {
+    retry 2
+    notify buyer "A step of the supplier choice failed three times; the run has stopped and nothing was ordered."
+    abort
+  }
+}
+
+// ---------------------------------------------------------------- types
+
+type Cur = "EUR" | "USD" | "GBP"
+type Iso = "held" | "pending" | "none"
+type Level = "low" | "medium" | "high"
+
+// What the model reads in one quote.
+type Reading {
+  supplier: Text
+  currency: Cur
+  price: Text
+  per_units: Int
+  lead_days: Int
+  warranty_years: Int
+  warranty_stated: Bool
+  iso9001: Iso
+  discount_percent: Int
+  discount_min_units: Int
+  valid_date: Text
+  valid_days_after: Int
+}
+
+// One quote as the run reports it.
+type Quote {
+  file: Text
+  supplier: Text
+  currency: Cur
+  price: Text
+  per_units: Int
+  lead_days: Int
+  warranty_years: Int
+  warranty_stated: Bool
+  iso9001: Iso
+  discount_percent: Int
+  discount_min_units: Int
+  valid_until: Text
+}
+
+type Priced { q: Quote, text: Text, total: Int, reason: Text }
+
+type Risk { level: Level, notes: Text }
+type Review { pass: Bool, problems: List<Text> }
+type Decision { ok: Bool, note: Text }
+type Verdict { memo: Text, ok: Bool, note: Text }
+
+type Kept { supplier: Text, total_eur: Text }
+type Out { supplier: Text, reason: Text }
+type Winner { supplier: Text, unit_eur: Text, total_eur: Text }
+type Question { to: Text, text: Text }
+type Outcome {
+  quotes: List<Quote>
+  kept: List<Kept>
+  left_out: List<Out>
+  winner: Winner
+  questions: List<Question>
+  memo: Text
+  po: Text
+}
+
+// ---------------------------------------------------------------- numbers
+
+fn pad2(n: Int) -> Text = if n < 10 { "0{n}" } else { "{n}" }
+fn pad3(n: Int) -> Text = if n < 10 { "00{n}" } else if n < 100 { "0{n}" } else { "{n}" }
+fn group(n: Int) -> Text = if n < 1000 { "{n}" } else { "{group(n / 1000)},{pad3(n % 1000)}" }
+
+// Cents written as 12,345.67
+fn money(cents: Int) -> Text = "{group(cents / 100)}.{pad2(cents % 100)}"
+
+// "11.80" in cents; -1 when it is not written with two decimals.
+fn cents(price: Text) -> Int {
+  let parts = price.trim.split(".")
+  if parts.len == 2 && parts.last.or("").len == 2 {
+    let whole = parts.first.or("").int.or(-1)
+    let frac = parts.last.or("").int.or(-1)
+    if whole >= 0 && frac >= 0 { whole * 100 + frac } else { -1 }
+  } else {
+    -1
+  }
+}
+
+// Exchange rate: EUR cents per 100 units of the currency, read from rates.json.
+fn rate(rates: Text, cur: Text) -> Int {
+  let parts = rates.split("\"{cur}\":")
+  if parts.len < 2 { 0 } else { parts.at(2).or("").split(",").first.or("").split("}").first.or("").trim.int.or(0) }
+}
+
+// The total in EUR cents for the whole quantity, after any discount, rounded.
+fn total_cents(q: Quote, qty: Int, eur_per_100: Int) -> Int {
+  let disc = if q.discount_percent > 0 && qty >= q.discount_min_units { q.discount_percent } else { 0 }
+  let num = qty * cents(q.price) * (100 - disc) * eur_per_100
+  let den = q.per_units * 100 * 100
+  (2 * num + den) / (2 * den)
+}
+
+// ---------------------------------------------------------------- dates
+
+fn leap(y: Int) -> Bool = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+fn dim(y: Int, m: Int) -> Int {
+  match m {
+    2 => if leap(y) { 29 } else { 28 }
+    4 | 6 | 9 | 11 => 30
+    _ => 31
+  }
+}
+
+// A day as yyyymmdd, n days after y-m-d.
+fn add_days(y: Int, m: Int, d: Int, n: Int) -> Int {
+  if d + n <= dim(y, m) {
+    y * 10000 + m * 100 + d + n
+  } else if m == 12 {
+    add_days(y + 1, 1, 0, n - (dim(y, m) - d))
+  } else {
+    add_days(y, m + 1, 0, n - (dim(y, m) - d))
+  }
+}
+
+fn part(t: Text, i: Int) -> Int = t.trim.split("-").at(i).or("x").int.or(0)
+
+rule is_date(t: Text) = t.trim.len == 10 && t.trim.split("-").len == 3 && part(t, 1) > 2000 && part(t, 2) >= 1 && part(t, 2) <= 12 && part(t, 3) >= 1 && part(t, 3) <= 31
+
+fn day_num(t: Text) -> Int = part(t, 1) * 10000 + part(t, 2) * 100 + part(t, 3)
+
+fn iso_of(n: Int) -> Text = "{n / 10000}-{pad2(n / 100 % 100)}-{pad2(n % 100)}"
+
+fn month_name(m: Int) -> Text {
+  match m {
+    1 => "January"
+    2 => "February"
+    3 => "March"
+    4 => "April"
+    5 => "May"
+    6 => "June"
+    7 => "July"
+    8 => "August"
+    9 => "September"
+    10 => "October"
+    11 => "November"
+    12 => "December"
+    _ => "?"
+  }
+}
+
+fn month_of(name: Text) -> Int = range(1, 12).filter(m => month_name(m).lower == name.trim.lower).first.or(0)
+
+// "10 January 2027" as yyyymmdd; 0 when it is not that.
+fn written_day(t: Text) -> Int {
+  let w = t.trim.replace(".", "").split(" ")
+  if w.len < 3 { 0 } else { w.at(3).or("").int.or(0) * 10000 + month_of(w.at(2).or("")) * 100 + w.at(1).or("").int.or(0) }
+}
+
+// The day a quote holds until, as yyyymmdd.
+fn valid_until(r: Reading) -> Int {
+  if r.valid_days_after > 0 {
+    add_days(part(r.valid_date, 1), part(r.valid_date, 2), part(r.valid_date, 3), r.valid_days_after)
+  } else {
+    day_num(r.valid_date)
+  }
+}
+
+// ---------------------------------------------------------------- policy
+
+fn names_blocked(blocked: Text) -> List<Text> = blocked.lines.skip(1).map(l => l.split(" - ").first.or("").trim).filter(n => n.len > 0)
+
+fn is_blocked(supplier: Text, blocked: Text) -> Bool = names_blocked(blocked).any(n => n.lower.contains(supplier.lower.trim) || supplier.lower.contains(n.lower))
+
+// Why a quote is left out, in the order of the policy's checks; "" when it is kept.
+fn reason(q: Quote, blocked: Text, order_day: Int) -> Text {
+  if is_blocked(q.supplier, blocked) {
+    "blocked"
+  } else if q.iso9001 != "held" {
+    "iso"
+  } else if q.lead_days > 30 {
+    "lead"
+  } else if !q.warranty_stated || q.warranty_years < 2 {
+    "warranty"
+  } else if day_num(q.valid_until) < order_day {
+    "expired"
+  } else {
+    ""
+  }
+}
+
+fn reason_words(r: Text) -> Text {
+  match r {
+    "blocked" => "on the treasury's blocked list (policy rule 5)"
+    "iso" => "no current ISO 9001 certificate (policy rule 1)"
+    "lead" => "lead time over 30 days (policy rule 2)"
+    "warranty" => "warranty not stated in writing or under 2 years (policy rule 3)"
+    "expired" => "quote no longer valid on the order date (policy rule 4)"
+    _ => r
+  }
+}
+
+// Lower total first; equal totals: the shorter lead time.
+fn key(p: Priced) -> Int = p.total * 1000 + p.q.lead_days
+
+fn ranked(xs: List<Priced>) -> List<Priced> {
+  if xs.len == 0 {
+    xs
+  } else {
+    let low = xs.map(p => key(p)).sort.first.or(0)
+    xs.filter(p => key(p) == low) + ranked(xs.filter(p => key(p) != low))
+  }
+}
+
+// ---------------------------------------------------------------- the recommendation
+
+workflow decide(facts: Text, policy: Text, winner: Text, total: Text, unit: Text,
+                left: List<Text>, note: Text) -> Verdict {
+  agent: clerk
+  access { run: [buyer]  decide: [manager] }
+
+  let asked = if note == "" { "The manager has not commented yet." } else { "The purchasing manager sent the previous recommendation back with this note, which this one must answer: \"{note}\"" }
+
+  final = repeat up to 3 until review.pass {
+    memo: Text = task recommend {
+      tools: [run_python]
+      goal: """
+        Write the recommendation to the purchasing manager for purchase request PR-2027-014 (2,000 insulated stainless-steel bottles for the Lyon warehouse).
+        Recommend {winner}: {unit} EUR a bottle, {total} EUR for the whole order. Name every supplier that was left out and say why, and give the ranking and the main risks.
+        Use only the facts below; every figure must be one of them, and the names exactly as written.
+        A figure the facts do not give but that follows from them (a date some days after another, a difference, a sum) you work out with run_python, from the facts, and write as it printed; never work one out in your head.
+        {asked}
+        When there is a note, answer it in a paragraph that begins with "Answer to your note:".
+        Plain text, no markdown tables.
+
+        Facts, worked out by the program:
+        {facts}
+
+        Purchasing policy:
+        {policy}
+        {rounds}
+        It is accepted only if:
+        {checks}
+        """
+      ensure memo.contains(winner)                        else "it names the recommended supplier exactly"
+      ensure memo.contains(total)                         else "it gives the total exactly as written in the facts"
+      ensure memo.contains(unit)                          else "it gives the unit price exactly as written in the facts"
+      ensure left.all(n => memo.contains(n))              else "it names every supplier left out, exactly as written"
+      ensure note == "" || memo.contains("Answer to your note:")   else "it answers the manager's note in a paragraph beginning \"Answer to your note:\""
+      ensure memo.words >= 120                            else "at least 120 words"
+      ensure memo.words <= 700                            else "at most 700 words"
+      ensure memo.numbers.all(n => "{facts} {policy} PR-2027-014 2,000 {note}".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in it is one the facts or the policy give, or one run_python printed"
+    }
+    review: Review = task check_memo {
+      tools: [run_python]
+      goal: """
+        You review a recommendation to a purchasing manager before it is sent. Pass it only if: it recommends {winner} at {unit} EUR a bottle and {total} EUR in all; every figure it gives agrees with the facts; it names each supplier left out with the right reason; it follows the policy; and, if there is a manager's note, it answers that note. A figure the facts do not give is right if it follows from them: check it with run_python rather than in your head, and fail the recommendation only if it is wrong. Otherwise list each problem plainly. Do not fail it for style.
+        {asked}
+
+        Facts, worked out by the program:
+        {facts}
+
+        Purchasing policy:
+        {policy}
+
+        The recommendation:
+        {memo}
+        """
+      ensure review.pass || review.problems.len >= 1    else "a recommendation that fails comes with at least one problem"
+      ensure review.problems.all(p => p.words >= 3)      else "each problem is said in a sentence"
+    }
+    yield memo
+  }
+
+  ask manager -> decision: Decision {
+    label: "Approve this recommendation, or send it back with a note"
+    show:  final
+  }
+
+  return Verdict { memo: final, ok: decision.ok, note: decision.note }
+}
+
+// ---------------------------------------------------------------- the run
+
+main -> Outcome {
+  agent: clerk
+  access { run: [buyer]  decide: [manager] }
+  on error { notify buyer "The supplier choice for PR-2027-014 stopped before a purchase order was written; nothing has been ordered." }
+
+  call read_file(path: "data/request.md") -> request: Text
+  call read_file(path: "data/policy.md") -> policy: Text
+  call read_file(path: "data/rates.json") -> rates: Text
+  call read_file(path: "data/blocked.txt") -> blocked: Text
+  call find_files(pattern: "data/quotes/*.md") -> files: List<Text>
+
+  // What the request says, read by the program.
+  let qty = request.split("We need ").at(2).or("").split(" ").first.or("").replace(",", "").int.or(0)
+  let address = request.split("Delivery to: ").at(2).or("").lines.first.or("").trim.split(". ").first.or("").trim
+  let address_clean = if address.ends_with(".") { address.split(".").first.or("") } else { address }
+  let order_day = written_day(request.split("placed on ").at(2).or("").lines.first.or(""))
+  let ref = request.split(" ").at(3).or("").replace(",", "")
+  let requester = request.split(" by ").at(2).or("").split(" (").first.or("").trim
+
+  if qty <= 0 || address_clean == "" || order_day < 20000101 || files.len == 0 {
+    fail "The request or the quotes could not be read: quantity {qty}, address \"{address_clean}\", order day {order_day}, {files.len} quote file(s)."
+  }
+  if rate(rates, "EUR") <= 0 || rate(rates, "USD") <= 0 || rate(rates, "GBP") <= 0 {
+    fail "The exchange rates could not be read from data/rates.json."
+  }
+
+  say "Request {ref}: {qty} bottles to {address_clean}, order on {iso_of(order_day)}; {files.len} quotes."
+
+  // 1. Read each quote, three at a time.
+  let priced = for f in files.sort parallel 3 {
+    call read_file(path: f) -> text: Text
+    r: Reading = task read_quote {
+      goal: """
+        Read this supplier's answer to our request for {qty} insulated stainless-steel bottles and hand in what it says. Take everything from the email itself:
+        - supplier: the supplier company's name, as the email writes it.
+        - currency: the currency of the price.
+        - price: the price as a number with exactly two decimals and no symbol (12.5 is written 12.50).
+        - per_units: how many bottles that price is for: 1 for a price per bottle or unit, 24 for a carton of 24.
+        - lead_days: the time from order to delivery, in days (a week is 7 days).
+        - warranty_stated: true only if the email states a warranty period; warranty_years: that period in years, 0 when none is stated.
+        - iso9001: "held" when the supplier says it is ISO 9001 certified now; "pending" when a certificate is applied for, scheduled or expected; "none" when the email says nothing of it.
+        - discount_percent and discount_min_units: the discount the quote grants and the number of bottles it names as the threshold, as written; 0 and 0 when there is none.
+        - valid_date: the date written in the sentence that says how long the quote holds, as YYYY-MM-DD.
+        - valid_days_after: when the quote holds for a number of days from that date, that number; 0 when the date is the last day itself.
+
+        The email ({f}):
+        {text}
+
+        It is accepted only if:
+        {checks}
+        """
+      fix: Reading { ...r, supplier: r.supplier.trim, price: r.price.trim, valid_date: r.valid_date.trim }
+      ensure text.contains(r.supplier)                                        else "the supplier's name is written exactly as in the email"
+      ensure cents(r.price) > 0                                               else "price is a number with two decimals, such as 11.80"
+      ensure text.replace(",", "").contains(r.price) || text.replace(",", "").contains(r.price.replace(".00", "")) || text.contains(r.price.replace(".", ","))   else "price is the price the email writes"
+      ensure r.per_units >= 1                                                 else "per_units is at least 1"
+      ensure r.per_units == 1 || text.contains("{r.per_units}")               else "per_units is a count the email writes"
+      ensure r.lead_days >= 1 && r.lead_days <= 365                           else "lead_days is a number of days"
+      ensure r.currency != "USD" || text.contains("$") || text.contains("USD")   else "a price in USD is written in dollars"
+      ensure r.currency != "EUR" || text.contains("€") || text.contains("EUR")   else "a price in EUR is written in euros"
+      ensure r.currency != "GBP" || text.contains("£") || text.contains("GBP")   else "a price in GBP is written in pounds"
+      ensure r.warranty_stated || r.warranty_years == 0                       else "warranty_years is 0 when no warranty is stated"
+      ensure !r.warranty_stated || r.warranty_years >= 1                      else "a stated warranty has its years"
+      ensure !r.warranty_stated || text.lower.contains("warrant")             else "a warranty is stated only when the email speaks of one"
+      ensure !r.warranty_stated || text.contains("{r.warranty_years}-year") || text.contains("{r.warranty_years} year")   else "warranty_years is the period the email writes"
+      ensure r.iso9001 == "none" || text.contains("9001")                     else "iso9001 is none when the email does not speak of ISO 9001"
+      ensure r.iso9001 != "none" || !text.contains("9001")                    else "the email speaks of ISO 9001: held or pending"
+      ensure r.discount_percent >= 0 && r.discount_percent < 100              else "discount_percent is a percentage"
+      ensure r.discount_percent == 0 || text.contains("{r.discount_percent}%") || text.contains("{r.discount_percent} %")   else "a discount is one the email writes"
+      ensure r.discount_percent > 0 || r.discount_min_units == 0              else "no discount, no threshold"
+      ensure r.discount_min_units == 0 || text.replace(",", "").contains("{r.discount_min_units}")   else "the threshold is the number of bottles the email writes"
+      ensure is_date(r.valid_date)                                            else "valid_date is a date written YYYY-MM-DD"
+      ensure text.contains(month_name(part(r.valid_date, 2)))                 else "valid_date's month is the one the email writes"
+      ensure text.contains("{part(r.valid_date, 3)} ") || text.contains("{part(r.valid_date, 3)},")   else "valid_date's day is the one the email writes"
+      ensure text.contains("{part(r.valid_date, 1)}")                         else "valid_date's year is the one the email writes"
+      ensure r.valid_days_after == 0 || text.contains("{r.valid_days_after} days")   else "valid_days_after is a number of days the email writes"
+      on fail {
+        retry 2
+        notify buyer "The quote {f} could not be read after three attempts; the run has stopped and nothing was ordered."
+        abort
+      }
+    }
+    let q = Quote {
+      file: f.split("/").last.or(f),
+      supplier: r.supplier,
+      currency: r.currency,
+      price: r.price,
+      per_units: r.per_units,
+      lead_days: r.lead_days,
+      warranty_years: r.warranty_years,
+      warranty_stated: r.warranty_stated,
+      iso9001: r.iso9001,
+      discount_percent: r.discount_percent,
+      discount_min_units: r.discount_min_units,
+      valid_until: iso_of(valid_until(r))
+    }
+    // 2. Priced in EUR, for the whole quantity, after any discount.
+    // 3. The policy.
+    yield Priced { q: q, text: text, total: total_cents(q, qty, rate(rates, q.currency)), reason: reason(q, blocked, order_day) }
+  }
+
+  let quotes = priced.map(p => p.q)
+  let kept = ranked(priced.filter(p => p.reason == ""))
+  let out = priced.filter(p => p.reason != "")
+
+  if kept.len == 0 {
+    fail "No supplier meets the purchasing policy: {out.map(p => "{p.q.supplier} ({p.reason})").join(", ")}."
+  }
+
+  // 4. A question where a quote leaves out what the policy needs.
+  let asking = out.filter(p => p.reason == "warranty" && !p.q.warranty_stated)
+  let questions = for p in asking parallel 3 {
+    email: Text = task ask_supplier {
+      goal: """
+        Write an email from {requester} (events team), the buyer, to {p.q.supplier} about their quote for purchase request {ref}. The quote does not state the warranty on the bottles, and our purchasing policy cannot accept a quote until the supplier states its warranty in writing (at least 2 years is required). Thank them for the quote and ask them to state in writing the warranty period on the bottles. Say nothing that is not in their quote or in this request: no new dates, prices or promises. Plain text, with a subject line first.
+
+        Their quote:
+        {p.text}
+
+        It is accepted only if:
+        {checks}
+        """
+      ensure email.lower.contains("warrant")                    else "it asks for the warranty"
+      ensure email.contains(ref)                                else "it gives the request reference {ref}"
+      ensure email.contains(requester)                          else "it is signed by the buyer"
+      ensure email.words >= 40 && email.words <= 250            else "40 to 250 words"
+      ensure email.numbers.all(n => "{p.text} {request} {policy}".numbers.contains(n))   else "every number in it is one the quote, the request or the policy gives"
+      on fail {
+        retry 2
+        notify buyer "The email asking {p.q.supplier} for its warranty could not be written; the run has stopped and nothing was ordered."
+        abort
+      }
+    }
+    yield Question { to: p.q.supplier, text: email }
+  }
+
+  // 5. The risks of each supplier still in, three at a time.
+  let risks = for p in kept parallel 3 {
+    risk: Risk = task weigh_risk {
+      tools: [run_python]
+      goal: """
+        Weigh the risks of ordering {qty} bottles from {p.q.supplier} for delivery to Lyon on an order placed {iso_of(order_day)}: delivery, quality, currency, warranty and how long the quote holds. Its total, worked out by the program: {money(p.total)} EUR. Its lead time: {p.q.lead_days} days; the policy's limit is 30 days. The quote holds until {p.q.valid_until}. Price in {p.q.currency}.
+        Give a level and two or three sentences of notes, taken from the quote and these facts only. A figure they do not give (a date, a difference) you work out with run_python and write as it printed.
+
+        The quote:
+        {p.text}
+
+        It is accepted only if:
+        {checks}
+        """
+      ensure risk.notes.words >= 12 && risk.notes.words <= 120   else "notes of 12 to 120 words"
+      ensure risk.notes.numbers.all(n => "{p.text} {money(p.total)} {p.q.valid_until} {iso_of(order_day)} 30 {qty} 2,000".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in the notes is one the quote or the facts give, or one run_python printed"
+      on fail {
+        retry 2
+        notify buyer "The risks of {p.q.supplier} could not be weighed; the run has stopped and nothing was ordered."
+        abort
+      }
+    }
+    yield "{p.q.supplier}: {risk.level} risk. {risk.notes}"
+  }
+
+  // 6. The ranking, worked out above.
+  let winner = kept.first.or(kept.at(1).or(priced.first.or(Priced { q: quotes.first.or(Quote { file: "", supplier: "", currency: "EUR", price: "0.00", per_units: 1, lead_days: 0, warranty_years: 0, warranty_stated: false, iso9001: "none", discount_percent: 0, discount_min_units: 0, valid_until: "" }), text: "", total: 0, reason: "" })))
+  let unit_cents = (2 * winner.total + qty) / (2 * qty)
+  let total_text = money(winner.total)
+  let unit_text = money(unit_cents)
+  let qty_text = group(qty)
+  let ranking = range(1, kept.len).map(i => "{i}. {kept.at(i).or(winner).q.supplier}: {money(kept.at(i).or(winner).total)} EUR in all ({kept.at(i).or(winner).q.currency} {kept.at(i).or(winner).q.price} for {kept.at(i).or(winner).q.per_units} bottle(s){if kept.at(i).or(winner).q.discount_percent > 0 { ", less " } else { "" }}{if kept.at(i).or(winner).q.discount_percent > 0 { "{kept.at(i).or(winner).q.discount_percent}%" } else { "" }}), lead time {kept.at(i).or(winner).q.lead_days} days, warranty {kept.at(i).or(winner).q.warranty_years} years, quote valid until {kept.at(i).or(winner).q.valid_until}").join("\n")
+  let left_lines = out.map(p => "- {p.q.supplier}: left out, {reason_words(p.reason)}").join("\n")
+  let asked_lines = if questions.len == 0 { "none" } else { questions.map(x => "- {x.to}: asked to state its warranty in writing").join("\n") }
+  let facts = """
+    Request {ref}: {qty_text} bottles, delivered to {address_clean}, order placed on {iso_of(order_day)}.
+    Recommended: {winner.q.supplier}, {unit_text} EUR a bottle, {total_text} EUR for {qty_text} bottles.
+    Ranking of the suppliers that meet the policy (lowest total in EUR first, at the treasury's rates of the day):
+    {ranking}
+    Suppliers left out:
+    {left_lines}
+    Questions sent to suppliers:
+    {asked_lines}
+    Risks:
+    {risks.join("\n")}
+    """
+  let left_names = out.map(p => p.q.supplier)
+
+  // 7 to 9. The recommendation, reviewed, then the manager's decision.
+  run decide(facts, policy, winner.q.supplier, total_text, unit_text, left_names, "") -> first
+  verdict = if first.ok {
+    yield first
+  } else {
+    run decide(facts, policy, winner.q.supplier, total_text, unit_text, left_names, first.note) -> second
+    later = if second.ok {
+      yield second
+    } else {
+      run decide(facts, policy, winner.q.supplier, total_text, unit_text, left_names, second.note) -> third
+      if !third.ok {
+        fail "The purchasing manager sent the recommendation back three times; the last note was: {third.note}"
+      }
+      yield third
+    }
+    yield later
+  }
+
+  // 10. The purchase order.
+  po: Text = task purchase_order {
+    goal: """
+      Write the purchase order to {winner.q.supplier} for purchase request {ref}, placed on {iso_of(order_day)} by {requester}.
+      Quantity: {qty_text} insulated stainless-steel bottles (500 ml), as quoted.
+      Unit price: {unit_text} EUR. Total: {total_text} EUR, delivery included.
+      Deliver to: {address_clean}
+      Lead time: {winner.q.lead_days} days from the order. Warranty: {winner.q.warranty_years} years.
+      Write the quantity, the unit price, the total and the address exactly as given here. Plain text.
+
+      The supplier's quote:
+      {winner.text}
+
+      It is accepted only if:
+      {checks}
+      """
+    ensure po.contains(winner.q.supplier)     else "it names the supplier"
+    ensure po.contains(qty_text)              else "it gives the quantity {qty_text}"
+    ensure po.contains(unit_text)             else "it gives the unit price {unit_text}"
+    ensure po.contains(total_text)            else "it gives the total {total_text}"
+    ensure po.contains(address_clean)         else "it gives the delivery address exactly"
+    ensure po.contains(ref)                   else "it gives the request reference"
+    ensure po.words >= 40 && po.words <= 400  else "40 to 400 words"
+    ensure po.numbers.all(n => "{facts} {winner.text} {request}".numbers.contains(n))   else "every number in it is one the facts, the quote or the request give"
+    on fail {
+      retry 2
+      notify buyer "The purchase order to {winner.q.supplier} could not be written; nothing was ordered."
+      abort
+    }
+  }
+
+  // 11. Tell the buyer.
+  say "Done: the purchase order for {qty_text} bottles goes to {winner.q.supplier}, {total_text} EUR in all."
+
+  return Outcome {
+    quotes: quotes,
+    kept: kept.map(p => Kept { supplier: p.q.supplier, total_eur: money(p.total) }),
+    left_out: out.map(p => Out { supplier: p.q.supplier, reason: p.reason }),
+    winner: Winner { supplier: winner.q.supplier, unit_eur: unit_text, total_eur: total_text },
+    questions: questions,
+    memo: verdict.memo,
+    po: po
+  }
+}

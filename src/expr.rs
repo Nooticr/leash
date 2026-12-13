@@ -1973,7 +1973,24 @@ pub fn numbers_in(s: &str) -> Vec<String> {
                 break;
             }
         }
-        out.push(n);
+        out.push(as_value(&n));
     }
     out
+}
+
+/// A number as its value, so that one number written two ways reads the
+/// same: no zero ahead of the whole part, none after the decimal part
+/// (`024` is `24`, `24200.00` and `24200.0` are `24200`, `10.640` is `10.64`).
+fn as_value(n: &str) -> String {
+    let (whole, part) = match n.split_once('.') {
+        Some((w, p)) => (w, p.trim_end_matches('0')),
+        None => (n, ""),
+    };
+    let whole = whole.trim_start_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    if part.is_empty() {
+        whole.to_string()
+    } else {
+        format!("{whole}.{part}")
+    }
 }

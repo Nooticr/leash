@@ -12440,10 +12440,15 @@ workflow main() -> Text {{
 }
 
 #[test]
-fn numbers_in_a_text_are_read_as_written() {
+fn numbers_in_a_text_are_read_as_their_values() {
     assert_eq!(
         spina::expr::numbers_in("EUR 21,280.00 on 2027-02-09, at €11.80 (5%)."),
-        vec!["21280.00", "2027", "02", "09", "11.80", "5"]
+        vec!["21280", "2027", "2", "9", "11.8", "5"]
+    );
+    // one number written two ways is the same number
+    assert_eq!(
+        spina::expr::numbers_in("24,200.00 or 24200.0, 0.50 or .5, 007"),
+        vec!["24200", "24200", "0.5", "5", "7"]
     );
 }
 

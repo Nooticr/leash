@@ -1470,10 +1470,13 @@ is played).
 | lists | `.sort`, `.unique`, `.reverse`, `.take(n)`, `.skip(n)`, `.count(x => …)`, `a + b` (end to end) |
 | anything | `.or(other)`: the value, or `other` when there is none |
 
-`text.numbers` is the list of the numbers a text holds, as written, each
-with its thousands commas taken out: `"EUR 21,280.00 on 2027-02-09"` holds
-`"21280.00"`, `"2027"`, `"02"` and `"09"`, and `"€11.80"` holds `"11.80"`.
-It is what a check that no number is made up compares.
+`text.numbers` is the list of the numbers a text holds, each as its value:
+thousands commas taken out, and no zero ahead of the whole part or after
+the decimal part, so that one number written two ways reads the same.
+`"EUR 21,280.00 on 2027-02-09"` holds `"21280"`, `"2027"`, `"2"` and `"9"`;
+`"24,200.00"` and the `"24200.0"` a Python program prints are both
+`"24200"`. It is what a check that no number is made up compares. (A sign
+and a decimal point with no digit before it are not read: `-5` holds `"5"`.)
 
 In a task's own checks, `worked_out` is everything its tools answered in
 the attempt being checked, as one text: a check can count as given what a
