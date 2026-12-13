@@ -1397,7 +1397,9 @@ impl<'s> Parser<'s> {
                         a.name
                     ));
                 }
-                a.price = Some(self.price()?);
+                let (i, o, currency, cached) = self.price()?;
+                a.price = Some((i, o, currency));
+                a.cached_price = cached;
                 continue;
             }
             // `on fail { retry 2  notify owner "..."  abort }`: what happens
@@ -1537,25 +1539,28 @@ impl<'s> Parser<'s> {
         Ok(a)
     }
 
-    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million tokens.
-    fn price(&mut self) -> PResult<(i64, i64, String)> {
+    /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
+    /// tokens; `cached: "0.40"` for an input token read back from the
+    /// provider's cache.
+    fn price(&mut self) -> PResult<(i64, i64, String, Option<i64>)> {
         let line = self.line();
         self.expect_sym("{")?;
-        let (mut input, mut output, mut currency) = (None, None, "USD".to_string());
+        let (mut input, mut output, mut cached, mut currency) =
+            (None, None, None, "USD".to_string());
         while !self.is_sym("}") {
             let key = self.ident()?;
             self.expect_sym(":")?;
             match key.as_str() {
                 "currency" => currency = self.ident()?,
-                "input" | "output" => {
+                "input" | "output" | "cached" => {
                     let text = self.string()?;
                     let micros = decimal_micros(&text).ok_or_else(|| {
                         format!("line {line}: `{text}` is not an amount: write it like \"4.00\"")
                     })?;
-                    let slot = if key == "input" {
-                        &mut input
-                    } else {
-                        &mut output
+                    let slot = match key.as_str() {
+                        "input" => &mut input,
+                        "output" => &mut output,
+                        _ => &mut cached,
                     };
                     if slot.replace(micros).is_some() {
                         return Err(format!("line {line}: this price gives `{key}` twice"));
@@ -1563,7 +1568,7 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     return Err(format!(
-                        "line {line}: a price takes `input`, `output` and `currency`, not `{key}`"
+                        "line {line}: a price takes `input`, `output`, `cached` and `currency`, not `{key}`"
                     ))
                 }
             }
@@ -1571,7 +1576,7 @@ impl<'s> Parser<'s> {
         }
         self.expect_sym("}")?;
         match (input, output) {
-            (Some(i), Some(o)) => Ok((i, o, currency)),
+            (Some(i), Some(o)) => Ok((i, o, currency, cached)),
             _ => Err(format!(
                 "line {line}: a price needs both `input` and `output`"
             )),

@@ -271,6 +271,8 @@ agent writer {
   system:     "You write plainly."   // or: system: writer_voice
   tool_calls: native                 // native | json (see below)
   price { input: "4.00" output: "20.00" currency: USD }   // per million tokens
+                                     // (and `cached: "0.40"` for a token read
+                                     // back from the provider's cache, §9)
   max_turns:  8                      // model turns for one attempt
   max_tokens: 16000
   url:        "https://…"            // for an endpoint other than the default
@@ -3012,6 +3014,26 @@ cost 0.0148 dollar where it had cost 0.021; the same workflow by hand in
 Python cost 0.019, in LangGraph 0.016. Under the provider's least length
 (512 tokens on the current models), nothing is kept and nothing more is
 paid.
+
+The other providers keep the start of a prompt they have seen without
+being asked, so what they need is a start that does not change: the checks
+follow the system text over the `openai` door too, to OpenAI and to any
+server of its shape. OpenAI is also told which calls belong together (one
+key for an agent on a task, which says nothing of either), so that they go
+where their start is held. What each server held is read in its own words
+(`prompt_tokens_details` for OpenAI, vLLM and most others,
+`prompt_cache_hit_tokens` for DeepSeek, `timings.cache_n` for llama.cpp's
+server, which serves the models on this machine) and counted as
+`cache_read`. A Claude model's share of the input price is known; another
+provider's changes from one model to the next, so a program says it in the
+agent's price, `cached: "0.125"`, and where it does not, a token read back
+is counted at the whole input price, which is never less than it cost.
+Measured on this machine, with Qwen 2.5 1.5B sorting four messages: from
+the second message on, 140 of each call's 190 tokens were read back, and a
+call took 0.64 second instead of 1.56 (the first call also warmed the
+model up). A model asked for one JSON object (`tool_calls: json`, and the
+models on this machine) keeps its checks in the message, where it was
+taught to read them.
 
 None of this has to be taken on trust. `spina explain <program>` plays the
 program's tests and prints each turn as the engine made it: the system

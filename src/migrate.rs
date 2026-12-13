@@ -98,7 +98,10 @@ fn declarations(file: &File) -> u32 {
             a.price
                 .as_ref()
                 .map(|p| format!(" price {p:?}"))
-                .unwrap_or_default(),
+                .unwrap_or_default()
+                + &a.cached_price
+                    .map(|c| format!(" cached {c}"))
+                    .unwrap_or_default(),
         ));
         // What an agent is given, what its text reads, where its address is
         // kept and what it does on a failure: only when there is any, so a

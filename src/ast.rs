@@ -1321,6 +1321,11 @@ pub struct AgentDecl {
     /// What its tokens cost, per million, as (input, output) in millionths
     /// of the currency, and the currency: `price { input: "4.00" … }`.
     pub price: Option<(i64, i64, String)>,
+    /// What an input token the provider read back from its cache costs, per
+    /// million, in the same currency: `price { … cached: "0.025" }`. Unsaid,
+    /// a Claude model's own share of the input price, and the whole input
+    /// price for any other model.
+    pub cached_price: Option<i64>,
     /// How the model asks for a tool: `native` (the provider's own tool
     /// calls) or `json` (one JSON object in its answer, read by the engine),
     /// for small models and servers that have no tool calls of their own.

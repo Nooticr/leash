@@ -84,31 +84,54 @@ fn call_key(run: &str, addr: &str, tool: &str, args: &Value, nth: u32) -> String
 /// What a turn cost: input read from the provider's cache at the share the
 /// provider bills for it, input written to it at a quarter more.
 fn turn_money(agent: &AgentDecl, t: &crate::host::Turn) -> Value {
-    let read_share = cache_read_share(&agent.model);
-    let input = t.input_tokens + t.cache_read / read_share + t.cache_write * 5 / 4;
-    money(agent, input, t.output_tokens)
+    let Some((p_in, p_out, currency)) = &agent.price else {
+        return Value::Null;
+    };
+    let (p_in, p_out) = (*p_in as i128, *p_out as i128);
+    // Read back from the cache: at the price the program gives, or else at
+    // a Claude model's own share of the input price. Another provider's
+    // share is its own and changes from one model to the next (a half, a
+    // quarter, a tenth): unsaid, such a token is counted at the whole input
+    // price, which is never less than what it cost.
+    let read = match (agent.cached_price, cache_read_share(&agent.model)) {
+        (Some(c), _) => t.cache_read as i128 * c as i128,
+        (None, Some(share)) => t.cache_read as i128 * p_in / share as i128,
+        (None, None) => t.cache_read as i128 * p_in,
+    };
+    let micros = (t.input_tokens as i128 * p_in
+        + read
+        + t.cache_write as i128 * p_in * 5 / 4
+        + t.output_tokens as i128 * p_out)
+        / 1_000_000;
+    json!({"currency": currency, "micros": micros as i64})
 }
 
-/// How many cached input tokens cost as much as one sent afresh.
-fn cache_read_share(model: &str) -> u64 {
-    if [
-        "claude-fable-5-1",
-        "claude-fable-5-2",
-        "claude-mythos-5-1",
-        "claude-mythos-5-2",
-    ]
-    .iter()
-    .any(|m| model.starts_with(m))
-    {
-        40
-    } else if ["claude-opus-5-5", "claude-sonnet-5-5"]
-        .iter()
-        .any(|m| model.starts_with(m))
-    {
-        20
-    } else {
-        10
+/// How many cached input tokens cost as much as one sent afresh, for the
+/// Claude models, whose share is known.
+fn cache_read_share(model: &str) -> Option<u64> {
+    if !model.contains("claude-") {
+        return None;
     }
+    Some(
+        if [
+            "claude-fable-5-1",
+            "claude-fable-5-2",
+            "claude-mythos-5-1",
+            "claude-mythos-5-2",
+        ]
+        .iter()
+        .any(|m| model.contains(m))
+        {
+            40
+        } else if ["claude-opus-5-5", "claude-sonnet-5-5"]
+            .iter()
+            .any(|m| model.contains(m))
+        {
+            20
+        } else {
+            10
+        },
+    )
 }
 
 fn money(agent: &AgentDecl, input: u64, output: u64) -> Value {
@@ -3519,20 +3542,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
         }
-        // Over Anthropic's API, the checks follow the system text instead of
-        // closing the message. They are the same for every item a task is
-        // played on, and there they are kept with the rest of what does not
-        // change (the provider caches it): measured on Claude Haiku 5.5 on
-        // the fourth race, a third of what each message held was its
-        // checks and the line before them. What changes stays in the
-        // message: the task, what it reads, and every refusal so far. And
-        // so do checks written with this item's values, which no other item
-        // would read back.
+        // Over Anthropic's and OpenAI's APIs (and servers of OpenAI's
+        // shape), the checks follow the system text instead of closing the
+        // message. They are the same for every item a task is played on,
+        // and there they are kept with the rest of what does not change
+        // (the provider caches it): measured on Claude Haiku 5.5 on the
+        // fourth race, a third of what each message held was its checks and
+        // the line before them. What changes stays in the message: the
+        // task, what it reads, and every refusal so far. And so do checks
+        // written with this item's values, which no other item would read
+        // back. A model asked for one JSON object (`tool_calls: json`, and
+        // the models on this machine) keeps them where it was taught to
+        // read them: its system text ends with how to answer.
         let checks_apart = !says_checks
             && !checks_vary
             && !plain
             && !contract.is_empty()
-            && agent.provider == "anthropic"
+            && (agent.provider == "anthropic" || agent.provider == "openai")
             && agent.does.is_none()
             && agent.tool_calls.is_none();
         let system = if checks_apart {

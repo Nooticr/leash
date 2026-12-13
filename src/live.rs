@@ -542,9 +542,14 @@ impl LiveHost {
         let mut calls: Vec<Value> = vec![];
         let mut finish = Value::Null;
         let mut usage = json!({});
+        let mut timings = Value::Null;
         self.post_events(url, headers, &body, |_, v| {
             if v["usage"].is_object() {
                 usage = v["usage"].clone();
+            }
+            // llama.cpp's server says here how much of the prompt it held.
+            if v["timings"].is_object() {
+                timings = v["timings"].clone();
             }
             let Some(c) = v["choices"].get(0) else { return Ok(()) };
             let d = &c["delta"];
@@ -583,7 +588,9 @@ impl LiveHost {
         if !calls.is_empty() {
             msg["tool_calls"] = Value::Array(calls);
         }
-        Ok(json!({"choices": [{"message": msg, "finish_reason": finish}], "usage": usage}))
+        Ok(
+            json!({"choices": [{"message": msg, "finish_reason": finish}], "usage": usage, "timings": timings}),
+        )
     }
 
     fn post_json(
@@ -970,6 +977,9 @@ impl LiveHost {
             .as_deref()
             .unwrap_or("https://api.openai.com/v1")
             .trim_end_matches('/');
+        if base.contains("//api.openai.com") {
+            body["prompt_cache_key"] = json!(cache_key(a, req.task));
+        }
         let mut headers = vec![];
         if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
             headers.push(("authorization", format!("Bearer {k}")));
@@ -987,10 +997,12 @@ impl LiveHost {
         if v["choices"][0]["finish_reason"] == "length" {
             return Err(cut_short(a));
         }
+        let (fresh, held) = prompt_tokens(&v);
         let mut turn = Turn {
             raw: msg.clone(),
             text: msg["content"].as_str().unwrap_or("").to_string(),
-            input_tokens: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+            input_tokens: fresh,
+            cache_read: held,
             output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
             ..Default::default()
         };
@@ -1212,10 +1224,12 @@ impl LiveHost {
             .as_str()
             .unwrap_or("")
             .to_string();
+        let (fresh, held) = prompt_tokens(&v);
         let mut turn = Turn {
             raw: v["choices"][0]["message"].clone(),
             text: text.clone(),
-            input_tokens: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+            input_tokens: fresh,
+            cache_read: held,
             output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
             ..Default::default()
         };
@@ -2034,6 +2048,37 @@ pub fn thinking_fields(
 }
 
 /// How long one call to a tool server or a handler may take.
+/// What an OpenAI-shaped answer says of the prompt: the tokens worked
+/// through afresh, and those the server already held from a call before.
+/// The prompt's count holds both; the held part is said in
+/// `prompt_tokens_details` by OpenAI and most servers of its shape (vLLM,
+/// Groq, Gemini's), in `prompt_cache_hit_tokens` by DeepSeek, and in
+/// `timings.cache_n` by llama.cpp's server.
+fn prompt_tokens(v: &Value) -> (u64, u64) {
+    let all = v["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
+    let held = [
+        &v["usage"]["prompt_tokens_details"]["cached_tokens"],
+        &v["usage"]["prompt_cache_hit_tokens"],
+        &v["timings"]["cache_n"],
+    ]
+    .iter()
+    .filter_map(|n| n.as_u64())
+    .max()
+    .unwrap_or(0)
+    .min(all);
+    (all - held, held)
+}
+
+/// What OpenAI is told so that the calls of one agent on one task go where
+/// their common beginning is already held: the same for every call of it,
+/// and saying nothing of the program.
+fn cache_key(a: &AgentDecl, task: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&a.name, &a.model, task).hash(&mut h);
+    format!("spina-{:016x}", h.finish())
+}
+
 fn call_limit(ep: &Endpoint) -> Duration {
     let ms = ep
         .timeout
@@ -2187,6 +2232,46 @@ mod thinking_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_server_held_is_read_in_its_own_words() {
+        let held = |usage: Value, timings: Value| {
+            prompt_tokens(&json!({"usage": usage, "timings": timings}))
+        };
+        let openai =
+            json!({"prompt_tokens": 1200, "prompt_tokens_details": {"cached_tokens": 1024}});
+        assert_eq!(held(openai, Value::Null), (176, 1024));
+        let deepseek = json!({"prompt_tokens": 900, "prompt_cache_hit_tokens": 640, "prompt_cache_miss_tokens": 260});
+        assert_eq!(held(deepseek, Value::Null), (260, 640));
+        let llama = json!({"prompt_tokens": 500});
+        assert_eq!(
+            held(llama, json!({"cache_n": 420, "prompt_n": 80})),
+            (80, 420)
+        );
+        // Nothing said: all of it was sent afresh; more said than sent: no
+        // more than was sent.
+        assert_eq!(held(json!({"prompt_tokens": 70}), Value::Null), (70, 0));
+        let odd = json!({"prompt_tokens": 70, "prompt_tokens_details": {"cached_tokens": 99}});
+        assert_eq!(held(odd, Value::Null), (0, 70));
+    }
+
+    #[test]
+    fn the_cache_key_is_one_for_an_agent_on_a_task_and_says_nothing_of_it() {
+        let mut a = AgentDecl {
+            name: "desk".into(),
+            model: "a-model".into(),
+            ..Default::default()
+        };
+        let k = cache_key(&a, "sort");
+        assert_eq!(k, cache_key(&a, "sort"));
+        assert_ne!(k, cache_key(&a, "reply"));
+        assert!(
+            !k.contains("desk") && !k.contains("sort") && k.len() <= 64,
+            "{k}"
+        );
+        a.name = "other".into();
+        assert_ne!(k, cache_key(&a, "sort"));
+    }
 
     #[test]
     fn a_field_is_drawn_with_what_the_program_says_of_it() {

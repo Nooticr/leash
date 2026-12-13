@@ -3260,6 +3260,95 @@ workflow main() -> Text {{
     assert_eq!(s["cost"]["money"]["USD"], "0.001500");
 }
 
+/// OpenAI, and the servers of its shape, keep the beginning of a prompt
+/// they have seen without being asked: what they need is that beginning to
+/// be the same from one call to the next, and what they held is read from
+/// their answer, where each says it in its own words. A token read back is
+/// counted at the price the program gives for it, or at the whole input
+/// price where it gives none.
+#[test]
+fn servers_of_openai_shape_keep_the_same_beginning_too() {
+    let call = |args: Value, usage: Value, timings: Value| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "submit", "arguments": args.to_string()}}]}}],
+            "usage": usage, "timings": timings})
+    };
+    let answers = || {
+        vec![
+            // OpenAI's words, and most servers'.
+            call(
+                json!({"fact": {"text": "a fact", "quote": "q"}}),
+                json!({"prompt_tokens": 1100, "completion_tokens": 10,
+                    "prompt_tokens_details": {"cached_tokens": 1000}}),
+                Value::Null,
+            ),
+            // llama.cpp's server.
+            call(
+                json!({"note": "a note on a fact"}),
+                json!({"prompt_tokens": 1100, "completion_tokens": 10}),
+                json!({"cache_n": 1000, "prompt_n": 100}),
+            ),
+        ]
+    };
+    let program = |url: &str, cached: &str| {
+        format!(
+            r#"
+agent gpt {{ provider: openai url: "{url}" model: "a-model" system: "You read carefully."
+  price {{ input: "2.00" output: "8.00" {cached} currency: USD }} }}
+use roles {{ owner }}
+type Fact {{ text: Text, quote: Text }}
+workflow main() -> Text {{
+  agent: gpt
+  on fail {{ retry 1 then notify owner "x" then abort }}
+  task t -> fact: Fact {{ goal: "Find a fact." tools: [] ensure fact.quote.words <= 20 }}
+  task w -> note: Text {{ goal: "Write a note on {{fact.text}}." tools: [] ensure note.contains("{{fact.text}}") }}
+  ensure note.exists
+  return note
+}}"#
+        )
+    };
+    let (url, seen) = model_server(answers());
+    let j = scratch("kept-openai.jsonl");
+    let r = Engine::live(&accepted(&program(&url, r#"cached: "0.50""#)))
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note on a fact"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    // The checks that read the same for every item follow the system text;
+    // the one written with this item's fact stays in the message.
+    let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.starts_with("You read carefully."), "{system}");
+    assert!(system.contains("fact.quote.words <= 20"), "{system}");
+    assert!(!seen[0]["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("fact.quote.words"));
+    assert_eq!(seen[1]["messages"][0]["content"], "You read carefully.");
+    // Not OpenAI's own address: nothing it would not know is sent.
+    assert!(seen[0].get("prompt_cache_key").is_none(), "{}", seen[0]);
+    // Two turns of 100 sent at 2.00, 1000 read back at 0.50, 10 out at 8.00.
+    let s = spina::status(&j).unwrap();
+    assert_eq!(s["cost"]["cache_read"], 2000);
+    assert_eq!(s["cost"]["cache_write"], 0);
+    assert_eq!(s["cost"]["money"]["USD"], "0.001560");
+
+    // With no price for a token read back, it costs what one sent costs.
+    let (url, _) = model_server(answers());
+    let j = scratch("kept-openai-unpriced.jsonl");
+    Engine::live(&accepted(&program(&url, "")))
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let s = spina::status(&j).unwrap();
+    assert_eq!(s["cost"]["cache_read"], 2000);
+    assert_eq!(s["cost"]["money"]["USD"], "0.004560");
+}
+
 #[test]
 fn a_server_that_refuses_the_shape_is_handed_the_tool_from_then_on() {
     let call = |args: Value| {
