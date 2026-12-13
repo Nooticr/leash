@@ -634,16 +634,24 @@ impl LiveHost {
             _ => None,
         };
         if let Some((name, schema)) = &alone {
-            system.push_str(&format!(
-                "\n\nYou reply with ONE JSON object and nothing else, in exactly this shape:\n\
-                 {{\"{name}\": {}}}\n\
-                 Each <...> is a place for you to fill in; keep the keys as they are.\n\
-                 There are no tools in this task and nothing to look up: \
-                 write the result yourself, from what you are given.\n\
-                 Wherever you are told to call `submit` or to hand in the result, \
-                 that JSON object is how: reply with it.\n",
-                shape_of(schema)
-            ));
+            // Said short, and with no `<text>` to fill in where the result
+            // is one text: the smallest models hand in the `<text>`.
+            let plain = schema["type"] == "string" && !schema["enum"].is_array();
+            if plain {
+                system.push_str(&format!(
+                    "\n\nDo what the task says and answer with the result itself, \
+                     as one JSON object: {{\"{name}\": ...}}. No tools, nothing to look up."
+                ));
+            } else {
+                system.push_str(&format!(
+                    "\n\nDo what the task says and answer with the result itself, \
+                     as one JSON object, in exactly this shape:\n\
+                     {{\"{name}\": {}}}\n\
+                     Each <...> is a place for you to fill in; keep the keys as they are. \
+                     No tools, nothing to look up.",
+                    shape_of(schema)
+                ));
+            }
         } else {
             system.push_str(
                 "\n\nYou act only by replying with ONE JSON object and nothing else:\n\

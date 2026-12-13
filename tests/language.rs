@@ -2810,8 +2810,60 @@ fn a_result_handed_in_under_an_invented_tool_name_is_still_the_result() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(system.contains("write the result yourself"), "{system}");
+    assert!(system.contains("No tools, nothing to look up"), "{system}");
+    // It is put the task last and is not told of `submit`: a model of a
+    // few hundred million weights hands in the words around the task.
+    let asked = seen.lock().unwrap()[0]["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(asked.starts_with("What you can read:"), "{asked}");
+    assert!(asked.ends_with("Your task: g"), "{asked}");
+    assert!(!asked.contains("submit"), "{asked}");
+    assert!(!system.contains("submit"), "{system}");
     assert!(!kinds(&j).iter().any(|x| x == "tool.denied"));
+}
+
+/// SmolLM2 360M was put the goal, a block of JSON, "call `submit`" and
+/// `note.contains(name): the sentence names Ana`, and wrote the sentence
+/// two times in sixteen: the rest was "<text>", "<note>", "Ana". Put what
+/// it may read, the checks in the program's words and the task last, it
+/// wrote the sentence fourteen times.
+#[test]
+fn a_small_model_is_put_its_checks_in_the_program_s_words_and_the_task_last() {
+    let (url, seen) = model_server(vec![said(r#"{"note": "Welcome, Ana"}"#)]);
+    let p = accepted(
+        &r#"
+agent small { provider: openai url: "URL" model: "tiny" tool_calls: json }
+use roles { owner }
+workflow main(name: Text = "Ana") -> Text {
+  agent: small
+  on fail { retry 0 then notify owner "x" then abort }
+  task welcome -> note: Text {
+    goal: "Welcome {name}."
+    ensure note.contains(name) else "the sentence names {name}"
+    ensure note.len > 3
+  }
+  ensure note.exists
+  return note
+}"#
+        .replace("URL", &url),
+    );
+    let r = Engine::live(&p)
+        .journal(&scratch("small-words.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let seen = seen.lock().unwrap();
+    let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains(r#"{"note": ...}"#), "{system}");
+    assert!(!system.contains("<text>"), "{system}");
+    let asked = seen[0]["messages"][1]["content"].as_str().unwrap();
+    // Words where the program gave some, the condition where it gave none.
+    assert!(asked.contains("\n- the sentence names Ana\n"), "{asked}");
+    assert!(!asked.contains("note.contains"), "{asked}");
+    assert!(asked.contains("\n- note.len > 3"), "{asked}");
+    assert!(asked.ends_with("Your task: Welcome Ana."), "{asked}");
 }
 
 /// It is read as the result, not accepted as one: the checks still decide.
@@ -2868,7 +2920,7 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
     assert_eq!(seen[0]["response_format"]["type"], "json_schema");
     let system = seen[0]["messages"][0]["content"].as_str().unwrap();
     assert!(
-        system.contains("ONE JSON object")
+        system.contains("one JSON object")
             && system.contains(r#"{"fact": {"text": "<text>", "quote": "<text>"}}"#),
         "{system}"
     );

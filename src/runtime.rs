@@ -2984,11 +2984,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // can read. Shown as form, not as the answer.
         let example = t.example.as_ref().and_then(|(e, _)| self.eval(e).ok());
 
-        let mut prompt = format!(
-            "{goal}\n\nWhat you can read:\n{}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
-            serde_json::to_string_pretty(&inputs).unwrap_or_default(),
-            t.out_name
-        );
+        // A model that answers in JSON and has one thing to write, with no
+        // tool to call, is a small one on the machine itself. It is put the
+        // task last, after what it may read, and its checks in the
+        // program's words alone: told of `submit`, shown a condition as it
+        // is written, or put the task before a block of JSON, the smallest
+        // (under a billion weights) hand in a piece of the message itself
+        // ("<text>", "What you can read:") more often than a result.
+        let plain = (agent.provider == "local" || agent.tool_calls.as_deref() == Some("json"))
+            && tools.len() == 1;
+        let mut prompt = if plain {
+            format!(
+                "What you can read:\n{}",
+                serde_json::to_string_pretty(&inputs).unwrap_or_default()
+            )
+        } else {
+            format!(
+                "{goal}\n\nWhat you can read:\n{}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
+                serde_json::to_string_pretty(&inputs).unwrap_or_default(),
+                t.out_name
+            )
+        };
         for note in &self.rounds {
             prompt.push_str("\n\n");
             prompt.push_str(note);
@@ -3064,6 +3080,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The check's words may speak of the result, which is not
                 // there yet: it is named, not shown as missing.
                 let words = self.said_before(en, &t.out_name);
+                if let (true, Some(said)) = (plain, words.strip_prefix(": ")) {
+                    prompt.push_str(&format!("\n- {}", expr::one_line(said)));
+                    continue;
+                }
                 prompt.push_str(&format!(
                     "\n- {}",
                     expr::one_line(&format!("{shown}{words}"))
@@ -3113,6 +3133,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if !lines.is_empty() {
                 prompt.push_str(&format!("\n\n{head}\n{}", lines.join("\n")));
             }
+        }
+        if plain {
+            prompt.push_str(&format!("\n\nYour task: {goal}"));
         }
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.

@@ -20,8 +20,9 @@ agent ear {
   on fail { retry 1 then notify owner "The memo could not be written down" then abort }
 }
 
-// Writes: llama.cpp's `llama-server`. 1.1 GB: the smallest of the
-// catalogue answers a memo by saying it again more often than not.
+// Writes: llama.cpp's `llama-server`. 1.1 GB: the smaller models of the
+// catalogue answer a memo beside the point too often (three times in
+// eight for the 0.5B one).
 agent writer {
   provider: local
   model:    hub::text::qwen_1_5b

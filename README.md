@@ -109,7 +109,9 @@ A `llama-server` already on the machine is used as it is. A machine with no
 CMake or no C++ compiler is not asked to install one: the engine fetches
 its own, checked against the checksums it knows, and keeps them with what
 it builds. Where the machine can build for its graphics card (Metal, CUDA,
-Vulkan), the server is built for it, and for the processor otherwise.
+Vulkan), the server is built for it, and for the processor otherwise: the
+engine tells the build what that processor has, so a server built in a
+container or a virtual machine runs there.
 
 A workflow that asks nothing of an agent needs no agent, no key and no
 network. [`examples/hello`](examples/hello/main.spina) computes and prints with
@@ -429,7 +431,9 @@ policy { only verified tools }
 **For small models** (SPEC §2, §4, §7). A type can be one of a few texts; the
 engine can fix a result before checking it; a task a small model cannot do
 goes up to a larger one; and where the model server can, the reply is held to
-its shape while it is written.
+its shape while it is written. A task with no tool is put to such a model
+the way the smallest ones read best: what it may read, its checks in the
+words the program gave them (`ensure … else "…"`), and the task last.
 
 ```
 type Kind = "billing" | "bug" | "question"

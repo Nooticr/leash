@@ -548,6 +548,25 @@ call around it. A result
 handed in without its name around it is read as the result, then judged like
 any other.
 
+**Such a task is worded for the smallest models**, those `provider: local`
+runs and those behind `tool_calls: json`: what the task may read comes
+first, then its checks, in the program's words where it gave some
+(`ensure … else "the sentence names {name}"`), and the task itself last;
+nothing is said of tools or of handing in. Put the task first, a block of
+JSON after it, "call `submit`" and each check as it is written
+(`note.contains(name)`), a model under a billion weights hands in a piece
+of the message itself: `<text>`, `What you can read:`, the name alone.
+Asked sixteen times for one sentence that welcomes Ana:
+
+| | the old wording | this one |
+|---|---|---|
+| SmolLM2 360M | 2 | 14 |
+| Qwen2.5 0.5B | 9 | 16 |
+| Gemma 3 1B | 11 | 16 |
+| Qwen2.5 1.5B | 16 | 16 |
+
+So a check is worth its words: `else "…"` is what a small model reads.
+
 **The reply is held to its shape by the server, where the server can.** With
 each request the engine sends the shape of the one object the model may
 write: the result's type for a task with no tool (a type's choices
@@ -869,7 +888,9 @@ and how far it is.
   virtual machine or a container guesses wrong, and the server dies at its
   first computation. What a server uses is written beside it; a folder of
   servers carried to a processor that has less (a volume, a shared home)
-  is built again there, and `spina doctor` says so beforehand.
+  is built again there, and `spina doctor` says so beforehand. This is
+  for Intel's and AMD's processors; on Arm ones the compiler's own
+  reading is kept.
 - **A graphics card is built for when the machine can build for it**:
   Metal on Apple's processors, CUDA where `nvidia-smi` and the toolkit's
   `nvcc` are, Vulkan where a driver and its kit (`glslc`) are. A build for
@@ -2874,6 +2895,13 @@ What the files rest on:
   real once, on servers the engine built on Linux, on a processor: what
   each is good for beyond one task of its kind is not measured. `Audio` and `Image`
   are names of the language now: a program's own type takes another.
+- **The smallest models** write a sentence and sort a message into kinds.
+  Asked for a record with a judgment in it, SmolLM2 360M fills its texts
+  with lines of the task (a check's words as the reason), which passes any
+  check that does not read the meaning; Qwen2.5 0.5B answers a memo
+  beside the point three times in eight. They are there to try a workflow
+  end to end in seconds: a 1.5B model is the smallest that did every task
+  it was put here, sixteen times in sixteen.
 - **A server the engine builds** is one version, the one written in the
   engine: a newer model that needs a newer server waits for a newer
   engine, or for `SPINA_BUILD=latest`. A server built earlier is kept when
@@ -2881,17 +2909,22 @@ What the files rest on:
   everything it fetches need the network, once.
 - **What was run, and what was not.** On Linux, with the machine's own
   compiler: the three servers built by the engine at the versions it
-  names, every model of the catalogue played on them
-  (`cargo test --test live -- --ignored`), and the image `spina docker`
-  writes built and run. The engine's own tools (CMake, Ninja, Zig's
-  compiler) were fetched and used to build a small project, not yet the
-  three servers themselves. A build for a graphics card, and its fallback,
-  were played against a stand-in on a machine with no card: no server was
+  names; every model of the catalogue played on them
+  (`cargo test --test live -- --ignored`); `examples/studio` played from
+  its recording to its picture; and the image `spina docker` writes for
+  `examples/start` built and run, its server built inside the container
+  at the first run. The engine's own tools (CMake, Ninja, Zig's compiler)
+  were fetched and used to build a small project, not yet the three
+  servers themselves. A build for a graphics card, and its fallback, were
+  played against a stand-in on a machine with no card: no server was
   built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
-  its tests compile, and nothing was run there: `.github/workflows/ci.yml`
-  plays the suite and the real servers on the three systems when it is
-  let to. On Windows a server the engine started is not stopped by
-  Ctrl-C, only by the end of the run.
+  its tests compile, and nothing was run there:
+  `.github/workflows/ci.yml` plays the suite and the real servers on the
+  three systems when it is let to. On Windows a server the engine started
+  is not stopped by Ctrl-C, only by the end of the run. On a processor a
+  large drawing model takes minutes a picture (six for `sd_1_5` on four
+  processors): a drawing is waited for an hour, any other model ten
+  minutes.
 - **Types** of values that come from outside (context, tools, what a model
   hands in) are checked when they arrive, not before.
 - **Borrowed from Rust, and what was left there.** A trait is not a type:
