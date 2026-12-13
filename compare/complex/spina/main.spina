@@ -1,0 +1,282 @@
+// Choosing a supplier: eight quotes read, the policy applied, what a quote
+// leaves out asked, the risks weighed, a recommendation written and
+// reviewed, the purchasing manager's decision waited for, the order
+// written. compare/complex/DESIGN.md says what it must do, and how the
+// three versions of it were marked.
+//
+//   spina test compare/complex/spina
+//   spina run  compare/complex/spina request=@data/request.md policy=@data/policy.md blocked=@data/blocked.txt --journal run.jsonl
+//
+// The quotes are read from `data/quotes/` beside this file: the harness
+// plays the program in a copy with the data in it.
+
+use roles { buyer, manager }
+use tools { list_files, read_file }
+
+agent clerk {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  max_tokens: 4096
+  on fail {
+    retry 2
+    notify buyer "The supplier choice stopped: a step gave nothing its checks accept"
+    abort
+  }
+}
+
+// What a quote says, as it says it. Money in cents: Spina has no decimals.
+type Quote {
+  supplier:           Text,
+  currency:           Text,
+  price_cents:        Int,
+  per_units:          Int,
+  lead_days:          Int,
+  warranty_years:     Int,
+  warranty_stated:    Bool,
+  iso9001:            Text,
+  discount_percent:   Int,
+  discount_min_units: Int,
+  valid_until:        Text
+}
+
+type Seen { file: Text, text: Text, quote: Quote }
+
+type Priced { file: Text, text: Text, quote: Quote, total: Int, out: Text }
+
+type Risk { level: Text, points: List<Text> }
+
+type Weighed { quote: Quote, total: Int, level: Text, points: List<Text> }
+
+type Review { pass: Bool, problems: List<Text> }
+
+type Decision { ok: Bool, note: Text }
+
+// 1180 is "11.80"; 2128000 is "21,280.00".
+fn cents(c: Int) -> Text = if c % 100 < 10 { "0{c % 100}" } else { "{c % 100}" }
+fn thousands(n: Int) -> Text = if n >= 1000 { "{thousands(n / 1000)},{if n % 1000 < 10 { "00" } else if n % 1000 < 100 { "0" } else { "" }}{n % 1000}" } else { "{n}" }
+fn money(c: Int) -> Text = "{c / 100}.{cents(c)}"
+fn eur(c: Int) -> Text = "{thousands(c / 100)}.{cents(c)}"
+
+// The numbers a text writes, each as it writes it.
+fn numbers(text: Text) -> List<Text> = "{text} ".replace("%", " ").replace("\n", " ").replace("(", " ").replace(")", " ").replace("€", " ").replace("$", " ").replace("£", " ").replace("-", " ").replace(". ", " ").replace(", ", " ").replace("; ", " ").replace(": ", " ").split(" ").filter(w => ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].any(d => w.starts_with(d)))
+
+fn day(date: Text) -> Int = date.replace("-", "").int.or(0)
+
+// The whole quantity in EUR cents, after the discount the quote grants for it.
+fn gross(q: Quote, quantity: Int) -> Int = q.price_cents * quantity / q.per_units
+fn net(q: Quote, quantity: Int) -> Int = if q.discount_percent > 0 && quantity >= q.discount_min_units { gross(q, quantity) * (100 - q.discount_percent) / 100 } else { gross(q, quantity) }
+fn rate(currency: Text, usd: Int, gbp: Int) -> Int = if currency == "USD" { usd } else if currency == "GBP" { gbp } else { 100 }
+fn total(q: Quote, quantity: Int, usd: Int, gbp: Int) -> Int = net(q, quantity) * rate(q.currency, usd, gbp) / 100
+
+fn blocked_by(name: Text, blocked: Text) -> Bool = blocked.lines.skip(1).any(l => l.words >= 2 && name.lower.contains(l.split(" ").take(2).join(" ").lower))
+
+// Why the policy leaves a quote out, or "" when it does not.
+fn out(q: Quote, blocked: Text, order_day: Int, most_days: Int, least_years: Int) -> Text =
+if blocked_by(q.supplier, blocked) { "blocked" }
+else if q.iso9001 != "held" { "iso" }
+else if q.lead_days > most_days { "lead" }
+else if !q.warranty_stated || q.warranty_years < least_years { "warranty" }
+else if day(q.valid_until) < order_day { "expired" }
+else { "" }
+
+// A recommendation written and reviewed until the review passes. `note` is
+// what the manager said when they sent the last one back.
+workflow draft(request: Text, policy: Text, ranking: Text, reasons: Text, winner: Text, total: Text, names: List<Text>, figures: List<Text>, note: Text) -> Text {
+  agent: clerk
+  let asked = if note == "" { "" } else { "The purchasing manager sent the last recommendation back with this note, which this one must answer: {note}\n" }
+  let text = repeat up to 3 until review.pass {
+    task recommend -> memo: Text {
+      goal: "Write the recommendation to the purchasing manager for this request:\n{request}\nThe suppliers that meet the policy, cheapest first:\n{ranking}\nThe suppliers left out, and why:\n{reasons}\nRecommend the cheapest that meets the policy, {winner}, at {total} EUR. Start with a summary paragraph.\n{asked}{rounds}\nIt is accepted only if:\n{checks}"
+      ensure memo.contains(winner)                                 else "it names {winner}"
+      ensure names.all(n => memo.contains(n))                      else "it names every supplier left out"
+      ensure memo.contains(total)                                  else "it gives the total, {total} EUR"
+      ensure memo.words >= 120 && memo.words <= 450                else "a hundred and twenty to four hundred and fifty words"
+      ensure numbers(memo).all(n => figures.contains(n))           else "every figure in it is one of the quotes or the figures above"
+    }
+    task review -> review: Review {
+      goal: "Review this recommendation against the request, the purchasing policy and the facts it was written from. Take them as established: do not ask for them to be verified. Pass it if every statement in it agrees with them and it names the supplier to choose and every supplier left out; otherwise list each statement that does not.\nThe request:\n{request}\nThe policy:\n{policy}\nThe facts:\n{ranking}\n{reasons}\n{asked}The recommendation:\n{memo}\nIt is accepted only if:\n{checks}"
+      ensure review.pass || review.problems.len >= 1               else "a review that does not pass says what is wrong"
+      ensure review.problems.all(x => x.words <= 40)               else "a problem in forty words at most"
+    }
+    yield memo
+  }
+  return text
+}
+
+workflow main(
+  request:    Text,
+  policy:     Text,
+  blocked:    Text,
+  quantity:   Int  = 2000,
+  order_date: Text = "2027-01-10",
+  address:    Text = "Entrepôt Lyon-Sud, 12 rue des Docks, 69007 Lyon",
+  usd:        Int  = 92,
+  gbp:        Int  = 117
+) -> Text {
+  agent: clerk
+  access { run: [buyer] decide: [manager] }
+  on error { notify buyer "The supplier choice failed" }
+
+  // 1. Each quote read, three at a time.
+  call list_files(path: "data/quotes") -> files: List<Text>
+  let seen = for file in files parallel 3 {
+    call read_file(path: "data/quotes/{file}") -> text: Text
+    task read -> quote: Quote {
+      goal: "Read this supplier's quote and say what it offers, as it says it.\n{text}\nPrices are in cents of the quote's own currency (EUR, USD or GBP), for the number of bottles the price is for (per_units: 1 for a unit price, 24 for a carton of 24). Lead time in days from the order (a week is 7 days). iso9001 is \"held\" for a current certificate, \"pending\" for one applied for or scheduled, \"none\" otherwise. warranty_stated is false, and warranty_years 0, when the quote says nothing of a warranty. A discount is its percent and the quantity from which it applies (0 and 0 for none). valid_until is the last day the quote holds, YYYY-MM-DD.\nIt is accepted only if:\n{checks}"
+      ensure ["EUR", "USD", "GBP"].contains(quote.currency)                             else "currency is EUR, USD or GBP"
+      ensure text.contains(money(quote.price_cents))                                     else "the price is written in the quote as it is given: 11.80 is 1180 cents"
+      ensure quote.per_units >= 1                                                        else "per_units is 1 or more"
+      ensure quote.lead_days >= 1 && quote.lead_days <= 365                              else "a lead time in days"
+      ensure ["held", "pending", "none"].contains(quote.iso9001)                         else "iso9001 is held, pending or none"
+      ensure quote.warranty_stated || quote.warranty_years == 0                          else "no warranty years where none is stated"
+      ensure !quote.warranty_stated || text.contains("{quote.warranty_years} year") || text.contains("{quote.warranty_years}-year")   else "the warranty is the number of years the quote writes"
+      ensure quote.discount_percent == 0 || text.contains("{quote.discount_percent}%")   else "the discount is the percent the quote writes"
+      ensure day(quote.valid_until) > 20200101 && quote.valid_until.len == 10            else "valid_until is a date, YYYY-MM-DD"
+      ensure quote.supplier.split(" ").take(1).all(w => text.contains(w))                else "the supplier's name as the quote writes it"
+      ensure quote.supplier.words <= 6                                                   else "the supplier's name alone"
+    }
+    yield Seen { file: file, text: text, quote: quote }
+  }
+
+  // 2 and 3. Priced and held to the policy: computed, no model.
+  let priced = seen.map(s => Priced { file: s.file, text: s.text, quote: s.quote, total: total(s.quote, quantity, usd, gbp), out: out(s.quote, blocked, day(order_date), 30, 2) })
+  let kept = priced.filter(p => p.out == "")
+  let left = priced.filter(p => p.out != "")
+
+  // 4. What a quote leaves out is asked of its supplier.
+  let questions = for p in priced.filter(p => !p.quote.warranty_stated) {
+    task clarify -> mail: Text {
+      goal: "Write a short email to {p.quote.supplier} asking them to state in writing the warranty their quote for {quantity} insulated bottles carries. Their quote:\n{p.text}\nIt is accepted only if:\n{checks}"
+      ensure mail.lower.contains("warranty")              else "it asks about the warranty"
+      ensure mail.contains(p.quote.supplier.split(" ").first.or(""))   else "it names the supplier"
+      ensure mail.words >= 30 && mail.words <= 150        else "thirty to a hundred and fifty words"
+      ensure numbers(mail).all(n => numbers(p.text).contains(n) || n == "{quantity}" || n == thousands(quantity))   else "no figure the quote does not give"
+    }
+    yield "To {p.quote.supplier}:\n{mail}"
+  }
+
+  ensure kept.len >= 1 else "no quote meets the policy"
+
+  // 5. The risks of each supplier still in, three at a time.
+  let weighed = for p in kept parallel 3 {
+    task risks -> risk: Risk {
+      goal: "Weigh the risks of ordering {quantity} bottles from {p.quote.supplier}, from its quote alone. Their quote:\n{p.text}\nThe level is low, medium or high; the points are what a buyer should watch.\nIt is accepted only if:\n{checks}"
+      ensure ["low", "medium", "high"].contains(risk.level)                    else "level is low, medium or high"
+      ensure risk.points.len >= 1 && risk.points.len <= 4                       else "one to four points"
+      ensure risk.points.all(x => x.words >= 3 && x.words <= 30)                else "a point is three to thirty words"
+      ensure risk.points.all(x => x.lower != p.text.lower)                      else "a point, not the quote again"
+      ensure numbers(risk.points.join(" ")).all(n => numbers(p.text).contains(n))   else "no figure the quote does not give"
+    }
+    yield Weighed { quote: p.quote, total: p.total, level: risk.level, points: risk.points }
+  }
+
+  // 6. Ranked: the lowest total, computed.
+  let best = weighed.map(w => w.total).sort.first.or(0)
+  let winner = weighed.filter(w => w.total == best).first.or(weighed.first.or(Weighed { quote: seen.first.or(Seen { file: "", text: "", quote: Quote { supplier: "", currency: "", price_cents: 0, per_units: 1, lead_days: 0, warranty_years: 0, warranty_stated: false, iso9001: "", discount_percent: 0, discount_min_units: 0, valid_until: "" } }).quote, total: 0, level: "", points: [] }))
+  let unit = winner.total / quantity
+  let ranking = weighed.map(w => w.total).sort.map(t => weighed.filter(w => w.total == t).map(w => "- {w.quote.supplier}: {eur(w.total)} EUR for {thousands(quantity)} (quoted {money(w.quote.price_cents)} {w.quote.currency} for {w.quote.per_units}, {if w.quote.discount_percent > 0 { "{w.quote.discount_percent}% off from {w.quote.discount_min_units} units" } else { "no discount" }}), {w.quote.lead_days} days, warranty {w.quote.warranty_years} years, ISO 9001 held, valid until {w.quote.valid_until}; risk {w.level}: {w.points.join("; ")}").join("\n")).join("\n")
+  let reasons = left.map(p => "- {p.quote.supplier}: {if p.out == "blocked" { "on the blocked list" } else if p.out == "iso" { "no ISO 9001 certificate held" } else if p.out == "lead" { "lead time of {p.quote.lead_days} days, over 30" } else if p.out == "warranty" { "no warranty stated" } else { "quote expired on {p.quote.valid_until}" }}").join("\n")
+  let facts = "Every price is delivered to Lyon, as each quote says. Rates of the day: 1 USD = {money(usd)} EUR, 1 GBP = {money(gbp)} EUR. These facts were read from the quotes and the totals computed from them by the program.\n{ranking}"
+  let figures = numbers("{ranking}\n{reasons}\n{eur(unit)} {money(unit)} {request}\n{priced.map(p => p.text).join("\n")}")
+
+  // 7, 8 and 9. Written and reviewed until the review passes, then decided
+  // by the manager, who may send it back with a note: three times at most.
+  // (A `repeat` cannot hold another, and a round cannot read what the one
+  // before it was answered: the review loop is a workflow of its own, and
+  // the manager's three answers are written out.)
+  let names = left.map(p => p.quote.supplier.split(" ").first.or(""))
+  run draft(request: request, policy: policy, ranking: facts, reasons: reasons, winner: winner.quote.supplier, total: eur(winner.total), names: names, figures: figures, note: "") -> first
+  ask manager -> d1: Decision {
+    label: "Approve the recommendation, or send it back with a note"
+    show:  first
+  }
+  let memo = if d1.ok {
+    yield first
+  } else {
+    run draft(request: request, policy: policy, ranking: facts, reasons: reasons, winner: winner.quote.supplier, total: eur(winner.total), names: names, figures: figures, note: d1.note) -> second
+    ask manager -> d2: Decision {
+      label: "Approve the recommendation, or send it back with a note"
+      show:  second
+    }
+    let again = if d2.ok {
+      yield second
+    } else {
+      run draft(request: request, policy: policy, ranking: facts, reasons: reasons, winner: winner.quote.supplier, total: eur(winner.total), names: names, figures: figures, note: "{d1.note}\n{d2.note}") -> third
+      ask manager -> d3: Decision {
+        label: "Approve the recommendation, or send it back with a note"
+        show:  third
+      }
+      ensure d3.ok else "the manager sent the recommendation back three times"
+      yield third
+    }
+    yield again
+  }
+
+  // 10. The purchase order.
+  task order -> po: Text {
+    goal: "Write the purchase order for {thousands(quantity)} insulated stainless-steel bottles (500 ml) from {winner.quote.supplier}: unit price {eur(unit)} EUR, total {eur(winner.total)} EUR, delivery to {address}, ordered on {order_date}. Write the amounts exactly as given.\nIt is accepted only if:\n{checks}"
+    ensure po.contains(winner.quote.supplier)                                    else "it names {winner.quote.supplier}"
+    ensure po.contains(thousands(quantity)) || po.contains("{quantity}")   else "it orders {thousands(quantity)} bottles"
+    ensure po.contains(eur(unit)) || po.contains(money(unit))              else "it gives the unit price, {eur(unit)} EUR"
+    ensure po.contains(eur(winner.total))                                  else "it gives the total, {eur(winner.total)} EUR"
+    ensure po.contains("12 rue des Docks")                                 else "it gives the delivery address"
+    ensure po.words <= 300                                                 else "three hundred words at most"
+  }
+
+  // What was decided, said for whoever follows the run (and for the marks).
+  say "kept: {kept.map(p => "{p.quote.supplier} {eur(p.total)}").join("; ")}"
+  say "left out: {left.map(p => "{p.quote.supplier} ({p.out})").join("; ")}"
+  say "winner: {winner.quote.supplier} {eur(winner.total)} EUR, {eur(unit)} EUR a unit"
+
+  // 11. The buyer is told.
+  say "Order to {winner.quote.supplier} for {eur(winner.total)} EUR; {questions.len} question(s) to suppliers"
+  return "{memo}\n\n---\n\n{po}\n\n---\n\n{questions.join("\n\n")}"
+}
+
+// A test gives a task one script for every item of its loop and every time
+// it is played (`then` is its next attempt, not its next call), and a tool
+// one answer for every call: each test below plays one quote, and the memo
+// written after the manager's note is the first one again.
+
+test "the discount is counted, a note sends the memo back, and the order is written" {
+  run main(request: "2,000 bottles to Lyon, budget 26,000 EUR.", policy: "ISO 9001 held, 30 days at most, 2 years of warranty, valid on the order date, not blocked.", blocked: "Blocked suppliers\nGranite Peak Trading Ltd - unpaid dispute") as buyer
+  tool list_files returns ["eastfield.md"]
+  tool read_file returns "Eastfield Goods: €11.20 per bottle, 5% off above 1,500 bottles, 30 days, warranty 2 years, ISO 9001, valid until 31 January 2027."
+  task read
+    returns Quote { supplier: "Eastfield Goods", currency: "EUR", price_cents: 11200, per_units: 1, lead_days: 30, warranty_years: 2, warranty_stated: true, iso9001: "held", discount_percent: 5, discount_min_units: 1500, valid_until: "2027-01-31" }
+    then returns Quote { supplier: "Eastfield Goods", currency: "EUR", price_cents: 1120, per_units: 1, lead_days: 30, warranty_years: 2, warranty_stated: true, iso9001: "held", discount_percent: 5, discount_min_units: 1500, valid_until: "2027-01-31" }
+  task risks returns Risk { level: "low", points: ["The discount holds only above 1,500 bottles."] }
+  task recommend
+    returns "We recommend Eastfield Goods at 21,280.00 EUR for the 2,000 bottles. It meets every rule of the policy and is the cheapest supplier that does, once its discount for large orders is counted: 5% off the whole order above 1,500 bottles. It gives a 2-year warranty, holds a current ISO 9001 certificate, and its quote is valid until the end of January, well after the order date. We ask the manager to approve the order so that it can be placed today and the bottles reach the warehouse in time for the trade fair in the spring, as the events team asked when they raised the request. No other supplier was offered, so there is nothing to compare it with, and nothing the policy leaves out."
+  task review returns Review { pass: true, problems: [] }
+  answer d1 with provide { ok: false, note: "Say in the summary when the bottles reach Lyon." }
+  answer d2 with provide { ok: true, note: "" }
+  task order returns "PURCHASE ORDER. Supplier: Eastfield Goods. 2,000 insulated stainless-steel bottles (500 ml) at 10.64 EUR each, total 21,280.00 EUR. Deliver to Entrepôt Lyon-Sud, 12 rue des Docks, 69007 Lyon. Ordered on 2027-01-10."
+  expect done
+  expect event ensure.failed in read
+  expect event ask.answered
+  expect result.contains("21,280.00 EUR")
+  expect event said
+}
+
+test "a quote that says nothing of its warranty is asked, and with nothing left the buyer is told" {
+  run main(request: "2,000 bottles to Lyon.", policy: "2 years of warranty.", blocked: "Blocked suppliers") as buyer
+  tool list_files returns ["fenwick.md"]
+  tool read_file returns "Fenwick Industrial: €10.90 each, 20 days, ISO 9001 certified, valid until 20 February 2027."
+  task read returns Quote { supplier: "Fenwick Industrial", currency: "EUR", price_cents: 1090, per_units: 1, lead_days: 20, warranty_years: 0, warranty_stated: false, iso9001: "held", discount_percent: 0, discount_min_units: 0, valid_until: "2027-02-20" }
+  task clarify
+    returns "Dear Fenwick Industrial, your 3-year warranty is noted. Could you confirm it in writing for the 2000 bottles you quoted, so that we may place the order? Our policy asks for it before any order. Kind regards, the purchasing team."
+    then returns "Dear Fenwick Industrial, thank you for your quote for 2000 insulated bottles. Before we can consider it, could you state in writing the warranty these bottles carry, and for how long? Our policy requires it in writing. Kind regards, the purchasing team."
+  expect failed
+  expect event ensure.failed in clarify
+  expect event notify.sent
+}
+
+test "a blocked supplier is left out however cheap" {
+  run main(request: "2,000 bottles to Lyon.", policy: "Not blocked.", blocked: "Blocked suppliers\nGranite Peak Trading Ltd - unpaid dispute") as buyer
+  tool list_files returns ["granite.md"]
+  tool read_file returns "Granite Peak Trading Ltd: $11.40 per unit, 18 days, 5-year warranty, ISO 9001, valid until 28 February 2027."
+  task read returns Quote { supplier: "Granite Peak Trading", currency: "USD", price_cents: 1140, per_units: 1, lead_days: 18, warranty_years: 5, warranty_stated: true, iso9001: "held", discount_percent: 0, discount_min_units: 0, valid_until: "2027-02-28" }
+  expect failed
+}
