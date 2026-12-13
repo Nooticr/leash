@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, HashSet};
 
 /// The methods the language has on its own values: a program's method
 /// does not take one of these names.
-pub const OWN_METHODS: [&str; 16] = [
+pub const OWN_METHODS: [&str; 18] = [
+    "pieces",
+    "section",
     "all",
     "any",
     "at",

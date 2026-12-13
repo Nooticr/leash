@@ -5,7 +5,7 @@
 
 use crate::ast::*;
 use crate::expr::{self, Env};
-use crate::host::{open_spec, Call, Host, NoHost, ToolCall, ToolSpec, Turn, TurnRequest};
+use crate::host::{open_spec, Call, Host, Msg, NoHost, ToolCall, ToolSpec, Turn, TurnRequest};
 use crate::journal::Journal;
 use crate::runtime::{Outcome, Runtime};
 use serde_json::{json, Map, Value};
@@ -19,6 +19,32 @@ pub struct TestReport {
     /// Wrong results the checks of the tasks this test played would let
     /// through: made from what the test handed in, played with no model.
     pub holes: Vec<crate::runtime::Hole>,
+    /// Each turn of an agent the test played: what the engine sent it, and
+    /// what the test had it answer.
+    pub said: Vec<Exchange>,
+}
+
+/// One turn of an agent, as the engine made it: what `spina explain`
+/// shows, so that nothing an agent is told has to be guessed.
+#[derive(Debug, Clone)]
+pub struct Exchange {
+    /// Where the task stands (`main/answer`), and its name.
+    pub path: String,
+    pub task: String,
+    pub agent: String,
+    pub attempt: u32,
+    pub turn: u32,
+    /// The system text: the agent's, the workflows', the task's.
+    pub system: String,
+    /// The conversation so far, each message with who says it (`engine`,
+    /// `agent`, `tool`).
+    pub messages: Vec<(&'static str, String)>,
+    /// The shape of what is handed in, as the model is given it.
+    pub shape: Value,
+    /// The tools it may call, `submit` aside.
+    pub tools: Vec<String>,
+    /// What the test had the agent do.
+    pub answer: String,
 }
 
 struct TestHost<'a> {
@@ -27,6 +53,7 @@ struct TestHost<'a> {
     called: Arc<Mutex<Vec<String>>>,
     /// Tasks that ran although the test says nothing of them.
     unscripted: Arc<Mutex<Vec<String>>>,
+    said: Arc<Mutex<Vec<Exchange>>>,
 }
 
 fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
@@ -50,18 +77,9 @@ fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
     expr::eval(e, &env, &mut Vec::new(), &mut NoHost)
 }
 
-impl Host for TestHost<'_> {
-    fn fork(&self) -> Option<Box<dyn Host + '_>> {
-        // The same script, and one shared record of what was called.
-        Some(Box::new(TestHost {
-            file: self.file,
-            test: self.test,
-            called: self.called.clone(),
-            unscripted: self.unscripted.clone(),
-        }))
-    }
-
-    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+impl TestHost<'_> {
+    /// What the test says this agent does on this turn.
+    fn scripted(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         let attempts = self
             .test
             .steps
@@ -119,6 +137,79 @@ impl Host for TestHost<'_> {
             }],
             ..Default::default()
         })
+    }
+}
+
+impl Host for TestHost<'_> {
+    fn fork(&self) -> Option<Box<dyn Host + '_>> {
+        // The same script, and one shared record of what was called.
+        Some(Box::new(TestHost {
+            file: self.file,
+            test: self.test,
+            called: self.called.clone(),
+            unscripted: self.unscripted.clone(),
+            said: self.said.clone(),
+        }))
+    }
+
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        let answered = self.scripted(req);
+        let messages = req
+            .messages
+            .iter()
+            .map(|m| match m {
+                Msg::User(text) => ("engine", text.clone()),
+                Msg::Assistant { text, calls, .. } => {
+                    let mut said: Vec<String> = vec![];
+                    if !text.trim().is_empty() {
+                        said.push(text.clone());
+                    }
+                    said.extend(calls.iter().map(|c| format!("{}({})", c.name, c.args)));
+                    ("agent", said.join("\n"))
+                }
+                Msg::ToolResults(results) => (
+                    "tool",
+                    results
+                        .iter()
+                        .map(|r| format!("{}: {}", r.name, r.content))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+            })
+            .collect();
+        let answer = match &answered {
+            Ok(turn) if !turn.calls.is_empty() => turn
+                .calls
+                .iter()
+                .map(|c| format!("{}({})", c.name, c.args))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Ok(turn) => turn.text.clone(),
+            Err(why) => format!("({why})"),
+        };
+        self.said.lock().unwrap().push(Exchange {
+            path: req.path.to_string(),
+            task: req.task.to_string(),
+            agent: req.agent.name.clone(),
+            attempt: req.attempt,
+            turn: req.turn,
+            system: req.system.to_string(),
+            messages,
+            shape: req
+                .tools
+                .iter()
+                .find(|t| t.name == "submit")
+                .map(|t| t.schema.clone())
+                .unwrap_or(Value::Null),
+            tools: req
+                .tools
+                .iter()
+                .filter(|t| t.name != "submit")
+                .map(|t| t.name.clone())
+                .collect(),
+            answer,
+        });
+        answered
     }
 
     fn tool_spec(&mut self, full: &str) -> ToolSpec {
@@ -192,6 +283,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         failures: vec![],
         events: 0,
         holes: vec![],
+        said: vec![],
     };
     let holes: Arc<Mutex<Vec<crate::runtime::Hole>>> = Arc::default();
     let fail = |report: &mut TestReport, m: String| report.failures.push(m);
@@ -243,6 +335,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     let mut used = vec![false; test.steps.len()];
     let stopper = crate::host::Stopper::new();
     let mut outcome;
+    let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         let mut host = TestHost {
@@ -250,6 +343,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             test,
             called: Arc::default(),
             unscripted: Arc::default(),
+            said: said.clone(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         // In a test a spawned run is put on record and not played: it is a
@@ -340,6 +434,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     }
     report.events = journal.events.len();
     report.holes = holes.lock().unwrap().clone();
+    report.said = said.lock().unwrap().clone();
 
     let (state, result, reason) = match (&refusal, &outcome) {
         (Some(m), _) => ("refused", Value::Null, m.clone()),

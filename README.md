@@ -66,6 +66,24 @@ runs to 60 words, the engine refuses it, tells the model what it measured, and
 the model tries again. After two more refusals the owner is told. Nothing ends
 in silence.
 
+The same language is short when the work is simple. Three calls in a row
+are three lines, and each is still tried again when it fails, kept on
+record, and played by a test with no model:
+
+```
+agent writer { provider: local  model: hub::text::qwen_3b }
+
+main(report: Text) {
+  let figures = task "The figures of this report, one a line:\n{report}"
+  let sorted  = task "These lines, the largest figure first:\n{figures}"
+  return task "A markdown table of:\n{sorted}"
+}
+```
+
+Held to nothing but its type, a task lets a wrong answer through, and
+`spina test` says so, task by task. Braces after the goal are where it is
+held to more: `{ ensure sorted.lines.len == figures.lines.len }`.
+
 ## Contents
 
 - [Start in a minute](#start-in-a-minute)
@@ -193,12 +211,15 @@ and it ends `cancelled`, which is neither `done` nor `failed` (SPEC §11).
 2. **A task is done when its checks pass.** A result must have the declared
    type and satisfy every `ensure`. A check is an expression, a call the engine
    makes itself (`check fetch_page(…)`), or a judge. The compiler refuses a task
-   with no `ensure`, and one that rests on a judge alone. A result that is
+   written out with no `ensure`, and one that rests on a judge alone; a task
+   written as a call (`let x = task "..."`) is held to its type and to having
+   something in it, and reported as held to nothing more. A result that is
    the task said again is refused by the engine, and `spina test` says which
    wrong results the checks of each task would still let through.
 3. **Nothing is skipped without a person knowing.** A failure retries, then
    notifies or asks a declared role. The compiler refuses an `on fail` that
-   tells nobody.
+   tells nobody; where a program writes none, a task is tried three times,
+   then the run fails with its reason and whoever started it is told.
 4. **A run survives a crash.** Every event goes to an append-only journal.
    Resuming walks the plan again and skips what the journal already holds.
    Every tool call carries a stable key, so a service can refuse to do the same
@@ -326,6 +347,52 @@ task draft -> line: Text {
   ensure line.contains(first)
 }
 ```
+
+**Short when the work is simple** (SPEC §4, [`examples/chain`](examples/chain/main.spina)).
+A task written as a call has its goal where its name would be, and is named
+after what it makes: `let figures = task "..."`, `let kind: Kind = task
+"..."`, `return task "..."`. A program with one agent need not name it, and
+one that writes no `on fail` gets three attempts and a failure that is
+told. Braces after the goal take what any task takes (`tools`, `ensure`,
+`fix`, `on fail`).
+
+**Large texts** (SPEC §6, [`examples/report`](examples/report/main.spina)). A
+long prompt is a text between three quotes, indented with the code and
+sent without its margin, or a file imported with what it reads: an input
+the file never reads is refused, and so is a name it reads and is not
+given. A long document is read in pieces (`doc.pieces(600)`, cut between
+paragraphs) by a loop, side by side. A long result is held by its plan:
+`report.headings`, `report.section("Risks")`, `report.paragraphs`. A long
+text a task writes out is sent to the model once, and an answer cut at
+the model's limit is refused as cut, never taken for a short one.
+
+```
+import "prompts/report.md" as brief(period: Text, reader: Text, notes: Text)
+
+main(doc: Text, period: Text = "third quarter", reader: Text = "the board") {
+  let notes = for piece in doc.pieces(600) parallel 4 {
+    let note = task """
+      The facts of this passage that a {period} report needs, one a line:
+
+      {piece}
+      """ {
+      ensure note.lines.len <= 8   else "at most eight lines"
+    }
+    yield note
+  }
+  report: Text = task report {
+    goal: brief(period, reader, notes.join("\n"))
+    ensure report.headings == ["Summary", "Risks", "Next steps"]   else "the three headings, in that order"
+    ensure report.section("Risks").words >= 10                     else "the risks, in ten words or more"
+  }
+  return report
+}
+```
+
+**Nothing the agent is told is hidden** (SPEC §11). `spina explain` plays
+the tests and prints each turn as the engine made it: the message word for
+word, the shape the model is held to, and what a refusal adds to the next
+attempt.
 
 **Values with a shape** (SPEC §5, [`examples/triage`](examples/triage/main.spina)).
 Four things borrowed from Rust, for the part of a program that works values
@@ -617,8 +684,9 @@ missing.
 | `spina new <name>` | a program to start from |
 | `spina check <program>` | what the compiler refuses, with the reason |
 | `spina test <program> [--holes fail\|off\|ask]` | plays the tests written in Spina, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
+| `spina explain <program> [--test NAME] [--task NAME]` | what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `spina plan <program>` | the plan, its addresses and its fingerprint |
-| `spina run [program] [workflow] [name=value…]` | plays a workflow; `--journal` keeps the run so it can resume, `--background yes` returns at once |
+| `spina run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once |
 | `spina answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `spina status <journal>` | where a run stands, who is awaited, what it cost |
@@ -849,6 +917,8 @@ SPEC §14 has the full list.
 | [`examples/start`](examples/start/) | a first agent: a model from Hugging Face, run on this machine |
 | [`examples/hello`](examples/hello/) | computing and printing, no agent |
 | [`examples/welcome`](examples/welcome/) | the same note with a hosted model and a person's yes |
+| [`examples/chain`](examples/chain/) | three calls in a row, in three lines: the short way to ask an agent |
+| [`examples/report`](examples/report/) | large texts: a document read in pieces, a prompt kept in a file, a report held to its plan |
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |

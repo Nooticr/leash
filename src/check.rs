@@ -119,17 +119,6 @@ pub const EVENT_KINDS: [&str; 43] = [
     "budget.exceeded",
 ];
 
-/// Whether these steps hand work to an agent or a question to a person,
-/// here or in what they hold. What does neither needs no `ensure` and no
-/// one to be told: there is nothing whose "done" could be in doubt.
-fn works(steps: &[Step]) -> bool {
-    steps.iter().any(|s| match s {
-        Step::Task(_) | Step::Ask(_) | Step::Run(_) | Step::Emit(_) | Step::Call(_) => true,
-        Step::Workflow(w) => works(&w.body.steps),
-        _ => s.blocks().iter().any(|b| works(b)),
-    })
-}
-
 pub fn check(f: &File) -> Vec<String> {
     let mut c = Checker {
         in_ensure: false,
@@ -272,21 +261,9 @@ pub fn check(f: &File) -> Vec<String> {
             .filter(|p| p.ty == Type::Agent)
             .map(|p| p.name.clone())
             .collect();
-        let hears = w.body.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)))
-            || w.body.access.as_ref().is_some_and(|a| !a.decide.is_empty())
-            // An agent's own `on fail` says who hears of what it could not do.
-            || w.body.agents.iter().any(|r| f.agent_policy(&r.name).is_some())
-            // So does the `on fail` of an agent it holds and rests on: every
-            // agent that may be has one, or the program is refused for it.
-            || w.body.agents.iter().any(|r| r.handed && w.rests.contains(&r.name));
-        // A workflow that hands nothing to an agent and asks nobody is plain
-        // computing: whoever started it sees it end, as with any program.
-        if !hears && works(&w.body.steps) && !w.from_task {
-            c.err(
-                w.line,
-                format!("workflow `{}`: nobody would hear if it failed: add `on fail` or `access {{ decide: [...] }}`", w.name),
-            );
-        }
+        // A workflow that names nobody is still started as someone: with
+        // no `on fail` anywhere, a task is tried three times, then the run
+        // fails with its reason and whoever started it is told (§11).
         // A task of its own takes its agent and its failure policy from the
         // workflow that runs it: that is checked where it is run.
         let inh = Inherited {
@@ -2408,16 +2385,6 @@ impl<'a> Checker<'a> {
                 );
             }
         }
-        if !b.steps.iter().any(|s| matches!(s, Step::Ensure(..))) && works(&b.steps) && !w.from_task
-        {
-            self.err(
-                w.line,
-                format!(
-                    "workflow `{}` has no `ensure`: nothing says when it is done",
-                    w.name
-                ),
-            );
-        }
         self.steps(&b.steps, scopes, &inh, false);
         let returns = b.steps.iter().any(|s| matches!(s, Step::Return(..)));
         match &w.out_name {
@@ -2954,13 +2921,9 @@ impl<'a> Checker<'a> {
                         Some(b) => b.handed,
                         None => inh.agent.is_some_and(|n| self.f.agent(n).is_none()),
                     } => {}
-            (None, None) if !inh.has_fail => self.err(
-                t.line,
-                format!(
-                    "task `{}` has no `on fail`, on it, on its agent or above: a failure would go unheard",
-                    t.name
-                ),
-            ),
+            // Nothing says what happens when it fails: the engine's own
+            // policy holds (`retry 2`, then the run fails and whoever
+            // started it is told).
             (None, None) => {}
         }
         if let Some(a) = t.autonomy {
@@ -3656,8 +3619,8 @@ impl<'a> Checker<'a> {
                     "map" => self.err(line, "`.map` takes what each item becomes: `.map(x => ...)`".into()),
                     "count" if lambda => {}
                     "count" => self.err(line, "`.count` takes a condition: `.count(x => ...)`".into()),
-                    "or" | "split" | "take" | "skip" | "first_words" if value => {}
-                    "or" | "split" | "take" | "skip" | "first_words" => self.err(line, format!("`.{method}` takes one value")),
+                    "or" | "split" | "take" | "skip" | "first_words" | "pieces" | "section" if value => {}
+                    "or" | "split" | "take" | "skip" | "first_words" | "pieces" | "section" => self.err(line, format!("`.{method}` takes one value")),
                     "replace" if matches!(args.as_slice(), [Arg::Expr(_), Arg::Expr(_)]) => {}
                     "replace" => self.err(line, "`.replace` takes what to find and what to put: `.replace(\"a\", \"b\")`".into()),
                     "join" if value => {}

@@ -104,7 +104,7 @@ main(kind: Kind = "bug", note: Text? = none) -> Text {
   let n = note.len
   let w = match kind { "billing" => 1 }
   let z = missing + 1
-  task t -> out: Text { by: a goal: "g" ensure out.exists }
+  task t -> out: Text { by: a goal: "g" ensure judge "it is good" }
   ensure out.exists
   return out
 }
@@ -119,7 +119,7 @@ main(kind: Kind = "bug", note: Text? = none) -> Text {
         &all,
         "error rules 9:11 `missing` is read before anything produces it",
     );
-    has(&all, "error rules 10:8 task `t` has no `on fail`");
+    has(&all, "error rules 10:8 task `t` rests on `judge` alone");
     has(
         &all,
         "error types 7:15 `.len` is read of a Text?, which may be none",

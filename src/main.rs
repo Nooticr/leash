@@ -11,6 +11,10 @@ const USAGE: &str = "spina: a workflow language for agents
   spina lsp                              a language server on stdin and stdout, for an editor
   spina test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
   spina plan   <program> [--workflow NAME]
+  spina explain <program> [--test NAME] [--task NAME]
+                                         what each agent is sent, word for word, as the tests play it:
+                                         its task as the engine words it, the shape it hands in, and
+                                         what it is told after a refusal
   spina new    <dir>                     a program to start from
   spina run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--input JSON] [--context JSON]
@@ -161,6 +165,7 @@ fn real_main() -> i32 {
         }),
         Some("test") if pos.len() == 2 => cmd_test(&pos[1], flags.get("holes").map(String::as_str)),
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
+        Some("explain") if pos.len() == 2 => cmd_explain(&pos[1], &flags),
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
         Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
@@ -976,6 +981,103 @@ fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
     }
 }
 
+/// `spina explain <program>`: what each agent is sent, word for word, as
+/// the program's tests play it. Nothing a model is told is the engine's
+/// secret: its task as the engine words it, the shape it must hand in,
+/// and what it is told after a refusal.
+fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let reports = program.test();
+    if reports.is_empty() {
+        println!("no test in this program: `spina explain` shows what the agents are sent as a test plays them");
+        return Ok(0);
+    }
+    let (only_test, only_task) = (flags.get("test"), flags.get("task"));
+    let lines = |head: &str, text: &str| {
+        println!("  {head}");
+        for l in text.lines() {
+            println!("    | {l}");
+        }
+    };
+    let mut shown = 0;
+    for r in &reports {
+        if only_test.is_some_and(|t| !r.name.contains(t.as_str())) {
+            continue;
+        }
+        let turns: Vec<&spina::testing::Exchange> = r
+            .said
+            .iter()
+            .filter(|x| only_task.is_none_or(|t| &x.task == t))
+            .collect();
+        if turns.is_empty() {
+            continue;
+        }
+        println!("test \"{}\"", r.name);
+        // The first message of the attempt before, for each task: an
+        // attempt that follows a refusal is shown by what it adds.
+        let mut before: HashMap<&str, &str> = HashMap::new();
+        for x in turns {
+            shown += 1;
+            println!();
+            println!(
+                "{}  (agent {}, attempt {}{})",
+                x.path,
+                x.agent,
+                x.attempt,
+                if x.turn > 0 {
+                    format!(", turn {}", x.turn + 1)
+                } else {
+                    String::new()
+                }
+            );
+            if x.turn == 0 {
+                let first = x.messages.first().map(|(_, m)| m.as_str()).unwrap_or("");
+                match before.get(x.path.as_str()) {
+                    Some(last) if x.attempt > 1 => {
+                        let had: Vec<&str> = last.lines().collect();
+                        let added: Vec<&str> = first.lines().filter(|l| !had.contains(l)).collect();
+                        lines("sent again, with this added", &added.join("\n"));
+                    }
+                    _ => {
+                        if !x.system.trim().is_empty() {
+                            lines("system", &x.system);
+                        }
+                        lines("sent", first);
+                        if !x.shape.is_null() {
+                            lines(
+                                "to hand in (the shape the model is held to)",
+                                &x.shape["properties"].to_string(),
+                            );
+                        }
+                        if !x.tools.is_empty() {
+                            println!("  tools it may call: {}", x.tools.join(", "));
+                        }
+                    }
+                }
+                before.insert(x.path.as_str(), first);
+            } else {
+                // Later turns of an attempt: what came back since.
+                for (who, m) in x.messages.iter().rev().take(1) {
+                    lines(&format!("then, from the {who}"), m);
+                }
+            }
+            lines("the test has the agent answer", &x.answer);
+        }
+        println!();
+    }
+    if shown == 0 {
+        println!(
+            "nothing to show: no test plays {}",
+            match (only_test, only_task) {
+                (_, Some(t)) => format!("a task named `{t}`"),
+                (Some(t), _) => format!("under a name that holds \"{t}\""),
+                _ => "an agent".to_string(),
+            }
+        );
+    }
+    Ok(0)
+}
+
 fn cmd_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     println!("plan {}", &program.plan[..12]);
@@ -1038,6 +1140,16 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     let mut given: Vec<(String, String)> = vec![];
     for w in words {
         match w.split_once('=') {
+            // `report=@notes/q3.md`: the text of a file, for an input too
+            // long to write on a line. A text that begins with `@` is
+            // written `@@`.
+            Some((k, v)) if v.starts_with("@@") => given.push((k.to_string(), v[1..].to_string())),
+            Some((k, v)) if v.starts_with('@') => {
+                let text = std::fs::read_to_string(&v[1..]).map_err(|e| {
+                    format!("`{w}`: {}: {e} (`{k}=@file` reads a file; a text that begins with @ is written `{k}=@{v}`)", &v[1..])
+                })?;
+                given.push((k.to_string(), text));
+            }
             Some((k, v)) => given.push((k.to_string(), v.to_string())),
             None if named.is_none() => named = Some(w.clone()),
             None => {

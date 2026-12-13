@@ -40,6 +40,11 @@ pub struct Parser<'s> {
     /// Steps a step stood for more than one of (`let (a, b) = ...`): those
     /// after the first, for whoever gathers the steps.
     queued: Vec<Step>,
+    /// What the workflows being read hand back, innermost last, and how
+    /// many `return task "..."` the innermost has had: each is a task with
+    /// a name of its own.
+    out_types: Vec<Type>,
+    returned: usize,
 }
 
 /// The name `lead?.company` gives the lead while it reads its field: one
@@ -642,6 +647,8 @@ pub fn parse_module<'a>(
         self_ty: None,
         applied: Default::default(),
         queued: vec![],
+        out_types: vec![],
+        returned: 0,
     };
     p.file()
 }
@@ -3121,7 +3128,12 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         // Blocks are numbered within their own workflow.
         let outer = std::mem::replace(&mut self.blocks, 0);
-        let body = self.body()?;
+        let returned = std::mem::replace(&mut self.returned, 0);
+        self.out_types.push(out_type.clone());
+        let body = self.body();
+        self.out_types.pop();
+        self.returned = returned;
+        let body = body?;
         let body_frame = body.frame;
         self.blocks = outer;
         self.expect_sym("}")?;
@@ -3793,6 +3805,7 @@ impl<'s> Parser<'s> {
 
     fn step(&mut self, n: &mut usize) -> PResult<Step> {
         let line = self.line();
+        self.short_task();
         // `note: Text = task draft { ... }`: the result first, as for any
         // name that is given a value.
         if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_n(1), Tok::Sym(":")) {
@@ -4175,6 +4188,78 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// A task written as a call, read as the task it stands for:
+    ///
+    ///   let numbers = task "The figures of {report}"
+    ///   let kind: Kind = task "Which team answers? {ticket}" { ensure ... }
+    ///   return task "A table of {sorted}"
+    ///
+    /// `let name = task` is `name: Text = task`, and `return task "..."` is
+    /// a task named `answer`, of the type the workflow hands back, then
+    /// `return answer`.
+    fn short_task(&mut self) {
+        let at = self.pos;
+        let is_task = |t: &Tok| matches!(t, Tok::Ident(w) if w == "task");
+        if self.is_kw("return") && is_task(self.peek_n(1)) && matches!(self.peek_n(2), Tok::Str(_))
+        {
+            let here = self.toks[at].clone();
+            self.returned += 1;
+            let name = match self.returned {
+                1 => "answer".to_string(),
+                n => format!("answer_{n}"),
+            };
+            let ty = self.out_types.last().cloned().unwrap_or(Type::Text);
+            // `return` gives way to `answer: Type =`, and the `return` is
+            // played once the task is read.
+            self.toks[at] = Token {
+                tok: Tok::Ident(name.clone()),
+                ..here.clone()
+            };
+            self.named_at = Some(at);
+            self.pos += 1;
+            self.named = Some((name.clone(), ty));
+            self.queued.push(Step::Return(Expr::Var(name), here.line));
+            return;
+        }
+        if !(self.is_kw("let") && matches!(self.peek_n(1), Tok::Ident(_))) {
+            return;
+        }
+        if matches!(self.peek_n(2), Tok::Sym("=")) && is_task(self.peek_n(3)) {
+            let here = self.toks[at + 1].clone();
+            self.toks.remove(at);
+            for (k, tok) in [Tok::Sym(":"), Tok::Ident("Text".into())]
+                .into_iter()
+                .enumerate()
+            {
+                self.toks.insert(
+                    at + 1 + k,
+                    Token {
+                        tok,
+                        ..here.clone()
+                    },
+                );
+            }
+        } else if matches!(self.peek_n(2), Tok::Sym(":")) {
+            let mut k = 3;
+            while matches!(
+                self.peek_n(k),
+                Tok::Ident(_)
+                    | Tok::Sym("<")
+                    | Tok::Sym(">")
+                    | Tok::Sym(",")
+                    | Tok::Sym("(")
+                    | Tok::Sym(")")
+                    | Tok::Sym("?")
+            ) && !is_task(self.peek_n(k))
+            {
+                k += 1;
+            }
+            if matches!(self.peek_n(k), Tok::Sym("=")) && is_task(self.peek_n(k + 1)) {
+                self.toks.remove(at);
+            }
+        }
+    }
+
     /// The words from token `start` to the one just read, as a number. Words,
     /// not characters: a comment or a new layout changes nothing.
     fn fingerprint(&self, start: usize) -> u32 {
@@ -4456,7 +4541,18 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let start = self.named_at.take().unwrap_or(self.pos);
         self.expect_kw("task")?;
-        let name = self.ident()?;
+        // `let note = task "A welcome note for {name}"`: the goal where the
+        // name would be. The task is named after what it makes.
+        let short = matches!(self.peek(), Tok::Str(_));
+        let name = match (&self.named, short) {
+            (Some((said, _)), true) => said.clone(),
+            (None, true) => {
+                return self.err(
+                    "a task written with its goal alone is given a name by what it makes: `let note = task \"...\"`, or `return task \"...\"`",
+                )
+            }
+            _ => self.ident()?,
+        };
         let (out_name, out_type) = match self.named.take() {
             Some(said) => {
                 if self.is_sym("->") {
@@ -4473,7 +4569,18 @@ impl<'s> Parser<'s> {
                 (out_name, self.ty()?)
             }
         };
-        self.expect_sym("{")?;
+        let said = if short {
+            let l = self.line();
+            let s = self.raw_string()?;
+            Some(self.parts(&s, l)?)
+        } else {
+            None
+        };
+        // Written short, a task may stop at its goal.
+        let open = !short || self.is_sym("{");
+        if open {
+            self.expect_sym("{")?;
+        }
         let mut t = Task {
             name,
             out_name,
@@ -4496,8 +4603,16 @@ impl<'s> Parser<'s> {
             num: 0,
             def: 0,
         };
-        while !self.is_sym("}") {
+        if let Some(goal) = said {
+            t.goal = goal;
+        }
+        while open && !self.is_sym("}") {
             let l = self.line();
+            if short && self.is_kw("goal") && matches!(self.peek_n(1), Tok::Sym(":")) {
+                return self.err(
+                    "this task's goal is written before its braces: it is not said again inside",
+                );
+            }
             if self.setting("label")? {
                 t.label = Some(self.label()?);
             } else if self.setting("fix")? {
@@ -4517,8 +4632,14 @@ impl<'s> Parser<'s> {
             } else if self.setting("system")? {
                 t.system = Some(self.system_text(l)?);
             } else if self.setting("goal")? {
-                let s = self.raw_string()?;
-                t.goal = self.parts(&s, l)?;
+                // Written here, or a value: a text kept in a file and given
+                // what it reads (`goal: brief(ticket, team)`).
+                if matches!(self.peek(), Tok::Str(_)) {
+                    let s = self.raw_string()?;
+                    t.goal = self.parts(&s, l)?;
+                } else {
+                    t.goal = vec![Part::Expr(self.expr()?)];
+                }
             } else if self.setting("tools")? {
                 t.tools = self.ident_list()?;
             } else if self.setting("reads")? {
@@ -4544,7 +4665,19 @@ impl<'s> Parser<'s> {
                 );
             }
         }
-        self.expect_sym("}")?;
+        if open {
+            self.expect_sym("}")?;
+        }
+        // Short, and with no check of its own: it is held to its type and
+        // to having something in it. `spina test` says what that lets by.
+        if short && t.ensures.is_empty() {
+            let out = t.out_name.clone();
+            t.ensures.push(Ensure::Expr(
+                Expr::Field(Box::new(Expr::Var(out.clone())), "exists".into()),
+                format!("{out}.exists"),
+                Some(vec![Part::Lit("something is handed in".into())]),
+            ));
+        }
         t.def = self.fingerprint(start);
         Ok(t)
     }
@@ -5000,6 +5133,8 @@ impl<'s> Parser<'s> {
                 self_ty: None,
                 applied: Default::default(),
                 queued: vec![],
+                out_types: vec![],
+                returned: 0,
             };
             let e = p.expr()?;
             if !matches!(p.peek(), Tok::Eof) {
@@ -5021,7 +5156,7 @@ impl<'s> Parser<'s> {
 
 /// Where the `{` that begins `s` is closed: a brace inside a text of the
 /// value, or one opened inside the value, is not its end.
-fn closing(s: &str) -> Option<usize> {
+pub(crate) fn closing(s: &str) -> Option<usize> {
     let b = s.as_bytes();
     let mut depth = 0usize;
     let mut k = 0;

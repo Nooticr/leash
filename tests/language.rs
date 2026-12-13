@@ -77,11 +77,6 @@ fn what_the_compiler_refuses() {
             "rests on `judge` alone",
         ),
         (
-            r#"  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
-  return out"#,
-            "workflow `main` has no `ensure`",
-        ),
-        (
             r#"  task t -> out: Text { goal: "g" tools: [nope] ensure out.len > 0 }
   ensure out.exists
   return out"#,
@@ -229,12 +224,15 @@ fn declarations_the_compiler_refuses() {
         &base.replace("n: Int = 1", "n: Int = other"),
         "`other` is read before",
     );
-    refused(
-        &base.replace(
-            "  on fail { retry 1 then ask owner \"help\" { retry | provide | abort } }\n",
-            "",
-        ),
-        "nobody would hear",
+    // With no `on fail` anywhere the engine's own holds, and a workflow
+    // needs no `ensure` of its own: its tasks say what is ready.
+    accepted(
+        &base
+            .replace(
+                "  on fail { retry 1 then ask owner \"help\" { retry | provide | abort } }\n",
+                "",
+            )
+            .replace("  ensure out.exists\n", ""),
     );
     refused(
         &format!("{base}\ntest \"t\" {{ run main(m: 1) as owner expect done }}"),
@@ -5943,10 +5941,10 @@ test "it can stop itself" {
         "workflow main(n: Int = 0) -> Int {\n  let x = 10 / n\n  return x\n}\ntest \"t\" {\n  run main()\n  expect done\n}\n",
         "divided by zero",
     );
-    // As soon as an agent is asked, the usual demands are back.
+    // As soon as an agent is asked, a task says what "ready" means.
     refused(
-        "agent a { provider: http url: \"http://a.invalid\" }\nworkflow main() -> Text {\n  agent: a\n  task t -> out: Text { goal: \"g\" tools: [] ensure out.exists }\n  return out\n}\n",
-        "nobody would hear if it failed",
+        "agent a { provider: http url: \"http://a.invalid\" }\nworkflow main() -> Text {\n  agent: a\n  task t -> out: Text { goal: \"g\" tools: [] }\n  return out\n}\n",
+        "task `t` has no `ensure`",
     );
 }
 

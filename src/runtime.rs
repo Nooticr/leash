@@ -379,8 +379,15 @@ pub struct Spawn {
 /// not choose; whoever embeds it does.
 pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 'a>;
 
-/// `'a` is how long the program lives, `'h` how long this host is lent for:
-/// a loop played side by side lends each item's runtime a host of its own.
+/// From how many words a text is long: one the task writes out whole is
+/// then sent to the model once, in the task, and not again among what it
+/// can read.
+const LONG_TEXT: usize = 200;
+
+/// What happens to a task that fails where no `on fail` says, on it, on its
+/// agent or on a workflow above.
+static UNSAID: [Action; 2] = [Action::Retry(2), Action::Abort];
+
 /// A wrong result a task's checks would let through: found by a test,
 /// which makes it from the result the test hands in and plays it against
 /// the checks, with no model.
@@ -412,6 +419,8 @@ pub struct Hole {
     pub good: Value,
 }
 
+/// `'a` is how long the program lives, `'h` how long this host is lent for:
+/// a loop played side by side lends each item's runtime a host of its own.
 pub struct Runtime<'a, 'h> {
     file: &'a File,
     host: &'h mut (dyn Host + 'h),
@@ -2673,7 +2682,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let file: &'a File = self.file;
         let own: Option<&'a [Action]> = t.on_fail.as_deref();
         let theirs: Option<&'a [Action]> = file.agent_policy(&first.agent.name);
-        let mut policy: &'a [Action] = own.or(theirs).or(inherited).unwrap_or(&[]);
+        // With none of them: tried again twice, then the run fails with
+        // the reason, and whoever started it is told.
+        let mut policy: &'a [Action] = own.or(theirs).or(inherited).unwrap_or(&UNSAID);
         // An agent's own words to people read what the agent was given.
         let mut owner: Option<Arc<Bound>> =
             (own.is_none() && theirs.is_some()).then(|| first.clone());
@@ -3066,15 +3077,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // ("<text>", "What you can read:") more often than a result.
         let plain = (agent.provider == "local" || agent.tool_calls.as_deref() == Some("json"))
             && tools.len() == 1;
+        // A long text the task writes out whole is sent once, not twice:
+        // where it would be said again, its place is kept and its size.
+        let mut read = inputs.clone();
+        if let Some(values) = read.as_object_mut() {
+            for v in values.values_mut() {
+                let Some(text) = v.as_str() else { continue };
+                let words = text.split_whitespace().count();
+                if words > LONG_TEXT && goal.contains(text) {
+                    *v = Value::String(format!(
+                        "(written out in full in your task: {words} words, not said again here)"
+                    ));
+                }
+            }
+        }
         let mut prompt = if plain {
             format!(
                 "What you can read:\n{}",
-                serde_json::to_string_pretty(&inputs).unwrap_or_default()
+                serde_json::to_string_pretty(&read).unwrap_or_default()
             )
         } else {
             format!(
                 "{goal}\n\nWhat you can read:\n{}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
-                serde_json::to_string_pretty(&inputs).unwrap_or_default(),
+                serde_json::to_string_pretty(&read).unwrap_or_default(),
                 t.out_name
             )
         };
@@ -4710,8 +4735,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut own: Vec<(String, &str)> = vec![];
         // A goal that is only a value (`goal: "{text}"`) is what the task
         // reads, and a task may have to give that back.
-        let worded = t
-            .goal
+        // A goal kept in a file (`goal: brief(ticket)`) is worded by the
+        // file: the words are the program's all the same.
+        let said: &[Part] = match t.goal.as_slice() {
+            [Part::Expr(Expr::Rule(name, _))] => {
+                match self.file.fns.iter().find(|f| &f.name == name) {
+                    Some(f) if f.body.lets.is_empty() => match &f.body.value {
+                        Expr::Str(parts) => parts,
+                        _ => &t.goal,
+                    },
+                    _ => &t.goal,
+                }
+            }
+            _ => &t.goal,
+        };
+        let worded = said
             .iter()
             .any(|p| matches!(p, Part::Lit(l) if l.chars().any(char::is_alphabetic)));
         // Word for word, and of some length: `goal: "Welcome {name}"` is
@@ -4735,7 +4773,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // the task and not its answer. (Seen for real: "One sentence on
         // what is left to do in these programs: ['main.spina']", which a
         // judge of the same size then called a summary.)
-        let opening = match t.goal.first() {
+        let opening = match said.first() {
             Some(Part::Lit(l)) => {
                 let words: Vec<String> = expr::bare(l).split(' ').map(str::to_string).collect();
                 Some(words)

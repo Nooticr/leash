@@ -1,0 +1,470 @@
+//! The simple case is short, and large texts have a place. Three calls in
+//! a row are a few lines; a prompt of twenty lines is a text between three
+//! quotes or a file with places for values; a long text is read in pieces
+//! and held to its headings; and what an agent is sent is shown on request.
+
+use spina::Program;
+
+fn program(src: &str) -> Program {
+    Program::parse(src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")))
+}
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(src) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(e) => assert!(e.iter().any(|m| m.contains(why)), "{e:?}"),
+    }
+}
+
+/// A folder of its own for a program on disk.
+fn folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("spina-short-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn spina(args: &[&str]) -> (Option<i32>, String) {
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        o.status.code(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
+}
+
+const CHAIN: &str = r#"
+agent a { provider: anthropic model: "m" key: K }
+
+main(report: Text = "Revenue grew 45%, churn fell to 5%.") {
+  let numbers = task "Extract only the numerical values and their metrics from: {report}"
+  let percent = task "Convert every value to a percentage: {numbers}"
+  let sorted  = task "Sort the lines in descending order: {percent}"
+  return task "Format as a markdown table: {sorted}"
+}
+"#;
+
+#[test]
+fn four_calls_in_a_row_are_four_lines() {
+    let p = program(&format!(
+        r#"{CHAIN}
+test "t" {{
+  run main()
+  task numbers returns "45% revenue, 5% churn"
+  task percent returns "revenue 45%\nchurn 5%"
+  task sorted returns "revenue 45%\nchurn 5%"
+  task answer returns "| revenue | 45% |"
+  expect done
+  expect result == "| revenue | 45% |"
+}}"#
+    ));
+    let r = &p.test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    // Each call is a task named after what it makes, done by the
+    // program's one agent, and sent the text of the one before.
+    let tasks: Vec<&str> = r.said.iter().map(|x| x.task.as_str()).collect();
+    assert_eq!(tasks, ["numbers", "percent", "sorted", "answer"]);
+    assert!(r.said.iter().all(|x| x.agent == "a"));
+    assert!(r.said[1].messages[0].1.contains("45% revenue, 5% churn"));
+    // Nothing was asked of them, and the test says so: short to write is
+    // not the same as held.
+    assert_eq!(r.holes.iter().filter(|h| h.kind == "beside").count(), 4);
+}
+
+#[test]
+fn a_short_task_takes_a_type_and_checks_when_it_is_given_them() {
+    let p = program(
+        r#"
+agent a { provider: anthropic model: "m" key: K }
+type Team = "billing" | "technical"
+
+workflow main(ticket: Text = "I was charged twice.") -> Team {
+  let reply = task "Answer this ticket: {ticket}" {
+    ensure reply.words >= 3   else "a sentence"
+  }
+  say reply
+  return task "Which team answers this ticket? {ticket}"
+}
+test "t" {
+  run main()
+  task reply returns "Sorry." then returns "We are sorry about that."
+  task answer returns "billing"
+  expect done
+  expect result == "billing"
+  expect event ensure.failed in reply
+}"#,
+    );
+    let r = &p.test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    // The task that is returned hands in what the workflow hands back.
+    let shape = r.said.last().unwrap().shape.to_string();
+    assert!(
+        shape.contains(r#""enum":["billing","technical"]"#),
+        "{shape}"
+    );
+    // With no name to give it, the short form is refused, and says how.
+    refused(
+        r#"agent a { provider: anthropic model: "m" key: K }
+main { task "Say hello" }"#,
+        "is given a name by what it makes",
+    );
+    // Its goal is written once.
+    refused(
+        r#"agent a { provider: anthropic model: "m" key: K }
+main { let x = task "Say hello" { goal: "Say goodbye" } return x }"#,
+        "it is not said again inside",
+    );
+}
+
+#[test]
+fn with_nothing_said_a_task_is_tried_three_times_and_one_agent_does_everything() {
+    let src = |script: &str, expect: &str| {
+        format!(
+            r#"
+agent a {{ provider: anthropic model: "m" key: K }}
+main {{
+  let line = task "One line about the sea." {{ ensure line.words <= 5 }}
+  return line
+}}
+test "t" {{
+  run main()
+  task line {script}
+  expect {expect}
+}}"#
+        )
+    };
+    let long = r#""one two three four five six seven""#;
+    // No `agent:`, no `on fail`, no `ensure` on the workflow, no role: the
+    // third attempt is still made, and taken.
+    let p = program(&src(
+        &format!(r#"returns {long} then returns {long} then returns "The sea is wide.""#),
+        "done",
+    ));
+    assert!(
+        p.test()[0].failures.is_empty(),
+        "{:?}",
+        p.test()[0].failures
+    );
+    // A fourth is not: the run fails, with the reason.
+    let p = program(&src(&format!("returns {long}"), "failed"));
+    let r = &p.test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    assert_eq!(r.said.len(), 3);
+    // Two agents: the program says which one works.
+    refused(
+        r#"
+agent a { provider: anthropic model: "m" key: K }
+agent b { provider: anthropic model: "m" key: K }
+main { let x = task "Say hello" return x }"#,
+        "has no agent",
+    );
+}
+
+#[test]
+fn a_text_of_several_lines_stands_between_three_quotes() {
+    let p = program(
+        r#"
+agent a { provider: anthropic model: "m" key: K }
+main(name: Text = "Ana") {
+  let note = task """
+    Write to {name}.
+      - say "welcome"
+      - keep the JSON \{"ok": true\} out of it
+
+    One sentence.
+    """
+  return note
+}
+test "t" {
+  run main()
+  task note returns "Welcome, Ana!"
+  expect done
+}"#,
+    );
+    let r = &p.test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    // The margin its lines share is not part of it, nor the lines the
+    // quotes stand on; a quote alone is, and what is deeper stays deeper.
+    let sent = &r.said[0].messages[0].1;
+    assert!(
+        sent.contains(
+            "Write to Ana.\n  - say \"welcome\"\n  - keep the JSON {\"ok\": true} out of it\n\nOne sentence."
+        ),
+        "{sent}"
+    );
+    // The layout tool leaves it as it is written.
+    let dir = folder("block");
+    let src =
+        "main {\n  let a = \"\"\"\n      deep \"quoted\" {\n    shallow\n    \"\"\"\n  say a\n}\n";
+    std::fs::write(dir.join("main.spina"), src).unwrap();
+    let (code, said) = spina(&["fmt", dir.to_str().unwrap(), "--check", "yes"]);
+    assert_eq!(code, Some(0), "{said}");
+    refused(
+        "main { say \"\"\"never closed\n }",
+        "it is closed with three",
+    );
+}
+
+#[test]
+fn a_prompt_kept_in_a_file_is_given_what_it_reads() {
+    let dir = folder("brief");
+    std::fs::create_dir_all(dir.join("prompts")).unwrap();
+    std::fs::write(
+        dir.join("prompts/brief.md"),
+        "You are the support desk of our company, and you answer for the {team} team.\n\nBegin with \"{team.upper} SUPPORT:\".\nThe JSON \\{\"ok\": true\\} is never part of a reply.\n\nTicket:\n{ticket}\n",
+    )
+    .unwrap();
+    let main = |inputs: &str| {
+        format!(
+            r#"import "prompts/brief.md" as brief({inputs})
+
+agent a {{ provider: anthropic model: "m" key: K }}
+
+main(ticket: Text = "I was charged twice.") {{
+  reply: Text = task answer {{
+    goal: brief(ticket, "billing")
+    ensure reply.words >= 5
+  }}
+  return reply
+}}
+
+test "t" {{
+  run main()
+  task answer
+    returns "You are the support desk of our company, and you answer for the billing team."
+    then returns "BILLING SUPPORT: you were charged twice, and one payment is refunded today."
+  expect done
+  expect event output.rejected in answer
+}}
+"#
+        )
+    };
+    let at = dir.join("main.spina");
+    std::fs::write(&at, main("ticket: Text, team: Text")).unwrap();
+    let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let r = &p.test()[0];
+    // The file's words are the task's: said again, they are refused.
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let sent = &r.said[0].messages[0].1;
+    assert!(
+        sent.contains("Begin with \"BILLING SUPPORT:\".\nThe JSON {\"ok\": true} is never part of a reply.\n\nTicket:\nI was charged twice."),
+        "{sent}"
+    );
+    // An input the file never reads is the mistake `str.format` lets by.
+    std::fs::write(&at, main("ticket: Text, team: Text, tone: Text")).unwrap();
+    let errs = Program::load(dir.to_str().unwrap()).err().unwrap();
+    assert!(
+        errs[0].contains("`prompts/brief.md` is given `tone` and never reads it"),
+        "{errs:?}"
+    );
+    // A name the file reads and is not given is refused too.
+    std::fs::write(&at, main("ticket: Text")).unwrap();
+    let errs = Program::load(dir.to_str().unwrap()).err().unwrap();
+    assert!(errs.iter().any(|e| e.contains("`team`")), "{errs:?}");
+}
+
+#[test]
+fn a_long_text_is_read_by_its_parts() {
+    let p = program(
+        r###"
+main(doc: Text) -> Text {
+  let pieces = doc.pieces(6)
+  let sizes = pieces.map(p => p.words).join(",")
+  return "{pieces.len} pieces of {sizes} | {doc.paragraphs.len} paragraphs | {doc.headings.join("+")} | {doc.section("risks")} | {doc.section("Plan").words} | [{doc.section("None")}]"
+}
+test "t" {
+  run main(doc: "# Plan\nfirst line here\n\n## Risks\nThe supplier may be late.\n\n## Next steps\none two three four five six seven eight\nlast")
+  expect done
+  expect result == "6 pieces of 5,2,5,3,6,3 | 3 paragraphs | Plan+Risks+Next steps | The supplier may be late. | 22 | []"
+}"###,
+    );
+    let r = &p.test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    // Paragraphs are kept whole while they fit, and nothing is lost.
+    let doc = "a b c\n\nd e\n\nf g h i j k l\n\nm";
+    let got = spina::expr::pieces(doc, 5);
+    assert_eq!(got, ["a b c\n\nd e", "f g h i j", "k l\n\nm"]);
+    refused(
+        "main(doc: Text) { return doc.pieces(\"six\").first }",
+        "the number of words given to `.pieces`",
+    );
+}
+
+#[test]
+fn a_long_text_is_sent_once() {
+    let long = (1..=300)
+        .map(|i| format!("w{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let p = program(&format!(
+        r#"
+agent a {{ provider: anthropic model: "m" key: K }}
+main(doc: Text, name: Text = "Ana") {{
+  let summary = task "For {{name}}, the three facts that matter in:\n{{doc}}"
+  return summary
+}}
+test "t" {{
+  run main(doc: "{long}")
+  task summary returns "Three facts."
+  expect done
+}}"#
+    ));
+    let r = &p.test()[0];
+    assert!(r.failures.is_empty(), "{:?}", r.failures);
+    let sent = &r.said[0].messages[0].1;
+    assert_eq!(sent.matches("w150 w151").count(), 1, "{sent}");
+    assert!(
+        sent.contains("(written out in full in your task: 300 words, not said again here)"),
+        "{sent}"
+    );
+    // A short value is given as it always was.
+    assert!(sent.contains("\"name\": \"Ana\""), "{sent}");
+}
+
+#[test]
+fn an_input_is_read_from_a_file() {
+    let dir = folder("file");
+    std::fs::write(
+        dir.join("main.spina"),
+        "main(doc: Text) { return \"{doc.words} words: {doc.trim}\" }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("notes.md"), "one two\nthree\n").unwrap();
+    let at = dir.to_str().unwrap();
+    let file = format!("doc=@{}", dir.join("notes.md").display());
+    let (code, said) = spina(&["run", at, &file, "--quiet", "yes"]);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("3 words: one two\nthree"), "{said}");
+    // A text that begins with `@` is written with two.
+    let (_, said) = spina(&["run", at, "doc=@@ana", "--quiet", "yes"]);
+    assert!(said.contains("1 words: @ana"), "{said}");
+    let (code, said) = spina(&["run", at, "doc=@nowhere.md", "--quiet", "yes"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("`doc=@file` reads a file"), "{said}");
+}
+
+#[test]
+fn what_an_agent_is_sent_is_shown_word_for_word() {
+    let (code, said) = spina(&["explain", "compare/spina/route"]);
+    assert_eq!(code, Some(0), "{said}");
+    for part in [
+        // The task as the engine words it, and the shape it is held to.
+        "main/select  (agent desk, attempt 1)",
+        "Your task: Which support team should answer this ticket?",
+        r#"{"team":{"type":"string","enum":["billing","technical","account","product"]}}"#,
+        // The system text the task gives itself.
+        "    | You are a billing support specialist.",
+        // What a refusal sends back, and only that.
+        "main/answer  (agent desk, attempt 2)",
+        "  sent again, with this added",
+        "    | Your earlier attempts at this task were rejected:",
+        "the reply begins with \"Billing Support Response:\"",
+    ] {
+        assert!(said.contains(part), "{part}\n{said}");
+    }
+    assert_eq!(said.matches("What you can read:").count(), 2, "{said}");
+    let (_, said) = spina(&["explain", "compare/spina/route", "--task", "select"]);
+    assert!(!said.contains("main/answer"), "{said}");
+}
+
+/// A server that answers every request with a reply cut at its limit.
+fn cut_server() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/v1",
+        listener.local_addr().unwrap().port()
+    );
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let reply = serde_json::json!({
+                "choices": [{
+                    "message": {"role": "assistant", "content": "{\"report\": \"Once upon a time, in a"},
+                    "finish_reason": "length"
+                }],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 50}
+            })
+            .to_string();
+            let mut out = &stream;
+            write!(out, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        }
+    });
+    url
+}
+
+#[test]
+fn an_answer_cut_at_the_models_limit_is_said_as_such() {
+    let dir = folder("cut");
+    let url = cut_server();
+    std::fs::write(
+        dir.join("main.spina"),
+        format!(
+            r#"agent writer {{ provider: openai url: "{url}" model: "m" tool_calls: json max_tokens: 50 }}
+main {{
+  let report = task "A long report on the sea."
+  return report
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let (code, said) = spina(&["run", dir.to_str().unwrap()]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("the model's answer was cut at `max_tokens: 50`, before its end: raise `max_tokens` on agent `writer`"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_notebook_as_published_is_shorter_than_it_and_passes_its_tests() {
+    let p =
+        Program::load("compare/spina-short/basic").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    assert_eq!(reports.len(), 3);
+    for r in &reports {
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+    }
+}
+
+#[test]
+fn the_two_examples_pass_and_say_what_they_leave_open() {
+    let holes = |name: &str| -> Vec<String> {
+        let p = Program::load(&format!("examples/{name}"))
+            .unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
+        let reports = p.test();
+        assert!(!reports.is_empty(), "{name}");
+        let mut open: Vec<String> = vec![];
+        for r in &reports {
+            assert!(r.failures.is_empty(), "{name}: {:?}", r.failures);
+            open.extend(r.holes.iter().filter(|h| !h.judged).map(|h| h.path.clone()));
+        }
+        open.sort();
+        open.dedup();
+        open
+    };
+    // The report holds every text it makes; the chain says which two of
+    // its three calls are held to nothing.
+    assert_eq!(holes("report"), Vec::<String>::new());
+    assert_eq!(holes("chain"), ["main/figures", "main/sorted"]);
+}

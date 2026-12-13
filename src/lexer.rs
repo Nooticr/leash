@@ -110,14 +110,29 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
             continue;
         }
         if c == '"' {
-            i += 1;
+            // Three quotes open a text of several lines, closed by three:
+            // a quote alone is part of it, and the margin its lines share
+            // is not.
+            let block = b[i..].starts_with(BLOCK);
+            i += if block { 3 } else { 1 };
             let mut s = String::new();
             loop {
                 if i >= b.len() {
-                    return Err(format!("line {start_line}: unterminated string"));
+                    return Err(format!(
+                        "line {start_line}: unterminated string{}",
+                        if block {
+                            " (opened with three quotes, it is closed with three)"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+                if block && b[i..].starts_with(BLOCK) {
+                    i += 3;
+                    break;
                 }
                 match b[i] {
-                    b'"' => {
+                    b'"' if !block => {
                         i += 1;
                         break;
                     }
@@ -153,6 +168,9 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                     }
                 }
             }
+            if block {
+                s = without_margin(&s);
+            }
             out.push(Token {
                 tok: Tok::Str(s),
                 line: start_line,
@@ -182,6 +200,60 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
         end: src.len(),
     });
     Ok(out)
+}
+
+/// What opens and closes a text of several lines.
+pub const BLOCK: &[u8] = b"\"\"\"";
+
+/// A text written between three quotes, as it is meant: without the line
+/// the opening quotes end, without the one the closing quotes stand on, and
+/// without the margin every line of it shares.
+fn without_margin(s: &str) -> String {
+    let mut lines: Vec<&str> = s.split('\n').collect();
+    if lines.len() > 1 && lines[0].trim().is_empty() {
+        lines.remove(0);
+    }
+    if lines.len() > 1 && lines[lines.len() - 1].trim().is_empty() {
+        lines.pop();
+    }
+    let margin = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
+        .min()
+        .unwrap_or(0);
+    lines
+        .iter()
+        .map(|l| {
+            if l.len() >= margin {
+                &l[margin..]
+            } else {
+                l.trim_start_matches([' ', '\t'])
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// From inside a text of several lines at `from`, where it ends: just
+/// after its three closing quotes. None when it is still open at the end
+/// of `b`.
+pub fn block_close(b: &[u8], from: usize) -> Option<usize> {
+    let mut k = from;
+    while k < b.len() {
+        if b[k..].starts_with(BLOCK) {
+            return Some(k + 3);
+        }
+        match b[k] {
+            b'\\' => k += 2,
+            b'{' => match value_end(b, k) {
+                Some(end) => k = end,
+                None => k += 1,
+            },
+            _ => k += 1,
+        }
+    }
+    None
 }
 
 /// From inside a string at `from`, where the string ends: just after its

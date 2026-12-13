@@ -470,12 +470,18 @@ impl Src {
                 ident(toks.get(i.wrapping_sub(1))),
                 Some("public" | "private")
             );
+            // `match team {`, `for task in`: a value named like a
+            // declaration begins none.
+            let read_here = matches!(
+                ident(toks.get(i.wrapping_sub(1))),
+                Some("match" | "if" | "in" | "return" | "yield" | "else" | "for" | "let")
+            );
             let (kind, name) = if word == "main"
                 && (sym(toks.get(i + 1), "(") || sym(toks.get(i + 1), "{"))
                 && !matches!(ident(toks.get(i.wrapping_sub(1))), Some("workflow"))
             {
                 ("workflow", "main".to_string())
-            } else if ITEMS.contains(&word) && !after_value {
+            } else if ITEMS.contains(&word) && !after_value && !read_here {
                 let name = match toks.get(i + 1).map(|t| &t.tok) {
                     Some(Tok::Ident(n)) => n.clone(),
                     Some(Tok::Str(s)) => s.clone(),
@@ -724,6 +730,21 @@ fn lints(f: &ast::File, report: &mut Report) {
         ));
     }
     for d in &f.agents {
+        // A program's one agent does the tasks no agent is named for: it
+        // is written once and works all the same.
+        fn works_in(steps: &[ast::Step], name: &str) -> bool {
+            steps.iter().any(|s| match s {
+                ast::Step::Workflow(w) => {
+                    w.body.agents.iter().any(|r| r.name == name) || works_in(&w.body.steps, name)
+                }
+                _ => s.blocks().iter().any(|b| works_in(b, name)),
+            })
+        }
+        if f.workflows.iter().any(|w| {
+            w.body.agents.iter().any(|r| r.name == d.name) || works_in(&w.body.steps, &d.name)
+        }) {
+            continue;
+        }
         declared.push((
             d.line,
             &d.name,

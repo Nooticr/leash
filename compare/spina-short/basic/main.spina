@@ -1,0 +1,165 @@
+// The cookbook's `basic_workflows` notebook as it is published, and nothing
+// more: a chain, a parallel map and a router, with its prompts and its
+// examples. No check is added (compare/spina has the versions that hold
+// their results); what the language gives without being asked is still
+// there: each call tried again twice, a run on record, a test with no model.
+//
+//   spina test    compare/spina-short/basic
+//   spina explain compare/spina-short/basic      what each call sends
+//   spina run     compare/spina-short/basic chain
+
+agent model { provider: local  model: hub::text::qwen_3b  max_tokens: 700 }
+
+// 1. A chain: each step reads what the step before made.
+workflow chain(report: Text = q3()) -> Text {
+  let values = task """
+    Extract only the numerical values and their associated metrics from the text.
+    Format each as 'value: metric' on a new line.
+    Example format:
+    92: customer satisfaction
+    45%: revenue growth
+    Input: {report}
+    """
+  let percents = task """
+    Convert all numerical values to percentages where possible.
+    If not a percentage or points, convert to decimal (e.g., 92 points -> 92%).
+    Keep one number per line.
+    Example format:
+    92%: customer satisfaction
+    45%: revenue growth
+    Input: {values}
+    """
+  let sorted = task """
+    Sort all lines in descending order by numerical value.
+    Keep the format 'value: metric' on each line.
+    Example:
+    92%: customer satisfaction
+    87%: employee satisfaction
+    Input: {percents}
+    """
+  return task """
+    Format the sorted data as a markdown table with columns:
+    | Metric | Value |
+    |:--|--:|
+    | Customer Satisfaction | 92% |
+    Input: {sorted}
+    """
+}
+
+// 2. The same question, asked of four groups side by side.
+workflow parallel(groups: List<Text> = stakeholders()) -> List<Text> {
+  let impacts = for group in groups parallel 3 {
+    let impact = task """
+      Analyze how market changes will impact this stakeholder group.
+      Provide specific impacts and recommended actions.
+      Format with clear sections and priorities.
+      Input: {group}
+      """
+    yield impact
+  }
+  return impacts
+}
+
+// 3. A router: a ticket is sorted to a team, then answered by that team's rules.
+type Team = "billing" | "technical" | "account" | "product"
+type Choice { reasoning: Text, team: Team }
+
+workflow route(ticket: Text) -> Text {
+  let choice: Choice = task """
+    Analyze the input and select the most appropriate support team.
+    First explain your reasoning: why this ticket should be routed to that team.
+    Consider key terms, user intent, and urgency level.
+
+    Input: {ticket}
+    """
+  say "Selected route: {choice.team}"
+  return task "{rules(choice.team)}\n\nInput: {ticket}"
+}
+
+fn rules(team: Team) -> Text = match team {
+  "billing" => """
+    You are a billing support specialist. Follow these guidelines:
+    1. Always start with "Billing Support Response:"
+    2. First acknowledge the specific billing issue
+    3. Explain any charges or discrepancies clearly
+    4. List concrete next steps with timeline
+    5. End with payment options if relevant
+
+    Keep responses professional but friendly.
+    """
+  "technical" => """
+    You are a technical support engineer. Follow these guidelines:
+    1. Always start with "Technical Support Response:"
+    2. List exact steps to resolve the issue
+    3. Include system requirements if relevant
+    4. Provide workarounds for common problems
+    5. End with escalation path if needed
+
+    Use clear, numbered steps and technical details.
+    """
+  "account" => """
+    You are an account security specialist. Follow these guidelines:
+    1. Always start with "Account Support Response:"
+    2. Prioritize account security and verification
+    3. Provide clear steps for account recovery/changes
+    4. Include security tips and warnings
+    5. Set clear expectations for resolution time
+
+    Maintain a serious, security-focused tone.
+    """
+  "product" => """
+    You are a product specialist. Follow these guidelines:
+    1. Always start with "Product Support Response:"
+    2. Focus on feature education and best practices
+    3. Include specific examples of usage
+    4. Link to relevant documentation sections
+    5. Suggest related features that might help
+
+    Be educational and encouraging in tone.
+    """
+}
+
+// The notebook's examples.
+fn q3() -> Text = """
+  Q3 Performance Summary:
+  Our customer satisfaction score rose to 92 points this quarter.
+  Revenue grew by 45% compared to last year.
+  Market share is now at 23% in our primary market.
+  Customer churn decreased to 5% from 8%.
+  New user acquisition cost is $43 per user.
+  Product adoption rate increased to 78%.
+  Employee satisfaction is at 87 points.
+  Operating margin improved to 34%.
+  """
+
+fn stakeholders() -> List<Text> = [
+  "Customers:\n- Price sensitive\n- Want better tech\n- Environmental concerns",
+  "Employees:\n- Job security worries\n- Need new skills\n- Want clear direction",
+  "Investors:\n- Expect growth\n- Want cost control\n- Risk concerns",
+  "Suppliers:\n- Capacity constraints\n- Price pressures\n- Tech transitions",
+]
+
+test "the chain: four calls, each fed the one before" {
+  run chain()
+  task values returns "92: customer satisfaction\n45%: revenue growth"
+  task percents returns "92%: customer satisfaction\n45%: revenue growth"
+  task sorted returns "92%: customer satisfaction\n45%: revenue growth"
+  task answer returns "| Metric | Value |\n|:--|--:|\n| Customer Satisfaction | 92% |"
+  expect done
+  expect result.contains("| Customer Satisfaction | 92% |")
+}
+
+test "the parallel map: one analysis a group" {
+  run parallel()
+  task impact returns "Prices will rise; say so early."
+  expect done
+  expect result.len == 4
+}
+
+test "the router: sorted, then answered by the team's rules" {
+  run route(ticket: "Subject: Unexpected charge on my card")
+  task choice returns Choice { reasoning: "A charge on a card.", team: "billing" }
+  task answer returns "Billing Support Response: we are looking into the charge."
+  expect done
+  expect event said
+}

@@ -147,6 +147,141 @@ pub fn overlay(path: &Path, text: Option<String>) {
     }
 }
 
+/// `import "prompts/brief.md" as brief(ticket: Text, team: Text)`: a text
+/// kept in a file, with places for values. It is read as the `fn` it
+/// stands for, `fn brief(ticket: Text, team: Text) -> Text = "..."`: each
+/// `{name}` of the file is one of its inputs, and each input is read by
+/// the file, or the program is refused. Gives the source as the parser
+/// reads it (the same lines, so that every error points where it should)
+/// and the files' texts.
+fn with_texts(
+    src: &str,
+    dir: &Path,
+    root: &Path,
+    shown: &str,
+) -> Result<(String, Vec<String>), Vec<String>> {
+    use lexer::Tok;
+    if !src.contains("import") {
+        return Ok((src.to_string(), vec![]));
+    }
+    // A file that cannot be read is said by the parser, as it always was.
+    let Ok(toks) = lexer::lex(src) else {
+        return Ok((src.to_string(), vec![]));
+    };
+    let word =
+        |i: usize, w: &str| matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Ident(x)) if x == w);
+    let sym =
+        |i: usize, s: &str| matches!(toks.get(i).map(|t| &t.tok), Some(Tok::Sym(x)) if *x == s);
+    let (mut out, mut from, mut read) = (String::new(), 0, vec![]);
+    let mut i = 0;
+    while i < toks.len() {
+        let (Some(Tok::Str(path)), Some(Tok::Ident(name))) = (
+            toks.get(i + 1).map(|t| &t.tok),
+            toks.get(i + 3).map(|t| &t.tok),
+        ) else {
+            i += 1;
+            continue;
+        };
+        if !(word(i, "import") && word(i + 2, "as") && sym(i + 4, "(")) {
+            i += 1;
+            continue;
+        }
+        let at = format!("{shown}:{}", toks[i].line);
+        let (mut depth, mut j) = (0usize, i + 4);
+        let mut inputs: Vec<&str> = vec![];
+        loop {
+            match toks.get(j).map(|t| &t.tok) {
+                Some(Tok::Sym("(")) => depth += 1,
+                Some(Tok::Sym(")")) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Some(Tok::Ident(n))
+                    if depth == 1 && sym(j + 1, ":") && (sym(j - 1, "(") || sym(j - 1, ",")) =>
+                {
+                    inputs.push(n)
+                }
+                None | Some(Tok::Eof) => {
+                    return Err(vec![format!(
+                        "{at}: `import \"{path}\" as {name}(` is not closed"
+                    )])
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        let path = path.replace([lexer::OPEN, lexer::CLOSE], "");
+        if path.ends_with(".spina") {
+            return Err(vec![format!(
+                "{at}: `as {name}(...)` is for text files; an .spina file is imported whole"
+            )]);
+        }
+        let target = dir.join(&path);
+        if target.exists() && !target.canonicalize().is_ok_and(|t| t.starts_with(root)) {
+            return Err(vec![format!(
+                "{at}: import \"{path}\" is outside the program's directory"
+            )]);
+        }
+        let content = std::fs::read_to_string(&target)
+            .map_err(|e| vec![format!("{at}: import: {}: {e}", target.display())])?;
+        let text = content.trim_end();
+        // The text, written as the program would write it between quotes.
+        // What stands between its braces is code and is left as it is.
+        let mut said = String::new();
+        let mut names: Vec<String> = vec![];
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            match c {
+                '\\' if rest[1..].starts_with(['{', '}']) => {
+                    said.push_str(&rest[..2]);
+                    rest = &rest[2..];
+                    continue;
+                }
+                '{' => {
+                    if let Some(end) = parser::closing(rest) {
+                        let inner = &rest[1..end];
+                        for t in lexer::lex(inner).unwrap_or_default() {
+                            if let Tok::Ident(n) = t.tok {
+                                names.extend(n.split('.').next().map(str::to_string));
+                            }
+                        }
+                        said.push_str(&rest[..=end]);
+                        rest = &rest[end + 1..];
+                        continue;
+                    }
+                    said.push('{');
+                }
+                '\\' => said.push_str("\\\\"),
+                '"' => said.push_str("\\\""),
+                '\n' => said.push_str("\\n"),
+                '\r' => {}
+                c => said.push(c),
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+        if let Some(unread) = inputs.iter().find(|n| !names.iter().any(|x| x == *n)) {
+            return Err(vec![format!(
+                "{at}: `{path}` is given `{unread}` and never reads it: write `{{{unread}}}` where it belongs in the file, or take the input away"
+            )]);
+        }
+        // The same number of lines as the import took.
+        let lines = src[toks[i].start..toks[i + 4].start].matches('\n').count();
+        out.push_str(&src[from..toks[i].start]);
+        out.push_str(&format!(
+            "fn {name}{} -> Text = \"{said}\"{}",
+            &src[toks[i + 4].start..toks[j].end],
+            "\n".repeat(lines)
+        ));
+        from = toks[j].end;
+        read.push(content);
+        i = j + 1;
+    }
+    out.push_str(&src[from..]);
+    Ok((out, read))
+}
+
 pub(crate) fn read_source(p: &Path) -> std::io::Result<String> {
     let key = p.canonicalize().unwrap_or(p.to_path_buf());
     let held = OVERLAY
@@ -224,7 +359,9 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
     // imports, and every `.spina` under the program's directory (a
     // folder with a `main.spina` of its own is another program).
     // `workflows/email.spina` is the module `workflows::email`.
-    let mut order: Vec<(PathBuf, String, String)> = vec![];
+    let mut order: Vec<(PathBuf, String, String, String)> = vec![];
+    // The texts of the files imported with inputs (`as brief(ticket: Text)`).
+    let mut given_texts: Vec<String> = vec![];
     let mut seen: Vec<PathBuf> = vec![];
     let mut declared: std::collections::HashSet<String> = Default::default();
     let mut found_files: Vec<String> = vec![];
@@ -256,10 +393,15 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         let src = read_source(&p).map_err(|e| vec![format!("{from}{shown}: {e}")])?;
         let module = module_of(&root, &canon);
         found_files.push(shown.clone());
-        let f = parser::parse_file_at(&src, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
-            SYNTAX.with(|s| s.set(true));
-            vec![locate(&e, &found_files)]
-        })?;
+        // As the parser reads it: a text imported with inputs is an `fn`.
+        let (read_as, texts) =
+            with_texts(&src, p.parent().unwrap_or(Path::new(".")), &root, &shown)?;
+        given_texts.extend(texts);
+        let f =
+            parser::parse_file_at(&read_as, (found_files.len() - 1) * FILE_SPAN).map_err(|e| {
+                SYNTAX.with(|s| s.set(true));
+                vec![locate(&e, &found_files)]
+            })?;
         let full = |name: &str| {
             if module.is_empty() {
                 name.to_string()
@@ -309,13 +451,13 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
                 queue.push((target, format!("{at}: import: ")));
             }
         }
-        order.push((p, src, module));
+        order.push((p, src, module, read_as));
     }
 
     let mut files: Vec<String> = vec![];
     let mut merged = ast::File::default();
     let mut sources: Vec<String> = vec![];
-    let mut text_sources: Vec<String> = vec![];
+    let mut text_sources: Vec<String> = given_texts;
     let tracing = TRACE.with(|t| {
         let mut t = t.borrow_mut();
         if let Some(kept) = t.as_mut() {
@@ -323,7 +465,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         }
         t.is_some()
     });
-    for (p, src, module) in order {
+    for (p, src, module, read_as) in order {
         let shown = p.to_string_lossy().to_string();
         let idx = files.len();
         files.push(shown.clone());
@@ -376,7 +518,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
                 Some(cand)
             })
         };
-        let f = parser::parse_module(&src, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
+        let f = parser::parse_module(&read_as, idx * FILE_SPAN, Some(&resolve)).map_err(|e| {
             SYNTAX.with(|s| s.set(true));
             vec![locate(&e, &files)]
         })?;

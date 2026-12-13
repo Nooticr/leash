@@ -249,7 +249,11 @@ fn bound_above(text: &str, from: usize, off: usize) -> Vec<String> {
             toks.push((start, i));
         } else if c == '"' {
             // A text names nothing.
-            i = crate::lexer::text_end(b, i, true).unwrap_or(b.len());
+            i = if b[i..].starts_with(crate::lexer::BLOCK) {
+                crate::lexer::block_close(b, i + 3).unwrap_or(b.len())
+            } else {
+                crate::lexer::text_end(b, i, true).unwrap_or(b.len())
+            };
         } else if s[i..].starts_with("//") {
             i = s[i..].find('\n').map_or(b.len(), |n| i + n);
         } else {
@@ -339,7 +343,7 @@ fn read_of(f: &ast::File, t: &Type, name: &str) -> Option<Type> {
         ("exists", _) => Some(Type::Bool),
         ("len" | "words" | "int", _) => Some(Type::Int),
         ("lower" | "upper" | "trim" | "host" | "is", _) => Some(Type::Text),
-        ("lines", _) => Some(Type::List(Box::new(Type::Text))),
+        ("lines" | "paragraphs" | "headings", _) => Some(Type::List(Box::new(Type::Text))),
         ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
         ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
         (n, Type::Tuple(parts)) => n.parse::<usize>().ok().and_then(|i| parts.get(i)).cloned(),
@@ -433,6 +437,8 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 ("upper", "Text"),
                 ("trim", "Text"),
                 ("lines", "List<Text>"),
+                ("paragraphs", "List<Text>"),
+                ("headings", "List<Text>"),
                 ("host", "Text"),
                 ("int", "Int"),
             ],
@@ -443,6 +449,8 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
                 "replace",
                 "split",
                 "first_words",
+                "pieces",
+                "section",
                 "or",
             ],
         )

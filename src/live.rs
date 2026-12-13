@@ -40,6 +40,19 @@ struct Reply {
     session: Option<String>,
 }
 
+/// An answer that stopped at the model's limit is not an answer: what is
+/// missing is its end, and nothing in it says so.
+fn cut_short(a: &AgentDecl) -> String {
+    let limit = match a.max_tokens {
+        Some(n) => format!("`max_tokens: {n}`"),
+        None => "the model's own limit".to_string(),
+    };
+    format!(
+        "the model's answer was cut at {limit}, before its end: raise `max_tokens` on agent `{}`, or ask for less in one task (a long text is made in parts, one task a part)",
+        a.name
+    )
+}
+
 fn key_of(name: &Option<String>, default: &str) -> Option<String> {
     let var = name.as_deref().unwrap_or(default);
     if var.is_empty() {
@@ -520,7 +533,7 @@ impl LiveHost {
                     v["stop_details"]["category"]
                 ))
             }
-            Some("max_tokens") => return Err("the model's answer was cut at max_tokens".into()),
+            Some("max_tokens") => return Err(cut_short(a)),
             _ => {}
         }
         let mut turn = Turn {
@@ -593,6 +606,9 @@ impl LiveHost {
         let msg = &v["choices"][0]["message"];
         if !msg.is_object() {
             return Err("the model returned no message".into());
+        }
+        if v["choices"][0]["finish_reason"] == "length" {
+            return Err(cut_short(a));
         }
         let mut turn = Turn {
             raw: msg.clone(),
@@ -812,6 +828,9 @@ impl LiveHost {
                 v
             }
         };
+        if v["choices"][0]["finish_reason"] == "length" {
+            return Err(cut_short(a));
+        }
         let text = v["choices"][0]["message"]["content"]
             .as_str()
             .unwrap_or("")

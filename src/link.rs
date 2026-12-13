@@ -276,9 +276,42 @@ fn bare_steps(steps: &mut [Step], agents: &HashSet<String>, bound: &HashSet<Stri
     }
 }
 
+/// A program with one agent, which takes nothing: a workflow that names no
+/// agent and holds a task with none of its own is done by that one.
+fn sole_agent(file: &mut File) {
+    let [only] = file.agents.as_slice() else {
+        return;
+    };
+    if only.params.iter().any(|p| p.default.is_none()) {
+        return;
+    }
+    fn unassigned(steps: &[Step]) -> bool {
+        steps.iter().any(|s| match s {
+            Step::Task(t) => t.by.is_none(),
+            // One written inside is given its agent by the workflow around.
+            Step::Workflow(w) => w.body.agents.is_empty() && unassigned(&w.body.steps),
+            _ => s.blocks().iter().any(|b| unassigned(b)),
+        })
+    }
+    let (name, line) = (only.name.clone(), only.line);
+    for w in &mut file.workflows {
+        if !w.from_task && w.body.agents.is_empty() && unassigned(&w.body.steps) {
+            w.body.agents.push(AgentRef {
+                name: name.clone(),
+                args: vec![],
+                names: vec![],
+                handed: false,
+                path: vec![],
+                line,
+            });
+        }
+    }
+}
+
 /// Settles what the parser could not, file by file. What it refuses is said
 /// as the compiler says it.
 pub fn link(file: &mut File) -> Vec<String> {
+    sole_agent(file);
     let with_policy: Vec<String> = file
         .agents
         .iter()

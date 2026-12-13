@@ -1,10 +1,14 @@
-"""Plays the Spina programs several times over, for real, and appends what
-each run gave to a file.
+"""Plays one side several times over, for real, and appends what each run
+gave to a file.
 
-    python3 compare/harness/batch.py spina qwen_3b 5 results.jsonl chain route ...
+    python3 compare/harness/batch.py spina    qwen_3b 5 results.jsonl chain route ...
+    python3 compare/harness/batch.py original qwen_3b 5 results.jsonl chain route ...
 
-The programs of compare/spina are copied, and played with the engine built
-in target/release on the model named (one of the catalogue's).
+`spina`: the programs of compare/spina are copied, and played with the
+engine built in target/release on the model named (one of the catalogue's).
+`original`: the published cells fetched under compare/.work/orig are played
+by `run_original.py` against the server `util.py` names, which has to be
+running; the model's name is only written down.
 """
 import json
 import os
@@ -18,17 +22,20 @@ WORK = os.path.join(os.path.dirname(HERE), ".work")
 
 
 def main(side: str, model: str, n: int, out: str, workflows: list[str]) -> None:
-    if side != "spina":
-        raise SystemExit("only the Spina side is played by this script")
-    run = os.path.join(WORK, "spina-run")
-    shutil.rmtree(run, ignore_errors=True)
-    shutil.copytree(os.path.join(os.path.dirname(HERE), "spina"), run)
-    if model != "qwen_3b":
-        for wf in os.listdir(run):
-            p = os.path.join(run, wf, "main.spina")
-            src = open(p).read().replace("hub::text::qwen_3b", "hub::text::" + model)
-            open(p, "w").write(src)
-    cmd = [sys.executable, os.path.join(HERE, "run_spina.py"), os.path.join(ROOT, "target", "release", "spina"), run]
+    if side == "original":
+        cmd = [sys.executable, os.path.join(HERE, "run_original.py"), os.path.join(WORK, "orig")]
+    elif side == "spina":
+        run = os.path.join(WORK, "spina-run")
+        shutil.rmtree(run, ignore_errors=True)
+        shutil.copytree(os.path.join(os.path.dirname(HERE), "spina"), run)
+        if model != "qwen_3b":
+            for wf in os.listdir(run):
+                p = os.path.join(run, wf, "main.spina")
+                src = open(p).read().replace("hub::text::qwen_3b", "hub::text::" + model)
+                open(p, "w").write(src)
+        cmd = [sys.executable, os.path.join(HERE, "run_spina.py"), os.path.join(ROOT, "target", "release", "spina"), run]
+    else:
+        raise SystemExit("a side is `spina` or `original`")
     for wf in workflows:
         for i in range(n):
             p = subprocess.run([*cmd, wf], capture_output=True, text=True)

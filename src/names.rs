@@ -18,7 +18,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The methods of the language itself: no program's to rename.
-const OWN_METHODS: [&str; 15] = [
+const OWN_METHODS: [&str; 17] = [
+    "pieces",
+    "section",
     "all",
     "any",
     "at",

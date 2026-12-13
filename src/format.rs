@@ -3,7 +3,16 @@
 //! blank ones; it never touches what a line says, and it refuses to write
 //! anything that would change the program.
 
-use crate::lexer::{lex, text_close};
+use crate::lexer::{block_close, lex, text_close, BLOCK};
+
+/// Where a line ends: in code, inside a string, or inside a text opened
+/// with three quotes.
+#[derive(Clone, Copy, PartialEq)]
+enum In {
+    Code,
+    Text,
+    Block,
+}
 
 /// Words that continue the step above them, in a test's script.
 const CONTINUES: [&str; 3] = ["calls", "returns", "then"];
@@ -11,7 +20,7 @@ const CONTINUES: [&str; 3] = ["calls", "returns", "then"];
 pub fn format(src: &str) -> Result<String, String> {
     let mut out = String::new();
     let mut depth: usize = 0;
-    let mut in_string = false;
+    let mut inside = In::Code;
     let mut blank = true; // swallows blank lines at the top
     let mut hanging = false; // the line above ended on `returns`
     let mut lines: Vec<&str> = src.split('\n').collect();
@@ -19,12 +28,12 @@ pub fn format(src: &str) -> Result<String, String> {
         lines.pop();
     }
     for raw in lines {
-        if in_string {
+        if inside != In::Code {
             // Inside a string that spans lines: every character is content,
             // the spaces at the end and a carriage return included.
             out.push_str(raw);
             out.push('\n');
-            in_string = scan(raw, &mut depth, true);
+            inside = scan(raw, &mut depth, inside);
             continue;
         }
         if raw.trim().is_empty() {
@@ -39,7 +48,7 @@ pub fn format(src: &str) -> Result<String, String> {
         // a string is still open there: then the end belongs to the string.
         let from_start = raw.trim_start();
         let mut probe = depth;
-        let line = if scan(from_start, &mut probe, false) {
+        let line = if scan(from_start, &mut probe, In::Code) != In::Code {
             from_start
         } else {
             from_start.trim_end()
@@ -61,8 +70,8 @@ pub fn format(src: &str) -> Result<String, String> {
         out.push_str(&"  ".repeat(indent));
         out.push_str(line);
         out.push('\n');
-        in_string = scan(line, &mut depth, false);
-        hanging = !in_string && code_part(line).trim_end().ends_with("returns");
+        inside = scan(line, &mut depth, In::Code);
+        hanging = inside == In::Code && code_part(line).trim_end().ends_with("returns");
     }
     while out.ends_with("\n\n") {
         out.pop();
@@ -82,7 +91,7 @@ fn code_part(line: &str) -> &str {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'"' => match text_close(b, i + 1) {
+            b'"' => match close(b, i) {
                 Some(end) => {
                     i = end;
                     continue;
@@ -97,25 +106,40 @@ fn code_part(line: &str) -> &str {
     line
 }
 
-/// Follows braces and strings along a line. Returns whether the line ends
-/// inside a string.
-fn scan(line: &str, depth: &mut usize, in_str: bool) -> bool {
+/// Where the text opened by the quote at `i` is closed, on this line.
+fn close(b: &[u8], i: usize) -> Option<usize> {
+    if b[i..].starts_with(BLOCK) {
+        block_close(b, i + 3)
+    } else {
+        text_close(b, i + 1)
+    }
+}
+
+/// Follows braces and strings along a line. Returns where the line ends:
+/// in code, or inside a text.
+fn scan(line: &str, depth: &mut usize, from: In) -> In {
     let b = line.as_bytes();
     let mut i = 0;
-    if in_str {
-        match text_close(b, 0) {
+    match from {
+        In::Code => {}
+        In::Text => match text_close(b, 0) {
             Some(end) => i = end,
-            None => return true,
-        }
+            None => return In::Text,
+        },
+        In::Block => match block_close(b, 0) {
+            Some(end) => i = end,
+            None => return In::Block,
+        },
     }
     while i < b.len() {
         match b[i] {
-            b'"' => match text_close(b, i + 1) {
+            b'"' => match close(b, i) {
                 Some(end) => {
                     i = end;
                     continue;
                 }
-                None => return true,
+                None if b[i..].starts_with(BLOCK) => return In::Block,
+                None => return In::Text,
             },
             b'/' if b.get(i + 1) == Some(&b'/') => break,
             b'{' | b'[' | b'(' => *depth += 1,
@@ -124,5 +148,5 @@ fn scan(line: &str, depth: &mut usize, in_str: bool) -> bool {
         }
         i += 1;
     }
-    false
+    In::Code
 }

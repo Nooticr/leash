@@ -447,10 +447,11 @@ main() {{
         attempts(src(workflow, "", "by: plain")),
         (6, vec!["member".to_string()])
     );
-    // Nobody says anything for `plain`: refused before anything runs.
-    refused(
-        &src("", "", "by: plain"),
-        "task `t` has no `on fail`, on it, on its agent or above",
+    // Nobody says anything for `plain`: the engine's own policy holds.
+    // Tried again twice, then the run fails and whoever started it is told.
+    assert_eq!(
+        attempts(src("", "", "by: plain")),
+        (3, vec!["owner".to_string()])
     );
 }
 

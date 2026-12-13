@@ -43,6 +43,22 @@ workflow main(name: Text = "world") -> Text {
 }
 ```
 
+An agent is asked in one line, and three calls in a row are three lines:
+
+```
+agent writer { provider: local  model: hub::text::qwen_3b }
+
+main(report: Text) {
+  let figures = task "The figures of this report, one a line:\n{report}"
+  let sorted  = task "These lines, the largest figure first:\n{figures}"
+  return task "A markdown table of:\n{sorted}"
+}
+```
+
+Each `task "..."` is a call to the program's agent: tried again twice if it
+fails, put on record, and played by a test with no model. What it is held
+to, and how to hold it to more, is §4.
+
 `spina run [program] [workflow] [name=value …]` runs a program as any language
 does: with no program, the one in this directory; with no workflow, the one
 named `main` (or the first); inputs written `name=value`; as the first role
@@ -55,6 +71,10 @@ computing: it needs no agent, no role, no `ensure`, no failure policy. The
 demands of §4 and §10 begin with the first `task` or `ask`. If such a
 workflow fails where nobody is watching (begun by a schedule, a `spawn`, a
 signal, the server), the role it was started as is told.
+
+`name=@file` gives the text of a file, for an input too long for a line:
+`spina run report=@notes/q3.md`. (A text that begins with `@` is written
+`name=@@...`.)
 
 An input given as `name=value` is read as what the workflow declares it to
 be: `name=42` is the text "42" for a `Text`, the number for an `Int`, and
@@ -167,8 +187,64 @@ inside a text by `{name}`. The file is taken as it is (its braces are not
 interpreted) and is part of the program: changing it changes the plan's
 fingerprint.
 
+**A text with places for values.** A prompt of twenty lines does not belong
+in the flow of a workflow. Kept in a file, it is imported with what it
+reads, and is then a text made from those values:
+
+```
+import "prompts/brief.md" as brief(ticket: Text, team: Team)
+
+reply: Text = task answer {
+  goal: brief(ticket, team)
+  ensure reply.starts_with(opening(team))
+}
+```
+
+```
+You answer for the {team} team. Begin with "{team.upper} SUPPORT:".
+
+Ticket:
+{ticket}
+```
+
+In such a file `{name}` is one of the inputs (`\{` and `\}` write a brace),
+and the two are held to each other: an input the file never reads is
+refused, with the file and the name, and so is a name the file reads and is
+not given. (`str.format` drops what a template does not name without a
+word: the cookbook's orchestrator passes its workers two values that no
+prompt reads.) `brief(...)` is a value like any other, written wherever a
+text goes; said by a task as its `goal`, the file's words are the task's,
+and a result that says them again is refused (§5).
+
 Names accept every alphabet (`rédacteur`, `société`). In a string, `{name}`
 inserts a value; `\{` and `\}` write a brace.
+
+**A text of several lines** stands between three quotes. The line the
+opening quotes end and the one the closing quotes stand on are not part of
+it, nor is the margin its lines share: it is indented with the code around
+it and says what it would say at the left edge. A quote alone is part of
+the text; `{name}` inserts a value as in any string.
+
+```
+let plan = task """
+  A report with exactly these headings, each written `## Title`:
+  Summary, Risks, Next steps.
+
+  Notes:
+  {notes.join("\n")}
+  """
+```
+
+**Words that are the language's.** No name is one of these: `workflow`
+`task` `agent` `type` `enum` `fn` `rule` `tools` `api` `handlers` `signal`
+`policy` `team` `test` `use` `import` `public` `private` `let` `run` `call`
+`ask` `say` `wait` `fail` `ensure` `return` `yield` `if` `else` `match`
+`for` `in` `parallel` `repeat` `until` `start` `await` `spawn` `emit`
+`post` `expose` `access` `on` `notify` `retry` `abort` `escalate` `goal`
+`by` `check` `judge` `none` `true` `false` `Text` `Int` `Bool` `Url`
+`Audio` `Image` `List` `Approval` `trait` `impl` `self` `Self` `result`
+`main` `not` `and`. Other words say something in one place only (`to`,
+`then`, `returns`, `label`, `system`...) and are names anywhere else.
 
 By convention `main.spina` holds what everyone shares (models, agents, roles)
 and each workflow, task or set of tools lives in a folder of its own. Starting a program without naming a
@@ -1046,7 +1122,9 @@ server that has forgotten the session (it was restarted) is greeted again.
   steps, human `ask` steps, loops and branches, to any depth.
 - **`task`** is the unit of work, performed by an agent.
 
-Both have a typed output and at least one `ensure`.
+Both have a typed output. A task written out says what "ready" means with
+at least one `ensure`; a workflow may add checks of its own on what its
+tasks made.
 
 ```
 task research -> fact: Fact {
@@ -1130,6 +1208,37 @@ note: Text = task draft {
   ensure note.words <= 40   else "at most forty words"
 }
 ```
+
+**A task written as a call.** The goal stands where the name would, and the
+task is named after what it makes:
+
+```
+let note = task "A welcome note for {name}"            // a Text
+let kind: Kind = task "What is this message about? {message}"
+let reply = task "Answer {message}" {                  // with what a task takes
+  tools: [search]
+  ensure reply.words <= 120   else "at most 120 words"
+}
+return task "A table of {sorted}"                      // a task named `answer`
+```
+
+`let note = task "..."` is `note: Text = task note { goal: "..." }`: the
+same task to a test (`task note returns "..."`), to the journal and to
+`spina explain`. `return task "..."` makes what the workflow hands back, in a
+task named `answer` (the second in a workflow is `answer_2`). Written this
+way a task needs no `ensure`: it is held to its type, to having something
+in it and to not being its own task said again, which is all a bare call
+to a model can be held to. `spina test` then says, task by task, that
+nothing computed reads the result (§9): short to write is not the same as
+held, and the braces are where the difference is written.
+
+**What need not be said.** A program with one agent, which takes nothing,
+has no need to name it: a workflow with no `agent:` whose tasks have no
+`by:` is done by that agent. With no `on fail` on a task, on its agent or
+on a workflow above, the engine's own holds: the task is tried again twice,
+then the run fails with the reason and whoever started it is told (§11). A
+program says more when it wants more: who is told and in what words, a
+person asked, another agent handed the task.
 
 `task draft -> note: Text { … }` is the same task. (The same to read and to
 run: a step's fingerprint is taken from how it is written, so re-spelling a
@@ -1811,6 +1920,78 @@ parallel {
 There is no `while`, and a workflow does not run itself: the plan stays
 finite. An `fn` may call itself, since it adds nothing to the plan (§5).
 
+### Large texts
+
+A prompt of twenty lines, a report of ten pages to read, another to write:
+each has its place, and none of them is the flow of the workflow.
+
+**A long prompt** is a text between three quotes, or a file imported with
+what it reads (§1). The workflow then reads as its steps.
+
+**A long text to read** is read in pieces. `.pieces(800)` cuts it into
+pieces of at most 800 words, between paragraphs where it can (a paragraph
+too long alone is cut between its lines, a line too long alone between its
+words; nothing is lost and nothing is said twice). A loop reads them side
+by side, and a last task reads what they gave:
+
+```
+main(doc: Text) {
+  let notes = for piece in doc.pieces(800) parallel 4 {
+    let note = task "The three facts that matter most in this passage, one a line:\n{piece}" {
+      ensure note.lines.len <= 5   else "at most five lines"
+    }
+    yield note
+  }
+  return task "One page from these notes:\n{notes.join("\n")}"
+}
+```
+
+```
+spina run doc=@reports/q3.md --quiet yes > q3-summary.md
+```
+
+**A long text to write** is held by its parts. What a program can read of
+a text of three pages is its plan:
+
+| Written | Gives |
+|---|---|
+| `text.paragraphs` | what blank lines set apart, as a list |
+| `text.headings` | the titles of its headings (`## Risks` is `"Risks"`), in order |
+| `text.section("Risks")` | what stands under that heading, up to the next of its rank or above; `""` when there is none |
+| `text.pieces(n)` | the text in pieces of at most `n` words |
+| `text.lines`, `text.words`, `text.first_words(n)` | as for any text |
+
+```
+let report = task """
+  A report with exactly these headings, each written `## Title`:
+  Summary, Risks, Next steps.
+  {notes.join("\n")}
+  """ {
+  ensure report.headings == ["Summary", "Risks", "Next steps"]   else "the three headings, in that order"
+  ensure report.section("Risks").words >= 40                     else "the risks are said, in forty words or more"
+  ensure report.words <= 900
+}
+```
+
+Longer than one answer can be, it is made a part at a time: a task makes
+the plan (a `List<Text>` of titles), a loop writes one part a task, each
+held to its own checks, and `.join` puts them together. A part that fails
+is tried again alone.
+
+**What the engine does with size.**
+
+- A text of more than 200 words that a task writes out whole in its goal
+  is sent to the model once, in the task: among what the task can read,
+  its place is kept and its size (`(written out in full in your task: 3120
+  words, not said again here)`).
+- An answer that stopped at the model's limit is not an answer. On every
+  provider it is refused as such, with the limit and the agent to raise it
+  on (`the model's answer was cut at `max_tokens: 700`, before its end`),
+  and counts as a failed attempt: a text cut in the middle is never taken
+  for a short one.
+- The journal keeps every result whole; what is printed as a run goes is
+  cut short for the eye, never what the next task reads.
+
 ### Not waiting: `start`, `await` and `spawn`
 
 ```
@@ -2276,9 +2457,14 @@ read.
 
 ## 10. What the compiler refuses
 
-- a task or a workflow with no `ensure`; a task resting on `judge` alone;
-- a task with no agent, or with no failure policy on it, on its agent or
-  above it;
+- a task written out with no `ensure`; a task resting on `judge` alone;
+- a task with no agent, in a program that has several or whose one agent
+  takes an input; a task written with its goal alone and given no name
+  (`let name = task "..."`), or that says its goal again between its
+  braces;
+- a text opened with three quotes and not closed with three; a text file
+  imported with inputs that never reads one of them, or reads a name it is
+  not given;
 - an agent given too many values, too few, or one of the wrong type; one
   named bare that takes an input nothing gives; a workflow that names its
   agents twice, or one agent twice; an agent whose `system` text reads
@@ -2308,7 +2494,6 @@ read.
 - two steps of the same name in a workflow; a type that contains itself;
 - a method that does not exist (`.size(…)`), an event that does not exist
   (`on event task.finished`), a `gate` that matches no declared tool;
-- a root workflow whose failure nobody would hear of;
 - a test that speaks of what does not exist, or expects nothing;
 - a `start` with no `await` in the same block, a result read before its
   `await`, an `await` out of turn;
@@ -2416,7 +2601,42 @@ model turn at a time.
    once one has failed, a `check` or a `judge` is no longer paid for.
 4. Everything passes: `task.done`. Otherwise `task.attempt_failed`: the next
    attempt is given every refusal so far, not the last alone, then the failure
-   policy applies.
+   policy applies. Where no `on fail` says, on the task, its agent or a
+   workflow above, it is `retry 2` then `abort`: three attempts, then the
+   run fails with the reason, and the role it was started as is told when
+   nobody else was.
+
+None of this has to be taken on trust. `spina explain <program>` plays the
+program's tests and prints each turn as the engine made it: the system
+text, the message word for word, the shape the model is held to, the tools
+it may call, and, for an attempt that follows a refusal, what was added:
+
+```
+main/answer  (agent desk, attempt 1)
+  system
+    | You are a billing support specialist. ...
+  sent
+    | What you can read:
+    | { "team": "billing", "ticket": "Subject: Unexpected charge ..." }
+    |
+    | `reply` is accepted only if every one of these holds:
+    | - the reply begins with "Billing Support Response:"
+    | - a reply, not a heading
+    |
+    | Your task: Answer this support ticket. Begin with "Billing Support Response:"
+  to hand in (the shape the model is held to)
+    | {"reply":{"type":"string","minLength":1}}
+  the test has the agent answer
+    | submit({"reply":"Thanks for writing in, we will look into the charge."})
+
+main/answer  (agent desk, attempt 2)
+  sent again, with this added
+    | Your earlier attempts at this task were rejected:
+    | - attempt 1: ensure failed: reply.starts_with(opening(team)) ...: the reply begins with "Billing Support Response:"
+    | The result must get past all of these at once.
+```
+
+`--test NAME` and `--task NAME` show one test or one task.
 
 The contract is told, not discovered. Run on fourteen Claude models, from Haiku
 4.5 to the largest, a task whose rules had to be found one refusal at a time
@@ -2743,6 +2963,7 @@ that holds the certificate.
 | `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
 | `spina prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `spina models` | the catalogue: the models a program can name, by what they do |
+| `spina explain [--test NAME] [--task NAME]` | what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `spina migrate` | carries a waiting run over to a changed program |
@@ -2978,6 +3199,18 @@ What the files rest on:
 
 ## 14. What this version does not do yet
 
+- **The short forms** shorten what is written, not what a model can be
+  held to: a task written as a call is held to its type and to having
+  something in it, and `spina test` reports it as such. A chain over a
+  list of prompts whose length is not known when the program is written
+  cannot be written: the plan is finite, and each call of a chain is a
+  step of it.
+- **Large texts.** `.pieces` counts words, not the model's tokens: leave
+  room. An answer cut at the model's limit is refused, not continued: the
+  program raises the limit or asks for the text in parts. A text file
+  imported with inputs is read as the `fn` it stands for; the language
+  server does not rename its inputs inside the file. `spina explain` shows
+  what the tests play: a task no test plays is not shown.
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
 - **Server.** No TLS: put it behind a proxy.

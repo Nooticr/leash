@@ -126,6 +126,17 @@ fn field(v: &Value, name: &str) -> Value {
         ("lines", Value::String(s)) => {
             Value::Array(s.lines().map(|l| Value::String(l.to_string())).collect())
         }
+        // A long text by its parts: what blank lines set apart, and the
+        // titles of its headings (`## Risks` is "Risks").
+        ("paragraphs", Value::String(s)) => {
+            Value::Array(paragraphs(s).into_iter().map(Value::String).collect())
+        }
+        ("headings", Value::String(s)) => Value::Array(
+            s.lines()
+                .filter_map(heading)
+                .map(|(_, title)| Value::String(title.to_string()))
+                .collect(),
+        ),
         // The number a text spells, or no value if it spells none.
         ("int", Value::String(s)) => s
             .trim()
@@ -930,6 +941,36 @@ pub fn eval(
                         }
                         Value::String(s) => Value::String(s.clone()),
                         _ => return Err("`.replace` needs a text".into()),
+                    }
+                }
+                // A long text in pieces of at most so many words, cut
+                // between paragraphs where it can be.
+                ("pieces", [Arg::Expr(x)]) => {
+                    let n = eval(x, env, locals, host)?.as_i64().unwrap_or(0);
+                    if n < 1 {
+                        return Err(
+                            "`.pieces` takes how many words a piece may hold: at least 1".into(),
+                        );
+                    }
+                    match &recv {
+                        Value::String(s) => Value::Array(
+                            pieces(s, n as usize)
+                                .into_iter()
+                                .map(Value::String)
+                                .collect(),
+                        ),
+                        _ => return Err("`.pieces` needs a text".into()),
+                    }
+                }
+                // What stands under a heading, up to the next one of its
+                // rank or above: "" when the text has no such heading.
+                ("section", [Arg::Expr(x)]) => {
+                    let title = eval(x, env, locals, host)?;
+                    match (&recv, title.as_str()) {
+                        (Value::String(s), Some(title)) => Value::String(section(s, title)),
+                        _ => {
+                            return Err("`.section` needs a text, and the title of a heading".into())
+                        }
                     }
                 }
                 // A text cut to its first words, as they were written.
@@ -1792,4 +1833,112 @@ pub fn templates(e: &Expr, out: &mut Vec<(String, Expr)>) {
 /// separators JSON leaves as they are) is a space.
 pub fn one_line(text: &str) -> String {
     text.replace(['\n', '\r', '\u{2028}', '\u{2029}', '\u{85}'], " ")
+}
+
+/// What blank lines set apart in a text, each without the space around it.
+pub fn paragraphs(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut held: Vec<&str> = vec![];
+    for line in s.lines().chain([""]) {
+        if line.trim().is_empty() {
+            if !held.is_empty() {
+                out.push(held.join("\n").trim().to_string());
+                held.clear();
+            }
+        } else {
+            held.push(line);
+        }
+    }
+    out
+}
+
+/// A line that is a heading, as Markdown writes one: its rank and its
+/// title (`## Risks` is 2 and "Risks").
+pub fn heading(line: &str) -> Option<(usize, &str)> {
+    let t = line.trim_start();
+    let rank = t.chars().take_while(|c| *c == '#').count();
+    let rest = &t[rank..];
+    if !(1..=6).contains(&rank) || !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let title = rest.trim().trim_end_matches('#').trim();
+    (!title.is_empty()).then_some((rank, title))
+}
+
+/// What stands under the heading of this title, whatever its rank and its
+/// capitals, up to the next heading of that rank or above.
+pub fn section(s: &str, title: &str) -> String {
+    let wanted = title.trim().trim_start_matches('#').trim().to_lowercase();
+    let mut under: Option<usize> = None;
+    let mut held: Vec<&str> = vec![];
+    for line in s.lines() {
+        match (heading(line), under) {
+            (Some((rank, _)), Some(of)) if rank <= of => break,
+            (Some((rank, t)), None) => {
+                if t.to_lowercase() == wanted {
+                    under = Some(rank);
+                }
+            }
+            (_, Some(_)) => held.push(line),
+            _ => {}
+        }
+    }
+    held.join("\n").trim().to_string()
+}
+
+/// A text in pieces of at most `most` words. Paragraphs are kept whole and
+/// put together while they fit; one that is too long alone is cut between
+/// its lines, and a line that is too long alone between its words.
+pub fn pieces(s: &str, most: usize) -> Vec<String> {
+    let count = |t: &str| t.split_whitespace().count();
+    // The smallest parts that each fit, with what joins one to the next.
+    let mut parts: Vec<(String, &str)> = vec![];
+    for para in paragraphs(s) {
+        if count(&para) <= most {
+            parts.push((para, "\n\n"));
+            continue;
+        }
+        let lines: Vec<&str> = para.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            let last = i + 1 == lines.len();
+            if count(line) <= most {
+                parts.push((line.to_string(), if last { "\n\n" } else { "\n" }));
+                continue;
+            }
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let chunks: Vec<&[&str]> = words.chunks(most).collect();
+            for (k, chunk) in chunks.iter().enumerate() {
+                let end = k + 1 == chunks.len();
+                parts.push((
+                    chunk.join(" "),
+                    if end && last {
+                        "\n\n"
+                    } else if end {
+                        "\n"
+                    } else {
+                        " "
+                    },
+                ));
+            }
+        }
+    }
+    let mut out: Vec<String> = vec![];
+    let (mut held, mut size, mut glue) = (String::new(), 0usize, "");
+    for (part, after) in parts {
+        let n = count(&part);
+        if size > 0 && size + n > most {
+            out.push(std::mem::take(&mut held));
+            size = 0;
+        }
+        if size > 0 {
+            held.push_str(glue);
+        }
+        held.push_str(&part);
+        size += n;
+        glue = after;
+    }
+    if !held.is_empty() {
+        out.push(held);
+    }
+    out
 }

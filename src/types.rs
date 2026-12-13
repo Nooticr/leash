@@ -1619,6 +1619,7 @@ impl<'a> Typer<'a> {
             ("lines", Type::Text | Type::Url | Type::Audio | Type::Image) => {
                 Some(Type::List(Box::new(Type::Text)))
             }
+            ("paragraphs" | "headings", Type::Text) => Some(Type::List(Box::new(Type::Text))),
             ("int", Type::Text | Type::Int) => Some(Type::Int),
             ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
             ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
@@ -2389,6 +2390,23 @@ impl<'a> Typer<'a> {
                                 ),
                             );
                         }
+                        return Some(Type::Text);
+                    }
+                    ("pieces", [Arg::Expr(x)]) => {
+                        let n = self.expr(x, scopes, locals, line);
+                        self.fits(
+                            &n,
+                            &Type::Int,
+                            line,
+                            "the number of words given to `.pieces`",
+                        );
+                        self.fits(&of, &Type::Text, line, "what `.pieces` is asked of");
+                        return Some(Type::List(Box::new(Type::Text)));
+                    }
+                    ("section", [Arg::Expr(x)]) => {
+                        let title = self.expr(x, scopes, locals, line);
+                        self.fits(&title, &Type::Text, line, "the heading given to `.section`");
+                        self.fits(&of, &Type::Text, line, "what `.section` is asked of");
                         return Some(Type::Text);
                     }
                     ("first_words", [Arg::Expr(x)]) => {
