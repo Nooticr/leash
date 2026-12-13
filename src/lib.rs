@@ -12,6 +12,7 @@ pub mod board;
 pub mod builtin;
 pub mod catalogue;
 pub mod check;
+pub mod code;
 pub mod container;
 pub mod endpoint;
 pub mod expr;
@@ -41,11 +42,44 @@ pub mod server_build;
 pub mod testing;
 pub mod tools;
 pub mod tools_lock;
+pub mod travel;
 pub mod types;
 pub mod unchecked;
 pub mod unsaid;
 
 pub use host::{Call, Host};
+
+/// A sink that keeps the pieces of the models' answers beside a journal,
+/// in `<journal>.stream`, one JSON line each: where the server's feed reads
+/// them as they come.
+pub fn stream_file(journal: &str) -> host::Sink {
+    let path = format!("{journal}.stream");
+    let file = std::sync::Mutex::new(
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok(),
+    );
+    std::sync::Arc::new(move |p: &host::Piece| {
+        use std::io::Write;
+        if let Some(f) = file.lock().unwrap().as_mut() {
+            let line = serde_json::json!({
+                "path": p.path, "task": p.task, "attempt": p.attempt,
+                "kind": p.kind, "text": p.text,
+            });
+            let _ = writeln!(f, "{line}");
+        }
+    })
+}
+
+/// Two sinks as one.
+pub fn stream_both(a: host::Sink, b: host::Sink) -> host::Sink {
+    std::sync::Arc::new(move |p: &host::Piece| {
+        a(p);
+        b(p);
+    })
+}
 pub use journal::Journal;
 pub use live::LiveHost;
 pub use runtime::Outcome;
@@ -943,6 +977,12 @@ impl<'a> Engine<'a> {
     /// With real models and tools, as the file declares them.
     pub fn live(program: &'a Program) -> Self {
         Engine::new(program, LiveHost::new(&program.file))
+    }
+
+    /// The models' answers as they come, piece by piece, to `sink`.
+    pub fn stream(mut self, sink: host::Sink) -> Self {
+        self.host.stream_to(sink);
+        self
     }
 
     /// Where the run is written. Running again on the same file resumes it.

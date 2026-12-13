@@ -86,6 +86,12 @@ fn table() -> Vec<Entry> {
             Type::Bool,
         ),
         (
+            "run_python",
+            "Run Python code you write and read what it prints. Use it to work out anything exact: a date from a date and a number of days, a sum, a difference, a percentage, a count. The values you can read are in the dictionary `inputs`, as they are given to you. Print the results you need with print(). The code has the standard library, no network and no files of yours, and 15 seconds. If it fails you are shown the error: mend the code and run it again.",
+            vec![("code", text())],
+            Type::Text,
+        ),
+        (
             "contains",
             "Whether a text holds a word or phrase, letter for letter, capitals included. Use it to make sure a required word is in your text.",
             vec![("text", text()), ("part", text())],
@@ -156,6 +162,7 @@ pub fn call_reading(
     let text = |k: &str| args[k].as_str().unwrap_or("").to_string();
     Some(match name {
         "calc" => calc(&text("expression"), reads).map(Value::String),
+        "run_python" => crate::code::run_python(&text("code"), reads).map(Value::String),
         "sum" => {
             let mut total: i64 = 0;
             let mut over = false;

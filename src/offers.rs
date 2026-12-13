@@ -445,6 +445,7 @@ fn members(f: &ast::File, t: &Type, out: &mut Out) {
             &[
                 ("len", "Int"),
                 ("words", "Int"),
+                ("numbers", "List<Text>"),
                 ("lower", "Text"),
                 ("upper", "Text"),
                 ("trim", "Text"),

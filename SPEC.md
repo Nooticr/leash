@@ -814,6 +814,45 @@ Where the answer must be exact, a `call` is better than a task with a tool:
 `call calc(expression: "{order.quantity} * {order.unit_cents}") -> total: Text`
 asks no model anything.
 
+### Code the model writes: `run_python`
+
+```
+use tools { run_python }
+
+memo: Text = task write {
+  goal: "Write the recommendation. Work out with run_python any number the facts do not give."
+  tools: [run_python]
+  ensure memo.numbers.all(n => facts.numbers.contains(n) || worked_out.numbers.contains(n))
+    else "every number in it is in the facts or was worked out with a tool"
+}
+```
+
+A model works a date out wrong, or a gap between two prices, often enough
+to matter; asked to write no number the facts do not give, it then cannot
+answer a question whose answer is a number worked out. With `run_python`
+it writes the Python that works the number out, the engine runs it, and
+the model reads what it printed. The values the task can read are in a
+dictionary named `inputs`, as the model is given them. A run that fails
+comes back with its traceback, for the model to mend and run again.
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `run_python` | `code: Text` | `Text`: what the code printed |
+
+The code runs in a folder of its own, removed afterwards, with `python3
+-I` (no site packages of the user, nothing read from where it stands): no
+network (a network namespace of its own, so not even this machine's own
+addresses), none of the engine's environment (no key, no address), 15
+seconds on the clock and 10 of processor, 2 GB of memory, files of 16 MB
+at most and 256 open, and what it prints read up to 64 KB. It reads none
+of the program's files: what it needs is in `inputs`. Where the engine
+cannot cut it off from the network (not Linux, or a machine that forbids
+user namespaces) the call is refused and says why, and nothing runs with
+less. It is a tool like the others: `spina.run_python` to the policy (`owner
+approves spina.run_python`, a limit on its calls), on record call by call,
+scripted in a test like any tool (`tool run_python returns "2027-02-09"`)
+or, if not scripted, run for real.
+
 ### The machine the engine runs on
 
 The engine is a program of the machine, and the language reaches the
@@ -1430,6 +1469,16 @@ is played).
 | text | `.split(", ")`, `.replace("a", "b")`, `.lines`, `.int` (the number it spells) |
 | lists | `.sort`, `.unique`, `.reverse`, `.take(n)`, `.skip(n)`, `.count(x => …)`, `a + b` (end to end) |
 | anything | `.or(other)`: the value, or `other` when there is none |
+
+`text.numbers` is the list of the numbers a text holds, as written, each
+with its thousands commas taken out: `"EUR 21,280.00 on 2027-02-09"` holds
+`"21280.00"`, `"2027"`, `"02"` and `"09"`, and `"€11.80"` holds `"11.80"`.
+It is what a check that no number is made up compares.
+
+In a task's own checks, `worked_out` is everything its tools answered in
+the attempt being checked, as one text: a check can count as given what a
+tool worked out (`worked_out.numbers.contains(n)`). The agent is told what
+the name holds when a check reads it.
 
 `.int`, `.first`, `.last` and `.sum` give no value when there is none to give
 (a text that spells no number, an empty list): follow them with `.or(…)`
@@ -2952,6 +3001,37 @@ looking at it again changes nothing. What it spent is counted from its journal,
 so a budget holds across pauses. Reading or answering a run that does
 not exist does not create it.
 
+### Going back: a run's history, and a run forked from it
+
+```
+spina history runs/r1.jsonl
+spina fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --at 57
+spina fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --set 1.11.1[0]='"A memo written by hand"'
+spina run my-program/ --journal runs/r2.jsonl
+```
+
+The run as it stood after any event is its journal cut there: resumed, it
+plays what is not on record and reads back what is. `spina history` lists
+the points worth going back to (each step that ended and what it gave, each
+question and its answer, each branch taken and round played, how the run
+ended), numbered by their place in the journal. `spina fork` writes a new
+run, from one of these:
+
+- **`--at N`**: the run as it stood after event N. Played on, it does again
+  everything after that point: what a model wrote then is asked again, a
+  question answered after it is open again (`spina answer` answers it
+  anew), a branch is decided again.
+- **`--set STEP=JSON`**: the run as it stood when that step ended, with its
+  result replaced by this one. The value is held to the step's type first,
+  and refused if it is not one. Everything after the step is played again,
+  on the new value.
+
+The fork is a run of its own: a new file (one that exists is never written
+over), a new id (what it asks of a tool goes under keys of its own), the
+same inputs, role and plan, and an event `run.forked` that says where it
+came from, at which event, by whom, and what a step was and is now. The run
+it came from is not touched, and is not forked while a process plays it.
+
 ## 12. The server
 
 ```
@@ -3057,6 +3137,21 @@ same key with other inputs, `409`.
 `GET` of a run until it is done, failed or asks its caller something, at
 most the endpoint's `wait` (30s if unsaid). A client with no patience for
 events polls with it.
+
+**Streaming.** `spina run --stream yes` asks the models for their answers
+as they come and prints each piece on the error output, under the step
+that asked (`--stream thinking` shows their thinking too, where the model
+says it). Beside a journal the pieces are also kept in `<journal>.stream`,
+one JSON line each (`path`, `task`, `attempt`, `kind`: `text`, `thinking`
+or `tool`, `text`). `spina serve --stream yes` streams every run it plays,
+and the owner's feed (`GET /runs/{id}/events`) sends each piece as an
+`event: token`, with no id: a reader's place in a run is still counted in
+its events. Nothing of it is the record: the journal keeps each turn once
+it is whole, with what it cost, as it does without streaming. A caller of
+an endpoint is not sent the pieces (what a model writes is not among what
+leaves a run). Streamed: Anthropic's API and servers that speak OpenAI's,
+with tools of their own; a model that answers in JSON for want of them,
+and the models that hear, speak and draw, answer whole.
 
 **Events** (`text/event-stream`): `said`, `step` (a task began or ended, by
 name), `ask`, `answered`, `waiting`, `done`, `failed`, `cancelled`. Each has an `id`;

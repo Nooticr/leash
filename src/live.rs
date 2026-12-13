@@ -32,6 +32,8 @@ pub struct LiveHost {
     /// For each endpoint a `remote` agent hands its tasks to, the card it
     /// answered: read once, and shared by every fork.
     cards: std::sync::Arc<std::sync::Mutex<HashMap<String, Value>>>,
+    /// Where the pieces of an answer go as they come, when they are asked for.
+    stream: Option<crate::host::Sink>,
 }
 
 struct Reply {
@@ -172,6 +174,7 @@ impl LiveHost {
             servers: Default::default(),
             shapes: Default::default(),
             cards: Default::default(),
+            stream: None,
         }
     }
 
@@ -308,6 +311,27 @@ impl LiveHost {
         limit: Option<Duration>,
         most: u64,
     ) -> Result<Reply, String> {
+        let resp = self.send(url, headers, body, limit, most)?;
+        let ctype = resp.header("content-type").unwrap_or("").to_string();
+        let session = resp.header("mcp-session-id").map(String::from);
+        let body = resp.into_string().map_err(|e| format!("{url}: {e}"))?;
+        Ok(Reply {
+            ctype,
+            body,
+            session,
+        })
+    }
+
+    /// The request, asked again while the service is busy or briefly away;
+    /// the answer is not read yet.
+    fn send(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        limit: Option<Duration>,
+        most: u64,
+    ) -> Result<ureq::Response, String> {
         let host = url
             .split("://")
             .nth(1)
@@ -353,14 +377,200 @@ impl LiveHost {
             };
             std::thread::sleep(Duration::from_secs(again));
         };
-        let ctype = resp.header("content-type").unwrap_or("").to_string();
-        let session = resp.header("mcp-session-id").map(String::from);
-        let body = resp.into_string().map_err(|e| format!("{url}: {e}"))?;
-        Ok(Reply {
-            ctype,
-            body,
-            session,
-        })
+        Ok(resp)
+    }
+
+    /// A request answered as server-sent events: each `data:` line is
+    /// handed to `each` as JSON, in order, until the stream ends.
+    fn post_events(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+        mut each: impl FnMut(&str, Value) -> Result<(), String>,
+    ) -> Result<(), String> {
+        use std::io::BufRead;
+        let resp = self.send(url, headers, body, None, 4)?;
+        let reader = std::io::BufReader::new(resp.into_reader());
+        let mut event = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|e| format!("{url}: the stream broke off ({e})"))?;
+            if let Some(name) = line.strip_prefix("event:") {
+                event = name.trim().to_string();
+            } else if let Some(data) = line.strip_prefix("data:") {
+                let data = data.trim();
+                if data == "[DONE]" {
+                    break;
+                }
+                let v: Value = serde_json::from_str(data)
+                    .map_err(|e| format!("{url}: a piece of the stream is not JSON ({e})"))?;
+                each(&event, v)?;
+            } else if line.is_empty() {
+                event.clear();
+            }
+        }
+        Ok(())
+    }
+
+    fn piece(&self, req: &TurnRequest, kind: &'static str, text: &str) {
+        if let (Some(sink), false) = (&self.stream, text.is_empty()) {
+            sink(&crate::host::Piece {
+                path: req.path.to_string(),
+                task: req.task.to_string(),
+                attempt: req.attempt,
+                kind,
+                text: text.to_string(),
+            });
+        }
+    }
+
+    /// An Anthropic answer asked for as a stream, put back together into
+    /// the answer it would have been whole, each piece handed on as it came.
+    fn anthropic_streamed(
+        &self,
+        req: &TurnRequest,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+    ) -> Result<Value, String> {
+        let mut body = body.clone();
+        body["stream"] = json!(true);
+        let mut blocks: Vec<Value> = vec![];
+        let mut partial: HashMap<usize, String> = HashMap::new();
+        let mut whole = json!({"content": [], "usage": {}});
+        self.post_events(url, headers, &body, |_, v| {
+            match v["type"].as_str().unwrap_or("") {
+                "message_start" => {
+                    whole["usage"]["input_tokens"] = v["message"]["usage"]["input_tokens"].clone();
+                }
+                "content_block_start" => {
+                    let i = v["index"].as_u64().unwrap_or(blocks.len() as u64) as usize;
+                    while blocks.len() <= i {
+                        blocks.push(Value::Null);
+                    }
+                    let b = v["content_block"].clone();
+                    if b["type"] == "tool_use" {
+                        self.piece(req, "tool", b["name"].as_str().unwrap_or(""));
+                    }
+                    blocks[i] = b;
+                }
+                "content_block_delta" => {
+                    let i = v["index"].as_u64().unwrap_or(0) as usize;
+                    let d = &v["delta"];
+                    let Some(b) = blocks.get_mut(i) else {
+                        return Ok(());
+                    };
+                    match d["type"].as_str().unwrap_or("") {
+                        "text_delta" => {
+                            let t = d["text"].as_str().unwrap_or("");
+                            let had = b["text"].as_str().unwrap_or("").to_string();
+                            b["text"] = json!(had + t);
+                            self.piece(req, "text", t);
+                        }
+                        "thinking_delta" => {
+                            let t = d["thinking"].as_str().unwrap_or("");
+                            let had = b["thinking"].as_str().unwrap_or("").to_string();
+                            b["thinking"] = json!(had + t);
+                            self.piece(req, "thinking", t);
+                        }
+                        "signature_delta" => b["signature"] = d["signature"].clone(),
+                        "input_json_delta" => partial
+                            .entry(i)
+                            .or_default()
+                            .push_str(d["partial_json"].as_str().unwrap_or("")),
+                        _ => {}
+                    }
+                }
+                "content_block_stop" => {
+                    let i = v["index"].as_u64().unwrap_or(0) as usize;
+                    if let (Some(b), Some(text)) = (blocks.get_mut(i), partial.remove(&i)) {
+                        b["input"] = if text.trim().is_empty() {
+                            json!({})
+                        } else {
+                            serde_json::from_str(&text).map_err(|e| {
+                                format!("the model's tool arguments are not JSON ({e})")
+                            })?
+                        };
+                    }
+                }
+                "message_delta" => {
+                    whole["stop_reason"] = v["delta"]["stop_reason"].clone();
+                    if !v["delta"]["stop_details"].is_null() {
+                        whole["stop_details"] = v["delta"]["stop_details"].clone();
+                    }
+                    whole["usage"]["output_tokens"] = v["usage"]["output_tokens"].clone();
+                }
+                "error" => {
+                    return Err(format!(
+                        "the model's stream ended in an error: {}",
+                        v["error"]["message"].as_str().unwrap_or("unknown")
+                    ))
+                }
+                _ => {}
+            }
+            Ok(())
+        })?;
+        whole["content"] = Value::Array(blocks.into_iter().filter(|b| !b.is_null()).collect());
+        Ok(whole)
+    }
+
+    /// The same for a server that speaks OpenAI's API.
+    fn openai_streamed(
+        &self,
+        req: &TurnRequest,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &Value,
+    ) -> Result<Value, String> {
+        let mut body = body.clone();
+        body["stream"] = json!(true);
+        body["stream_options"] = json!({"include_usage": true});
+        let mut text = String::new();
+        let mut calls: Vec<Value> = vec![];
+        let mut finish = Value::Null;
+        let mut usage = json!({});
+        self.post_events(url, headers, &body, |_, v| {
+            if v["usage"].is_object() {
+                usage = v["usage"].clone();
+            }
+            let Some(c) = v["choices"].get(0) else { return Ok(()) };
+            let d = &c["delta"];
+            if let Some(t) = d["content"].as_str() {
+                text.push_str(t);
+                self.piece(req, "text", t);
+            }
+            if let Some(t) = d["reasoning_content"].as_str() {
+                self.piece(req, "thinking", t);
+            }
+            for tc in d["tool_calls"].as_array().into_iter().flatten() {
+                let i = tc["index"].as_u64().unwrap_or(calls.len() as u64) as usize;
+                while calls.len() <= i {
+                    calls.push(json!({"id": "", "type": "function", "function": {"name": "", "arguments": ""}}));
+                }
+                let call = &mut calls[i];
+                if let Some(id) = tc["id"].as_str() {
+                    call["id"] = json!(id);
+                }
+                if let Some(n) = tc["function"]["name"].as_str() {
+                    let had = call["function"]["name"].as_str().unwrap_or("").to_string();
+                    call["function"]["name"] = json!(had + n);
+                    self.piece(req, "tool", n);
+                }
+                if let Some(a) = tc["function"]["arguments"].as_str() {
+                    let had = call["function"]["arguments"].as_str().unwrap_or("").to_string();
+                    call["function"]["arguments"] = json!(had + a);
+                }
+            }
+            if !c["finish_reason"].is_null() {
+                finish = c["finish_reason"].clone();
+            }
+            Ok(())
+        })?;
+        let mut msg = json!({"role": "assistant", "content": if text.is_empty() { Value::Null } else { json!(text) }});
+        if !calls.is_empty() {
+            msg["tool_calls"] = Value::Array(calls);
+        }
+        Ok(json!({"choices": [{"message": msg, "finish_reason": finish}], "usage": usage}))
     }
 
     fn post_json(
@@ -627,7 +837,12 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
             headers.push(("x-api-key", k));
         }
-        let v = self.post_json(&format!("{base}/v1/messages"), &headers, &body)?;
+        let url = format!("{base}/v1/messages");
+        let v = if self.stream.is_some() {
+            self.anthropic_streamed(req, &url, &headers, &body)?
+        } else {
+            self.post_json(&url, &headers, &body)?
+        };
         match v["stop_reason"].as_str() {
             Some("refusal") => {
                 return Err(format!(
@@ -715,7 +930,12 @@ impl LiveHost {
         if let Some(k) = key_of(&a.key, "OPENAI_API_KEY") {
             headers.push(("authorization", format!("Bearer {k}")));
         }
-        let v = self.post_json(&format!("{base}/chat/completions"), &headers, &body)?;
+        let url = format!("{base}/chat/completions");
+        let v = if self.stream.is_some() {
+            self.openai_streamed(req, &url, &headers, &body)?
+        } else {
+            self.post_json(&url, &headers, &body)?
+        };
         let msg = &v["choices"][0]["message"];
         if !msg.is_object() {
             return Err("the model returned no message".into());
@@ -1491,6 +1711,10 @@ impl Host for LiveHost {
             self.servers.start(agent, self.file.root.as_deref())?;
         }
         Ok(())
+    }
+
+    fn stream_to(&mut self, sink: crate::host::Sink) {
+        self.stream = Some(sink);
     }
 
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {

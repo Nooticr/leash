@@ -185,6 +185,27 @@ pub struct Call {
 
 /// A host can be handed to another thread, and can make a second self for
 /// work done at the same time.
+/// A piece of a model's answer as it comes, before the turn is whole:
+/// what `spina run --stream yes` prints and the server's feed sends as
+/// `token` events. Nothing of it is the record: the journal keeps the turn
+/// once it is whole, as it always has.
+#[derive(Debug, Clone)]
+pub struct Piece {
+    pub path: String,
+    pub task: String,
+    pub attempt: u32,
+    /// `text`, `thinking`, or `tool` (the name of a tool the model began to call).
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// Where the pieces go.
+pub type Sink = std::sync::Arc<dyn Fn(&Piece) + Send + Sync>;
+
+/// Set while a streamed piece shown on the terminal has left its line open,
+/// so that the next event printed starts on a line of its own.
+pub static LINE_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub trait Host: Send {
     /// Another host of the same kind, to work side by side with this one.
     /// None: this host can only do one thing at a time, and loops marked
@@ -206,6 +227,9 @@ pub trait Host: Send {
     }
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
+    /// Ask the models for their answers as they come, and hand each piece to
+    /// `sink`. A host that cannot stream ignores it: its turns come whole.
+    fn stream_to(&mut self, _sink: Sink) {}
     /// How a tool is described to a model. `full` is `set.tool`.
     fn tool_spec(&mut self, full: &str) -> ToolSpec;
     fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String>;

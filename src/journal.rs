@@ -485,6 +485,9 @@ impl Journal {
         }
         ev["seq"] = json!(self.seq);
         if self.print {
+            if crate::host::LINE_OPEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                eprintln!();
+            }
             println!("{}", fmt_event(&ev));
         }
         self.by_key.insert(key.clone(), self.events.len());

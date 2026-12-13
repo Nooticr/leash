@@ -24,6 +24,7 @@ const USAGE: &str = "spina: a workflow language for agents
                 [--quiet yes]          print only what the program says
                 [--unchecked fail]     end in failure (4) when the run took a text no check read
                 [--background yes]     start it and return at once
+                [--stream yes|thinking] the models' answers as they come, on the error output
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
@@ -33,8 +34,12 @@ const USAGE: &str = "spina: a workflow language for agents
                                          workflow under way plays its `on cancel`
   spina status <RUN.jsonl>
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
-  spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR]
+  spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes]
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
+  spina history <RUN.jsonl>              the points of a run one can go back to
+  spina fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
+                                         a new run: this one as it stood after an event, or with a
+                                         step's result changed; `spina run --journal NEW.jsonl` plays it on
   spina doctor <program>                 the keys and addresses this machine must hold
   spina models                           the models a program can name: hub::text::qwen_0_5b, ...
   spina prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
@@ -177,6 +182,8 @@ fn real_main() -> i32 {
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
+        Some("history") if pos.len() == 2 => cmd_history(&pos[1]),
+        Some("fork") if pos.len() == 3 => cmd_fork(&pos[1], &pos[2], &flags),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
         Some("prepare") if pos.len() == 2 => {
             cmd_prepare(&pos[1], flags.get("rebuild").is_some_and(|v| v == "yes"))
@@ -317,6 +324,62 @@ fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
             problems.join("\n  ")
         )),
     }
+}
+
+fn cmd_history(journal: &str) -> Result<i32, String> {
+    for p in spina::travel::history(journal)? {
+        println!(
+            "{:>5}  {:<14} {:<15} {:<28} {}",
+            p.n,
+            p.addr,
+            p.kind,
+            p.path,
+            p.what.replace('\n', " ")
+        );
+    }
+    println!("\n`spina fork <program> {journal} --to NEW.jsonl --at N` goes back to the run as it stood after event N.");
+    Ok(0)
+}
+
+fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let to = flags
+        .get("to")
+        .ok_or("say where the new run is written: --to NEW.jsonl")?;
+    let at = match flags.get("at") {
+        Some(n) => Some(n.parse::<usize>().map_err(|_| {
+            format!("--at takes the number of an event (see `spina history`), not `{n}`")
+        })?),
+        None => None,
+    };
+    let set = match flags.get("set") {
+        Some(s) => {
+            let (addr, v) = s
+                .split_once('=')
+                .ok_or("--set takes STEP=JSON, like --set 1.4=\"a new note\"")?;
+            let v: Value = serde_json::from_str(v).unwrap_or(Value::String(v.to_string()));
+            Some((addr.trim().to_string(), v))
+        }
+        None => None,
+    };
+    let by = flags.get("as").map(String::as_str).unwrap_or("owner");
+    let f = spina::travel::fork(
+        &program.file,
+        journal,
+        to,
+        at,
+        set.as_ref().map(|(a, v)| (a.as_str(), v.clone())),
+        by,
+    )?;
+    println!(
+        "{to}: a new run, {} event(s) of {journal} kept, {} to be played again",
+        f.kept, f.dropped
+    );
+    if let Some((addr, was)) = f.changed {
+        println!("step {addr} was {}", spina::expr::short(&was, 120));
+    }
+    println!("play it on with: spina run {path} --journal {to}");
+    Ok(0)
 }
 
 /// What began a run, in a line: a signal, a spawn, a schedule.
@@ -1304,6 +1367,46 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     if let Some(j) = flags.get("journal") {
         engine = engine.journal(j);
     }
+    // `--stream yes`: the models' answers as they come, on the error output
+    // so that what the run prints stays as it was; `--stream thinking`
+    // shows their thinking too. Beside a journal, the pieces are also kept
+    // in `<journal>.stream`, where the server's feed reads them.
+    if let Some(mode) = flags
+        .get("stream")
+        .filter(|v| !matches!(v.as_str(), "no" | "false" | "off"))
+    {
+        let thinking = mode == "thinking";
+        let shown: spina::host::Sink = {
+            let last = std::sync::Mutex::new(String::new());
+            std::sync::Arc::new(move |p: &spina::host::Piece| {
+                use std::io::Write;
+                if p.kind == "thinking" && !thinking {
+                    return;
+                }
+                let mut last = last.lock().unwrap();
+                let at = format!("{}#{}:{}", p.path, p.attempt, p.kind);
+                let mut err = std::io::stderr().lock();
+                if *last != at {
+                    let head = match p.kind {
+                        "thinking" => format!("\n[{} thinking] ", p.task),
+                        "tool" => format!("\n[{} calls] ", p.task),
+                        _ => format!("\n[{}] ", p.task),
+                    };
+                    let _ = write!(err, "{head}");
+                    *last = at;
+                }
+                let _ = write!(err, "{}", p.text);
+                let _ = err.flush();
+                spina::host::LINE_OPEN
+                    .store(!p.text.ends_with('\n'), std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+        let sink = match flags.get("journal") {
+            Some(j) => spina::stream_both(shown, spina::stream_file(j)),
+            None => shown,
+        };
+        engine = engine.stream(sink);
+    }
     let run = engine.run(Some(&wf.name), &inputs, &context, role)?;
     // The application's own code that failed on the way: the run went on,
     // and whoever reads its end alone is told. With --quiet the output is
@@ -1584,6 +1687,9 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     // On this machine only, unless told otherwise.
     let host = flags.get("host").map(String::as_str).unwrap_or("127.0.0.1");
-    spina::serve::serve(program, runs, &format!("{host}:{port}"))?;
+    let stream = flags
+        .get("stream")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    spina::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream)?;
     Ok(0)
 }

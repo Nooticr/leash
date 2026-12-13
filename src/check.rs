@@ -3066,7 +3066,10 @@ impl<'a> Checker<'a> {
             }
             self.names(example, scopes, &mut vec![], t.line);
         }
-        scopes.push(HashSet::from([t.out_name.clone()]));
+        scopes.push(HashSet::from([
+            crate::types::WORKED_OUT.to_string(),
+            t.out_name.clone(),
+        ]));
         for (fix, src) in &t.fixes {
             // The engine's own gesture on the result: it reaches no tool.
             if crate::expr::has_check(fix) {

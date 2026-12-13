@@ -120,6 +120,9 @@ fn field(v: &Value, name: &str) -> Value {
         ("len", Value::Array(a)) => Value::from(a.len()),
         ("len", Value::String(s)) => Value::from(s.chars().count()),
         ("words", Value::String(s)) => Value::from(s.split_whitespace().count()),
+        ("numbers", Value::String(s)) => {
+            Value::Array(numbers_in(s).into_iter().map(Value::String).collect())
+        }
         ("lower", Value::String(s)) => Value::String(s.to_lowercase()),
         ("upper", Value::String(s)) => Value::String(s.to_uppercase()),
         ("trim", Value::String(s)) => Value::String(s.trim().to_string()),
@@ -1939,6 +1942,38 @@ pub fn pieces(s: &str, most: usize) -> Vec<String> {
     }
     if !held.is_empty() {
         out.push(held);
+    }
+    out
+}
+
+/// The numbers a text holds, as written, each with its thousands commas
+/// taken out: "EUR 21,280.00 on 2027-02-09" holds "21280.00", "2027",
+/// "02" and "09". A sign, a currency or a unit glued to a number is not
+/// part of it, so "€11.80" holds "11.80".
+pub fn numbers_in(s: &str) -> Vec<String> {
+    let c: Vec<char> = s.chars().collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < c.len() {
+        if !c[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let mut n = String::new();
+        while i < c.len() {
+            if c[i].is_ascii_digit() {
+                n.push(c[i]);
+                i += 1;
+            } else if (c[i] == ',' || c[i] == '.') && i + 1 < c.len() && c[i + 1].is_ascii_digit() {
+                if c[i] == '.' {
+                    n.push('.');
+                }
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        out.push(n);
     }
     out
 }

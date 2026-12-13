@@ -12373,3 +12373,355 @@ workflow main(free: Text = "bug", k: Kind = "bug", c: Colour = "red", ks: List<K
         "test \"t\" {\n  run main() as owner\n  task t returns \"bug\"\n  task many returns [\"bug\"]\n  expect result == \"bug\"\n}",
     ));
 }
+
+#[test]
+fn the_model_works_a_number_out_with_code_and_a_check_counts_it_as_given() {
+    let call = |id: &str, name: &str, args: Value| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    };
+    let code = "from datetime import date, timedelta\nprint(date.fromisoformat(inputs['order']['date']) + timedelta(days=inputs['order']['days']))";
+    let (url, seen) = model_server(vec![
+        // A date the facts do not give, handed in first without the code:
+        call(
+            "a",
+            "submit",
+            json!({"memo": "The bottles reach Lyon by 2027-02-11."}),
+        ),
+        // then worked out, and handed in with what the code printed.
+        call("b", "run_python", json!({"code": code})),
+        call(
+            "c",
+            "submit",
+            json!({"memo": "The bottles reach Lyon by 2027-02-09."}),
+        ),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}" model: "tiny" max_turns: 6 }}
+use roles {{ owner }}
+use tools {{ run_python }}
+type Order {{ date: Text, days: Int }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 1 then notify owner "x" then abort }}
+  let order = Order {{ date: "2027-01-10", days: 30 }}
+  memo: Text = task write {{
+    goal: "When do the bottles reach Lyon?"
+    reads: [order]
+    tools: [run_python]
+    ensure memo.numbers.all(n => "{{order.date}} {{order.days}}".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in it is given or worked out with a tool"
+  }}
+  ensure memo.exists
+  return memo
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&scratch("worked-out.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "The bottles reach Lyon by 2027-02-09."),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    // The first hand-in was refused, the code was run for real, and its
+    // answer went back to the model.
+    let last = seen.last().unwrap().to_string();
+    assert!(last.contains("2027-02-09"), "{last}");
+    assert!(
+        seen[0].to_string().contains("worked_out"),
+        "the agent is told what worked_out is"
+    );
+    // The code's text is offered as the engine's own tool.
+    assert!(seen[0]["tools"].to_string().contains("run_python"));
+}
+
+#[test]
+fn numbers_in_a_text_are_read_as_written() {
+    assert_eq!(
+        spina::expr::numbers_in("EUR 21,280.00 on 2027-02-09, at €11.80 (5%)."),
+        vec!["21280.00", "2027", "02", "09", "11.80", "5"]
+    );
+}
+
+/// A server that answers every request with the same server-sent events,
+/// and keeps what it was asked.
+fn events_server(events: Vec<Value>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_slice(&body).unwrap());
+            let mut out = &stream;
+            write!(
+                out,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
+            for e in &events {
+                match e["type"].as_str() {
+                    Some(t) => write!(out, "event: {t}\ndata: {e}\n\n").unwrap(),
+                    None => write!(out, "data: {e}\n\n").unwrap(),
+                }
+                out.flush().unwrap();
+            }
+        }
+    });
+    (url, seen)
+}
+
+#[test]
+fn a_streamed_answer_comes_piece_by_piece_and_is_recorded_whole() {
+    let delta = |i: u64, d: Value| json!({"type": "content_block_delta", "index": i, "delta": d});
+    let (url, seen) = events_server(vec![
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 42}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": "", "signature": ""}}),
+        delta(
+            0,
+            json!({"type": "thinking_delta", "thinking": "The note "}),
+        ),
+        delta(
+            0,
+            json!({"type": "thinking_delta", "thinking": "is short."}),
+        ),
+        delta(0, json!({"type": "signature_delta", "signature": "sig"})),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}}),
+        delta(1, json!({"type": "text_delta", "text": "{\"note\": "})),
+        delta(1, json!({"type": "text_delta", "text": "\"Hello "})),
+        delta(1, json!({"type": "text_delta", "text": "there\"}"})),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: anthropic url: "{url}" model: "claude-haiku-5-5" }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> note: Text {{ goal: "Write a note" ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let pieces = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let keep = pieces.clone();
+    let journal = scratch("streamed.jsonl");
+    let r = Engine::live(&p)
+        .journal(&journal)
+        .stream(std::sync::Arc::new(move |p: &spina::host::Piece| {
+            keep.lock()
+                .unwrap()
+                .push((p.task.clone(), p.kind, p.text.clone()));
+        }))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "Hello there"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(seen.lock().unwrap()[0]["stream"], json!(true));
+    let pieces = pieces.lock().unwrap();
+    let text: String = pieces
+        .iter()
+        .filter(|p| p.1 == "text")
+        .map(|p| p.2.as_str())
+        .collect();
+    let thought: String = pieces
+        .iter()
+        .filter(|p| p.1 == "thinking")
+        .map(|p| p.2.as_str())
+        .collect();
+    assert_eq!(text, "{\"note\": \"Hello there\"}");
+    assert_eq!(thought, "The note is short.");
+    assert!(pieces.iter().all(|p| p.0 == "t"));
+    // The journal has the turn whole, with what it cost.
+    let turns: Vec<Value> = std::fs::read_to_string(&journal)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| e["kind"] == "agent.turn")
+        .collect();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["data"]["input_tokens"], 42);
+    assert_eq!(turns[0]["data"]["output_tokens"], 7);
+}
+
+#[test]
+fn a_streamed_call_to_a_tool_is_put_back_together() {
+    let chunk = |d: Value| json!({"choices": [{"delta": d, "finish_reason": null}]});
+    let (url, _) = events_server(vec![
+        chunk(
+            json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "submit", "arguments": ""}}]}),
+        ),
+        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "{\"note\": "}}]})),
+        chunk(json!({"tool_calls": [{"index": 0, "function": {"arguments": "\"in pieces\"}"}}]})),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}/v1" model: "tiny" }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task t -> note: Text {{ goal: "Write a note" ensure note.exists }}
+  ensure note.exists
+  return note
+}}"#
+    ));
+    let tools = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let keep = tools.clone();
+    let r = Engine::live(&p)
+        .journal(&scratch("streamed-openai.jsonl"))
+        .stream(std::sync::Arc::new(move |p: &spina::host::Piece| {
+            if p.kind == "tool" {
+                keep.lock().unwrap().push(p.text.clone());
+            }
+        }))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "in pieces"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(*tools.lock().unwrap(), vec!["submit".to_string()]);
+}
+
+#[test]
+fn a_run_is_forked_from_a_past_point_with_a_result_changed_and_plays_on_from_there() {
+    let submit = |v: &str| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": "s", "type": "function", "function": {"name": "submit", "arguments": json!({"a": v, "b": v}).to_string()}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    };
+    let (url, seen) = model_server(vec![
+        submit("alpha"),
+        submit("beta"),
+        submit("gamma"),
+        submit("delta"),
+    ]);
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}" model: "tiny" }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  task first -> a: Text {{ goal: "First" ensure a.exists }}
+  task second -> b: Text {{ goal: "Second, after {{a}}" ensure b.exists }}
+  return "{{a}} then {{b}}"
+}}"#
+    ));
+    let journal = scratch("travel.jsonl");
+    let r = Engine::live(&p)
+        .journal(&journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "alpha then beta"),
+        "{:?}",
+        r.outcome
+    );
+    let before = std::fs::read_to_string(&journal).unwrap();
+
+    // Its history names the two steps that ended.
+    let points = spina::travel::history(&journal).unwrap();
+    let first = points
+        .iter()
+        .find(|p| p.kind == "task.done" && p.path.ends_with("first"))
+        .unwrap();
+    assert!(first.what.contains("alpha"));
+    assert!(points.iter().any(|p| p.kind == "run.done"));
+
+    // A result of the wrong type is refused, and nothing is written.
+    let forked = scratch("travel-fork.jsonl");
+    let bad = spina::travel::fork(
+        &p.file,
+        &journal,
+        &forked,
+        None,
+        Some((first.addr.as_str(), json!(3))),
+        "owner",
+    );
+    assert!(bad.unwrap_err().contains("hands in a Text"));
+    assert!(!std::path::Path::new(&forked).exists());
+
+    // With `first` changed, the fork plays `second` again, and only it.
+    let f = spina::travel::fork(
+        &p.file,
+        &journal,
+        &forked,
+        None,
+        Some((first.addr.as_str(), json!("ALPHA"))),
+        "owner",
+    )
+    .unwrap();
+    assert_eq!(f.changed.as_ref().unwrap().1, json!("alpha"));
+    let r = Engine::live(&p)
+        .journal(&forked)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "ALPHA then gamma"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    assert!(seen.lock().unwrap()[2]
+        .to_string()
+        .contains("Second, after ALPHA"));
+
+    // Gone back to the point after `first` ended, as it was: `second` is asked again.
+    let again = scratch("travel-at.jsonl");
+    spina::travel::fork(&p.file, &journal, &again, Some(first.n), None, "owner").unwrap();
+    let r = Engine::live(&p)
+        .journal(&again)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "alpha then delta"),
+        "{:?}",
+        r.outcome
+    );
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    // The run it came from is as it was, and a fork is never written over.
+    assert_eq!(std::fs::read_to_string(&journal).unwrap(), before);
+    assert!(
+        spina::travel::fork(&p.file, &journal, &again, Some(1), None, "owner")
+            .unwrap_err()
+            .contains("already exists")
+    );
+    // The forks say where they come from.
+    assert!(spina::travel::history(&again)
+        .unwrap()
+        .iter()
+        .any(|p| p.kind == "run.forked"));
+}

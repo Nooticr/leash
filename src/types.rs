@@ -4,6 +4,9 @@
 //! attempt, or not found at all. Where a type cannot be known (a context
 //! value, the answer of a tool), nothing is claimed and the run decides.
 
+/// In a task's checks: what its tools answered in the attempt being checked.
+pub const WORKED_OUT: &str = "worked_out";
+
 use crate::ast::*;
 use crate::expr::type_name;
 use std::collections::HashMap;
@@ -1613,6 +1616,7 @@ impl<'a> Typer<'a> {
                 Some(Type::Int)
             }
             ("words", Type::Text | Type::Url | Type::Audio | Type::Image) => Some(Type::Int),
+            ("numbers", Type::Text) => Some(Type::List(Box::new(Type::Text))),
             ("lower" | "upper" | "trim", Type::Text | Type::Url | Type::Audio | Type::Image) => {
                 Some(Type::Text)
             }
@@ -3399,10 +3403,10 @@ impl<'a> Typer<'a> {
                         let got = self.expr(example, scopes, &mut vec![], t.line);
                         self.fits(&got, &t.out_type, t.line, &format!("`example: {src}`"));
                     }
-                    scopes.push(HashMap::from([(
-                        t.out_name.clone(),
-                        Some(t.out_type.clone()),
-                    )]));
+                    scopes.push(HashMap::from([
+                        (WORKED_OUT.to_string(), Some(Type::Text)),
+                        (t.out_name.clone(), Some(t.out_type.clone())),
+                    ]));
                     for (fix, src) in &t.fixes {
                         let got = self.expr(fix, scopes, &mut vec![], t.line);
                         // A fix on one of a few texts works on it as a text

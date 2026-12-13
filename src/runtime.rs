@@ -551,6 +551,8 @@ pub struct Runtime<'a, 'h> {
     /// wrote (`drawn_from`), by tool and arguments: the check that follows
     /// uses that answer rather than call again.
     early: HashMap<String, Value>,
+    /// What the tools answered in the attempt being played: `worked_out`.
+    worked: Vec<String>,
     /// Time the checks of the `ensure` being evaluated took, and model turns
     /// its judge was paid: both go on the event that records the verdict.
     check_ms: i64,
@@ -614,6 +616,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             trigger: 0,
             checks: vec![],
             early: HashMap::new(),
+            worked: vec![],
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
@@ -755,6 +758,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             trigger: 0,
             checks: vec![],
             early: HashMap::new(),
+            worked: vec![],
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
@@ -3252,6 +3256,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         // Each attempt asks afresh: a page may have changed since.
         self.early.clear();
+        self.worked.clear();
         if agent.tool_calls.as_deref() == Some("json") && t.fixes.is_empty() {
             self.drawn_from(t, &mut tools);
             // On the record now, under this task, whatever comes of the turn.
@@ -3418,6 +3423,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Some(r) = self.file.rule(&name) {
                     contract.push_str(&format!("\n  where {}", r.meaning()));
                 }
+            }
+            if t.ensures
+                .iter()
+                .any(|en| en.src().contains(crate::types::WORKED_OUT))
+            {
+                contract.push_str(&format!(
+                    "\n  where `{}` is everything your tools answered in this attempt: what a tool worked out for you counts as given",
+                    crate::types::WORKED_OUT
+                ));
             }
             // What a type lists is part of the contract, and is said in
             // words where the model reasons: left in the shape alone, a
@@ -4227,6 +4241,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     && t.requires.contains(&call.name)
                     && self.file.contract(&full).is_some_and(|c| c.once);
                 if !is_error {
+                    self.worked.push(content.clone());
                     if !answered_by.contains(&call.name) {
                         answered_by.push(call.name.clone());
                     }
@@ -4914,8 +4929,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.emit(a, p, "output.rejected", n, json!({"reason": m}));
             return Err(m);
         }
-        self.scopes
-            .push(HashMap::from([(t.out_name.clone(), v.clone())]));
+        self.scopes.push(HashMap::from([
+            (
+                crate::types::WORKED_OUT.to_string(),
+                Value::String(self.worked.join("\n")),
+            ),
+            (t.out_name.clone(), v.clone()),
+        ]));
         // All that fails is said at once. After a first failure, what costs a
         // tool call or a model turn is no longer asked: it would be paid for
         // on a result already refused.

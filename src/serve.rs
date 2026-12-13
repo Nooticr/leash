@@ -42,6 +42,9 @@ struct Server {
     /// What the ids of runs begun from outside are made from: nobody can
     /// guess the id of a run that is not theirs.
     secret: Vec<u8>,
+    /// Ask the models for their answers as they come, and keep the pieces
+    /// beside each journal for the owner's feed (`spina serve --stream yes`).
+    stream: bool,
 }
 
 struct Request {
@@ -59,6 +62,17 @@ struct Request {
 }
 
 pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
+    serve_streaming(program, runs, addr, false)
+}
+
+/// The same, with the models' answers streamed: the owner's feed of a run
+/// sends each piece as a `token` event as it comes.
+pub fn serve_streaming(
+    program: Program,
+    runs: &str,
+    addr: &str,
+    stream: bool,
+) -> Result<(), String> {
     std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let token = std::env::var("SPINA_TOKEN").ok().filter(|t| !t.is_empty());
@@ -100,6 +114,7 @@ pub fn serve(program: Program, runs: &str, addr: &str) -> Result<(), String> {
         keys,
         limiter: Mutex::new(endpoint::Limiter::default()),
         secret: secret(),
+        stream,
     });
     for (w, e) in endpoint::all(&server.program.file) {
         println!(
@@ -911,7 +926,11 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
-                let run = Engine::live(&server.program)
+                let mut engine = Engine::live(&server.program);
+                if server.stream {
+                    engine = engine.stream(crate::stream_file(&path));
+                }
+                let run = engine
                     .journal(&path)
                     .board(crate::board::FileBoard(
                         std::path::Path::new(&server.runs).join("board.json"),
@@ -961,10 +980,22 @@ fn events(mut stream: &TcpStream, path: &str) -> std::io::Result<()> {
     write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncache-control: no-cache\r\nconnection: close\r\n\r\n")?;
     let mut sent = 0usize;
     let mut idle = 0u32;
+    // The pieces of the models' answers, where the run is streamed: sent as
+    // `token` events with no id, so a reader's place in the run is still
+    // counted in its events alone.
+    let pieces = format!("{path}.stream");
+    let mut said = 0usize;
     loop {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         let mut ended = false;
+        if let Ok(more) = std::fs::read_to_string(&pieces) {
+            let all: Vec<&str> = more.lines().collect();
+            for line in all.iter().skip(said) {
+                write!(stream, "event: token\ndata: {line}\n\n")?;
+            }
+            said = all.len();
+        }
         for (n, line) in lines.iter().enumerate().skip(sent) {
             // The id is the event's place in the run: a reader can resume from it.
             write!(stream, "id: {}\ndata: {line}\n\n", n + 1)?;
