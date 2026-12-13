@@ -2913,9 +2913,13 @@ What the files rest on:
   (`cargo test --test live -- --ignored`); `examples/studio` played from
   its recording to its picture; and the image `spina docker` writes for
   `examples/start` built and run, its server built inside the container
-  at the first run. The engine's own tools (CMake, Ninja, Zig's compiler)
-  were fetched and used to build a small project, not yet the three
-  servers themselves. A build for a graphics card, and its fallback, were
+  at the first run. With the engine's own tools instead
+  (`SPINA_TOOLS=own`: CMake, Ninja and Zig's compiler, fetched by the
+  engine), the three servers were built too, and a model of each kind
+  played on them: a minute and a quarter for `whisper-server`, three for
+  `llama-server`, three and a half for `sd-server`. A build for a
+  graphics card, and
+  its fallback, were
   played against a stand-in on a machine with no card: no server was
   built for Metal, CUDA or Vulkan. For macOS and Windows the engine and
   its tests compile, and nothing was run there:

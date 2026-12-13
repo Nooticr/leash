@@ -780,6 +780,11 @@ fn chain(home: &Path) -> Result<Chain, String> {
         "-DCMAKE_CXX_COMPILER_ARG1=c++".to_string(),
         format!("-DCMAKE_AR={zig}"),
         format!("-DCMAKE_RANLIB={zig}"),
+        // This compiler writes what a debugger reads unless told not to:
+        // a server ten times the size (390 MB for the image one).
+        "-DCMAKE_C_FLAGS=-g0".to_string(),
+        "-DCMAKE_CXX_FLAGS=-g0".to_string(),
+        "-DCMAKE_EXE_LINKER_FLAGS=-s".to_string(),
     ];
     for lang in ["C", "CXX"] {
         args.push(format!(
