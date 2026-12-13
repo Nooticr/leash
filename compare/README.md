@@ -93,14 +93,17 @@ has the detail):
   the router failed three runs in five on a limit of four hundred words.
   Saying the checks before the first answer, as the engine does, mended
   most of it. It was found by playing it for real, not by reading it.
-- **The file alone is not enough to read a Spina program right.** Readers
-  who had never seen the language answered ten questions on the held
-  versions: ten right from the Python, eight from the Spina file, and the
-  two they got wrong they did not flag as guesses. With what
-  `spina explain --unsaid yes` prints beside the file: ten.
-- **What a helper of 58 lines does not do** was tried once: a run killed
-  halfway and started again went on from its journal, and paid for no call
-  twice.
+- **The file alone was not enough to read a Spina program right; it now
+  says the two things readers got wrong.** Readers who had never seen the
+  language answered ten questions on the held versions: ten right from the
+  Python, eight from the Spina file, and the two they got wrong they did
+  not flag as guesses. The goals now write `{checks}` and `{rounds}` where
+  the engine puts them: three new readers answered both right from the
+  file, and marked as guesses only how the list is worded.
+- **What a helper of 58 lines does not do** was tried ten times on a
+  workflow of eight calls (`examples/brief`): each run killed at a
+  different step and started again went on from its journal, ended right,
+  and asked for no task already done.
 
 ## What the published code lets through
 
@@ -453,6 +456,7 @@ marked by the author against the key.
 | the held Python, helper and tests included | 10, 10, 10 | |
 | the held Spina, the files alone | 8, 8 and 7 with one left half open; three to six of each reader's marked as guesses | the same two for the three, **not marked as guesses** |
 | the held Spina and what `spina explain --unsaid yes` prints | 10, 10, 10 | |
+| the held Spina once its goals write `{checks}` and `{rounds}`, the files alone | 10, 10 and 9½ (one half open, marked as a guess); how `{checks}` and `{rounds}` are worded marked as a guess by each | none |
 
 The two the Spina readers got wrong are both things the engine does and
 the file does not say: that the model is told its checks before its first
@@ -462,6 +466,13 @@ before handed in and what was said of it ("Nothing: the header's 'written
 again with the evaluation' is not implemented in the code"). Both readers
 were sure. The Python has the same two behaviours in the helper, where a
 reader can see them.
+
+What the engine tells a task beside its goal, the goal may now say
+itself: `{checks}` is the list its result is held to, and in a `repeat`
+`{rounds}` is what the earlier rounds handed in. The five held programs
+write both, and were read again by three new readers: both questions were
+answered right from the file. What a reader still cannot see is how the
+engine words the list; asked, they said so.
 
 This is the price of what the size table shows: the 58 lines the Spina
 programs do not have are 58 lines their reader does not see. The listing
@@ -484,6 +495,46 @@ plans again (other approaches, so the piece already written is for
 nothing) and pays for a whole run, 4.6 calls on average. Keeping each
 step's result and reading it back is more Python to write and to get
 right; it was not written here, and its size is not known.
+
+### Ten runs a cell, a workflow of real size, ten crashes
+
+The engine as it stands, and the two held versions, played ten more times
+each on Claude Haiku 5.5, and scored as above:
+
+| | Right on every mark | Said it had failed | Wrong without a word | Tokens sent | Tokens answered | Cost of a run of the five |
+|---|---|---|---|---|---|---|
+| Python, held | 50 in 50 | 0 | 0 | 4,246 | 12,582 | 0.0067 dollar |
+| Spina, held | 50 in 50 | 0 | 0 | 9,716 | 10,470 | 0.0062 dollar |
+
+Spina still reads twice as much and answers less; the two cost about the
+same. Three ways of sending less were tried on the way, and measured: each
+read less and cost more, or let wrong results through (SPEC §11 has the
+table). None was kept.
+
+**A workflow of real size.** [`examples/brief`](../examples/brief/main.spina)
+writes a brief from a page of notes: the facts are read (each figure held
+to the notes, word for word), the brief is planned, its sections written
+three at a time, then a lead and a title; eight calls, five kinds of task,
+every number of the brief held to the notes. Played by
+[`harness/brief.py`](harness/brief.py), which marks the result with no
+model (a title, three or four sections, no number the notes do not give):
+
+| | Runs | Right on every mark | Calls | Refused and asked again | Seconds |
+|---|---|---|---|---|---|
+| played to its end | 10 | 10 | 8.1 | 1 | 31 |
+| killed (`SIGKILL`) after 1 to 6 tasks, then the same line again | 10 | 10 | 8.3 | 4 | 34 |
+
+After each kill the same command went on from the journal: no task done
+before the kill was started again (counted from the journal), `spina
+audit` said `10 of 10 planned step(s) played` every time, and the calls
+of a killed run were those of a whole one. What a kill cut short in the
+middle of a call (a section being written when the process died) was
+asked again: it had not been handed in.
+
+No run of this page ended with a text no check of its task read: every
+task of these programs holds its texts. The short orchestrator, which
+holds nothing, says it at its end (`main/plan` and `main/content[]`), and
+ends in failure with `--unchecked fail`.
 
 ### What the two models say together
 
@@ -593,8 +644,9 @@ check on the last).
 ## What this does not show
 
 - Two models, five runs a version on each (ten for two of the Python
-  workflows on the small one): enough to see what kind of thing goes wrong,
-  not to give a rate. The published orchestrator gave nothing five times and two
+  workflows on the small one, and ten more for the two held versions on
+  the larger): enough to see what kind of thing goes wrong, not to give a
+  rate. The published orchestrator gave nothing five times and two
   pieces five times, on the same model and the same prompt: five runs are
   few. One run in five is the whole difference between the held Python and
   the held Spina.
@@ -652,7 +704,14 @@ python3 compare/harness/readers.py unsaid claude-haiku-5-5 3 answers.jsonl   # o
 
 Everything played on that model for this page (180 runs, the first
 versions of the helper and of the engine included, and the nine readers)
-took about a million tokens: thirty-two cents.
+took about a million tokens: thirty-two cents. The ten-run series, the
+cuts that were tried, the forty runs of the brief and three more readers
+took 1.4 million more: about fifty cents.
+
+```bash
+python3 compare/harness/brief.py target/release/spina plain  10 brief.jsonl
+python3 compare/harness/brief.py target/release/spina killed 10 brief.jsonl
+```
 
 `harness/run_original.py <cells directory> <workflow>` plays one published
 workflow once and prints what it gave as one line, each raw answer of the

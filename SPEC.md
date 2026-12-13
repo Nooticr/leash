@@ -2706,9 +2706,9 @@ shape the model declines to answer under: a result with a field named
 in five, and handed in through the tool every time.
 
 **What a call costs to read, and what was tried to send less.** On Claude
-Haiku 5.5 a run of the five held programs of `compare/` reads about 10,300
+Haiku 5.5 a run of the five held programs of `compare/` reads about 9,700
 tokens where the same workflows written in Python with the same checks
-read 4,200. Three cuts were made and measured on that model, and none was
+read 4,200 (ten runs of each). Three cuts were made and measured on that model, and none was
 kept:
 
 | Cut | What a call read | What came of it |
@@ -2719,11 +2719,13 @@ kept:
 
 Reasoning is paid as output, five times the price of what is read: with
 the last two cuts together a call read 220 tokens less and cost a third
-more, and a run of the five programs a quarter more (0.0067 dollar against
-0.0053). What is said twice is what the model does not have to work out.
-The same run in Python with the same checks reads less and costs more
-(0.0066 dollar), for the same reason. So the engine sends what it sent: the
-shape, each value under its name, each check as it is written.
+more. Over ten runs of the five programs, the run read 7,800 tokens with
+the cuts and 9,700 without, and cost 0.0067 dollar with them and 0.0062
+without. What is said twice is what the model does not have to work out.
+The same run in Python with the same checks reads less and costs as much
+as the cuts (0.0067 dollar), for the same reason. So the engine sends what
+it sent: the shape, each value under its name, each check as it is
+written.
 
 None of this has to be taken on trust. `spina explain <program>` plays the
 program's tests and prints each turn as the engine made it: the system
