@@ -9,11 +9,15 @@ compared. Each is written again in `spina/`, with a test that needs no model.
 
 **What was played and what was not.** The Spina programs were played for
 real, five times each, on a model run on this machine (Qwen2.5 3B, on a
-processor). The published Python was **read, not played**: what is said of
-it below comes from its code, line by line, and each claim about what a
-line does was checked on a line of our own. Playing both sides on the same
-model, with the same marks, is what `harness/` is for; it has not been done
-yet.
+processor). The published Python was **read, and played once for one
+workflow only**: what is said of it below comes from its code, line by
+line, and each claim about what a line does was checked on a line of our
+own. `route` was then played once, as published, on the same model: its
+three tickets went to the same three teams as in Spina (account, billing,
+technical), each reply began with its team's heading, in six model calls
+and 154 s (about 76 s for the Spina program, two calls a ticket as well).
+One run says that the published router can be right on this model, not how
+often it is. The four other workflows have not been played.
 
 ## What the published code lets through
 
@@ -153,9 +157,10 @@ and `chain` asks a model once where the cookbook asks four times.
 
 ## What this does not show
 
-- The Python side was not played. Until it is, nothing here says how often
-  the published code goes wrong on this model, only that nothing in it
-  would notice.
+- The Python side was played once, for `route` alone, and that run was
+  right. Until all five are played as many times as the Spina programs,
+  nothing here says how often the published code goes wrong on this model,
+  only that nothing in it would notice.
 - One model, small, on one machine, five runs: enough to find three bad
   checks, not to give a rate.
 - The marks are the form of a result and what a program can compute of it.
@@ -177,3 +182,5 @@ python3 compare/harness/score.py results.jsonl
 `harness/fetch.py` fetches the notebooks and writes their code cells out,
 and `harness/util.py` stands in for their `util.py`: the same two
 functions, with the model call sent to a server on this machine.
+`harness/run_original.py <cells directory> <workflow>` plays one published
+workflow once against that server and prints what it gave as one line.

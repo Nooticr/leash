@@ -4,3 +4,4 @@ runs/
 .env
 out/
 compare/.work/
+__pycache__/
