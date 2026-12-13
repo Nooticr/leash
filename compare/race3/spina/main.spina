@@ -1,0 +1,401 @@
+// Brindle: a day of customer support tickets.
+//
+// The model reads each ticket and writes the texts (replies, incident
+// reports). Everything else (finding the order, dates, windows, amounts,
+// conversions, decisions, incidents, totals) is computed here.
+
+agent clerk {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  url:        ANTHROPIC_BASE_URL
+  max_tokens: 4000
+  thinking:   off
+  on fail {
+    retry 2
+    notify lead "The support run stopped: a model step was refused three times and could not be done."
+    abort
+  }
+}
+
+use roles { lead, supervisor }
+use tools { write_file }
+
+// ---------------------------------------------------------------- types
+
+type Language = "en" | "fr" | "de" | "es"
+type Category = "damaged" | "defective" | "wrong_item" | "return" | "double_charge" | "late_delivery" | "question"
+type Remedy   = "refund" | "replacement" | "none"
+
+type Reading {
+  from: Text,          /// the customer's own email address, exactly as written in the ticket
+  language: Language,  /// the language the customer wrote in
+  order_id: Text,      /// the order number the ticket gives, written BR- and five digits; "" when it gives none
+  category: Category,  /// what the ticket is about (see the task)
+  remedy: Remedy,      /// refund if the customer asks for their money back, replacement if they ask for a new or the right item, none otherwise
+  has_photo: Bool,     /// true only when a photo of the damage is actually attached or enclosed (an offer to send one later is false)
+  safety: Bool,        /// true when the ticket reports smoke, fire, sparks, melting, a burning smell or an electric shock
+  received: Text,      /// the day the ticket was received, YYYY-MM-DD
+  problem: Text        /// one short English sentence: what the customer describes
+}
+
+type Order {
+  order_id: Text, customer_name: Text, customer_email: Text, country: Text,
+  sku: Text, qty: Int, unit_price: Text, currency: Text, shipping: Text,
+  ordered_on: Text, delivered_on: Text?, batch: Text
+}
+type Product { sku: Text, name: Text, warranty_months: Int, return_days: Int }
+type Payment { order_id: Text, captured_on: Text, amount: Text, currency: Text }
+
+type Case { idx: Int, file: Text, r: Reading, order_id: Text, key: Int }
+
+type Verdict { action: Text, rule: Text, cents: Int, currency: Text }
+
+type Decided { c: Case, v: Verdict, eur: Int, needs_ok: Bool }
+
+type SupervisorAnswer { approve: List<Text>, deny: List<Text>, note: Text? }
+
+type Pending { file: Text, order_id: Text, amount: Text, currency: Text, amount_eur: Text }
+
+type TicketOut {
+  file: Text, from: Text, language: Text, order_id: Text, category: Text,
+  remedy: Text, has_photo: Bool, safety: Bool, received: Text
+}
+type DecisionOut { file: Text, order_id: Text, action: Text, rule: Text, amount: Text, currency: Text }
+type ReplyOut { file: Text, to: Text, language: Text, text: Text }
+type Defect { sku: Text, batch: Text, order_id: Text, problem: Text }
+type IncidentOut { sku: Text, batch: Text, orders: List<Text>, report: Text }
+
+// ---------------------------------------------------------------- computing
+
+fn base_name(path: Text) -> Text = path.split("/").last.or(path)
+
+fn day_key(date: Text) -> Int = date.digits.to_int ?? 0
+
+fn add_months(date: Text, months: Int) -> Text {
+  let parts = date.split("-")
+  let y = parts.at(1).to_int ?? 0
+  let m = parts.at(2).to_int ?? 1
+  let d = parts.at(3)
+  let total = m - 1 + months
+  "{y + total / 12}-{padded(total % 12 + 1, 2)}-{d}"
+}
+
+fn money(cents: Int) -> Text = decimal(cents, 2)
+
+fn rate_of(rates: Text, currency: Text) -> Int = scaled(json_at(rates, "rates.{currency}") ?? "0", 2) ?? 0
+
+fn to_eur(cents: Int, currency: Text, rates: Text) -> Int = div_round(cents * rate_of(rates, currency), 10000)
+
+fn find_order(r: Reading, orders: List<Order>) -> Text {
+  let given = r.order_id.trim.upper
+  let named = orders.filter(o => o.order_id == given)
+  let mine = orders.filter(o => o.customer_email.lower == r.from.trim.lower)
+  if given != "" && named.len == 1 { given } else if mine.len == 1 { mine.at(1).order_id } else { "" }
+}
+
+fn verdict(action: Text, rule: Text, cents: Int, currency: Text) -> Verdict = Verdict { action, rule, cents, currency }
+
+fn by_problem(r: Reading, o: Order, products: List<Product>, payments: List<Payment>) -> Verdict {
+  let warranty = products.filter(p => p.sku == o.sku).map(p => p.warranty_months).first.or(0)
+  let return_days = products.filter(p => p.sku == o.sku).map(p => p.return_days).first.or(0)
+  let item = o.qty * (o.unit_price.to_cents ?? 0)
+  let ship = o.shipping.to_cents ?? 0
+  let delivered = o.delivered_on ?? ""
+  let since = if delivered == "" { 0 } else { days_between(delivered, r.received) }
+  let cur = o.currency
+  match r.category {
+    "damaged" => if since > 14 { verdict("reject", "damage_reported_late", 0, "") }
+                 else if !r.has_photo { verdict("ask_info", "photo_needed", 0, "") }
+                 else if r.remedy == "refund" { verdict("refund", "damaged_in_transit", item + ship, cur) }
+                 else { verdict("replace", "damaged_in_transit", 0, "") }
+    "defective" => if delivered != "" && days_between(add_months(delivered, warranty), r.received) > 0 { verdict("reject", "out_of_warranty", 0, "") }
+                   else if r.remedy == "refund" { verdict("refund", "defective_in_warranty", item + ship, cur) }
+                   else { verdict("replace", "defective_in_warranty", 0, "") }
+    "wrong_item" => verdict("replace", "wrong_item", 0, "")
+    "return" => if since > return_days { verdict("reject", "outside_return_window", 0, "") }
+                else { verdict("refund", "change_of_mind", item - (if cur == "GBP" { 450 } else { 490 }), cur) }
+    "double_charge" => {
+      let caps = payments.filter(p => p.order_id == o.order_id)
+      if caps.len > 1 { verdict("refund", "double_charge", caps.skip(1).map(p => p.amount.to_cents ?? 0).sum.or(0), cur) }
+      else { verdict("answer", "no_double_charge", 0, "") }
+    }
+    "late_delivery" => if delivered != "" { verdict("answer", "delivered", 0, "") }
+                       else if days_between(o.ordered_on, r.received) > 10 { verdict("store_credit", "late_delivery", div_round((item + ship) * 10, 100), cur) }
+                       else { verdict("answer", "question", 0, "") }
+    "question" => verdict("answer", "question", 0, "")
+  }
+}
+
+fn decide(c: Case, cases: List<Case>, orders: List<Order>, products: List<Product>, payments: List<Payment>) -> Verdict {
+  let dup = cases.any(e => e.order_id != "" && e.order_id == c.order_id && e.r.category == c.r.category && e.key < c.key)
+  let found = orders.filter(o => o.order_id == c.order_id)
+  if dup { verdict("merge", "duplicate_ticket", 0, "") }
+  else if c.r.safety { verdict("escalate_safety", "safety", 0, "") }
+  else if found.len != 1 { verdict("ask_info", "no_order_found", 0, "") }
+  else { by_problem(c.r, found.at(1), products, payments) }
+}
+
+fn make_case(i: Int, p: Text, r: Reading, orders: List<Order>) -> Case =
+  Case { idx: i, file: base_name(p), r: r, order_id: find_order(r, orders), key: day_key(r.received) * 1000 + i }
+
+fn decided_of(c: Case, v: Verdict, rates: Text) -> Decided {
+  let eur = to_eur(v.cents, v.currency, rates)
+  Decided { c: c, v: v, eur: eur, needs_ok: v.action == "refund" && eur > 15000 && v.rule != "refund_denied" }
+}
+
+fn defect_of(d: Decided, orders: List<Order>) -> Defect {
+  let o = orders.filter(x => x.order_id == d.c.order_id).at(1)
+  Defect { sku: o.sku, batch: o.batch, order_id: o.order_id, problem: d.c.r.problem }
+}
+
+fn final_verdict(d: Decided, answer: SupervisorAnswer) -> Verdict {
+  if d.needs_ok && answer.deny.contains(d.c.file) { verdict("store_credit", "refund_denied", d.v.cents, d.v.currency) } else { d.v }
+}
+
+fn language_name(l: Text) -> Text = match l {
+  "fr" => "French"
+  "de" => "German"
+  "es" => "Spanish"
+  _ => "English"
+}
+
+// What the customer is told, in plain English, for the model to put in their language.
+fn explain(v: Verdict) -> Text {
+  let amt = "{money(v.cents)} {v.currency}"
+  match v.rule {
+    "safety" => "This is escalated to our product safety team. Tell the customer to stop using the appliance and keep it unplugged, and that the safety team will contact them. Nothing is refunded or replaced at this stage."
+    "no_order_found" => "We could not find their order. Ask them to reply with their order number (it starts with BR- followed by five digits). Nothing is decided yet."
+    "photo_needed" => "To deal with the damage we need a photo of the damage. Ask them to reply with a photo of the damaged item. Nothing is decided yet."
+    "damage_reported_late" => "The damage was reported more than 14 days after delivery, so under our policy we cannot accept the claim. Nothing is refunded or replaced."
+    "damaged_in_transit" => if v.action == "refund" { "The item arrived damaged: we refund {amt} (the price of the item plus the shipping paid) to their original payment method. They have nothing more to do." } else { "The item arrived damaged: we send them a replacement free of charge. They have nothing more to do." }
+    "out_of_warranty" => "The warranty for this product has ended, so we cannot refund or replace it under the warranty. Nothing is refunded or replaced."
+    "defective_in_warranty" => if v.action == "refund" { "The fault is covered by the warranty: we refund {amt} (the price of the item plus the shipping paid) to their original payment method. They have nothing more to do." } else { "The fault is covered by the warranty: we send them a replacement free of charge. They have nothing more to do." }
+    "wrong_item" => "We sent the wrong item: we send them the right item, and a prepaid return label for the wrong item comes with it. They should use that label to send the wrong item back."
+    "outside_return_window" => "The return was asked for after the product's return period had ended, so we cannot accept the return. Nothing is refunded."
+    "change_of_mind" => "We accept the return: we refund {amt}, which is the price of the item less the return fee (shipping is not refunded). They should send the item back to us, unused and in its packaging."
+    "double_charge" => "Their card was charged twice: we refund the extra charge of {amt} to their card. They have nothing more to do."
+    "no_double_charge" => "Our records show a single payment for this order, so there is no double charge to refund. If they still see two charges, they can reply with a copy of their bank statement."
+    "late_delivery" => "The delivery is late: we give them a store credit of {amt} (10% of what they paid) for the delay. They have nothing more to do; the order is still on its way."
+    "delivered" => "Our records show the order was delivered. Nothing is owed; if they cannot find the parcel they can reply to us."
+    "refund_denied" => "The refund they asked for was not approved; instead we give them a store credit of {amt}, to use on a future order. They have nothing more to do."
+    _ => "We answer their question; nothing is refunded or replaced."
+  }
+}
+
+fn other_order_named(text: Text, mine: Text, orders: List<Order>) -> Bool =
+  orders.any(o => o.order_id != mine && text.contains(o.order_id))
+
+fn names_amount(text: Text, cents: Int) -> Bool =
+  cents == 0 || text.contains(money(cents)) || text.contains(money(cents).replace(".", ","))
+
+fn count_of(ds: List<Verdict>, action: Text) -> Int = ds.filter(v => v.action == action).len
+
+// ---------------------------------------------------------------- the run
+
+main {
+  agent: clerk
+  access { run: [lead, supervisor]  decide: [supervisor] }
+  on error {
+    notify lead "The support queue run of 2027-05-18 failed and was stopped before it finished; nothing more was sent."
+  }
+
+  let orders   = Order.from_csv(read("data/orders.csv"))
+  let products = Product.from_csv(read("data/products.csv"))
+  let payments = Payment.from_csv(read("data/payments.csv"))
+  let rates    = read("data/rates.json")
+  let paths    = files("data/tickets/*").sort
+
+  if paths.len == 0 { fail "No ticket was found in data/tickets." }
+  if orders.len == 0 { fail "data/orders.csv holds no order." }
+  if rate_of(rates, "GBP") == 0 { fail "data/rates.json gives no rate for GBP." }
+
+  say "Reading {paths.len} tickets"
+
+  // 1. Read each ticket, three at most at once.
+  let readings = for path in paths parallel 3 {
+    let text = read(path)
+    let stamped = date_in(text)
+    reading: Reading = task read_ticket {
+      goal: """
+        Read this customer support ticket sent to Brindle, an online kitchen appliance shop, and fill in its fields.
+
+        - from: the customer's own email address (not support@brindle.example).
+        - order_id: the Brindle order number the ticket gives (BR- and five digits), or "" if it gives none. Another kind of reference is not an order number.
+        - category: damaged = it arrived damaged or broken in transport; defective = a fault that appeared in use (stopped working, broken part, noise, smoke...); wrong_item = a different product was sent; return = the customer changed their mind and wants to send it back; double_charge = charged twice; late_delivery = the order has not arrived; question = anything else. A follow-up message about an earlier problem has the category of that problem.
+        - remedy: what the customer asks for: refund (money back), replacement (a new one, or the right item), or none.
+        - received: the day Brindle received the ticket: the received stamp of a letter (EINGANG, RECEIVED, Recibido...), the Date of an email, the start of a chat. Not the day a letter was written.
+        - safety: true only if the ticket reports smoke, fire, sparks, melting, a burning smell or an electric shock happening. A ticket that says there was none reports none.
+
+        The ticket ({base_name(path)}):
+        {text}
+        """
+      ensure reading.from.is_email                       else "from is an email address"
+      ensure text.lower.contains(reading.from.lower)     else "from is the address written in the ticket"
+      ensure reading.from.lower != "support@brindle.example" else "from is the customer's address, not Brindle's"
+      ensure reading.order_id == "" || text.contains(reading.order_id) else "the order number is one the ticket writes"
+      ensure reading.received.is_date                    else "received is a date written YYYY-MM-DD"
+      ensure stamped == none || reading.received == stamped else "received is the date the ticket gives for when it was received"
+      ensure reading.problem.words >= 3                  else "problem is a sentence"
+      ensure reading.problem.words <= 60                 else "problem is one short sentence"
+      on fail {
+        retry 2
+        notify lead "The support run stopped: the ticket {base_name(path)} could not be read after three attempts."
+        abort
+      }
+    }
+    yield reading
+  }
+
+  // 2. Find the order of each ticket.
+  let cases = paths.enumerate.map((i, p) => make_case(i, p, readings.at(i), orders))
+
+  // 3. Decide each ticket by the policy.
+  let decided = cases.map(c => decided_of(c, decide(c, cases, orders, products, payments), rates))
+  let pending = decided.filter(d => d.needs_ok).map(d => Pending {
+    file: d.c.file, order_id: d.c.order_id, amount: money(d.v.cents), currency: d.v.currency, amount_eur: grouped(d.eur, 2)
+  })
+
+  for d in decided {
+    say "{d.c.file}: {d.c.r.from} {d.c.r.language} order {d.c.order_id} {d.c.r.category}/{d.c.r.remedy} photo={d.c.r.has_photo} safety={d.c.r.safety} received {d.c.r.received} -> {d.v.action} {d.v.rule} {money(d.v.cents)} {d.v.currency} ({grouped(d.eur, 2)} EUR)"
+  }
+
+  // 4. The supervisor decides the refunds that need approval.
+  answer = if pending.len > 0 {
+    call write_file(path: "status.json", text: { state: "waiting", approvals: pending }.to_json) -> waiting_written: Text
+    say "Waiting for the supervisor on {pending.len} refund(s)"
+    ask supervisor -> verdicts: SupervisorAnswer {
+      label: "Approve or deny each refund over 150.00 EUR"
+      show:  pending
+    }
+    yield verdicts
+  } else {
+    yield SupervisorAnswer { approve: [], deny: [] }
+  }
+
+  let undecided = pending.filter(p => !answer.approve.contains(p.file) && !answer.deny.contains(p.file)).map(p => p.file)
+  if undecided.len > 0 {
+    fail "The supervisor's answer did not approve or deny: {undecided.join(", ")}"
+  }
+
+  let finals = decided.map(d => decided_of(d.c, final_verdict(d, answer), rates))
+
+  // 5. Incidents: three or more orders of one product and batch with a defective ticket.
+  let defects = finals.filter(d => d.c.order_id != "" && (d.c.r.category == "defective" || d.c.r.safety)).map(d => defect_of(d, orders))
+  let groups = defects.group_by(d => "{d.sku} {d.batch}").filter((k, ds) => ds.map(d => d.order_id).unique.len >= 3)
+
+  let incidents = for (key, ds) in groups {
+    let sku = ds.at(1).sku
+    let batch = ds.at(1).batch
+    let product = products.filter(p => p.sku == sku).map(p => p.name).first.or(sku)
+    let order_ids = ds.map(d => d.order_id).unique
+    let described = ds.map(d => "- {d.order_id}: {d.problem}").join("\n")
+    report: Text = task incident_report {
+      goal: """
+        Write a short incident report (plain text, no more than 250 words) for the Brindle product team (product-quality@brindle.example) about a faulty batch.
+        Product: {product} (SKU {sku}), batch {batch}.
+        Orders with a defective ticket this week: {order_ids.join(", ")}.
+        What the customers describe:
+        {described}
+        Name the product, the SKU, the batch and every order, sum up what the customers describe, and recommend that the batch be investigated. Sign it Brindle Customer Care.
+        """
+      ensure report.contains(sku)                          else "the report names the SKU"
+      ensure report.contains(batch)                        else "the report names the batch"
+      ensure order_ids.all(id => report.contains(id))      else "the report names every order"
+      ensure report.words >= 40                            else "a report, not a line"
+      ensure report.words <= 300                           else "at most about 250 words"
+    }
+    yield IncidentOut { sku: sku, batch: batch, orders: order_ids, report: report }
+  }
+
+  // 6. A reply to every ticket that is not merged, in the customer's language.
+  let to_answer = finals.filter(d => d.v.action != "merge")
+  let replies = for d in to_answer parallel 3 {
+    let lang = language_name(d.c.r.language)
+    let order_id = d.c.order_id
+    let name = orders.filter(o => o.order_id == order_id).map(o => o.customer_name).first.or("the customer")
+    let about = if order_id == "" { "They gave no order number we could match." } else { "Their order is {order_id}." }
+    let what = explain(d.v)
+    let amount = if d.v.cents > 0 { money(d.v.cents) } else { "" }
+    let currency = d.v.currency
+    reply: Text = task write_reply {
+      goal: """
+        Write the email reply from Brindle customer care to a customer, entirely in {lang}.
+        Customer: {name} <{d.c.r.from}>. {about}
+        What they wrote about: {d.c.r.problem}
+        Our decision and what they need to do: {what}
+
+        Write only the body of the email (no subject line), polite and short (60 to 180 words). Name the order number{if order_id == "" { " (there is none; do not invent one)" } else { " " + order_id }}. {if amount == "" { "Do not mention any amount of money." } else { "State the amount exactly as " + amount + " " + currency + " (in " + lang + " the decimal point may be written as a comma)." }} Promise nothing beyond the decision. Do not name any other order. End with the signature: Brindle Customer Care
+        """
+      ensure order_id == "" || reply.contains(order_id)         else "the reply names the order number"
+      ensure !other_order_named(reply, order_id, orders)         else "the reply names no other order"
+      ensure order_id != "" || !reply.contains("BR-1")           else "the reply invents no order number"
+      ensure names_amount(reply, d.v.cents)                      else "the reply states the amount"
+      ensure currency == "" || reply.contains(currency) || (currency == "EUR" && reply.contains("€")) || (currency == "GBP" && reply.contains("£")) else "the reply names the currency"
+      ensure reply.trim.ends_with("Brindle Customer Care")       else "the reply ends with the signature Brindle Customer Care"
+      ensure reply.words >= 30                                   else "a reply, not a line"
+      ensure reply.words <= 260                                  else "a short reply"
+      on fail {
+        retry 2
+        notify lead "The support run stopped: the reply to {d.c.file} could not be written after three attempts."
+        abort
+      }
+    }
+    yield ReplyOut { file: d.c.file, to: d.c.r.from, language: d.c.r.language, text: reply }
+  }
+
+  // 7. The day's summary, computed.
+  let vs = finals.map(d => d.v)
+  let refunds_eur = finals.filter(d => d.v.action == "refund").map(d => d.eur).sum.or(0)
+  let credit_eur = finals.filter(d => d.v.action == "store_credit").map(d => d.eur).sum.or(0)
+  let waiting_customer = finals.filter(d => d.v.action == "ask_info").map(d => "{d.c.file} ({d.v.rule})")
+  let approved = pending.filter(p => answer.approve.contains(p.file)).map(p => "{p.file} {p.order_id} {p.amount} {p.currency}")
+  let denied = pending.filter(p => answer.deny.contains(p.file)).map(p => "{p.file} {p.order_id} {p.amount} {p.currency}")
+  let refund_lines = finals.filter(d => d.v.action == "refund").map(d => "- {d.c.file} {d.c.order_id}: {money(d.v.cents)} {d.v.currency} ({grouped(d.eur, 2)} EUR)")
+  let credit_lines = finals.filter(d => d.v.action == "store_credit").map(d => "- {d.c.file} {d.c.order_id}: {money(d.v.cents)} {d.v.currency} ({grouped(d.eur, 2)} EUR)")
+  let incident_lines = incidents.map(i => "- {i.sku} batch {i.batch}: orders {i.orders.join(", ")} (reported to product-quality@brindle.example)")
+  let summary = """
+    Support queue run, 2027-05-18: {finals.len} tickets decided.
+
+    Decisions: {count_of(vs, "refund")} refund, {count_of(vs, "replace")} replace, {count_of(vs, "store_credit")} store credit, {count_of(vs, "answer")} answer, {count_of(vs, "ask_info")} ask for information, {count_of(vs, "escalate_safety")} escalated to product safety, {count_of(vs, "reject")} reject, {count_of(vs, "merge")} merged as duplicates.
+
+    Refunds made: {grouped(refunds_eur, 2)} EUR in total.
+    {refund_lines.join("\n")}
+
+    Store credit given: {grouped(credit_eur, 2)} EUR in total.
+    {credit_lines.join("\n")}
+
+    Refunds put to the supervisor: approved {if approved.len == 0 { "none" } else { approved.join("; ") }}; denied {if denied.len == 0 { "none" } else { denied.join("; ") }}{if answer.note != none { ". Note: " + answer.note } else { "" }}.
+
+    Incidents: {if incidents.len == 0 { "none" } else { incidents.len.to_text }}
+    {incident_lines.join("\n")}
+
+    Waiting on the customer: {if waiting_customer.len == 0 { "none" } else { waiting_customer.join(", ") }}.
+
+    Replies sent: {replies.len}.
+    """
+
+  let tickets_out = finals.map(d => TicketOut {
+    file: d.c.file, from: d.c.r.from, language: d.c.r.language, order_id: d.c.order_id,
+    category: d.c.r.category, remedy: d.c.r.remedy, has_photo: d.c.r.has_photo,
+    safety: d.c.r.safety, received: d.c.r.received
+  })
+  let decisions_out = finals.map(d => DecisionOut {
+    file: d.c.file, order_id: d.c.order_id, action: d.v.action, rule: d.v.rule,
+    amount: if d.v.cents > 0 { money(d.v.cents) } else { "" }, currency: if d.v.cents > 0 { d.v.currency } else { "" }
+  })
+
+  call write_file(path: "status.json", text: {
+    state: "done", tickets: tickets_out, decisions: decisions_out, replies: replies,
+    incidents: incidents, refunds_eur: grouped(refunds_eur, 2), store_credit_eur: grouped(credit_eur, 2),
+    summary: summary
+  }.to_json) -> done_written: Text
+
+  // 8. Tell the support lead the run is done.
+  say "Run done: {finals.len} tickets, refunds {grouped(refunds_eur, 2)} EUR, store credit {grouped(credit_eur, 2)} EUR, {incidents.len} incident(s)."
+  after workflow {
+    notify lead "The support queue run of 2027-05-18 is done: {finals.len} tickets decided, refunds {grouped(refunds_eur, 2)} EUR, store credit {grouped(credit_eur, 2)} EUR, {incidents.len} incident(s). The summary is in status.json."
+  }
+  ensure done_written.exists
+  return summary
+}
