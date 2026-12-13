@@ -46,6 +46,7 @@ pub mod travel;
 pub mod types;
 pub mod unchecked;
 pub mod unsaid;
+pub mod view;
 
 pub use host::{Call, Host};
 
