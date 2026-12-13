@@ -1,0 +1,21 @@
+order_id,customer_name,customer_email,country,sku,qty,unit_price,currency,shipping,ordered_on,delivered_on,batch
+BR-10198,Fiona Clarke,fiona.clarke@mailbox.example,GB,TS-4,1,29.99,GBP,3.99,2026-03-16,2026-03-20,T0102
+BR-10231,Olivia Grant,olivia.grant@mailbox.example,GB,KT-200,1,34.50,GBP,3.99,2027-02-26,2027-03-02,L2304
+BR-10238,Lena Fischer,lena.fischer@postfach.example,DE,KT-200,1,39.90,EUR,4.90,2027-03-01,2027-03-05,L2304
+BR-10240,Tom Baker,tom.baker@mailbox.example,GB,AF-3,1,79.00,GBP,0.00,2027-03-03,2027-03-06,A0215
+BR-10244,Julien Marchal,julien.marchal@courrier.example,FR,KT-200,1,39.90,EUR,4.90,2027-03-06,2027-03-10,L2304
+BR-10249,Ravi Menon,ravi.menon@inbox.example,IE,BL-50,1,79.00,EUR,4.90,2027-05-03,2027-05-07,B0912
+BR-10257,Katrin Vogel,k.vogel@postfach.example,DE,KT-200,1,39.90,EUR,4.90,2027-03-11,2027-03-15,L2304
+BR-10265,Andrés Molina,andres.molina@correo.example,ES,KT-200,1,39.90,EUR,4.90,2027-02-16,2027-02-20,L2311
+BR-10276,Markus Brandt,markus.brandt@postfach.example,DE,AF-3,1,89.00,EUR,0.00,2027-04-14,2027-04-17,A0322
+BR-10279,Sophie Martin,sophie.martin@courrier.example,FR,BL-50,2,79.00,EUR,0.00,2027-04-15,2027-04-19,B0912
+BR-10288,Lucía Herrera,lucia.herrera@correo.example,ES,MX-7,1,449.00,EUR,0.00,2027-04-23,2027-04-28,M0322
+BR-10290,Hélène Dubois,helene.dubois@courrier.example,FR,TS-4,1,42.00,EUR,4.90,2027-04-20,2027-04-24,T0330
+BR-10297,George Whitfield,g.whitfield@inbox.example,GB,MX-7,1,389.00,GBP,0.00,2027-05-05,2027-05-10,M0322
+BR-10301,Anna Novak,anna.novak@inbox.example,IE,AF-3,1,89.00,EUR,0.00,2027-05-01,2027-05-05,A0401
+BR-10302,Daniel Okafor,daniel.okafor@inbox.example,IE,CM-9,1,349.00,EUR,0.00,2027-05-02,2027-05-06,C0415
+BR-10311,Camille Roux,camille.roux@courrier.example,FR,AF-3,1,89.00,EUR,0.00,2027-04-28,2027-05-02,A0401
+BR-10318,Hélène Dubois,helene.dubois@courrier.example,FR,KN-SET,1,119.00,EUR,0.00,2027-05-06,2027-05-10,K0201
+BR-10320,Priya Shah,priya.shah@mailbox.example,GB,TS-4,1,34.99,GBP,3.99,2027-05-08,2027-05-11,T0330
+BR-10322,Mateo Ruiz,mateo.ruiz@correo.example,ES,CM-9,1,349.00,EUR,0.00,2027-05-09,,C0415
+BR-10333,Sabine Krüger,sabine.krueger@postfach.example,DE,BL-50,1,79.00,EUR,4.90,2027-05-02,,B0917

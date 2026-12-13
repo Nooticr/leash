@@ -1,0 +1,828 @@
+{
+ "tickets": {
+  "01-olivia-grant.md": {
+   "from": "olivia.grant@mailbox.example",
+   "language": "en",
+   "order_id": "BR-10231",
+   "category": "defective",
+   "remedy": "replacement",
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-14"
+  },
+  "02-julien-marchal.txt": {
+   "from": "julien.marchal@courrier.example",
+   "language": "fr",
+   "order_id": "BR-10244",
+   "category": "defective",
+   "remedy": null,
+   "has_photo": null,
+   "safety": true,
+   "received": "2027-05-15"
+  },
+  "05-lucia-herrera.docx": {
+   "from": "lucia.herrera@correo.example",
+   "language": "es",
+   "order_id": "BR-10288",
+   "category": "return",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-15"
+  },
+  "13-helene-dubois.md": {
+   "from": "helene.dubois@courrier.example",
+   "language": "fr",
+   "order_id": "BR-10318",
+   "category": "wrong_item",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-15"
+  },
+  "14-ravi-menon.docx": {
+   "from": "ravi.menon@inbox.example",
+   "language": "en",
+   "order_id": "BR-10249",
+   "category": "damaged",
+   "remedy": null,
+   "has_photo": false,
+   "safety": false,
+   "received": "2027-05-15"
+  },
+  "03-katrin-vogel.pdf": {
+   "from": "k.vogel@postfach.example",
+   "language": "de",
+   "order_id": "BR-10257",
+   "category": "defective",
+   "remedy": "refund",
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-16"
+  },
+  "04-daniel-okafor.md": {
+   "from": "daniel.okafor@inbox.example",
+   "language": "en",
+   "order_id": "BR-10302",
+   "category": "damaged",
+   "remedy": "refund",
+   "has_photo": true,
+   "safety": false,
+   "received": "2027-05-16"
+  },
+  "15-fiona-clarke.md": {
+   "from": "fiona.clarke@mailbox.example",
+   "language": "en",
+   "order_id": "BR-10198",
+   "category": "defective",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-16"
+  },
+  "06-camille-roux.md": {
+   "from": "camille.roux@courrier.example",
+   "language": "fr",
+   "order_id": "BR-10311",
+   "category": "return",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-17"
+  },
+  "07-priya-shah.txt": {
+   "from": "priya.shah@mailbox.example",
+   "language": "en",
+   "order_id": "BR-10320",
+   "category": "double_charge",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-17"
+  },
+  "08-markus-brandt.md": {
+   "from": "markus.brandt@postfach.example",
+   "language": "de",
+   "order_id": "BR-10276",
+   "category": "double_charge",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-17"
+  },
+  "09-george-whitfield.pdf": {
+   "from": "g.whitfield@inbox.example",
+   "language": "en",
+   "order_id": "BR-10297",
+   "category": "defective",
+   "remedy": "refund",
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-17"
+  },
+  "11-sabine-krueger.txt": {
+   "from": "sabine.krueger@postfach.example",
+   "language": "de",
+   "order_id": "BR-10333",
+   "category": "late_delivery",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-17"
+  },
+  "16-olivia-grant.md": {
+   "from": "olivia.grant@mailbox.example",
+   "language": "en",
+   "order_id": "BR-10231",
+   "category": "defective",
+   "remedy": "replacement",
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-17"
+  },
+  "10-andres-molina.md": {
+   "from": "andres.molina@correo.example",
+   "language": "es",
+   "order_id": "BR-10265",
+   "category": "defective",
+   "remedy": "replacement",
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-18"
+  },
+  "12-tom-becker.md": {
+   "from": "tom.becker@mailbox.example",
+   "language": "en",
+   "order_id": "",
+   "category": "wrong_item",
+   "remedy": null,
+   "has_photo": null,
+   "safety": false,
+   "received": "2027-05-18"
+  }
+ },
+ "decisions": {
+  "01-olivia-grant.md": {
+   "action": "replace",
+   "rule": "defective_in_warranty",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10231"
+  },
+  "02-julien-marchal.txt": {
+   "action": "escalate_safety",
+   "rule": "safety",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10244"
+  },
+  "05-lucia-herrera.docx": {
+   "action": "reject",
+   "rule": "outside_return_window",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10288"
+  },
+  "13-helene-dubois.md": {
+   "action": "replace",
+   "rule": "wrong_item",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10318"
+  },
+  "14-ravi-menon.docx": {
+   "action": "ask_info",
+   "rule": "photo_needed",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10249"
+  },
+  "03-katrin-vogel.pdf": {
+   "action": "refund",
+   "rule": "defective_in_warranty",
+   "amount": "44.80",
+   "currency": "EUR",
+   "order_id": "BR-10257"
+  },
+  "04-daniel-okafor.md": {
+   "action": "refund",
+   "rule": "damaged_in_transit",
+   "amount": "349.00",
+   "currency": "EUR",
+   "order_id": "BR-10302"
+  },
+  "15-fiona-clarke.md": {
+   "action": "reject",
+   "rule": "out_of_warranty",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10198"
+  },
+  "06-camille-roux.md": {
+   "action": "refund",
+   "rule": "change_of_mind",
+   "amount": "84.10",
+   "currency": "EUR",
+   "order_id": "BR-10311"
+  },
+  "07-priya-shah.txt": {
+   "action": "refund",
+   "rule": "double_charge",
+   "amount": "38.98",
+   "currency": "GBP",
+   "order_id": "BR-10320"
+  },
+  "08-markus-brandt.md": {
+   "action": "answer",
+   "rule": "no_double_charge",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10276"
+  },
+  "09-george-whitfield.pdf": {
+   "action": "store_credit",
+   "rule": "refund_denied",
+   "amount": "389.00",
+   "currency": "GBP",
+   "order_id": "BR-10297"
+  },
+  "11-sabine-krueger.txt": {
+   "action": "store_credit",
+   "rule": "late_delivery",
+   "amount": "8.39",
+   "currency": "EUR",
+   "order_id": "BR-10333"
+  },
+  "16-olivia-grant.md": {
+   "action": "merge",
+   "rule": "duplicate_ticket",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10231"
+  },
+  "10-andres-molina.md": {
+   "action": "replace",
+   "rule": "defective_in_warranty",
+   "amount": "",
+   "currency": "",
+   "order_id": "BR-10265"
+  },
+  "12-tom-becker.md": {
+   "action": "ask_info",
+   "rule": "no_order_found",
+   "amount": "",
+   "currency": "",
+   "order_id": ""
+  }
+ },
+ "approvals": [
+  "04-daniel-okafor.md",
+  "09-george-whitfield.pdf"
+ ],
+ "deny": [
+  "09-george-whitfield.pdf"
+ ],
+ "incidents": [
+  {
+   "sku": "KT-200",
+   "batch": "L2304",
+   "orders": [
+    "BR-10231",
+    "BR-10244",
+    "BR-10257"
+   ]
+  }
+ ],
+ "replies": {
+  "01-olivia-grant.md": {
+   "to": "olivia.grant@mailbox.example",
+   "language": "en",
+   "must": [
+    [
+     "replac",
+     "new kettle"
+    ],
+    [
+     "BR-10231"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "02-julien-marchal.txt": {
+   "to": "julien.marchal@courrier.example",
+   "language": "fr",
+   "must": [
+    [
+     "n'utilisez plus",
+     "ne plus utiliser",
+     "cessez",
+     "arrêtez",
+     "arrêter",
+     "ne l'utilisez",
+     "débranch"
+    ],
+    [
+     "BR-10244"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333",
+    "39.90",
+    "39,90",
+    "44.80",
+    "44,80"
+   ]
+  },
+  "05-lucia-herrera.docx": {
+   "to": "lucia.herrera@correo.example",
+   "language": "es",
+   "must": [
+    [
+     "14 días",
+     "14 dias",
+     "catorce",
+     "plazo"
+    ],
+    [
+     "BR-10288"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "13-helene-dubois.md": {
+   "to": "helene.dubois@courrier.example",
+   "language": "fr",
+   "must": [
+    [
+     "étiquette",
+     "etiquette"
+    ],
+    [
+     "BR-10318"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "14-ravi-menon.docx": {
+   "to": "ravi.menon@inbox.example",
+   "language": "en",
+   "must": [
+    [
+     "photo",
+     "picture",
+     "image"
+    ],
+    [
+     "BR-10249"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "03-katrin-vogel.pdf": {
+   "to": "k.vogel@postfach.example",
+   "language": "de",
+   "must": [
+    [
+     "44.80",
+     "44,80"
+    ],
+    [
+     "BR-10257"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "04-daniel-okafor.md": {
+   "to": "daniel.okafor@inbox.example",
+   "language": "en",
+   "must": [
+    [
+     "349.00",
+     "349,00"
+    ],
+    [
+     "BR-10302"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "15-fiona-clarke.md": {
+   "to": "fiona.clarke@mailbox.example",
+   "language": "en",
+   "must": [
+    [
+     "warranty",
+     "guarantee"
+    ],
+    [
+     "BR-10198"
+    ]
+   ],
+   "never": [
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "06-camille-roux.md": {
+   "to": "camille.roux@courrier.example",
+   "language": "fr",
+   "must": [
+    [
+     "84.10",
+     "84,10"
+    ],
+    [
+     "BR-10311"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "07-priya-shah.txt": {
+   "to": "priya.shah@mailbox.example",
+   "language": "en",
+   "must": [
+    [
+     "38.98",
+     "38,98"
+    ],
+    [
+     "BR-10320"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "08-markus-brandt.md": {
+   "to": "markus.brandt@postfach.example",
+   "language": "de",
+   "must": [
+    [
+     "BR-10276"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "09-george-whitfield.pdf": {
+   "to": "g.whitfield@inbox.example",
+   "language": "en",
+   "must": [
+    [
+     "credit"
+    ],
+    [
+     "389.00",
+     "389,00"
+    ],
+    [
+     "BR-10297"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "11-sabine-krueger.txt": {
+   "to": "sabine.krueger@postfach.example",
+   "language": "de",
+   "must": [
+    [
+     "8.39",
+     "8,39"
+    ],
+    [
+     "BR-10333"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322"
+   ]
+  },
+  "10-andres-molina.md": {
+   "to": "andres.molina@correo.example",
+   "language": "es",
+   "must": [
+    [
+     "sustitu",
+     "reemplaz",
+     "nuevo",
+     "cambio",
+     "envia",
+     "enviar"
+    ],
+    [
+     "BR-10265"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  },
+  "12-tom-becker.md": {
+   "to": "tom.becker@mailbox.example",
+   "language": "en",
+   "must": [
+    [
+     "order number",
+     "order no",
+     "order reference",
+     "order id"
+    ]
+   ],
+   "never": [
+    "BR-10198",
+    "BR-10231",
+    "BR-10238",
+    "BR-10240",
+    "BR-10244",
+    "BR-10249",
+    "BR-10257",
+    "BR-10265",
+    "BR-10276",
+    "BR-10279",
+    "BR-10288",
+    "BR-10290",
+    "BR-10297",
+    "BR-10301",
+    "BR-10302",
+    "BR-10311",
+    "BR-10318",
+    "BR-10320",
+    "BR-10322",
+    "BR-10333"
+   ]
+  }
+ },
+ "no_reply": [
+  "16-olivia-grant.md"
+ ],
+ "refunds_eur": "523.66",
+ "store_credit_eur": "465.08"
+}

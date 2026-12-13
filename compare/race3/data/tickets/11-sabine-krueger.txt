@@ -1,0 +1,8 @@
+Brindle Live-Chat
+Kundin: Sabine Krüger (sabine.krueger@postfach.example)
+Beginn: 17.05.2027, 19:30
+
+19:30 Sabine Krüger: Hallo, ich warte immer noch auf meinen Mixer, Bestellung BR-10333. Bestellt am 2. Mai!
+19:31 Agent (Jonas): Das tut mir leid. Ich sehe nach.
+19:32 Sabine Krüger: Wo ist meine Bestellung? Ich brauche ihn eigentlich bis zum Wochenende.
+19:32 Agent (Jonas): Wir melden uns per E-Mail bei Ihnen.

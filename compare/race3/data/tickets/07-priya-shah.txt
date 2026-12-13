@@ -1,0 +1,9 @@
+Brindle live chat transcript
+Customer: Priya Shah <priya.shah@mailbox.example>
+Started: 2027-05-17 14:02 BST
+
+14:02 Priya Shah: Hi, I've been charged twice for my toaster, order BR-10320.
+14:03 Agent (Sam): Sorry about that! Can you tell me the amounts?
+14:03 Priya Shah: Two payments of £38.98 on my card statement, both on the 8th.
+14:04 Agent (Sam): Thanks, I'll pass this on to our billing team. You'll get an email from us.
+14:04 Priya Shah: Great, I just want the extra one back.

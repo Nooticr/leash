@@ -1,0 +1,10 @@
+Brindle - conversation de chat
+Client : Julien Marchal (julien.marchal@courrier.example)
+Début : 15/05/2027 18:03
+
+[18:03] Julien Marchal : Bonjour, j'ai un gros problème avec ma bouilloire, commande BR-10244.
+[18:03] Agent (Léa) : Bonjour Julien, je vous écoute.
+[18:04] Julien Marchal : Hier soir elle a fait de la fumée et ça sentait le brûlé. Le bouton a fondu en partie.
+[18:05] Agent (Léa) : Je suis désolée. Vous n'êtes pas blessé ?
+[18:05] Julien Marchal : Non ça va, je l'ai débranchée. Je veux être remboursé.
+[18:06] Agent (Léa) : Je transmets votre demande à l'équipe, vous recevrez une réponse par e-mail.
