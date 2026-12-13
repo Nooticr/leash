@@ -573,10 +573,21 @@ pub fn date_in(text: &str) -> Option<String> {
                     .flatten()
             });
             let after = words.get(i + 1).and_then(|x| num(x));
+            // 15 de mayo de 2027: the year, too, may come after a "de".
+            let connector = |j: usize| {
+                words
+                    .get(j)
+                    .is_some_and(|w| matches!(w.to_lowercase().as_str(), "de" | "del" | "of"))
+            };
+            let year_next = words.get(i + 1).and_then(|x| year(x)).or_else(|| {
+                connector(i + 1)
+                    .then(|| words.get(i + 2).and_then(|x| year(x)))
+                    .flatten()
+            });
             let (day, y) = match (
                 before,
                 after,
-                words.get(i + 1).and_then(|x| year(x)),
+                year_next,
                 words.get(i + 2).and_then(|x| year(x)),
             ) {
                 (Some(d), _, Some(y), _) if d <= 31 => (d, y),
@@ -717,6 +728,8 @@ mod tests {
             ("Facture CL-2027-118 du 15/03/2027", Some("2027-03-15")),
             ("on March 5th, 2027", Some("2027-03-05")),
             ("Received: 2027-03-09", Some("2027-03-09")),
+            ("Recibido: 15 de mayo de 2027", Some("2027-05-15")),
+            ("the 2nd of June of 2027", Some("2027-06-02")),
             ("05/04/2027", None),
             ("no date here", None),
         ] {
