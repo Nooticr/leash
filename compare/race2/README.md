@@ -67,9 +67,11 @@ language's own, and nothing else changed:
 
 On the same engine both play the same way (`runs/spina-new.jsonl`,
 `runs/spina-lib.jsonl`). The original was played 5 times to the end. The
-shortened versions were played 15 times to the end, at 466, 438 and 412 lines.
+shortened versions were played 15 times to the end, at 469, 438 and 412 lines.
 All 20 runs ended done with every mark right except the note, but one: in a
 438-line run the model read "Terms: 2% 10 days" as no discount, and the
-program's checks let that through. Every model task is also now offered `calc` by default, but that does
-not fix the note on its own. The program's memo check still refuses any
+program's checks let that through.
+
+Every model task is also now offered `calc` by default, but that does not
+fix the note on its own. The program's memo check still refuses any
 figure the facts don't give, so it needs race 1's `worked_out` change.
