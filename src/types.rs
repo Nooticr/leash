@@ -3375,7 +3375,20 @@ impl<'a> Typer<'a> {
                         self.agent_ref(by, scopes);
                     }
                     self.media_task(t, scopes);
+                    // `{checks}` and, in a `repeat`, `{rounds}`: what the
+                    // engine tells the task, as texts its goal may place.
+                    let mut said = HashMap::new();
+                    for (name, there) in [
+                        ("checks", !t.ensures.is_empty()),
+                        ("rounds", scopes.iter().any(|sc| sc.contains_key("round"))),
+                    ] {
+                        if there && !scopes.iter().any(|sc| sc.contains_key(name)) {
+                            said.insert(name.to_string(), Some(Type::Text));
+                        }
+                    }
+                    scopes.push(said);
                     self.parts(&t.goal, scopes, t.line);
+                    scopes.pop();
                     if let Some(sys) = &t.system {
                         self.parts(sys, scopes, t.line);
                     }

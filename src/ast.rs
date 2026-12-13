@@ -977,6 +977,9 @@ pub struct Task {
     /// `empty: ok`: a text with nothing in it is a result this task may
     /// hand in. Without it, it is not.
     pub allow_empty: bool,
+    /// `unchecked: ok`: what this task hands in is meant to be taken as it
+    /// comes. Without it, a run says at its end which texts no check read.
+    pub unchecked_ok: bool,
     pub ensures: Vec<Ensure>,
     pub on_fail: Option<Vec<Action>>,
     pub line: usize,

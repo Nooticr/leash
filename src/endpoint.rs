@@ -308,6 +308,11 @@ pub fn caller_event(ev: &Value, role: &str) -> Option<Value> {
             }
         }
         "ask.answered" => json!({"type": "answered", "ask": d["id"]}),
+        // What the run took unread goes with its result: "done" alone
+        // would say more than was checked.
+        "run.done" if d["unchecked"].is_array() => {
+            json!({"type": "done", "result": d["output"], "unchecked": d["unchecked"]})
+        }
         "run.done" => json!({"type": "done", "result": d["output"]}),
         "run.failed" => json!({"type": "failed", "error": d["reason"]}),
         "run.cancelled" => json!({"type": "cancelled", "by": d["by"], "reason": d["reason"]}),
@@ -352,6 +357,10 @@ pub fn view(journal: &str, id: &str, role: &str) -> Result<Value, String> {
     });
     if state == "done" {
         v["result"] = s["output"].clone();
+        // With the result, what "done" does not cover.
+        if s["unchecked"].is_array() {
+            v["unchecked"] = s["unchecked"].clone();
+        }
     }
     if state == "failed" {
         v["error"] = s["reason"].clone();

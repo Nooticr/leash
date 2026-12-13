@@ -251,6 +251,51 @@ test "plays main" {
 }
 
 #[test]
+fn what_a_run_would_take_unread_and_what_a_task_is_told_unsaid() {
+    let path = program(
+        "unsaid",
+        r#"agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+workflow main(topic: Text) -> Text {
+  agent: a
+  on fail { retry 1 then notify owner "x" then abort }
+  let idea = task "An idea about {topic}"
+  final = repeat up to 3 until draft.words <= 20 {
+    task write -> draft: Text { goal: "Write {idea} out." ensure draft.words >= 3 else "three words or more" }
+    yield draft
+  }
+  free = repeat up to 2 until line.words <= 20 {
+    task say -> line: Text { goal: "Say it.\n{rounds}" unchecked: ok ensure line.exists }
+    yield line
+  }
+  return "{final} {free}"
+}
+test "t" {
+  task write returns "one two three"
+  task say returns "a line"
+  run main(topic: "x")
+  expect done
+}
+"#,
+    );
+    let all = said(&path);
+    // No check written: whatever comes back is the result.
+    has(
+        &all,
+        "warning unchecked 6:7 task `idea` writes no check: whatever comes back as `idea` is its result, right or wrong, and the run goes on (it says so at its end); hold it with an `ensure`, or say `unchecked: ok`",
+    );
+    // Told the rounds by the engine, with no line of the program saying so.
+    assert!(
+        all.iter().any(|l| l.starts_with("hint unsaid-rounds 8:")
+            && l.contains("task `write` is told the rounds of its `repeat`")
+            && l.contains("name `{rounds}` in its goal to say it there")),
+        "{all:#?}"
+    );
+    // Said in the program: nothing to remark.
+    assert!(!all.iter().any(|l| l.contains("`say`")), "{all:#?}");
+}
+
+#[test]
 fn a_program_with_no_test_is_told_once() {
     let path = program("untested", &CLEAN[..CLEAN.find("test \"plays\"").unwrap()]);
     let all = said(&path);

@@ -958,6 +958,74 @@ fn lints(f: &ast::File, report: &mut Report) {
         }
     }
 
+    // A task that writes no check at all: whatever text comes back is its
+    // result. A run says which texts it took unread; this says it before
+    // one is paid for. (What a model that hears, speaks or draws hands in
+    // is not a text it could have got beside the point.)
+    for w in f.workflows.iter().filter(|w| !w.from_task) {
+        let mut all = vec![];
+        crate::unchecked::tasks(&w.body.steps, &mut all);
+        let around = w.body.agents.first().map(|a| a.name.as_str());
+        for t in all {
+            let by = t.by.as_ref().map(|r| r.name.as_str()).or(around);
+            let draws = by
+                .and_then(|n| f.agents.iter().find(|a| last(&a.name) == last(n)))
+                .is_some_and(|a| a.does.is_some());
+            if draws || !crate::unchecked::bare(t, f) {
+                continue;
+            }
+            out.push((
+                t.line,
+                None,
+                Severity::Warning,
+                "unchecked",
+                format!(
+                    "task `{}` writes no check: whatever comes back as `{}` is its result, right or wrong, and the run goes on (it says so at its end); hold it with an `ensure`, or say `unchecked: ok`",
+                    t.name, t.out_name
+                ),
+            ));
+        }
+    }
+
+    // A task inside a `repeat` is told what the loop aims for and what the
+    // rounds before handed in. Its goal can say so itself (`{rounds}`);
+    // where it does not, a reader of the file alone takes round two for
+    // round one asked again.
+    fn loops<'a>(steps: &'a [ast::Step], out: &mut Vec<&'a ast::Repeat>) {
+        for s in steps {
+            match s {
+                ast::Step::Repeat(r) => {
+                    out.push(r);
+                    loops(&r.steps, out);
+                }
+                ast::Step::Workflow(w) => loops(&w.body.steps, out),
+                other => {
+                    for b in other.blocks() {
+                        loops(b, out);
+                    }
+                }
+            }
+        }
+    }
+    for w in f.workflows.iter().filter(|w| !w.from_task) {
+        let mut all = vec![];
+        loops(&w.body.steps, &mut all);
+        for r in all {
+            for t in crate::unsaid::told_unsaid(r) {
+                out.push((
+                    t.line,
+                    None,
+                    Severity::Hint,
+                    "unsaid-rounds",
+                    format!(
+                        "task `{}` is told the rounds of its `repeat` (what the loop aims for, what the rounds before handed in), and no line of it says so: name `{{rounds}}` in its goal to say it there",
+                        t.name
+                    ),
+                ));
+            }
+        }
+    }
+
     // A door to the outside: who may come in, and how often.
     for (w, e) in crate::endpoint::all(f) {
         if e.open && e.limit.is_none() {

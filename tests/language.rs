@@ -1789,6 +1789,139 @@ fn an_agent_inside_a_repeat_is_told_what_the_loop_is_aiming_for() {
     );
 }
 
+// ----------------------------------- what a task is told, said in its text
+
+#[test]
+fn a_goal_that_names_its_checks_is_given_them_there_and_not_again() {
+    let p = accepted(&program(
+        r#"
+  task t -> out: Text {
+    goal: "Write a line. It is kept only if:\n{checks}\nNo more than that."
+    tools: []
+    ensure out.words <= 9 else "nine words at most"
+    ensure out.len > 2
+  }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("checks-named.jsonl");
+    let mut host = Listening(vec!["a line"], vec![]);
+    Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let told = &host.1[0];
+    // Where the goal names them: each as it is written, with the
+    // program's words beside it where it gave some.
+    assert!(
+        told.contains("It is kept only if:\n- out.words <= 9: nine words at most\n- out.len > 2\nNo more than that."),
+        "{told}"
+    );
+    // And not a second time, under the engine's own heading.
+    assert!(!told.contains("is accepted only if"), "{told}");
+    assert_eq!(told.matches("nine words at most").count(), 1, "{told}");
+    // On the record the goal is as it is written: the name, not the list.
+    let journal = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        journal.contains("It is kept only if:\\n{checks}\\nNo more than that."),
+        "{journal}"
+    );
+}
+
+#[test]
+fn a_goal_in_a_repeat_that_names_its_rounds_is_told_them_there() {
+    let p = accepted(&program(
+        r#"
+  final = repeat up to 3 until draft.words <= 2 {
+    task write -> draft: Text { goal: "A slogan.\n{rounds}\nThat is all." tools: [] ensure draft.exists }
+    yield draft
+  }
+  ensure final.exists
+  return final"#,
+    ));
+    let mut host = Listening(vec!["far too many words here", "two words"], vec![]);
+    Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let (first, second) = (&host.1[0], &host.1[1]);
+    assert!(first.starts_with("A slogan.\n"), "{first}");
+    assert_eq!(first.matches("round 1 of 3").count(), 1, "{first}");
+    let (rounds, rest) = first.split_once("\nThat is all.").unwrap();
+    assert!(rounds.contains("round 1 of 3"), "{first}");
+    assert!(!rest.contains("round 1 of 3"), "{first}");
+    // The earlier round, too, is told where the goal names the rounds.
+    let (rounds, rest) = second.split_once("\nThat is all.").unwrap();
+    assert!(
+        rounds.contains("- round 1: far too many words here"),
+        "{second}"
+    );
+    assert!(!rest.contains("far too many words here"), "{second}");
+}
+
+#[test]
+fn the_names_a_goal_may_write_are_the_checks_and_the_rounds_where_there_are_some() {
+    // No `repeat` around it: there are no rounds to name.
+    refused(
+        &program(
+            r#"  task t -> out: Text { goal: "g {rounds}" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+        ),
+        "rounds",
+    );
+    // A value of the program by that name is the program's.
+    let p = accepted(&program(
+        r#"
+  let checks = "my own list"
+  task t -> out: Text { goal: "Write. {checks}" tools: [] ensure out.len > 0 else "something" }
+  ensure out.exists
+  return out"#,
+    ));
+    let mut host = Listening(vec!["a line"], vec![]);
+    Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(host.1[0].starts_with("Write. my own list"), "{}", host.1[0]);
+    assert!(host.1[0].contains("is accepted only if"), "{}", host.1[0]);
+}
+
+/// Cut for models reached over an API, and measured on Claude Haiku 5.5
+/// (twelve calls a form): said once and in words alone, a task read 220
+/// tokens less and the model reasoned for 310 more, paid five times as
+/// much. So a value is given under its name though the goal writes it,
+/// and a check with its condition beside its words.
+#[test]
+fn a_task_is_given_its_values_by_name_and_its_checks_as_they_are_written() {
+    let p = accepted(&program(
+        r#"
+  let topic = "the night train to Lisbon"
+  task t -> out: Text {
+    goal: "Write a line about {topic}."
+    tools: []
+    ensure out.words <= 12 else "at most twelve words"
+  }
+  ensure out.exists
+  return out"#,
+    ));
+    let mut host = Listening(vec!["a line"], vec![]);
+    Engine::new(&p, &mut host)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    let told = &host.1[0];
+    assert!(
+        told.starts_with("Write a line about the night train to Lisbon."),
+        "{told}"
+    );
+    assert!(
+        told.contains("\"topic\": \"the night train to Lisbon\""),
+        "{told}"
+    );
+    assert!(
+        told.contains("- out.words <= 12: at most twelve words"),
+        "{told}"
+    );
+}
+
 // ------------------------------------- prompts in Markdown, keys in .env
 
 fn project(name: &str, files: &[(&str, &str)]) -> String {
@@ -3001,6 +3134,539 @@ fn the_openai_door_speaks_native_tool_calls() {
     );
     assert_eq!(seen[0]["reasoning_effort"], "low");
     assert!(seen[0].get("response_format").is_none());
+}
+
+/// Measured on Claude Haiku 5.5: a tool to hand a result in through costs
+/// 375 tokens a call before a word of the task, a shape to answer under 188.
+#[test]
+fn the_anthropic_door_asks_for_a_result_under_its_shape_where_a_task_has_no_tool() {
+    let answer = |v: Value| {
+        json!({"content": [{"type": "text", "text": v.to_string()}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 9, "output_tokens": 4}})
+    };
+    let (url, seen) = model_server(vec![
+        answer(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        answer(json!({"note": "a note"})),
+    ]);
+    let claude = LOCAL
+        .replace(
+            "provider: openai url: \"URL\"",
+            &format!("provider: anthropic url: \"{url}\""),
+        )
+        .replace("MODE", "thinking: low");
+    let r = Engine::live(&accepted(&claude))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen[0].get("tools").is_none(),
+        "no tool is sent: {}",
+        seen[0]
+    );
+    let shape = &seen[0]["output_config"]["format"];
+    assert_eq!(shape["type"], "json_schema");
+    assert_eq!(shape["schema"]["additionalProperties"], false);
+    let fact = &shape["schema"]["properties"]["fact"];
+    assert_eq!(fact["additionalProperties"], false);
+    assert_eq!(fact["required"], json!(["text", "quote"]));
+    // The effort asked for rides in the same object.
+    assert_eq!(seen[0]["output_config"]["effort"], "low");
+    // A bound the API does not take is not sent; the engine holds it.
+    let note = &seen[1]["output_config"]["format"]["schema"]["properties"]["note"];
+    assert_eq!(*note, json!({"type": "string"}));
+    assert!(seen[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Hand in `fact` when it is ready, and nothing else."));
+}
+
+#[test]
+fn a_server_that_refuses_the_shape_is_handed_the_tool_from_then_on() {
+    let call = |args: Value| {
+        json!({"content": [{"type": "tool_use", "id": "c1", "name": "submit", "input": args}],
+            "stop_reason": "tool_use", "usage": {"input_tokens": 9, "output_tokens": 4}})
+    };
+    let (url, seen) = model_server(vec![
+        json!({"refuse": 400, "error": {"message": "output_config: Extra inputs are not permitted"}}),
+        call(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        call(json!({"note": "a note"})),
+    ]);
+    let claude = LOCAL
+        .replace(
+            "provider: openai url: \"URL\"",
+            &format!("provider: anthropic url: \"{url}\""),
+        )
+        .replace("MODE", "");
+    let r = Engine::live(&accepted(&claude))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.len(),
+        3,
+        "asked once under the shape, then by the tool"
+    );
+    assert!(seen[0].get("output_config").is_some());
+    for later in &seen[1..] {
+        assert!(later.get("output_config").is_none(), "{later}");
+        assert_eq!(later["tools"][0]["name"], "submit");
+    }
+}
+
+/// Claude Haiku 5.5 declined, as "reasoning_extraction", three runs in five
+/// of a task whose shape had a field named `thoughts`; asked for the same
+/// result through the tool, it declined none in five.
+#[test]
+fn a_shape_the_model_declines_to_answer_under_is_asked_for_through_the_tool() {
+    let call = |args: Value| {
+        json!({"content": [{"type": "tool_use", "id": "c1", "name": "submit", "input": args}],
+            "stop_reason": "tool_use", "usage": {"input_tokens": 9, "output_tokens": 4}})
+    };
+    let (url, seen) = model_server(vec![
+        json!({"content": [], "stop_reason": "refusal", "stop_details": {"category": "reasoning_extraction"}}),
+        call(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        json!({"content": [{"type": "text", "text": "{\"note\": \"a note\"}"}], "stop_reason": "end_turn"}),
+    ]);
+    let claude = LOCAL
+        .replace(
+            "provider: openai url: \"URL\"",
+            &format!("provider: anthropic url: \"{url}\""),
+        )
+        .replace("MODE", "");
+    let r = Engine::live(&accepted(&claude))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert!(seen[0].get("output_config").is_some());
+    assert_eq!(seen[1]["tools"][0]["name"], "submit");
+    // Another task, another shape: it is asked for under its own.
+    assert!(seen[2].get("tools").is_none(), "{}", seen[2]);
+}
+
+// ------------------------------------------------- nothing in silence
+
+const MEMO: &str = r#"
+agent a { provider: http url: "http://agent.invalid" }
+use roles { owner }
+type Kind = "memo" | "letter"
+type Note { title: Text, body: Text, kind: Kind }
+"#;
+
+fn ran(p: &Program, journal: &str, value: Value) -> spina::Run {
+    let mut host = Fixed(value, 0);
+    Engine::new(p, &mut host)
+        .journal(journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap()
+}
+
+fn last_event(journal: &str) -> Value {
+    let text = std::fs::read_to_string(journal).unwrap();
+    serde_json::from_str(text.lines().last().unwrap()).unwrap()
+}
+
+fn a_note() -> Value {
+    json!({"title": "On time", "body": "The train left on time, as it does.", "kind": "memo"})
+}
+
+#[test]
+fn a_run_says_which_texts_no_check_of_their_task_read() {
+    // The title is held to three words; nothing reads the body. The run
+    // ends done, as it would on any body at all, and says so.
+    let p = accepted(
+        &(MEMO.to_string()
+            + r#"
+workflow main() -> Note {
+  agent: a
+  task write -> note: Note {
+    goal: "Write the note"
+    ensure note.title.words <= 3   else "a title of three words at most"
+  }
+  ensure note.exists
+  return note
+}"#),
+    );
+    let j = scratch("unchecked.jsonl");
+    let r = ran(&p, &j, a_note());
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(
+        r.unchecked,
+        vec![spina::unchecked::Unchecked {
+            place: "main/write".into(),
+            texts: vec!["note.body".into()],
+            times: 1,
+        }]
+    );
+    // It is in the run's record, with its result: a reader of the journal
+    // alone knows what "done" did not cover.
+    let end = last_event(&j);
+    assert_eq!(end["kind"], "run.done");
+    assert_eq!(
+        end["data"]["unchecked"],
+        json!([{"task": "main/write", "texts": ["note.body"], "times": 1}])
+    );
+    // And a caller over the network is told with the result.
+    let told = spina::endpoint::caller_event(&end, "owner").unwrap();
+    assert_eq!(told["type"], "done");
+    assert_eq!(told["unchecked"][0]["texts"], json!(["note.body"]));
+    let lines = spina::unchecked::said(&r.unchecked).join("\n");
+    assert!(lines.contains("main/write  `note.body`"), "{lines}");
+    assert!(lines.contains("no check of its task read"), "{lines}");
+}
+
+#[test]
+fn a_run_whose_every_text_was_read_says_nothing_more_than_done() {
+    for held in [
+        // A check reads what the body says.
+        r#"ensure note.body.contains("train")"#,
+        // A model was asked about it.
+        r#"ensure judge "the body is about a train""#,
+        // The program says the body is free.
+        "unchecked: ok",
+    ] {
+        let p = accepted(
+            &(MEMO.to_string()
+                + &format!(
+                    r#"
+workflow main() -> Note {{
+  agent: a
+  task write -> note: Note {{
+    goal: "Write the note"
+    ensure note.title.words <= 3
+    {held}
+  }}
+  ensure note.exists
+  return note
+}}"#
+                )),
+        );
+        let j = scratch("held.jsonl");
+        let r = ran(&p, &j, a_note());
+        assert!(
+            matches!(r.outcome, Outcome::Done(_)),
+            "{held}: {:?}",
+            r.outcome
+        );
+        assert!(r.unchecked.is_empty(), "{held}: {:?}", r.unchecked);
+        assert!(last_event(&j)["data"].get("unchecked").is_none(), "{held}");
+        assert!(spina::unchecked::said(&r.unchecked).is_empty());
+    }
+    // `unchecked: ok` is the one thing to say there.
+    refused(
+        &(MEMO.to_string()
+            + r#"
+workflow main() -> Text {
+  agent: a
+  task write -> line: Text { goal: "A line" unchecked: maybe ensure line.exists }
+  ensure line.exists
+  return line
+}"#),
+        "`unchecked: ok` is the one thing to say",
+    );
+}
+
+#[test]
+fn a_check_that_reads_nothing_of_a_text_does_not_hold_it() {
+    // `line.exists` and `line.len > 0` are passed by any text: written in
+    // full or left to the short form, the run says the same of them.
+    for check in ["ensure line.exists", "ensure line.len > 0"] {
+        let p = accepted(
+            &(MEMO.to_string()
+                + &format!(
+                    r#"
+workflow main() -> List<Text> {{
+  agent: a
+  lines = for x in ["a", "b", "c"] {{
+    task say -> line: Text {{ goal: "A line about {{x}}" {check} }}
+    yield line
+  }}
+  ensure lines.len == 3
+  return lines
+}}"#
+                )),
+        );
+        let j = scratch("loop.jsonl");
+        let r = ran(&p, &j, json!("Trains leave on time."));
+        assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+        // One place for the three items, and how many results that was.
+        assert_eq!(
+            r.unchecked,
+            vec![spina::unchecked::Unchecked {
+                place: "main/say[]".into(),
+                texts: vec!["line".into()],
+                times: 3,
+            }],
+            "{check}"
+        );
+        let lines = spina::unchecked::said(&r.unchecked).join("\n");
+        assert!(lines.contains("main/say[]  `line`  (3 results)"), "{lines}");
+    }
+}
+
+#[test]
+fn what_was_taken_unread_before_a_pause_is_still_said_at_the_end() {
+    // The first task ends in one process and the second in another: the
+    // run's last word covers both, read from its journal.
+    let p = three_steps("second goal", "first goal");
+    let j = scratch("unchecked-resumed.jsonl");
+    let r = ran(&p, &j, json!("v"));
+    assert!(matches!(r.outcome, Outcome::Waiting));
+    assert!(
+        r.unchecked.is_empty(),
+        "a run that has not ended says nothing yet"
+    );
+    spina::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    let r = ran(&p, &j, json!("w"));
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let places: Vec<(&str, &[String])> = r
+        .unchecked
+        .iter()
+        .map(|u| (u.place.as_str(), u.texts.as_slice()))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("main/first", &["a".to_string()][..]),
+            ("main/second", &["b".to_string()][..])
+        ]
+    );
+    // A failed run says why it failed, and nothing of this.
+    let p = accepted(&program(
+        r#"
+  task t -> out: Text { goal: "g" tools: [] ensure out == "never" }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("unchecked-failed.jsonl");
+    let r = ran(&p, &j, json!("v"));
+    assert!(!matches!(r.outcome, Outcome::Done(_)));
+    assert!(r.unchecked.is_empty());
+}
+
+#[test]
+fn the_command_says_it_beside_the_result_and_fails_on_request() {
+    let (url, _) = model_server(vec![said(r#"{"answer": "Trains leave on time."}"#)]);
+    let dir = std::env::temp_dir().join(format!("spina-unchecked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |body: &str| {
+        std::fs::write(
+            dir.join("main.spina"),
+            format!(
+                "agent small {{ provider: openai url: \"{url}\" model: \"tiny\" tool_calls: json }}\n\nmain() {{\n  {body}\n}}\n"
+            ),
+        )
+        .unwrap();
+    };
+    write("return task \"A line about trains\"");
+    let at = dir.to_string_lossy().to_string();
+    let spina = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).to_string(),
+            String::from_utf8_lossy(&o.stderr).to_string(),
+        )
+    };
+    // The result alone on the output, and what nothing read beside it.
+    let (code, out, err) = spina(&["run", &at, "--quiet", "yes"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(out.trim(), "Trains leave on time.");
+    assert!(err.contains("-- taken as handed in"), "{err}");
+    assert!(err.contains("main/answer  `answer`"), "{err}");
+    // Said after the result when the run is followed.
+    let (code, out, _) = spina(&["run", &at]);
+    assert_eq!(code, Some(0));
+    let done = out.find("-- done").unwrap();
+    let taken = out.find("-- taken as handed in").unwrap();
+    assert!(done < taken, "{out}");
+    // For whoever reads the exit code alone.
+    let (code, _, _) = spina(&["run", &at, "--quiet", "yes", "--unchecked", "fail"]);
+    assert_eq!(code, Some(4));
+    let (code, out, err) = spina(&["run", &at, "--unchecked", "maybe"]);
+    assert_ne!(code, Some(0));
+    assert!(
+        format!("{out}{err}").contains("--unchecked takes"),
+        "{out}{err}"
+    );
+    // Before any run: the analyzer says it of a task that writes no check,
+    // and `explain` says what the engine will do about it.
+    let (code, out, _) = spina(&["analyze", &at]);
+    assert_eq!(code, Some(0), "a warning, not an error");
+    assert!(
+        out.contains("warning[unchecked]: task `answer` writes no check"),
+        "{out}"
+    );
+    let (code, _, _) = spina(&["analyze", &at, "--deny", "warnings"]);
+    assert_eq!(code, Some(1));
+    let (_, out, _) = spina(&["explain", &at, "--unsaid", "yes"]);
+    assert!(
+        out.contains("a run says at its end that no check read it"),
+        "{out}"
+    );
+    // Held, or meant: nothing more is said.
+    for body in [
+        "return task \"A line about trains\" { ensure answer.contains(\"Trains\") }",
+        "return task \"A line about trains\" { unchecked: ok }",
+    ] {
+        write(body);
+        let (code, out, err) = spina(&["run", &at, "--quiet", "yes", "--unchecked", "fail"]);
+        assert_eq!(code, Some(0), "{body}: {out}{err}");
+        assert!(!err.contains("taken as handed in"), "{body}: {err}");
+        let (_, out, _) = spina(&["analyze", &at]);
+        assert!(!out.contains("warning[unchecked]"), "{body}: {out}");
+    }
+}
+
+#[test]
+fn a_value_that_cannot_be_worked_out_in_a_text_is_an_error_not_a_blank() {
+    // The sixth item of a list of two, in a goal: the model was sent
+    // "About {?}" and the run went on. It is an attempt that failed, for
+    // that reason, and no model is asked.
+    let p = accepted(&program(
+        r#"
+  let xs = ["one", "two"]
+  task t -> out: Text { goal: "About {xs.at(6)}" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("unworked-goal.jsonl");
+    let mut host = Fixed(json!("v"), 0);
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(!matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(
+        host.1, 0,
+        "no model is asked about a goal with a hole in it"
+    );
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert!(
+        text.contains("the goal of task `t` holds a value that cannot be worked out"),
+        "{text}"
+    );
+    assert!(!text.contains("{?}"), "{text}");
+
+    // What an agent is told, what a judge is asked, a line said and the
+    // reason of a `fail` are held the same way.
+    for (body, said) in [
+        (
+            r#"  let xs = ["one", "two"]
+  task t -> out: Text { goal: "g" system: "For {xs.at(6)}" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+            "the `system` of task `t` holds a value that cannot be worked out",
+        ),
+        (
+            r#"  let xs = ["one", "two"]
+  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 ensure judge "about {xs.at(6)}" }
+  ensure out.exists
+  return out"#,
+            "what this `judge` is asked holds a value that cannot be worked out",
+        ),
+        (
+            r#"  let xs = ["one", "two"]
+  say "third: {xs.at(6)}"
+  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
+  ensure out.exists
+  return out"#,
+            "this `say` holds a value that cannot be worked out",
+        ),
+        (
+            r#"  let xs = ["one", "two"]
+  task t -> out: Text { goal: "g" tools: [] ensure out.len > 0 }
+  if n == 1 { fail "no {xs.at(6)}" }
+  ensure out.exists
+  return out"#,
+            "the reason of this `fail` holds a value that cannot be worked out",
+        ),
+    ] {
+        let p = accepted(&program(body));
+        let j = scratch("unworked.jsonl");
+        let r = ran(&p, &j, json!("v"));
+        assert!(
+            !matches!(r.outcome, Outcome::Done(_)),
+            "{said}: {:?}",
+            r.outcome
+        );
+        let text = std::fs::read_to_string(&j).unwrap();
+        assert!(text.contains(said), "{said}\n{text}");
+        assert!(!text.contains("{?}"), "{said}\n{text}");
+    }
+}
+
+/// A host whose handlers fail: the application's own code, down.
+struct Down(Fixed);
+
+impl Host for &mut Down {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        self.0.turn(req)
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        self.0.tool_spec(full)
+    }
+    fn tool(&mut self, f: &str, a: &Value) -> Result<Value, String> {
+        self.0.tool(f, a)
+    }
+    fn judge(&mut self, a: &spina::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
+        self.0.judge(a, t, p, o)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Err("the mail server did not answer".into())
+    }
+}
+
+#[test]
+fn a_handler_that_failed_on_the_way_is_said_at_the_end() {
+    let p = accepted(&program(
+        r#"
+  on finalize { call on_end }
+  task t -> out: Text { goal: "g" tools: [] ensure out == "v" }
+  ensure out.exists
+  return out"#,
+    ));
+    let j = scratch("handler-down.jsonl");
+    let mut host = Down(Fixed(json!("v"), 0));
+    let r = Engine::new(&p, &mut host)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    // The run is done: its result does not rest on the handler.
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    assert_eq!(
+        r.handlers_failed,
+        vec![(
+            "on_end".to_string(),
+            "the mail server did not answer".to_string()
+        )]
+    );
+    let lines = spina::unchecked::handlers_said(&r.handlers_failed).join("\n");
+    assert!(
+        lines.contains("the application's `on_end` failed while the run went on: the mail server did not answer"),
+        "{lines}"
+    );
+    // Its one text is held to a value: nothing was taken unread.
+    assert!(r.unchecked.is_empty(), "{:?}", r.unchecked);
 }
 
 // --------------------------------------------- what the spec still owed

@@ -2969,7 +2969,23 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // What the engine tells a task beside its goal, the goal may say
+        // itself, by name: `{checks}`, the task's checks in words, and
+        // inside a `repeat` `{rounds}`, what the loop aims for and what the
+        // rounds before handed in. A value of the program's that has one
+        // of these names is that value, as anywhere.
+        let mut said = HashSet::new();
+        for (name, there) in [
+            ("checks", !t.ensures.is_empty()),
+            ("rounds", scopes.iter().any(|sc| sc.contains("round"))),
+        ] {
+            if there && !scopes.iter().any(|sc| sc.contains(name)) {
+                said.insert(name.to_string());
+            }
+        }
+        scopes.push(said);
         self.parts(&t.goal, scopes, t.line);
+        scopes.pop();
         if let Some(s) = &t.system {
             self.parts(s, scopes, t.line);
         }

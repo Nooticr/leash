@@ -83,9 +83,21 @@ const AGENT: [&str; 17] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 13] = [
-    "label", "by", "system", "goal", "tools", "requires", "reads", "autonomy", "fix", "example",
-    "empty", "ensure", "on",
+const TASK: [&str; 14] = [
+    "label",
+    "by",
+    "system",
+    "goal",
+    "tools",
+    "requires",
+    "reads",
+    "autonomy",
+    "fix",
+    "example",
+    "empty",
+    "unchecked",
+    "ensure",
+    "on",
 ];
 
 /// What is said of a failure, and around a step.

@@ -27,7 +27,7 @@ workflow main(
   agent: writer
 
   task plan -> approaches: List<Approach> {
-    goal: "Break this task down into 2-3 distinct approaches, each a style and the guidelines to write in it. Task: {job}, for {audience}."
+    goal: "Break this task down into 2-3 distinct approaches, each a style and the guidelines to write in it. Task: {job}, for {audience}.\nIt is accepted only if:\n{checks}"
     ensure approaches.len >= 2 && approaches.len <= 3                           else "two or three approaches"
     ensure approaches.map(a => a.style.lower).unique.len == approaches.len      else "each style once"
     ensure approaches.all(a => a.style.words <= 4)                              else "a style is a word or a few"
@@ -44,7 +44,7 @@ workflow main(
 
   pieces = for approach in approaches {
     task write -> text: Text {
-      goal: "{job}, for {audience}. It names each of these features: {features.join(", ")}. Style: {approach.style}. Guidelines: {approach.guidelines}"
+      goal: "{job}, for {audience}. It names each of these features: {features.join(", ")}. Style: {approach.style}. Guidelines: {approach.guidelines}\nIt is accepted only if:\n{checks}"
       ensure text.words >= 40                                       else "a description, not a line"
       ensure text.words <= 300                                      else "at most three hundred words"
       ensure features.all(f => text.lower.contains(f.lower))        else "it names every feature: {features.join(", ")}"

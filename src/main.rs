@@ -26,6 +26,7 @@ const USAGE: &str = "spina: a workflow language for agents
                                        default: the run is then kept under .spina/runs
                                        and its questions are answered right there), or
                                        one line an event
+                [--unchecked fail]     end in failure (4) when the run took a text no check read
                 [--background yes]     start it and return at once
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
@@ -1157,6 +1158,12 @@ test "it greets whoever it is given" {
 "#;
 
 fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Result<i32, String> {
+    if !matches!(
+        flags.get("unchecked").map(String::as_str),
+        None | Some("say" | "fail")
+    ) {
+        return Err("--unchecked takes `say` (the default) or `fail`".into());
+    }
     let program = load(path)?;
     // After the program: a workflow's name, and inputs written `name=value`.
     let mut named = flags.get("workflow").cloned();
@@ -1387,6 +1394,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 role,
                 &run,
                 keyboard.as_ref(),
+                flags.get("unchecked").is_some_and(|u| u == "fail"),
             )?;
             match code {
                 // Answered here: the run goes on, in this same view, which
@@ -1402,6 +1410,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 Some(code) => return Ok(code),
             }
         }
+        // The application's own code that failed on the way: the run went
+        // on, and whoever reads its end alone is told. With --quiet the
+        // output is what the program says, and this is said beside it.
+        let aside = |line: String| {
+            if quiet {
+                eprintln!("{line}");
+            } else {
+                println!("{line}");
+            }
+        };
+        let handlers = spina::unchecked::handlers_said(&run.handlers_failed);
         return match run.outcome {
             Outcome::Done(v) => {
                 let shown = match &v {
@@ -1413,7 +1432,16 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 } else {
                     println!("-- done\n{shown}");
                 }
-                Ok(0)
+                // What "done" does not cover. With --quiet the result alone
+                // is on the output, and this is said beside it.
+                handlers.into_iter().for_each(aside);
+                spina::unchecked::said(&run.unchecked)
+                    .into_iter()
+                    .for_each(aside);
+                match flags.get("unchecked").map(String::as_str) {
+                    Some("fail") if !run.unchecked.is_empty() => Ok(4),
+                    _ => Ok(0),
+                }
             }
             Outcome::Waiting => {
                 println!("-- waiting for a human");
@@ -1424,10 +1452,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             }
             Outcome::Failed(m) => {
                 println!("-- failed: {m}");
+                handlers.into_iter().for_each(aside);
                 Ok(1)
             }
             Outcome::Cancelled(who) => {
                 println!("-- {}", who.told());
+                handlers.into_iter().for_each(aside);
                 Ok(3)
             }
         };
@@ -1444,6 +1474,7 @@ fn told_in_tree(
     role: &str,
     run: &spina::Run,
     keyboard: Option<&spina::view::Keyboard>,
+    unchecked_fail: bool,
 ) -> Result<Option<i32>, String> {
     const DIM: &str = "\x1b[2m";
     const BOLD: &str = "\x1b[1m";
@@ -1459,6 +1490,13 @@ fn told_in_tree(
                 "{BOLD}played{OFF}   {} of {} planned step(s)",
                 a.done, a.planned
             );
+        }
+    };
+    // What the end alone does not say: the application's code that failed
+    // on the way, and the texts no check read.
+    let handlers = || {
+        for line in spina::unchecked::handlers_said(&run.handlers_failed) {
+            println!("{line}");
         }
     };
     println!();
@@ -1480,12 +1518,21 @@ fn told_in_tree(
                 );
             }
             println!();
+            handlers();
+            for line in spina::unchecked::said(&run.unchecked) {
+                println!("{line}");
+            }
             played();
             kept("kept");
-            Ok(Some(0))
+            Ok(Some(if unchecked_fail && !run.unchecked.is_empty() {
+                4
+            } else {
+                0
+            }))
         }
         Outcome::Failed(m) => {
             println!("\x1b[31m✗ {m}{OFF}");
+            handlers();
             println!();
             kept("kept");
             if let Some(j) = journal {
@@ -1498,6 +1545,7 @@ fn told_in_tree(
         }
         Outcome::Cancelled(who) => {
             println!("■ {}", who.told());
+            handlers();
             kept("kept");
             Ok(Some(3))
         }
@@ -1897,6 +1945,9 @@ fn cmd_status(
     }
     if s["cancelling"] == true {
         println!("told to stop: whoever plays it stops before its next step");
+    }
+    for line in spina::unchecked::said(&spina::unchecked::from_json(&s["unchecked"])) {
+        println!("{line}");
     }
     let c = &s["cost"];
     if c.is_object() {

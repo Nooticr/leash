@@ -1,0 +1,22 @@
+[
+  {"about": "route", "q": "The model is asked which team should answer a ticket and replies \"sales\". What happens next, step by step, until the run ends if it keeps replying \"sales\"?",
+   "key": "refused: not one of the four teams; asked again; three attempts in all; then the owner is told \"A ticket was not answered\" and the run fails"},
+  {"about": "route", "q": "The reply to a ticket comes back 450 words long, then 450 words again, then 380 words and otherwise right. What does the caller get?",
+   "key": "the third reply, with its team: three attempts are allowed"},
+  {"about": "route", "q": "Before its FIRST attempt at the reply, is the model told that the reply must be at most four hundred words? Say where you read it.",
+   "key": "yes: the checks are said in words before the first answer (held.py's ask; the engine, for Spina)"},
+  {"about": "any", "q": "When an answer is refused, what exactly is the model told on its next attempt?",
+   "key": "the reason: the words of each check that failed (or that it was not the type asked for)"},
+  {"about": "parallel", "q": "How many stakeholder groups are analysed at the same time, and in what order do the results come back?",
+   "key": "three at a time; in the order of the list of groups, whichever ends first"},
+  {"about": "parallel", "q": "One group's analysis is refused on every attempt. What does the caller of the workflow get, and are groups that had not started yet still analysed?",
+   "key": "the run fails and the owner is told \"A stakeholder group was not analysed\"; no new group begins"},
+  {"about": "evaluator", "q": "What is the largest number of times the model can be asked in one run of the evaluator workflow?",
+   "key": "eight: four rounds, two attempts a round (retry 1)"},
+  {"about": "evaluator", "q": "On round 2, what does the model know about round 1?",
+   "key": "the code round 1 handed in and what the tests said of it (and which round this is, of four)"},
+  {"about": "chain", "q": "The report says \"Customer churn decreased to 5% from 8%\" and its title is \"Q3 Performance Summary\". The model hands in a metric named \"churn reduction\" with value 3. Is it accepted? Why?",
+   "key": "no: 3 is not a number the report gives (the 3 of \"Q3\" does not count, numbers are whole words); refused and asked again"},
+  {"about": "orchestrator", "q": "The plan comes back with four approaches. What happens?",
+   "key": "refused (two or three approaches), asked again; three attempts in all, then the owner is told and the run fails"}
+]

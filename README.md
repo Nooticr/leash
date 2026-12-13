@@ -252,7 +252,10 @@ and it ends `cancelled`, which is neither `done` nor `failed` (SPEC §11).
    written as a call (`let x = task "..."`) is held to its type and to having
    something in it, and reported as held to nothing more. A result that is
    the task said again is refused by the engine, and `spina test` says which
-   wrong results the checks of each task would still let through.
+   wrong results the checks of each task would still let through. A run
+   that ends `done` on a text no check of its task read says so at its
+   end, names the text, and fails on request (`--unchecked fail`); the one
+   way to silence that is a line of the program, `unchecked: ok`.
 3. **Nothing is skipped without a person knowing.** A failure retries, then
    notifies or asks a declared role. The compiler refuses an `on fail` that
    tells nobody; where a program writes none, a task is tried three times,
@@ -395,7 +398,10 @@ told. Braces after the goal take what any task takes (`tools`, `ensure`,
 the lines of their Python ([`compare/`](compare/README.md)); played for
 real they were as wrong as the Python where nothing checks a result, and
 said so no more than it does. Short is for starting; what holds a result is
-still an `ensure`.
+still an `ensure`. The same page has the other face-off: the checks
+written in Python by hand, on Claude Haiku 5.5. It does as well to one run
+in twenty-five, in as many lines and a helper of 58; what the language
+spares is the helper and what its first version got wrong.
 
 **Large texts** (SPEC §6, [`examples/report`](examples/report/main.spina)). A
 long prompt is a text between three quotes, indented with the code and
@@ -436,6 +442,11 @@ word, the shape the model is held to, and what a refusal adds to the next
 attempt. It begins with what the program leaves to the engine and no line
 of it says: who does a task, what holds its result, what happens when it
 fails, what a loop tells its tasks (`--unsaid yes` for that part alone).
+What the engine adds after a goal, the goal may say itself: `{checks}` is
+the list its result is held to and, in a `repeat`, `{rounds}` what the
+loop aims for with what the earlier rounds handed in. Each is put where
+the goal names it, and a reader of the file alone then knows what the
+model is told.
 
 **Values with a shape** (SPEC §5, [`examples/triage`](examples/triage/main.spina)).
 Four things borrowed from Rust, for the part of a program that works values
@@ -962,6 +973,7 @@ SPEC §14 has the full list.
 | [`examples/welcome`](examples/welcome/) | the same note with a hosted model and a person's yes |
 | [`examples/chain`](examples/chain/) | three calls in a row, in three lines: the short way to ask an agent |
 | [`examples/report`](examples/report/) | large texts: a document read in pieces, a prompt kept in a file, a report held to its plan |
+| [`examples/brief`](examples/brief/) | a brief from a page of notes: facts read, a plan, sections written side by side, a lead and a title. Eight model calls, the program played and killed for real in `compare/` |
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
@@ -990,7 +1002,7 @@ SPEC §14 has the full list.
 | `src/offers.rs` | what could be written at a place (completion) |
 | `src/testing.rs` | the tests written in Spina |
 | [`stress/`](stress/README.md) | the test bench for real models, and its results |
-| [`compare/`](compare/README.md) | five published agent workflows in three versions (the published Python, Spina's short forms, Spina with checks), each played for real and marked the same way; and what readers new to the language could and could not read in it |
+| [`compare/`](compare/README.md) | five published agent workflows in four versions (the published Python, Spina's short forms, Python with checks, Spina with checks), each played for real on two models and marked the same way: what was right, what it cost, and what readers new to the language could and could not read in it |
 | [`editors/vscode`](editors/vscode/) | syntax colouring and the file icon |
 
 ```bash

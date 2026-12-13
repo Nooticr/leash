@@ -7,19 +7,25 @@ router, an evaluator with its optimizer, an orchestrator with its workers.
 They are what people copy when they start, which is why they are the ones
 compared. Each is written again in `spina/`, with a test that needs no model.
 
-**What was played.** Three versions of each workflow, each five times or
-more, for real, on the same model run on this machine (Qwen2.5 3B, on a processor):
+**What was played.** Each workflow in several versions, each five times or
+more, for real, on two models: a small one run on this machine (Qwen2.5 3B,
+on a processor), then Claude Haiku 5.5 through Anthropic's API.
 
 - the **published Python**, its code cells run unchanged, with the model
-  call sent to that model ([`harness/util.py`](harness/util.py));
+  call sent to the model played ([`harness/util.py`](harness/util.py));
 - the same notebooks **in Spina's short forms** (`spina-short/`): the same
   prompts and no check added, which is what the language gives before
   anyone thinks about checks;
-- the Spina programs **that hold their results** (`spina/`).
+- the Spina programs **that hold their results** (`spina/`);
+- on the second model, **the same checks written in Python**
+  (`python-held/`): the face-off the first three columns do not give,
+  since they compare a language that checks with code that does not.
 
-The marks are computed from each result by one program for the three
+The marks are computed from each result by one program for every version
 ([`harness/score.py`](harness/score.py)); no model is asked and nobody's
 taste is.
+
+**On the small model:**
 
 | | Published Python | Spina, short forms | Spina, held |
 |---|---|---|---|
@@ -52,11 +58,52 @@ What the three columns say, in short:
   words, which mended the ticket about a wrong charge (3 in 5, then 5 in 5)
   and not the login one (0 in 5, then 1 in 5). The same prompt, carried
   another way, sorts differently: a short form is not a guarantee of the
-  same answers.
+  same answers. (On the larger model below it sorts every ticket right.)
 - **Only the held versions say when they fail.** The Python was played 35
   times and missed a mark 23 times; the short forms 30 times, 21 misses
   (the orchestrator's five included, which cannot name features nobody
   sends). Not one of those sixty-five runs said it had failed.
+
+**On Claude Haiku 5.5**, with the checks written in Python too (five runs a
+cell; "right" is every mark at once):
+
+| | Published Python | Spina, short forms | Python, held | Spina, held |
+|---|---|---|---|---|
+| `chain` | 5 in 5 | 5 in 5 | 5 in 5 | 5 in 5 |
+| `parallel` | 5 in 5 | 5 in 5 | 5 in 5 | 5 in 5 |
+| `route` | 3 in 5, 2 wrong without a word | 5 in 5 | 2 in 5 as first written, then 4 in 5; **the others said they had failed** | 5 in 5 |
+| `evaluator` | 5 in 5, in six to twelve calls | 5 in 5 | 5 in 5, in one call | 5 in 5, in one call |
+| `orchestrator` | 0 in 5: never the three features, **5 wrong without a word** | 0 in 5, for the same reason | 5 in 5 | 5 in 5 |
+| a run of each, in all | 26 calls, 117 s | 22 calls, 72 s | 17 calls, 60 s | 17 calls, 48 s |
+
+What the larger model changes, in short (the section
+[on Claude Haiku 5.5](#measured-on-a-larger-model-with-the-checks-written-in-python-too)
+has the detail):
+
+- **Most of what the small model got wrong, this one gets right with no
+  check at all.** The chain is sorted, the tags are written, every ticket
+  goes to its team. What is left is what no model can mend: the published
+  orchestrator still sends no feature to anyone, and nothing notices.
+- **With the same checks, Python does about as well as Spina.** 24 runs
+  right in 25 against 25 in 25, and the one that was not right said so. The
+  five workflows are the same size in both (171 lines against 161); the
+  Python adds a helper of 58 lines, which a team writes once.
+- **What the helper cost to get right is what the engine already does.**
+  As first written it told the model its checks only after a refusal, and
+  the router failed three runs in five on a limit of four hundred words.
+  Saying the checks before the first answer, as the engine does, mended
+  most of it. It was found by playing it for real, not by reading it.
+- **The file alone was not enough to read a Spina program right; it now
+  says the two things readers got wrong.** Readers who had never seen the
+  language answered ten questions on the held versions: ten right from the
+  Python, eight from the Spina file, and the two they got wrong they did
+  not flag as guesses. The goals now write `{checks}` and `{rounds}` where
+  the engine puts them: three new readers answered both right from the
+  file, and marked as guesses only how the list is worded.
+- **What a helper of 58 lines does not do** was tried ten times on a
+  workflow of eight calls (`examples/brief`): each run killed at a
+  different step and started again went on from its journal, ended right,
+  and asked for no task already done.
 
 ## What the published code lets through
 
@@ -77,7 +124,7 @@ The last one is worth a second look: the example asks for a description for
 insulated, lifetime warranty", and neither the audience nor one feature is
 in any prompt. Nothing fails. The newcomer below found it by reading too.
 
-## Measured: the published Python, for real
+## Measured: the published Python, for real (small model)
 
 `harness/run_original.py` executes the notebooks' code cells as they are
 published; `util.py` is the only stand-in (the same two functions, the model
@@ -135,7 +182,7 @@ A task that cannot meet its checks is tried again with what was refused and
 what was measured, then fails: the owner is told, and the run does not end
 as if it had worked.
 
-## Measured: the Spina side, for real
+## Measured: the Spina side, for real (small model)
 
 Qwen2.5 3B (`hub::text::qwen_3b`), served by the engine on four processor
 cores, five runs a workflow. The marks are computed by
@@ -204,7 +251,7 @@ Also seen on the way:
   in five, and the second once. Each run took one or two model calls and
   twenty-three seconds.
 
-## Measured: the same notebooks in the short forms
+## Measured: the same notebooks in the short forms (small model)
 
 `spina-short/` holds the three notebooks as they are published: the same
 prompts, the same examples, no check added. A call is a line
@@ -255,6 +302,270 @@ No answer was refused in any of these runs: nothing was there to refuse it.
   "account" and this one does not was not found. One run in five right on
   the three tickets, and nothing in the program to say so: this is what an
   unchecked router is.
+
+## Measured on a larger model, with the checks written in Python too
+
+Claude Haiku 5.5 through Anthropic's API, five runs a workflow and a
+version. The published code calls it as its own `util.py` does
+(`client.messages.create`, 4096 tokens an answer), less the
+`temperature=0.1` the current models refuse; the Spina programs are given an
+agent of `provider: anthropic` with the same model and the same room. The
+model thinks as much as it chooses to on both sides. `harness/batch.py`
+does both from the model's name.
+
+### The published Python and the short forms
+
+| Workflow | Published Python: right, of 5 | Short forms: right, of 5 |
+|---|---|---|
+| `chain` | 5 | 5 |
+| `parallel` | 5 | 5 |
+| `route` (3 tickets a run) | 3, **2 wrong without a word** | 5 |
+| `evaluator` | 5 | 5 |
+| `orchestrator` | 0, **5 wrong without a word** | 0, **5 wrong without a word** |
+
+- **`route`**: every ticket to the right team in both. Three replies in
+  fifteen of the Python open with `**Account Support Response:**`, in bold,
+  where the team's first rule gives the words to begin with; the short
+  forms' replies come back as a value, not as a page of chat, and all
+  fifteen open as asked.
+- **`evaluator`**: right five times in five, at a price. Three of the five
+  runs began on an answer the API's safeguard declined (the prompt asks the
+  model for its `<thoughts>`); the code reads the text of an answer and
+  nothing else, took the empty text as the code, and had it judged: FAIL,
+  on to the next round. Where the first code was right (it passes
+  `check_stack.py`), the judging call asked for improvements two times,
+  then four, before it said PASS. Six to twelve calls and 33 seconds a
+  run; in the two runs that began on code, that code was already right.
+- **`orchestrator`**: three pieces every time, each description still
+  reaching its worker as `>Write a precise, technical version…<`, and not
+  one piece in fifteen with the three features, which no prompt holds. One
+  piece is 35 words long. Nothing fails. The short form has the same prompts
+  and the same result.
+
+So on this model the first two columns differ by the bold headings alone.
+Seven runs in twenty-five of the Python miss a mark and five of the short
+forms; not one says so.
+
+### The same checks, written in Python
+
+[`python-held/`](python-held/) is the five workflows with what the held
+Spina programs have: a type for each result (pydantic), the same checks
+with the same words, three attempts, the reason given back after a
+refusal, the owner told and an exception raised when nothing passes, the
+parallel map three at a time, the evaluator a program in a loop of four
+rounds that is told what the tests said. One helper carries it
+([`held.py`](python-held/held.py), `ask`); the tests of the Spina programs
+are written again with scripted answers
+([`test_held.py`](python-held/test_held.py)). It was written in one go from
+the Spina programs, which is the easy direction: every check was already
+known to be worth having.
+
+| Workflow | Python held, as first written | Python held, corrected | Spina held |
+|---|---|---|---|
+| `chain` | 5 | 5 | 5 |
+| `parallel` | 5 | 5 | 5 |
+| `route` | 2, **3 said they had failed** | 4, **1 said it had failed** | 5 |
+| `evaluator` | 5 | 5 | 5 |
+| `orchestrator` | 5 | 5 | 5 |
+
+- **Neither held version was ever wrong without saying.** That is the
+  whole difference with the first two columns, and it does not depend on
+  the language.
+- **The first Python helper told the model its checks only after a
+  refusal.** The reply to the login ticket came back 427 words long for a
+  limit of four hundred; told "refused: at most four hundred words", the
+  model wrote 448, then 377. Three runs in five used their three attempts
+  on it and failed. The engine says every check before the first answer
+  (SPEC §11): the held Spina router was refused nothing in fifteen tickets,
+  twice over. The helper now does the same (six lines); a reply was then
+  too long four times, three of them on one ticket, and that run in five
+  still failed.
+- **A typed answer read out of a text can be misread.** One team came back
+  as JSON with something after it, and was refused and asked again. The
+  engine asks for a result under its shape and has nothing to parse.
+- **The held Spina programs refused nine answers in fifty runs** (a piece
+  that did not name the three features five times, guidelines of the wrong
+  length twice, an analysis handed in without its actions twice) and every
+  one was mended within the attempts allowed. The corrected Python refused
+  eight in twenty-five.
+
+### Size, at equal guarantees
+
+Lines of code, comments and blank lines left out:
+
+| | Python, held | Spina, held |
+|---|---|---|
+| the five workflows | 171 | 161 |
+| the helper that asks, checks, asks again and fails aloud | 58 | none: the engine |
+| their tests, no model asked | 80 | 74 |
+| in all | 309 | 235 |
+
+The workflows are the same size. A check is a line in both, a type three or
+four. What the Spina programs do not have is the helper, and the helper is
+where the first version was wrong.
+
+### What a run costs
+
+One run of each of the five workflows, averaged over the five runs of each:
+
+| | Calls | Tokens sent | Tokens answered | Seconds |
+|---|---|---|---|---|
+| Published Python | 26.0 | 10,318 | 27,434 | 117 |
+| Spina, short forms | 22.0 | 13,822 | 11,001 | 72 |
+| Python, held | 17.4 | 4,187 | 12,073 | 60 |
+| Spina, held | 17.0 | 10,253 | 8,534 | 48 |
+
+- **Holding the results is cheaper than not holding them**, in either
+  language: a third of the calls go, and more than half the tokens
+  answered. `chain` asks one question where the notebook asks four, and
+  the evaluator's program says OK to the first code where a model asks for
+  improvements.
+- **Spina sends more tokens than Python for the same call**: 250 to 400
+  more. A result is asked for under its shape, which the API charges about
+  190 tokens for, and the task is worded with what it can read and what it
+  is held to. Before this page the engine handed a result in through a
+  tool, which cost 375 tokens a call on this model: the short chain sent
+  2,977 tokens for the Python's 717, and sends 1,801 now. On the answers
+  it is the other way round: a value handed in is shorter than a page of
+  chat.
+
+Three things were changed in the engine on the way, each with a test:
+
+- A task with no tool of its own is asked of an Anthropic model **under
+  its shape** (a structured answer), not through a tool to hand it in.
+- Where the model **declines to answer under a shape**, the engine asks
+  again through the tool, and keeps to it for that task. Found at once: the
+  short evaluator's result has a field named `thoughts`, and the API's
+  safeguard declined it three runs in five as "reasoning_extraction". The
+  runs said so and failed, which is how it was seen. Through the tool: none
+  declined in ten runs.
+- A text of more than twenty words that a task's goal writes out whole is
+  **sent once**, not twice, to a model paid by the token.
+
+### Read at equal guarantees
+
+Three readers a version (Claude Haiku 5.5, which had seen none of the
+files and no documentation) answered ten questions on what the held
+versions do, and were asked to mark each answer they could not read in the
+files as a guess ([`harness/questions.json`](harness/questions.json), with
+the key; [`harness/readers.py`](harness/readers.py)). The answers were
+marked by the author against the key.
+
+| Given | Right, of 10 | Wrong |
+|---|---|---|
+| the held Python, helper and tests included | 10, 10, 10 | |
+| the held Spina, the files alone | 8, 8 and 7 with one left half open; three to six of each reader's marked as guesses | the same two for the three, **not marked as guesses** |
+| the held Spina and what `spina explain --unsaid yes` prints | 10, 10, 10 | |
+| the held Spina once its goals write `{checks}` and `{rounds}`, the files alone | 10, 10 and 9½ (one half open, marked as a guess); how `{checks}` and `{rounds}` are worded marked as a guess by each | none |
+
+The two the Spina readers got wrong are both things the engine does and
+the file does not say: that the model is told its checks before its first
+answer ("No: the limit appears only in the `ensure`, which runs after the
+answer is written"), and that a round of a `repeat` is told what the round
+before handed in and what was said of it ("Nothing: the header's 'written
+again with the evaluation' is not implemented in the code"). Both readers
+were sure. The Python has the same two behaviours in the helper, where a
+reader can see them.
+
+What the engine tells a task beside its goal, the goal may now say
+itself: `{checks}` is the list its result is held to, and in a `repeat`
+`{rounds}` is what the earlier rounds handed in. The five held programs
+write both, and were read again by three new readers: both questions were
+answered right from the file. What a reader still cannot see is how the
+engine words the list; asked, they said so.
+
+This is the price of what the size table shows: the 58 lines the Spina
+programs do not have are 58 lines their reader does not see. The listing
+`spina explain --unsaid yes` prints is made from the program and the
+engine, so it cannot say something the engine does not do; a helper can be
+read wrong too, but it is there.
+
+### Stopped halfway, and started again
+
+What the helper does not do, tried once. The held orchestrator was started
+with a journal (`spina run … --journal run.jsonl`) and its process killed
+(`kill -9`) once the plan and the first piece were done, while the second
+piece was being written. Started again with the same line, it wrote the
+two pieces left: two calls before the stop, two after, four tasks, and the
+plan and the first piece neither asked for nor paid for again. `spina audit`
+on the journal: `6 of 6 planned step(s) played`.
+
+The held Python killed at the same point keeps nothing: started again, it
+plans again (other approaches, so the piece already written is for
+nothing) and pays for a whole run, 4.6 calls on average. Keeping each
+step's result and reading it back is more Python to write and to get
+right; it was not written here, and its size is not known.
+
+### Ten runs a cell, a workflow of real size, ten crashes
+
+The engine as it stands, and the two held versions, played ten more times
+each on Claude Haiku 5.5, and scored as above:
+
+| | Right on every mark | Said it had failed | Wrong without a word | Tokens sent | Tokens answered | Cost of a run of the five |
+|---|---|---|---|---|---|---|
+| Python, held | 50 in 50 | 0 | 0 | 4,246 | 12,582 | 0.0067 dollar |
+| Spina, held | 50 in 50 | 0 | 0 | 9,716 | 10,470 | 0.0062 dollar |
+
+Spina still reads twice as much and answers less; the two cost about the
+same. Three ways of sending less were tried on the way, and measured: each
+read less and cost more, or let wrong results through (SPEC §11 has the
+table). None was kept.
+
+**A workflow of real size.** [`examples/brief`](../examples/brief/main.spina)
+writes a brief from a page of notes: the facts are read (each figure held
+to the notes, word for word), the brief is planned, its sections written
+three at a time, then a lead and a title; eight calls, five kinds of task,
+every number of the brief held to the notes. Played by
+[`harness/brief.py`](harness/brief.py), which marks the result with no
+model (a title, three or four sections, no number the notes do not give):
+
+| | Runs | Right on every mark | Calls | Refused and asked again | Seconds |
+|---|---|---|---|---|---|
+| played to its end | 10 | 10 | 8.1 | 1 | 31 |
+| killed (`SIGKILL`) after 1 to 6 tasks, then the same line again | 10 | 10 | 8.3 | 4 | 34 |
+
+After each kill the same command went on from the journal: no task done
+before the kill was started again (counted from the journal), `spina
+audit` said `10 of 10 planned step(s) played` every time, and the calls
+of a killed run were those of a whole one. What a kill cut short in the
+middle of a call (a section being written when the process died) was
+asked again: it had not been handed in.
+
+**What a run says it took unread.** No run of the held programs or of the
+brief ended with a text no check of its task read: every task there holds
+its texts. The short forms, which hold nothing but a type, were played ten
+times each again (50 runs): 39 right on every mark, 11 wrong (the
+orchestrator's ten, which cannot name features nobody sends, and one chain
+that dropped a metric). Before this page those eleven ended `done` and said
+nothing more. Now each of the fifty says at its end which texts no check
+read (`chain/values`, `main/plan`, `main/content[]`…), and with
+`--unchecked fail` each ends in failure.
+
+That is all it says: the right runs said it too. The engine cannot tell a
+wrong text from a right one; nothing but a check can. What it no longer
+does is let `done` stand for "looked at": a run that took a text on trust
+says so, in the journal, on the screen and in its exit code when asked,
+and the line goes away only when a check is written or `unchecked: ok`
+says, in the file, that it is meant.
+
+### What the two models say together
+
+- The gap between the published Python and the held Spina **is the
+  checks, not the language**. On a small model it is wide (0 right in 5
+  against 5 in 5 on the chain); on a larger one it narrows to what the
+  notebook never sends and to form. Python with the same checks closes it
+  to one run in twenty-five.
+- What the language adds to "Python with checks" on these five workflows
+  is that the checking is **not written**, and was right the first time
+  where a first helper was not: three runs in twenty-five failed with the
+  first helper and one with the corrected one, none in Spina, and all four
+  said so.
+- What it costs is **tokens sent** (250 to 400 a call) and **a language to
+  know**: two answers in ten read wrong from the file.
+- What it adds beyond these five workflows (a run that survives its
+  process, a person asked in the middle, a tool held to its contract) is
+  **not measured by them**: none of the five needs it. One trial of the
+  first is above.
 
 ## Read by someone who has never seen the language
 
@@ -325,6 +636,10 @@ how long a person takes.
 
 ## Size
 
+Lines as they stand in the files, comments and prompts included (the
+held Python and the held Spina are counted line for line
+[above](#size-at-equal-guarantees)):
+
 | | Published Python | Spina, short forms | Spina, held |
 |---|---|---|---|
 | `chain`, `parallel`, `route` | 198 lines for the three, prompts and data included | 141, and 24 of tests | 68 + 69 + 65, a test in each |
@@ -340,47 +655,77 @@ check on the last).
 
 ## What this does not show
 
-- One model, small, on one machine, five runs a version (ten for two of the
-  Python workflows): enough to see what kind of thing goes wrong, not to
-  give a rate. The published orchestrator gave nothing five times and two
+- Two models, five runs a version on each (ten for two of the Python
+  workflows on the small one, and ten more for the two held versions on
+  the larger): enough to see what kind of thing goes wrong, not to give a
+  rate. The published orchestrator gave nothing five times and two
   pieces five times, on the same model and the same prompt: five runs are
-  few. A larger model writes its tags and sorts its table more often, and
-  the first two columns would look better on it; nothing in them would
-  notice the day it does not.
-- Times are not compared. The Python runs shared the processor with other
-  work.
+  few. One run in five is the whole difference between the held Python and
+  the held Spina.
+- The workflows were chosen, the held versions written (both of them: the
+  Python from the Spina, in an hour) and the readers' answers marked by
+  the author of the language. Nobody else has written a workflow of their
+  own in it and said what it cost them. That is the trial still owed, and
+  nothing on this machine can stand in for it.
+- Times on the small model are not compared: the Python runs shared the
+  processor with other work. On the larger one they are what the API took
+  that day.
 - The marks are the form of a result and what a program can compute of it.
   Whether an analysis is a good one was not judged by anyone.
 - The held versions are not transliterations. `chain` computes what the
   cookbook asks a model for, and `evaluator` tests code where the cookbook
-  has a model give an opinion. The same could be written in Python; the
-  cookbook did not, and nothing asked it to.
+  has a model give an opinion. The held Python does the same.
 - The readers are models. They read Python better than most people and had
   never seen Spina, which is the hard case for it; it is not a study of
   people.
+- The tokens answered include what the model thought before answering,
+  which it chose itself on every side.
 
 ## Run it again
 
 ```bash
 cargo build --release
 spina test compare/spina/route                 # each program's test: no model
+python3 -m pytest compare/python-held          # the same tests of the held Python: no model
 spina explain compare/spina-short/basic        # what the short forms leave to the engine, and send
 python3 compare/harness/batch.py spina qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/batch.py short qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/score.py results.jsonl
 ```
 
-The published side needs the notebooks and a model server:
-`harness/fetch.py` fetches the notebooks and writes their code cells out
-under `.work/orig`, and `harness/util.py` stands in for their `util.py`
-(the same two functions, the model call sent to
-`http://127.0.0.1:18700/v1`, where a `llama-server` has to be serving the
-model). Then:
+The published side needs the notebooks: `harness/fetch.py` fetches them
+and writes their code cells out under `.work/orig`, and `harness/util.py`
+stands in for their `util.py`. On a model of this machine the call is sent
+to `http://127.0.0.1:18700/v1`, where a `llama-server` has to be serving it:
 
 ```bash
 python3 compare/harness/batch.py original qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
 ```
 
+On one of Anthropic's models, every side takes the model's name, and the
+key is read from `ANTHROPIC_API_KEY` (the Python sides need
+`pip install anthropic`):
+
+```bash
+python3 compare/harness/batch.py original claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
+python3 compare/harness/batch.py short    claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
+python3 compare/harness/batch.py held     claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
+python3 compare/harness/batch.py spina    claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
+python3 compare/harness/readers.py unsaid claude-haiku-5-5 3 answers.jsonl   # or `python`, `spina`
+```
+
+Everything played on that model for this page (180 runs, the first
+versions of the helper and of the engine included, and the nine readers)
+took about a million tokens: thirty-two cents. The ten-run series, the
+cuts that were tried, the forty runs of the brief and three more readers
+took 1.4 million more: about fifty cents.
+
+```bash
+python3 compare/harness/brief.py target/release/spina plain  10 brief.jsonl
+python3 compare/harness/brief.py target/release/spina killed 10 brief.jsonl
+```
+
 `harness/run_original.py <cells directory> <workflow>` plays one published
 workflow once and prints what it gave as one line, each raw answer of the
-model included.
+model included; `harness/run_held.py <workflow>` does the same for the held
+Python.

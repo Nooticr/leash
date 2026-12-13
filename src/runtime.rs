@@ -383,6 +383,9 @@ pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 
 /// then sent to the model once, in the task, and not again among what it
 /// can read.
 const LONG_TEXT: usize = 200;
+/// The same for a model reached over an API, where every word sent is paid
+/// for: a text of more than a sentence or two is not written out twice.
+const SAID_ONCE: usize = 20;
 
 /// What happens to a task that fails where no `on fail` says, on it, on its
 /// agent or on a workflow above.
@@ -436,6 +439,11 @@ pub fn yields_read(steps: &[Step], out: &mut Vec<String>) {
 
 static UNSAID: [Action; 2] = [Action::Retry(2), Action::Abort];
 
+/// The places a goal keeps for what the engine words once the prompt is
+/// whole: no text a program or a model writes holds these.
+const CHECKS_HERE: &str = "\u{1}checks\u{1}";
+const ROUNDS_HERE: &str = "\u{1}rounds\u{1}";
+
 /// A wrong result a task's checks would let through: found by a test,
 /// which makes it from the result the test hands in and plays it against
 /// the checks, with no model.
@@ -474,8 +482,10 @@ pub struct Runtime<'a, 'h> {
     host: &'h mut (dyn Host + 'h),
     pub journal: Shared,
     observers: Arc<Mutex<Vec<Observer<'a>>>>,
-    /// System prompts of every enclosing workflow, outermost first.
-    system: Vec<String>,
+    /// System prompts of every enclosing workflow, outermost first. One
+    /// that holds a value that cannot be worked out is kept as the reason:
+    /// a task under it fails with it rather than be asked without it.
+    system: Vec<Result<String, String>>,
     /// The first agent of every enclosing workflow that names one: who
     /// performs a task that names none.
     agents: Vec<Arc<Bound>>,
@@ -1013,12 +1023,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         match result {
             Ok((v, steps)) => {
+                let unread = self.journal.with(|j| crate::unchecked::of(&j.events));
                 self.emit(
                     "1",
                     &wf.name,
                     "run.done",
                     0,
-                    json!({"output": v, "steps": steps}),
+                    if unread.is_empty() {
+                        json!({"output": v, "steps": steps})
+                    } else {
+                        json!({"output": v, "steps": steps, "unchecked": crate::unchecked::json(&unread)})
+                    },
                 );
                 Outcome::Done(v)
             }
@@ -1145,8 +1160,48 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.eval(e).map_err(Stop::Failed)
     }
 
-    /// Text shown to people. A name it cannot read shows as `{?}`, because a
-    /// hook's message is read at every level it is inherited by.
+    /// Whether the task's goal says itself where its checks are told
+    /// (`{checks}`) and where the rounds of its loop are (`{rounds}`). A
+    /// value of the program's that has one of these names is that value.
+    fn says(&self, t: &Task) -> (bool, bool) {
+        let mut named = vec![];
+        expr::parts_read(&t.goal, &mut vec![], &mut named);
+        let own = |name: &str| {
+            self.globals.contains_key(name) || self.scopes.iter().any(|s| s.contains_key(name))
+        };
+        let says = |name: &str| named.iter().any(|n| n == name) && !own(name);
+        (
+            says("checks") && !t.ensures.is_empty(),
+            says("rounds") && !self.rounds.is_empty(),
+        )
+    }
+
+    /// A text a run rests on: a task's goal, what its agent is told, what a
+    /// judge is asked, a line said, the reason of a `fail`. A value in it
+    /// that cannot be worked out (the sixth item of a list of two, a sum
+    /// divided by nothing) is an error and is said as one: sent as it
+    /// stands, the model would be asked about `{?}` and the run would go on.
+    fn text_of(&mut self, parts: &[Part], what: &str) -> Result<String, String> {
+        let mut s = String::new();
+        for p in parts {
+            match p {
+                Part::Lit(t) => s.push_str(t),
+                Part::Expr(e) => match self.eval(e) {
+                    Ok(v) => s.push_str(&expr::text(&v)),
+                    Err(m) => {
+                        return Err(format!(
+                            "{what} holds a value that cannot be worked out: {m}"
+                        ))
+                    }
+                },
+            }
+        }
+        Ok(s)
+    }
+
+    /// Text shown to people about a failure. A name it cannot read shows as
+    /// `{?}`, because a hook's message is read at every level it is
+    /// inherited by. Nothing a model is asked is worded this way.
     fn render(&mut self, parts: &[Part]) -> String {
         let mut s = String::new();
         for p in parts {
@@ -1614,7 +1669,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.bound.extend(named);
         let own_system = match &b.system {
             Some(parts) => {
-                let s = self.render(parts);
+                let s = self.text_of(parts, &format!("the `system` of workflow `{}`", wf.name));
                 self.system.push(s);
                 true
             }
@@ -1921,7 +1976,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.bind(&c.out_name, value);
                 }
                 Step::Fail(text, _) => {
-                    let why = self.render(text);
+                    let why = self
+                        .text_of(text, "the reason of this `fail`")
+                        .map_err(Stop::Failed)?;
                     return Err(Stop::Failed(why));
                 }
                 Step::Say(say) => {
@@ -1929,7 +1986,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Said once: a run played again does not repeat itself.
                     if self.journal.recorded(&a, "said", 0).is_none() {
                         self.stop_here()?;
-                        let text = self.render(&say.text);
+                        let text = self
+                            .text_of(&say.text, "this `say`")
+                            .map_err(Stop::Failed)?;
                         self.emit(
                             &a,
                             &format!("{path}/say{idx}"),
@@ -2692,7 +2751,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Err(m) => (false, m),
             },
             Ensure::Judge(parts, _) => {
-                let prompt = self.render(parts);
+                let prompt = match self.text_of(parts, "what this `judge` is asked") {
+                    Ok(p) => p,
+                    Err(why) => return (false, why),
+                };
                 if let Some(why) = self.over_limit() {
                     return (false, why);
                 }
@@ -2989,7 +3051,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .is_ok()
                         {
                             let by = ans["by"].as_str().unwrap_or("human").to_string();
-                            self.finish(t, &a, &p, v, 0, 0, &by, level);
+                            self.finish(t, &a, &p, v, 0, 0, &by, None, level);
                             return Ok(());
                         }
                     }
@@ -3017,7 +3079,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             match done {
                 Ok((output, turns)) => {
-                    self.finish(t, &a, &p, output, attempt, turns, &agent.name, level);
+                    self.finish(
+                        t,
+                        &a,
+                        &p,
+                        output,
+                        attempt,
+                        turns,
+                        &agent.name,
+                        Some(agent),
+                        level,
+                    );
                     return Ok(());
                 }
                 Err(Fault::Budget(why)) => {
@@ -3068,11 +3140,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
     ) -> Result<(Value, i64), Fault> {
         self.refresh_figures();
-        let goal = self.render(&t.goal);
+        // What the engine tells a task beside its goal, the goal may say
+        // itself: `{checks}` and, in a `repeat`, `{rounds}` are put where
+        // it names them, and not a second time. On the record the goal is
+        // kept as it is written.
+        let (says_checks, says_rounds) = self.says(t);
+        let mut places = HashMap::new();
+        let mut written = HashMap::new();
+        for (name, place, there) in [
+            ("checks", CHECKS_HERE, says_checks),
+            ("rounds", ROUNDS_HERE, says_rounds),
+        ] {
+            if there {
+                places.insert(name.to_string(), Value::from(place));
+                written.insert(name.to_string(), Value::from(format!("{{{name}}}")));
+            }
+        }
+        self.scopes.push(written);
+        let as_written = self.text_of(&t.goal, &format!("the goal of task `{}`", t.name));
+        self.scopes.pop();
+        let as_written = as_written.map_err(|m| Fault::Attempt(m, 0))?;
+        self.scopes.push(places);
+        let goal = self.text_of(&t.goal, &format!("the goal of task `{}`", t.name));
+        self.scopes.pop();
+        let goal = goal.map_err(|m| Fault::Attempt(m, 0))?;
         let mut system: Vec<String> = agent.system.iter().cloned().collect();
-        system.extend(self.system.iter().cloned());
+        for told in self.system.clone() {
+            system.push(told.map_err(|m| Fault::Attempt(m, 0))?);
+        }
         if let Some(parts) = &t.system {
-            system.push(self.render(parts));
+            system.push(
+                self.text_of(parts, &format!("the `system` of task `{}`", t.name))
+                    .map_err(|m| Fault::Attempt(m, 0))?,
+            );
         }
         if let Some(note) = self.team_note() {
             system.push(note);
@@ -3083,7 +3183,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             p,
             "task.started",
             attempt,
-            json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": goal, "tools": t.tools}),
+            json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": t.tools}),
         );
 
         // The agent is handed what its task speaks of, not the whole room:
@@ -3177,31 +3277,57 @@ impl<'a, 'h> Runtime<'a, 'h> {
             for v in values.values_mut() {
                 let Some(text) = v.as_str() else { continue };
                 let words = text.split_whitespace().count();
-                if words > LONG_TEXT && goal.contains(text) {
+                if words > if plain { LONG_TEXT } else { SAID_ONCE } && goal.contains(text) {
                     *v = Value::String(format!(
                         "(written out in full in your task: {words} words, not said again here)"
                     ));
                 }
             }
         }
+        // Every value the task reads is given under its name, the ones its
+        // goal writes out too, and each check with its condition beside
+        // its words. Both were cut for models reached over an API, and
+        // both cuts were measured on Claude Haiku 5.5 (twelve calls a
+        // form, the same task): the call read 70 to 220 tokens less, and
+        // the model reasoned for 120 to 310 tokens more, which are paid
+        // five times as much. Said once and in words alone, a task cost a
+        // third more than said twice.
+        let can_read = format!(
+            "\n\nWhat you can read:\n{}",
+            serde_json::to_string_pretty(&read).unwrap_or_default()
+        );
         let mut prompt = if plain {
+            can_read.trim_start().to_string()
+        } else if agent.provider == "anthropic" && tools.len() == 1 {
+            // No tool of its own: its answer is the result, held to a shape
+            // (or handed in through `submit`, where the shape cannot be).
+            // Asked for in words instead, with no shape (tried on Claude
+            // Haiku 5.5, ten runs of five programs), a call read 190 to
+            // 340 tokens less; and two runs in ten handed in a text inside
+            // a code fence, three in ten a list one item short, none of
+            // them refused by a check.
             format!(
-                "What you can read:\n{}",
-                serde_json::to_string_pretty(&read).unwrap_or_default()
+                "{goal}{can_read}\n\nHand in `{}` when it is ready, and nothing else.",
+                t.out_name
             )
         } else {
             format!(
-                "{goal}\n\nWhat you can read:\n{}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
-                serde_json::to_string_pretty(&read).unwrap_or_default(),
+                "{goal}{can_read}\n\nWhen `{}` is ready, call `submit` with it. Nothing else counts as finishing.",
                 t.out_name
             )
         };
-        for (note, measures) in self.rounds.iter().zip(&self.round_measures) {
-            if measures.contains(&t.out_name) {
-                continue;
+        let notes: Vec<String> = self
+            .rounds
+            .iter()
+            .zip(&self.round_measures)
+            .filter(|(_, measures)| !measures.contains(&t.out_name))
+            .map(|(note, _)| note.clone())
+            .collect();
+        if !says_rounds {
+            for note in &notes {
+                prompt.push_str("\n\n");
+                prompt.push_str(note);
             }
-            prompt.push_str("\n\n");
-            prompt.push_str(note);
         }
         // The contract is no secret: found with real models, every one of
         // which, the strongest included, failed a task whose rules it had to
@@ -3220,14 +3346,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 json!({t.out_name.clone(): v})
             ));
         }
+        let mut contract = String::new();
         if !t.ensures.is_empty() {
-            prompt.push_str(&format!(
+            contract.push_str(&format!(
                 "\n\n`{}` is accepted only if every one of these holds:",
                 t.out_name
             ));
             if !t.fixes.is_empty() {
                 let all: Vec<String> = t.fixes.iter().map(|(_, src)| format!("`{src}`")).collect();
-                prompt.push_str(&format!(
+                contract.push_str(&format!(
                     "\n(Before these are looked at, `{}` is replaced by {}.)",
                     t.out_name,
                     all.join(", then ")
@@ -3275,21 +3402,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // there yet: it is named, not shown as missing.
                 let words = self.said_before(en, &t.out_name);
                 if let (true, Some(said)) = (plain, words.strip_prefix(": ")) {
-                    prompt.push_str(&format!("\n- {}", expr::one_line(said)));
+                    contract.push_str(&format!("\n- {}", expr::one_line(said)));
                     continue;
                 }
-                prompt.push_str(&format!(
+                contract.push_str(&format!(
                     "\n- {}",
                     expr::one_line(&format!("{shown}{words}"))
                 ));
                 for line in below {
-                    prompt.push_str(&format!("\n  where {line}"));
+                    contract.push_str(&format!("\n  where {line}"));
                 }
             }
             // A rule's name says nothing to an agent: its condition does.
             for name in asked {
                 if let Some(r) = self.file.rule(&name) {
-                    prompt.push_str(&format!("\n  where {}", r.meaning()));
+                    contract.push_str(&format!("\n  where {}", r.meaning()));
                 }
             }
             // What a type lists is part of the contract, and is said in
@@ -3300,11 +3427,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut places = vec![];
             choice_places(self.file, &t.out_type, &t.out_name, 0, &mut places);
             for (place, choices) in places {
-                prompt.push_str(&format!(
+                contract.push_str(&format!(
                     "\n- `{place}` is one of these, written exactly: {}",
                     choices.join(", ")
                 ));
             }
+        }
+        if !says_checks {
+            prompt.push_str(&contract);
         }
         // Every refusal so far, not the last alone: told only the last, an
         // agent mends one rule and breaks the one it had mended before.
@@ -3343,6 +3473,19 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         if plain {
             prompt.push_str(&format!("\n\nYour task: {goal}"));
+        }
+        // Where the goal names them, and there alone.
+        if says_rounds {
+            prompt = prompt.replace(ROUNDS_HERE, &notes.join("\n\n"));
+        }
+        if says_checks {
+            // The list alone: the goal has its own words to lead into it.
+            let list = contract
+                .trim_start()
+                .split_once('\n')
+                .map(|(_, rest)| rest)
+                .unwrap_or("");
+            prompt = prompt.replace(CHECKS_HERE, list);
         }
         let mut messages = vec![Msg::User(prompt)];
         // How many times each call has been made in this attempt.
@@ -4872,7 +5015,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .to_lowercase()
         };
         let goal = if worded {
-            close(&self.render(&t.goal))
+            let (checks, rounds) = self.says(t);
+            let mut written = HashMap::new();
+            for (name, there) in [("checks", checks), ("rounds", rounds)] {
+                if there {
+                    written.insert(name.to_string(), Value::from(""));
+                }
+            }
+            self.scopes.push(written);
+            let said = close(&self.render(&t.goal));
+            self.scopes.pop();
+            said
         } else {
             String::new()
         };
@@ -5129,6 +5282,65 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
+    /// The texts of a result that no check of its task read: each would
+    /// have been taken as well had it been an answer beside the point, and
+    /// as well a thousand words long. Played with no model, on the result
+    /// a real run accepted. A task with a `judge` or a `check` had a model
+    /// or a tool read its result; one a person wrote was written by them;
+    /// one that says `unchecked: ok` means it.
+    fn unchecked(&mut self, t: &'a Task, agent: Option<&AgentDecl>, v: &Value) -> Vec<String> {
+        let Some(agent) = agent else {
+            return vec![];
+        };
+        if t.unchecked_ok || agent.does.is_some() {
+            return vec![];
+        }
+        if t.ensures.iter().any(|en| match en {
+            Ensure::Judge(..) => true,
+            Ensure::Expr(e, _, _) => expr::has_check(e),
+        }) {
+            return vec![];
+        }
+        let mut found = vec![];
+        expr::texts(v, &t.out_type, self.file, &mut vec![], &mut found);
+        let mut out: Vec<String> = vec![];
+        for (at, text) in found {
+            let mut shown = t.out_name.clone();
+            for step in &at {
+                if step.parse::<usize>().is_ok() {
+                    shown.push_str("[]");
+                } else {
+                    shown.push('.');
+                    shown.push_str(step);
+                }
+            }
+            // One item of a list says it for the others.
+            if out.contains(&shown) {
+                continue;
+            }
+            let beside = expr::with_text(v, &at, "I'm sorry, I can't help with that.");
+            if !self.would_slip(t, Some(agent), &beside) {
+                continue;
+            }
+            let words = text.split_whitespace().count().max(1);
+            let times = if words > 2000 {
+                3
+            } else {
+                (1000 / words).max(20)
+            };
+            let long = expr::with_text(v, &at, &vec![text.trim(); times].join(" "));
+            // A `fix` that cuts a text to its length has bounded it.
+            let cut = self.fix_quietly(t, long.clone());
+            if cut.to_string().len() * 2 < long.to_string().len() {
+                continue;
+            }
+            if self.would_slip(t, Some(agent), &long) {
+                out.push(shown);
+            }
+        }
+        out
+    }
+
     /// Whether a made-up result gets past everything that can be played
     /// with no model and no tool: its type, the engine's own refusals, the
     /// task's `fix` and every check that is a computation.
@@ -5189,8 +5401,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
         attempt: u32,
         cost: i64,
         by: &str,
+        agent: Option<&AgentDecl>,
         level: Autonomy,
     ) {
+        // What no check of the task read is written with its result: the
+        // run says it at its end.
+        let unread = self.unchecked(t, agent, &v);
         // The task got there: what was said about its trouble is settled,
         // and says nothing of a failure that may come later. (A review found
         // that after an answered failure question, a later failure of
@@ -5201,7 +5417,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             p,
             "task.done",
             attempt,
-            json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def}),
+            if unread.is_empty() {
+                json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def})
+            } else {
+                json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def, "unchecked": unread})
+            },
         );
         self.bind(&t.out_name, v);
         self.around(false, Target::Task, a, p);

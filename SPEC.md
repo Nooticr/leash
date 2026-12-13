@@ -1486,6 +1486,52 @@ times each (§9). Say a criterion plainly and in the positive ("the reply
 answers this memo", not "the note promises nothing"), and measure it: what
 was measured here, on models run on this machine, is in §14.
 
+### What no check read is said
+
+A run that ends `done` says what it took on trust. For each result it
+accepts, the engine plays against the task's own checks the two wrong
+results of §9 that need nothing but the checks: an answer beside the point
+("I'm sorry, I can't help with that.") and a text that does not stop. A
+text both get through was read by no check of its task: whatever came
+back would have been taken. The run goes on, and says so at its end:
+
+```
+-- taken as handed in: no check of its task read what these say, and a wrong answer there
+   would have ended this run the same way
+     main/plan       `plan.analysis`, `plan.tasks[].type`, `plan.tasks[].description`
+     main/content[]  `content`  (3 results)
+   to hold one: an `ensure` in its task (`spina test` says which wrong results get through);
+   to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure
+```
+
+- It is on the record: `task.done` carries `unchecked` (the texts), and
+  `run.done` the list for the run. `spina status`, the library's
+  `Run.unchecked`, and what an exposed workflow answers its caller (§12)
+  give it too. With `--quiet yes` it is printed on the error stream.
+- `spina run --unchecked fail` ends with `4` when the list is not empty:
+  for whoever reads the exit code and not the lines.
+- `unchecked: ok`, in a task, says its text is free: taken as it comes, and
+  nothing said. It is the one way to silence the line, and it is in the
+  file.
+- Not listed: a result a person provided, one an agent with `does` gave
+  (another program answers for it), a text a `judge` or a `check` of its
+  task reads, a text bounded in length (the long text is refused: `spina
+  test` still says what an answer beside the point gets through).
+- `spina analyze` says it before any run: `warning[unchecked]` on a task
+  that writes no check at all.
+
+What this is, and what it is not. The engine cannot know that a text is
+wrong: nothing but a check can. What it holds to is that `done` never
+hides that nothing looked.
+
+Two more things are said and not passed over. A text the program sends
+(a goal, a `system`, a judge's question, a `say`, a `fail`) that names a
+value which cannot be worked out is an error, with the name and the
+reason; the model is never sent `{?}` in its place. And a handler of the
+application that failed while the run went on (`on finalize { call … }`)
+is said at the end of the run, with what it answered, though the run's
+result does not rest on it.
+
 ### Rules: a condition with a name
 
 ```
@@ -1915,7 +1961,8 @@ parallel {
   end of each round. If it still does not hold after the N-th, the workflow
   fails. Each round's tasks are told the condition, that their result must make
   it hold, the round number, and what every earlier round produced with what
-  the condition measured on it (`draft.words is 5`).
+  the condition measured on it (`draft.words is 5`). A goal that names
+  `{rounds}` is told all this there, and says so in the file (§11).
 
   A round yields its work. When the condition reads something the round
   does not yield (a verdict another task gives on the work, a report a tool
@@ -1999,7 +2046,8 @@ is tried again alone.
 - A text of more than 200 words that a task writes out whole in its goal
   is sent to the model once, in the task: among what the task can read,
   its place is kept and its size (`(written out in full in your task: 3120
-  words, not said again here)`).
+  words, not said again here)`). For a model reached over an API, where
+  every word sent is paid for, the same holds from twenty words up.
 - An answer that stopped at the model's limit is not an answer. On every
   provider it is refused as such, with the limit and the agent to raise it
   on (`the model's answer was cut at `max_tokens: 700`, before its end`),
@@ -2610,6 +2658,22 @@ model turn at a time.
    one of these, written exactly: billing, technical, account, product),
    for the result, its fields and the items of its lists: the shape alone
    reaches a small model late.
+   **The goal may say what the engine adds after it.** `{checks}` is the
+   list of what the result is held to, each check as it is written with
+   its words beside it; and, inside a `repeat`, `{rounds}` is what the
+   loop aims for with what the earlier rounds handed in (§6). Each is put
+   where the goal names it, and not a second time: a reader of the file
+   alone then knows that the model is told its checks before its first
+   answer, and what a second round is told of the first.
+
+   ```
+   goal: "Write this in Python, as a class named Stack: {job}\n{rounds}\nIt is accepted only if:\n{checks}"
+   ```
+
+   A value of the program by one of these names is the program's, and
+   read as such. `spina analyze` gives `hint[unsaid-rounds]` on a task in
+   a `repeat` whose goal does not name `{rounds}`: it is told them all the
+   same, and no line of the file says so.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
    and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
@@ -2625,6 +2689,43 @@ model turn at a time.
    workflow above, it is `retry 2` then `abort`: three attempts, then the
    run fails with the reason, and the role it was started as is told when
    nobody else was.
+
+**How the result comes back.** A model with tool calls of its own hands
+its result in by calling `submit`, whose argument has the result's shape.
+For `provider: anthropic` and a task with no tool of its own, there is
+nothing to call: the answer is asked for under the result's shape (a
+structured answer), and what comes back is the result. Measured on Claude
+Haiku 5.5, a tool to hand in through costs 375 tokens a call before a word
+of the task, a shape 188. The shape sent is the type; the bounds the API
+does not take (a length, a range, a count) are left out of it and held by
+the engine on what comes back, as they always are. The tool is used as
+before where a type has no such shape (a tuple, a type that holds itself),
+where a server behind `url` refuses the request, and for a task whose
+shape the model declines to answer under: a result with a field named
+`thoughts` was declined by that API as "reasoning_extraction" three runs
+in five, and handed in through the tool every time.
+
+**What a call costs to read, and what was tried to send less.** On Claude
+Haiku 5.5 a run of the five held programs of `compare/` reads about 9,700
+tokens where the same workflows written in Python with the same checks
+read 4,200 (ten runs of each). Three cuts were made and measured on that model, and none was
+kept:
+
+| Cut | What a call read | What came of it |
+|---|---|---|
+| no shape: one text asked for as the answer itself, a record as one JSON object whose form is said in the task | 190 to 340 tokens less | ten runs of each program: two in ten handed in a text inside a code fence, three in ten a list one item short, **none refused by a check** |
+| a check told in its words alone, its condition left out | 150 tokens less | twelve calls of one task: the model reasoned for 120 tokens more |
+| a value the goal writes out whole not given again under its name | 70 tokens less | the same twelve calls: 220 tokens more of reasoning |
+
+Reasoning is paid as output, five times the price of what is read: with
+the last two cuts together a call read 220 tokens less and cost a third
+more. Over ten runs of the five programs, the run read 7,800 tokens with
+the cuts and 9,700 without, and cost 0.0067 dollar with them and 0.0062
+without. What is said twice is what the model does not have to work out.
+The same run in Python with the same checks reads less and costs as much
+as the cuts (0.0067 dollar), for the same reason. So the engine sends what
+it sent: the shape, each value under its name, each check as it is
+written.
 
 None of this has to be taken on trust. `spina explain <program>` plays the
 program's tests and prints each turn as the engine made it: the system
@@ -2700,6 +2801,17 @@ of an answer outside its type or with nothing in it, and what the second
 round of a loop knows of the first. They are what this listing says: three
 more readers, given it beside the file, answered all seven from what they
 read (compare/README.md has the questions and the figures).
+
+The same was tried on programs that write their checks and their `on fail`
+(`compare/spina`), against the same checks written in Python with a helper
+of 58 lines, ten questions, three readers a version. The Python: ten in
+ten. The Spina files alone: eight, and the two wrong answers were given as
+read, not as guesses. That the model is told its checks before its first
+answer, and that a round of a `repeat` is told what the round before
+handed in, are in no line of a program; a reader who does not know the
+language concludes they do not happen. With this listing beside the
+files: ten in ten. Whoever reads a program without knowing the language
+needs it.
 
 The contract is told, not discovered. Run on fourteen Claude models, from Haiku
 4.5 to the largest, a task whose rules had to be found one refusal at a time
@@ -3032,6 +3144,7 @@ that holds the certificate.
 | `spina migrate` | carries a waiting run over to a changed program |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
+| `spina run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
 | `spina schedule` | when each scheduled workflow begins next |
 | `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
 | `spina emit <signal>` | says from outside that something happened |
@@ -3083,8 +3196,10 @@ characters of the line it is about.
 | warning | `secret` | what looks like a key, written in the program |
 | warning | `open-door` | an endpoint that is `open` and has no `limit` |
 | warning | `clear-text` | an agent whose key goes over plain `http` to another network |
+| warning | `unchecked` | a task that writes no check: whatever comes back is its result, and the run says so at its end (§5). `unchecked: ok` in the task says it is meant |
 | hint | `undescribed` | an endpoint with no `describe` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
+| hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
 
 A name that begins with `_` is never said to be unused. An error's code is
 the pass that spoke; when one pass refuses a program, the later ones are
@@ -3269,10 +3384,27 @@ What the files rest on:
   Python (five tables in five unsorted or short of a metric, none said
   so), and its router sorted worse than the Python's; a typed result did
   bring back the code and the plan that the Python's tags lost about one
-  time in two (compare/README.md). A chain over a
+  time in two (compare/README.md). On Claude Haiku 5.5 the same short
+  programs were right wherever the Python was, and a little more (every
+  reply opened as its team's rules ask, where three of the Python's
+  fifteen came back in bold): what a larger model gets right, it gets
+  right in either. A chain over a
   list of prompts whose length is not known when the program is written
   cannot be written: the plan is finite, and each call of a chain is a
   step of it.
+- **What is proven, and what is not.** Played for real on two models
+  (compare/README.md): programs that write their checks ended right or
+  said they had failed, every time, where the published Python and the
+  short forms ended wrong without a word. Python with the same checks
+  written by hand did as well to one run in twenty-five, in as many lines
+  plus a helper of 58: on those five workflows the checks do the work, and
+  the language spares the helper and its first mistake. It costs 250 to
+  400 tokens more a call than the Python, and a reader who does not know
+  it reads two things in ten wrong from the file. What it has that a
+  helper has not (a run that goes on from its journal, people asked in the
+  middle, tools held to a contract) was tried once, on a run killed
+  halfway; no comparison measures it yet. Nobody but its author has
+  written a workflow of their own in it.
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
   room. `examples/report` was played once for real, on 1,700 words of
   notes and a 3B model: three pieces read side by side, a report with its
