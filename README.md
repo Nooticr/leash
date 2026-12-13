@@ -217,6 +217,20 @@ in the same view. To answer it later, `q`: the run is kept in
 pipe or a log, or with `--view lines`, the run is one line an event, as
 before.
 
+The keys: `↑↓` pick a step, `⏎` opens it (its goal, its agent and model,
+the checks of this try and why one refused, its tool calls, the agent's
+last words, what it cost), `e` shows its system prompt and goal, `esc`
+closes it. A question is answered with one key, the first letter of the
+choice. `ctrl-c` stops the run; it is kept, and the same command with its
+`--journal` goes on with it.
+
+A run begun elsewhere, or with `--background yes`, is drawn the same way:
+
+```bash
+spina status .spina/runs/main-20261213-104711.jsonl              # this directory's program
+spina status run.jsonl examples/welcome --watch yes              # kept up to date until it ends
+```
+
 A run that should not go on is told to stop, whoever plays it:
 
 ```bash

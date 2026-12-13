@@ -216,6 +216,18 @@ struct St {
     ensures_passed: usize,
     ask: Option<Value>,
     answered: Option<String>,
+    // What an opened task shows.
+    goal: String,
+    system: String,
+    model: String,
+    allowed: Vec<String>,
+    tokens: (u64, u64),
+    /// The agent's last words.
+    words: Option<String>,
+    /// Its tool calls in this try, the last few: the call, and whether it worked.
+    calls: Vec<(String, Option<bool>)>,
+    /// The checks of this try: what, passed, why not.
+    checks: Vec<(String, bool, String)>,
 }
 
 /// Everything the view knows: the plan, and each step's state.
@@ -239,6 +251,13 @@ pub struct View {
     said: Vec<String>,
     pub outcome: Option<Result<Value, String>>,
     cancelled: bool,
+    /// A keyboard is there: a step can be picked, opened, read in full.
+    pub keys: bool,
+    selected: Option<String>,
+    opened: Option<String>,
+    explain: bool,
+    /// The steps on screen, in order, as last drawn: what ↑↓ move through.
+    rows: Vec<String>,
 }
 
 fn now_ms() -> u64 {
@@ -268,6 +287,11 @@ impl View {
             said: vec![],
             outcome: None,
             cancelled: false,
+            keys: false,
+            selected: None,
+            opened: None,
+            explain: false,
+            rows: vec![],
         }
     }
 
@@ -312,6 +336,7 @@ impl View {
             "wait.started" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Running;
+                st.attempt = st.attempt.max(1);
                 st.started.get_or_insert(ts);
             }
             "workflow.failed" => {
@@ -334,6 +359,17 @@ impl View {
                 st.turns = 0;
                 st.tool = None;
                 st.ask = None;
+                st.goal = s(&d["goal"]);
+                st.system = s(&d["system"]);
+                st.model = s(&d["model"]);
+                st.allowed = d["tools"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect();
+                st.calls.clear();
+                st.checks.clear();
             }
             "task.attempt_failed" => {
                 let st = self.steps.entry(addr).or_default();
@@ -357,13 +393,37 @@ impl View {
                 self.credits += 1;
                 let st = self.steps.entry(addr).or_default();
                 st.turns += 1;
+                st.tokens.0 += d["input_tokens"].as_u64().unwrap_or(0);
+                st.tokens.1 += d["output_tokens"].as_u64().unwrap_or(0);
+                if let Some(w) = d["text"].as_str().filter(|w| !w.trim().is_empty()) {
+                    st.words = Some(w.to_string());
+                }
             }
             "tool.called" => {
                 let tool = s(&d["tool"]);
                 *self.tools.entry(tool.clone()).or_default() += 1;
-                self.steps.entry(addr).or_default().tool = Some(tool);
+                let st = self.steps.entry(addr).or_default();
+                st.calls
+                    .push((format!("{tool}({})", short(&d["args"], 60)), None));
+                if st.calls.len() > 4 {
+                    st.calls.remove(0);
+                }
+                st.tool = Some(tool);
             }
-            "ensure.passed" => self.steps.entry(addr).or_default().ensures_passed += 1,
+            "tool.returned" => {
+                if let Some(c) = self.steps.entry(addr).or_default().calls.last_mut() {
+                    c.1 = Some(d["ok"] == true);
+                }
+            }
+            "ensure.passed" => {
+                let st = self.steps.entry(addr).or_default();
+                st.ensures_passed += 1;
+                st.checks.push((s(&d["ensure"]), true, String::new()));
+            }
+            "ensure.failed" => {
+                let st = self.steps.entry(addr).or_default();
+                st.checks.push((s(&d["ensure"]), false, s(&d["why"])));
+            }
             "ask.waiting" => {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Waiting;
@@ -427,6 +487,79 @@ impl View {
         }
     }
 
+    /// The view read again from its journal, as it is now: the steps picked
+    /// and opened stay so.
+    pub fn reload(&mut self, file: &File, wf: &Workflow) {
+        let mut fresh = View::new(file, wf);
+        fresh.journal = self.journal.clone();
+        if let Some(j) = &self.journal {
+            fresh.load(j);
+        }
+        fresh.keys = self.keys;
+        fresh.selected = self.selected.take();
+        fresh.opened = self.opened.take();
+        fresh.explain = self.explain;
+        *self = fresh;
+    }
+
+    /// A key pressed while the run is shown.
+    pub fn key(&mut self, k: &Key) {
+        let at = self
+            .selected
+            .as_ref()
+            .and_then(|s| self.rows.iter().position(|r| r == s));
+        match k {
+            Key::Up | Key::Down if !self.rows.is_empty() => {
+                let last = self.rows.len() - 1;
+                let i = match (k, at) {
+                    (Key::Up, Some(i)) => i.saturating_sub(1),
+                    (Key::Down, Some(i)) => (i + 1).min(last),
+                    (Key::Up, None) => last,
+                    _ => 0,
+                };
+                self.selected = Some(self.rows[i].clone());
+            }
+            Key::Enter => {
+                if self.selected.is_some() && self.opened == self.selected {
+                    self.opened = None;
+                } else {
+                    self.opened = self.selected.clone();
+                }
+                self.explain = false;
+            }
+            Key::Esc => {
+                if self.opened.take().is_none() {
+                    self.selected = None;
+                }
+                self.explain = false;
+            }
+            Key::Char('e') => {
+                if self.opened.is_none() {
+                    self.opened = self.selected.clone();
+                    self.explain = true;
+                } else {
+                    self.explain = !self.explain;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a step is under way: a run that is not, and waits on a
+    /// person, goes no further until it is answered.
+    pub fn busy(&self) -> bool {
+        // A task or a wait under way: a workflow is under way only through them.
+        self.outcome.is_none()
+            && self
+                .steps
+                .values()
+                .any(|s| s.status == Status::Running && s.attempt > 0)
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+
     /// The questions the run is waiting on: `(id, data)`.
     pub fn waiting(&self) -> Vec<Value> {
         let mut out: Vec<(&String, &Value)> = self
@@ -487,7 +620,7 @@ impl C {
 }
 
 #[derive(Default, Clone)]
-pub struct Line(Vec<(String, C)>);
+pub struct Line(Vec<(String, C)>, Option<String>);
 
 impl Line {
     fn push(&mut self, t: impl Into<String>, c: C) -> &mut Self {
@@ -739,6 +872,7 @@ impl<'v> Draw<'v> {
                 row.push(t, c);
             }
         }
+        row.1 = Some(addr.clone());
         self.lines.push(row);
 
         let inner = format!("{prefix}{}", if last { "   " } else { "│  " });
@@ -765,6 +899,9 @@ impl<'v> Draw<'v> {
         }
         if let Some(q) = &st.ask {
             self.ask_box(q, &inner, &st);
+        }
+        if self.v.opened.as_deref() == Some(addr.as_str()) {
+            self.detail(n, &st, &inner);
         }
         // Its steps. A finished workflow folds away: its line says enough.
         let folded = n.kind == Kind::Workflow && st.status == Status::Done && !subst.is_empty();
@@ -976,6 +1113,157 @@ impl<'v> Draw<'v> {
         }
     }
 
+    /// A step opened with ⏎: what it was asked, by whom, what it did, what
+    /// it cost, and with `e`, what its agent is sent, word for word.
+    fn detail(&mut self, n: &Node, st: &St, inner: &str) {
+        let lead = format!("{inner}   ");
+        let w = self.width.saturating_sub(lead.chars().count() + 12).max(30);
+        let put = |me: &mut Self, key: &str, parts: Vec<(String, C)>| {
+            let mut l = Line::default();
+            l.push(lead.clone(), C::Dim);
+            l.push("┊ ", C::Blue);
+            l.push(format!("{key:<7}"), C::Dim);
+            for (t, c) in parts {
+                l.push(t, c);
+            }
+            me.lines.push(l);
+        };
+        if n.kind != Kind::Task {
+            let mut what = vec![];
+            if let Some(l) = &n.label {
+                what.push(l.clone());
+            }
+            what.push(format!("{} step(s) under it", count_steps(n)));
+            put(self, "what", vec![(what.join(" · "), C::Plain)]);
+            if let (Some(a), e) = (st.started, st.ended) {
+                put(
+                    self,
+                    "time",
+                    vec![(dur(e.unwrap_or(self.now).saturating_sub(a)), C::Plain)],
+                );
+            }
+            put(self, "", vec![("esc closes".into(), C::Dim)]);
+            return;
+        }
+        if st.status == Status::Pending {
+            put(
+                self,
+                "",
+                vec![(
+                    "not begun: what it is sent is known once it begins".into(),
+                    C::Dim,
+                )],
+            );
+            return;
+        }
+        for (i, g) in wrap(&st.goal, w).into_iter().take(4).enumerate() {
+            put(self, if i == 0 { "goal" } else { "" }, vec![(g, C::Plain)]);
+        }
+        let mut who = vec![st.agent.clone().unwrap_or_default()];
+        if !st.model.is_empty() {
+            who.push(st.model.clone());
+        }
+        who.push(format!("try {} · turn {}", st.attempt.max(1), st.turns));
+        who.push(if st.allowed.is_empty() {
+            "no tools".into()
+        } else {
+            format!("tools: {}", st.allowed.join(", "))
+        });
+        put(self, "agent", vec![(who.join(" · "), C::Plain)]);
+        for (i, (src, ok, why)) in st.checks.iter().enumerate() {
+            let mut parts = vec![
+                (
+                    if *ok { "✓ " } else { "✗ " }.to_string(),
+                    if *ok { C::Green } else { C::Red },
+                ),
+                (src.clone(), if *ok { C::Plain } else { C::Red }),
+            ];
+            if !why.is_empty() {
+                parts.push((format!("  {}", one_line(why)), C::Dim));
+            }
+            put(self, if i == 0 { "ensure" } else { "" }, parts);
+        }
+        if st.checks.is_empty() && n.ensures > 0 {
+            put(
+                self,
+                "ensure",
+                vec![(
+                    format!("{} check(s), measured when it hands in", n.ensures),
+                    C::Dim,
+                )],
+            );
+        }
+        for (i, (call, ok)) in st.calls.iter().enumerate() {
+            let (mark, c) = match ok {
+                Some(true) => ("✓ ", C::Green),
+                Some(false) => ("✗ ", C::Red),
+                None => ("… ", C::Blue),
+            };
+            put(
+                self,
+                if i == 0 { "tools" } else { "" },
+                vec![(mark.into(), c), (call.clone(), C::Plain)],
+            );
+        }
+        if let Some(words) = &st.words {
+            for (i, l) in wrap(words, w).into_iter().take(3).enumerate() {
+                put(self, if i == 0 { "said" } else { "" }, vec![(l, C::Plain)]);
+            }
+        }
+        let mut cost = format!(
+            "{} turn(s) · {} tokens in · {} out",
+            st.turns, st.tokens.0, st.tokens.1
+        );
+        if let Some(a) = st.started {
+            cost.push_str(&format!(
+                " · {}",
+                dur(st.ended.unwrap_or(self.now).saturating_sub(a))
+            ));
+        }
+        put(self, "cost", vec![(cost, C::Dim)]);
+        if self.v.explain {
+            put(
+                self,
+                "",
+                vec![(
+                    "── its system prompt and goal, as the task gives them ──".into(),
+                    C::Blue,
+                )],
+            );
+            let mut sent = vec![];
+            if !st.system.trim().is_empty() {
+                sent.extend(st.system.lines().map(String::from));
+                sent.push(String::new());
+            }
+            sent.extend(st.goal.lines().map(String::from));
+            let wrapped: Vec<String> = sent
+                .iter()
+                .flat_map(|l| {
+                    let w = wrap(l, w);
+                    if w.is_empty() {
+                        vec![String::new()]
+                    } else {
+                        w
+                    }
+                })
+                .collect();
+            let more = wrapped.len().saturating_sub(24);
+            for l in wrapped.into_iter().take(24) {
+                put(self, "", vec![(l, C::Plain)]);
+            }
+            if more > 0 {
+                put(self, "", vec![(format!("… {more} more line(s)"), C::Dim)]);
+            }
+            put(self, "", vec![("spina explain shows the whole message the agent is sent · e hides this · esc closes".into(), C::Dim)]);
+        } else {
+            put(
+                self,
+                "",
+                vec![("e: its system prompt and goal · esc closes".into(), C::Dim)],
+            );
+        }
+    }
+
     /// A question for a person, open in the tree where it was asked.
     fn ask_box(&mut self, q: &Value, inner: &str, _st: &St) {
         let w = (self.width.saturating_sub(inner.chars().count() + 6)).clamp(40, 96);
@@ -1058,6 +1346,30 @@ impl<'v> Draw<'v> {
     }
 }
 
+/// A text cut into lines of at most `w` characters, at spaces.
+fn wrap(s: &str, w: usize) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    for word in s.split_whitespace() {
+        let n = cur.chars().count();
+        if n > 0 && n + 1 + word.chars().count() > w {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+fn count_steps(n: &Node) -> usize {
+    n.children.iter().map(|c| 1 + count_steps(c)).sum()
+}
+
 /// `0, 1, 2, 4` → `0–2, 4`.
 fn ranges(ks: &[u64]) -> String {
     let mut out: Vec<String> = vec![];
@@ -1083,6 +1395,12 @@ impl View {
     /// The whole picture at this instant: a header, the tree, a status line.
     pub fn frame(&self, width: usize, tick: usize, live: bool) -> Vec<Line> {
         let now = now_ms();
+        // With a keyboard, a margin for the mark of the step picked.
+        let width = if self.keys {
+            width.saturating_sub(2)
+        } else {
+            width
+        };
         let mut d = Draw {
             v: self,
             now,
@@ -1176,6 +1494,20 @@ impl View {
             l.push("─".repeat(width.min(112)), C::Dim);
             d.lines.push(l);
             d.lines.push(self.status_line(tick));
+            if self.keys {
+                let mut l = Line::default();
+                l.push(
+                    "↑↓ pick a step · ⏎ open it · e its prompt and goal · esc close",
+                    C::Dim,
+                );
+                d.lines.push(l);
+            }
+        }
+        if self.keys {
+            for l in &mut d.lines {
+                let picked = l.1.is_some() && l.1 == self.selected;
+                l.0.insert(0, (if picked { "❯ " } else { "  " }.into(), C::Blue));
+            }
         }
         d.lines
     }
@@ -1196,9 +1528,13 @@ impl View {
             l.push(format!("⏸ waiting for a person ({asks})"), C::Violet);
         } else {
             l.push(SPIN[tick % SPIN.len()], C::Blue);
-            l.push(format!(" {running} running"), C::Bold);
+            let mut first = true;
+            if running > 0 || retrying == 0 {
+                l.push(format!(" {running} running"), C::Bold);
+                first = false;
+            }
             if retrying > 0 {
-                l.push(" · ", C::Dim);
+                l.push(if first { " " } else { " · " }, C::Dim);
                 l.push(format!("{retrying} tried again"), C::Amber);
             }
             if asks > 0 {
@@ -1251,18 +1587,45 @@ pub struct Screen {
     drawn: Arc<Mutex<usize>>,
 }
 
-fn draw(view: &Mutex<View>, drawn: &Mutex<usize>, tick: usize, live: bool) {
+/// Draws the view once, over what was drawn before (`drawn` lines).
+pub fn draw(view: &Mutex<View>, drawn: &Mutex<usize>, tick: usize, live: bool) {
     let (rows, cols) = term_size();
     let mut v = view.lock().unwrap_or_else(|e| e.into_inner());
     let said = std::mem::take(&mut v.said);
     let mut lines = v.frame(cols.saturating_sub(1), tick, live);
+    v.rows = lines.iter().filter_map(|l| l.1.clone()).collect();
+    let picked = v
+        .selected
+        .as_ref()
+        .and_then(|s| lines.iter().position(|l| l.1.as_ref() == Some(s)));
+    let foot = if v.keys { 4 } else { 3 };
     drop(v);
     // Taller than the screen: the middle is left out, never the header or
-    // the status line, so the cursor can always climb back to the top.
+    // the status line, so the cursor can always climb back to the top. A
+    // step picked stays in sight.
     let room = rows.saturating_sub(2);
-    if live && lines.len() > room && room > 6 {
+    if let (true, Some(p)) = (live && lines.len() > room && room > 8, picked) {
+        let body = lines.len() - 1 - foot;
+        let size = room - 1 - foot - 2;
+        let start = (p.saturating_sub(1))
+            .saturating_sub(size / 2)
+            .min(body - size);
+        let mut kept = vec![lines[0].clone()];
+        let mut above = Line::default();
+        above.push(format!("   ↑ {start} line(s) above"), C::Dim);
+        kept.push(above);
+        kept.extend(lines[1 + start..1 + start + size].iter().cloned());
+        let mut below = Line::default();
+        below.push(
+            format!("   ↓ {} line(s) below", body - start - size),
+            C::Dim,
+        );
+        kept.push(below);
+        kept.extend(lines[lines.len() - foot..].iter().cloned());
+        lines = kept;
+    } else if live && lines.len() > room && room > 6 {
         let cut = lines.len() - room + 1;
-        let keep_end = 3;
+        let keep_end = foot;
         let at = lines.len() - keep_end - cut;
         let mut gap = Line::default();
         gap.push(
@@ -1322,6 +1685,18 @@ impl Screen {
     }
 }
 
+/// The view as plain text, as a person with a keyboard sees it: the steps
+/// it shows are those ↑↓ then move through.
+pub fn show(view: &mut View, width: usize) -> String {
+    let lines = view.frame(width, 0, false);
+    view.rows = lines.iter().filter_map(|l| l.1.clone()).collect();
+    lines
+        .iter()
+        .map(|l| l.text(width, false))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The view as plain text, once: for a journal read after the fact.
 pub fn render(view: &View, width: usize, colour: bool) -> String {
     view.frame(width, 0, false)
@@ -1329,4 +1704,130 @@ pub fn render(view: &View, width: usize, colour: bool) -> String {
         .map(|l| l.text(width, colour))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+// ---- the keyboard ----
+
+/// A key, as the view and the questions read it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Key {
+    Up,
+    Down,
+    Enter,
+    Esc,
+    Backspace,
+    CtrlC,
+    Char(char),
+}
+
+fn stty(args: &[&str]) -> Option<String> {
+    let tty = std::fs::File::open("/dev/tty").ok()?;
+    let out = std::process::Command::new("stty")
+        .args(args)
+        .stdin(tty)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Reads keys one at a time, as they are pressed. While nobody is being
+/// asked, they move through the tree; while a question is put, they go to
+/// whoever asks it. The terminal is given back as it was, however this ends.
+pub struct Keyboard {
+    saved: String,
+    asking: Arc<AtomicBool>,
+    pub keys: std::sync::mpsc::Receiver<Key>,
+}
+
+impl Keyboard {
+    /// `None` where there is no terminal to read keys from. `on_stop` is
+    /// what ctrl-c prints once the terminal is given back, before leaving.
+    pub fn start(view: Arc<Mutex<View>>, on_stop: String) -> Option<Keyboard> {
+        let saved = stty(&["-g"])?;
+        stty(&["-icanon", "-echo", "-isig", "min", "1", "time", "0"])?;
+        let asking = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (asks, restore, seen) = (asking.clone(), saved.clone(), view.clone());
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let Ok(mut tty) = std::fs::File::open("/dev/tty") else {
+                return;
+            };
+            let mut buf = [0u8; 64];
+            loop {
+                let n = match tty.read(&mut buf) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => n,
+                };
+                for k in keys_of(&buf[..n]) {
+                    if k == Key::CtrlC {
+                        stty(&[&restore]);
+                        // Below what is on screen, never over it.
+                        println!("\n{on_stop}");
+                        std::process::exit(130);
+                    }
+                    if asks.load(Ordering::Relaxed) {
+                        if tx.send(k).is_err() {
+                            return;
+                        }
+                    } else {
+                        seen.lock().unwrap_or_else(|e| e.into_inner()).key(&k);
+                    }
+                }
+            }
+        });
+        view.lock().unwrap_or_else(|e| e.into_inner()).keys = true;
+        Some(Keyboard {
+            saved,
+            asking,
+            keys: rx,
+        })
+    }
+
+    /// From now on, keys go to a question, until `asking(false)`.
+    pub fn asking(&self, on: bool) {
+        while self.keys.try_recv().is_ok() {}
+        self.asking.store(on, Ordering::Relaxed);
+    }
+
+    pub fn next(&self) -> Option<Key> {
+        self.keys.recv().ok()
+    }
+}
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        stty(&[&self.saved]);
+    }
+}
+
+/// The keys in what the terminal sent: an arrow comes as three bytes.
+fn keys_of(bytes: &[u8]) -> Vec<Key> {
+    let mut out = vec![];
+    let text = String::from_utf8_lossy(bytes);
+    let mut it = text.chars().peekable();
+    while let Some(c) = it.next() {
+        out.push(match c {
+            '\x1b' => match (it.peek().copied(), it.clone().nth(1)) {
+                (Some('[') | Some('O'), Some(d)) => {
+                    it.next();
+                    it.next();
+                    match d {
+                        'A' => Key::Up,
+                        'B' => Key::Down,
+                        _ => continue,
+                    }
+                }
+                _ => Key::Esc,
+            },
+            '\r' | '\n' => Key::Enter,
+            '\x7f' | '\x08' => Key::Backspace,
+            '\x03' => Key::CtrlC,
+            c => Key::Char(c),
+        });
+    }
+    out
 }

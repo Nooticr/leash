@@ -2,7 +2,7 @@
 //! first instant, kept up to date from the run's events.
 
 use serde_json::{json, Value};
-use spina::view::{render, View};
+use spina::view::{render, show, Key, View};
 use spina::Program;
 
 const SRC: &str = r#"
@@ -194,4 +194,66 @@ fn def_of_loop() -> u32 {
         &mut found,
     );
     found
+}
+
+#[test]
+fn a_step_is_picked_with_the_arrows_and_opened_with_enter() {
+    let mut v = view();
+    v.keys = true;
+    for e in [
+        ev("1", "run.started", json!({})),
+        ev("1", "workflow.started", json!({})),
+        ev(
+            "1.1",
+            "task.started",
+            json!({"attempt": 1, "agent": "researcher", "model": "m",
+                   "system": "You find people.", "goal": "Find 3 people", "tools": ["search_people"]}),
+        ),
+        ev(
+            "1.1",
+            "tool.called",
+            json!({"tool": "search_people", "args": {"q": "fintech"}}),
+        ),
+        ev("1.1", "tool.returned", json!({"ok": true})),
+        ev(
+            "1.1",
+            "agent.turn",
+            json!({"text": "Three found.", "input_tokens": 900, "output_tokens": 60}),
+        ),
+        ev(
+            "1.1",
+            "ensure.failed",
+            json!({"ensure": "leads.len >= n", "why": "leads.len is 2"}),
+        ),
+    ] {
+        v.apply(&e);
+    }
+    let text = show(&mut v, 120);
+    assert!(!text.contains("❯"), "nothing is picked at first\n{text}");
+    v.key(&Key::Down);
+    let text = show(&mut v, 120);
+    assert!(text.contains("❯ ├─") && text.contains("find"), "{text}");
+    v.key(&Key::Enter);
+    let text = show(&mut v, 120);
+    for part in [
+        "goal   Find 3 people",
+        "researcher · m · try 1 · turn 1 · tools: search_people",
+        "✗ leads.len >= n  leads.len is 2",
+        "✓ search_people({\"q\":\"fintech\"})",
+        "said   Three found.",
+        "900 tokens in · 60 out",
+    ] {
+        assert!(text.contains(part), "`{part}` is missing from\n{text}");
+    }
+    assert!(!text.contains("You find people."), "{text}");
+    v.key(&Key::Char('e'));
+    let text = show(&mut v, 120);
+    assert!(
+        text.contains("You find people."),
+        "e shows its system prompt\n{text}"
+    );
+    v.key(&Key::Esc);
+    let text = show(&mut v, 120);
+    assert!(!text.contains("goal   Find"), "esc closes it\n{text}");
+    assert!(text.contains("❯"), "and the step stays picked\n{text}");
 }
