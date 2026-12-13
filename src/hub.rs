@@ -106,18 +106,10 @@ pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
         .flatten()
         .filter_map(|s| s["rfilename"].as_str().map(String::from))
         .collect();
-    let mut found: Vec<&String> = all.iter().filter(|f| matches(pattern, f)).collect();
-    // A model file, where the pattern names several things.
-    if found.len() > 1 {
-        let models: Vec<&String> = found
-            .iter()
-            .copied()
-            .filter(|f| f.ends_with(".gguf"))
-            .collect();
-        if !models.is_empty() {
-            found = models;
-        }
-    }
+    let found = narrow(
+        pattern,
+        all.iter().filter(|f| matches(pattern, f)).collect(),
+    );
     match found.as_slice() {
         [one] => Ok((*one).clone()),
         [] => Err(format!(
@@ -140,6 +132,34 @@ pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
 /// Answers its path.
 /// A file already in the cache that the pattern names, without asking the
 /// hub: a model fetched once is used offline after that.
+/// Of the files a pattern matches, the one it means, where it matches
+/// several: a model file (`.gguf`) before any other; then, unless the
+/// pattern asks for one, not a vision projector (`mmproj-…`, fetched apart
+/// beside the model it serves); then the file the pattern names exactly,
+/// `.gguf` written or not. `Q8_0` in a repository that holds
+/// `Qwen3.5-0.8B-Q8_0.gguf` and `mmproj-Qwen3.5-0.8B-Q8_0.gguf` is the first.
+fn narrow<'a>(pattern: &str, mut found: Vec<&'a String>) -> Vec<&'a String> {
+    let base = |f: &str| f.rsplit('/').next().unwrap_or(f).to_lowercase();
+    let keep = |found: &mut Vec<&'a String>, f: &dyn Fn(&str) -> bool| {
+        if found.len() > 1 {
+            let kept: Vec<&'a String> = found.iter().copied().filter(|n| f(n)).collect();
+            if !kept.is_empty() {
+                *found = kept;
+            }
+        }
+    };
+    let p = pattern.to_lowercase();
+    keep(&mut found, &|n| n.ends_with(".gguf"));
+    if !p.contains("mmproj") {
+        keep(&mut found, &|n| !base(n).starts_with("mmproj"));
+    }
+    keep(&mut found, &|n| {
+        let b = base(n);
+        b == p || b.strip_suffix(".gguf") == Some(p.as_str())
+    });
+    found
+}
+
 fn cached(repo: &str, pattern: &str) -> Option<String> {
     let dir = cache().join(repo);
     let mut found: Vec<PathBuf> = Vec::new();
@@ -158,13 +178,17 @@ fn cached(repo: &str, pattern: &str) -> Option<String> {
             }
         }
     }
-    let gguf: Vec<&PathBuf> = found
+    let names: Vec<String> = found
         .iter()
-        .filter(|p| p.extension().is_some_and(|x| x == "gguf"))
+        .map(|p| {
+            p.strip_prefix(&dir)
+                .unwrap_or(p)
+                .to_string_lossy()
+                .to_string()
+        })
         .collect();
-    match (gguf.len(), found.len()) {
-        (1, _) => Some(gguf[0].to_string_lossy().to_string()),
-        (0, 1) => Some(found[0].to_string_lossy().to_string()),
+    match narrow(pattern, names.iter().collect()).as_slice() {
+        [one] => Some(dir.join(one).to_string_lossy().to_string()),
         _ => None,
     }
 }
@@ -259,4 +283,44 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
     // again, not mistaken for the model.
     std::fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::narrow;
+
+    fn pick<'a>(pattern: &str, files: &'a [String]) -> Vec<&'a str> {
+        narrow(pattern, files.iter().collect())
+            .into_iter()
+            .map(|s| s.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_pattern_that_matches_a_model_and_its_projector_means_the_model() {
+        let files: Vec<String> = [
+            "Qwen3.5-0.8B-Q8_0.gguf",
+            "mmproj-Qwen3.5-0.8B-Q8_0.gguf",
+            "README.md",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(pick("Q8_0", &files[..2]), ["Qwen3.5-0.8B-Q8_0.gguf"]);
+        assert_eq!(
+            pick("Qwen3.5-0.8B-Q8_0.gguf", &files[..2]),
+            ["Qwen3.5-0.8B-Q8_0.gguf"]
+        );
+        // Asked for, the projector is the one.
+        assert_eq!(
+            pick("mmproj-*", &files[1..2]),
+            ["mmproj-Qwen3.5-0.8B-Q8_0.gguf"]
+        );
+        // Two models still need a choice: none is guessed.
+        let two: Vec<String> = ["m-Q4_K_M.gguf", "m-Q4_K_S.gguf"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(pick("Q4_K", &two).len(), 2);
+        // Named exactly, one of them is.
+        assert_eq!(pick("m-Q4_K_M", &two), ["m-Q4_K_M.gguf"]);
+    }
 }
