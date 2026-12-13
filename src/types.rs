@@ -1913,6 +1913,10 @@ impl<'a> Typer<'a> {
                 for (i, a) in args.iter().enumerate() {
                     let got = self.expr(a, scopes, locals, line);
                     if let Some((p, kind)) = f.params.get(i) {
+                        // `json(value)` takes any value at all.
+                        if matches!(kind, crate::math::Kind::Any) {
+                            continue;
+                        }
                         self.fits(
                             &got,
                             &kind.ty(),
@@ -2119,6 +2123,15 @@ impl<'a> Typer<'a> {
                                     Some((**inner).clone())
                                 }
                             }
+                        }
+                        // The first, the last or the sum of a list that may be
+                        // empty (or whose sum is too large) is no value at all.
+                        Some(t)
+                            if matches!(l.as_ref(), Expr::Field(_, m) | Expr::Call(_, m, _)
+                                if matches!(m.as_str(), "first" | "last" | "sum")) =>
+                        {
+                            self.fits(&b, t, line, "what stands for none, after `??`,");
+                            a.clone()
                         }
                         Some(t) => {
                             self.err(

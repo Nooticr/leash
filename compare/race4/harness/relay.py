@@ -1,6 +1,7 @@
 """A relay to the Anthropic API for the agents of the race, one port each.
 
     ANTHROPIC_API_KEY=... python relay.py LOGDIR name:port[:budget_usd[:fail_rate]] ...
+    RELAY_KEY_FILE=/path/to/key python relay.py LOGDIR ...
 
 The key stays in this process: an agent is given http://127.0.0.1:<port>
 and any key at all. The relay takes only claude-haiku-5-5, no streaming,
@@ -24,14 +25,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 
-KEY = os.environ.pop("ANTHROPIC_API_KEY")
+# The key from the environment, or from the file RELAY_KEY_FILE names (so
+# that batch.py can start a relay of its own without ever holding the key).
+KEY = os.environ.pop("ANTHROPIC_API_KEY", None) or open(os.environ["RELAY_KEY_FILE"]).read().strip()
 UP = "https://api.anthropic.com"
 client = httpx.Client(timeout=600)
 
 
 def serve(logdir, name, port, budget, fail):
     rnd = random.Random()
-    state = {"spent": 0.0, "ok": 0}
+    # `since` changes when the relay is started again: a run that saw it
+    # change lost calls it cannot account for.
+    state = {"spent": 0.0, "ok": 0, "since": time.time()}
     lock = threading.Lock()
     log = os.path.join(logdir, f"{name}.jsonl")
 
@@ -49,7 +54,7 @@ def serve(logdir, name, port, budget, fail):
 
         def do_GET(self):
             if self.path == "/count":
-                return self.reply(200, {"ok": state["ok"], "spent": round(state["spent"], 4)})
+                return self.reply(200, {"ok": state["ok"], "spent": round(state["spent"], 4), "since": state["since"]})
             self.reply(404, {"error": "not here"})
 
         def do_POST(self):

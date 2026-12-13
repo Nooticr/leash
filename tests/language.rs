@@ -13207,3 +13207,47 @@ test "read" {
         "{failures:?}"
     );
 }
+
+#[test]
+fn what_the_fourth_race_tripped_on_is_written_plainly() {
+    let src = r#"
+type W { state: Text }
+workflow main() -> Text {
+  let n = 3
+  let empty: List<Int> = []
+  let some = [4, 5]
+  // `.first`, `.last` and `.sum` of a list that may be empty: `??` says what then.
+  let a = empty.last ?? 7
+  let b = some.first ?? 0
+  let c = some.sum ?? 0
+  // A field may be named as JSON names it, a key word included.
+  let waiting = { state: "waiting", "for": "applicants", requests: [n] }
+  // A brace that cannot begin a value is a brace.
+  let j = "{\"for\": \"underwriter\", \"n\": {n}}"
+  let lone = "x{".contains("{")
+  let empty_braces = "{} and { }"
+  // `json` takes any value: a list, a record, a declared type.
+  let all = json([json(waiting).len > 0, json(W { state: "s" }).contains("\"state\"")])
+  return "{a} {b} {c} {waiting.for} | {j} | {lone} | {empty_braces} | {all.replace("\n", "").replace(" ", "")}"
+}"#;
+    let p = accepted(src);
+    let r = Engine::live(&p)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v)
+            if v == r#"7 4 9 applicants | {"for": "underwriter", "n": 3} | true | {} and { } | [true,true]"#),
+        "{:?}",
+        r.outcome
+    );
+    // `??` still says when there is nothing to stand in for.
+    refused(
+        "workflow main() -> Int {\n  let n = 3\n  return n ?? 0\n}",
+        "never none",
+    );
+    // A quoted name is still a name.
+    refused(
+        "workflow main() -> Text {\n  let w = { \"a b\": 1 }\n  return \"x\"\n}",
+        "a field's name is letters, digits and `_`",
+    );
+}

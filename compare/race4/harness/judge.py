@@ -93,9 +93,24 @@ def free_port():
     return p
 
 
+def relay(port):
+    """What the relay says of itself, or None when it does not answer."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/count", timeout=5) as r:
+            return json.load(r)
+    except (OSError, ValueError):
+        return None
+
+
+class RelayDown(Exception):
+    pass
+
+
 def count(port):
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/count") as r:
-        return json.load(r)["ok"]
+    r = relay(port)
+    if r is None:
+        raise RelayDown()
+    return r["ok"]
 
 
 def main():
@@ -122,7 +137,14 @@ def main():
     time.sleep(0.5)
     env = {**os.environ, "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{a.port}", "ANTHROPIC_API_KEY": "dummy",
            "BUREAU_URL": f"http://127.0.0.1:{bport}"}
-    began, base = time.time(), count(a.port)
+    first = relay(a.port)
+    if first is None:
+        print(json.dumps({"side": a.side, "kill_at": a.kill_at, "ok": False, "state": "relay down",
+                          "error": "the relay did not answer before the run"}))
+        bureau.kill()
+        shutil.rmtree(work, ignore_errors=True)
+        return
+    began, base = time.time(), first["ok"]
     kills = answered = starts = 0
     killed_at = None
     pending = None
@@ -134,8 +156,15 @@ def main():
         p = subprocess.Popen(cmd, cwd=work, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                              text=True, start_new_session=True)
         killed = False
+        lost = False
         while p.poll() is None:
-            if a.kill_at is not None and kills == 0 and count(a.port) - base >= a.kill_at:
+            try:
+                answered_now = count(a.port) if a.kill_at is not None and kills == 0 else None
+            except RelayDown:
+                crash(p)
+                lost = True
+                break
+            if answered_now is not None and answered_now - base >= a.kill_at:
                 time.sleep(1.0)  # an answer just received has had a moment to be kept
                 killed_at = time.time()
                 crash(p)
@@ -147,6 +176,9 @@ def main():
                 break
             time.sleep(0.2)
         err = p.stderr.read() if p.stderr else ""
+        if lost:
+            out["error"] = "the relay stopped answering during the run"
+            break
         if killed:
             continue
         if "error" in out:
@@ -170,6 +202,11 @@ def main():
         out.update(st)
         break
     ended = time.time()
+    # A relay that died, or was started again, during the run: the run is
+    # the harness's failure, not the program's, and is played again.
+    last = relay(a.port)
+    if last is None or last.get("since") != first.get("since") or "relay stopped" in str(out.get("error")):
+        out.update(state="relay down", error=out.get("error") or "the relay was started again during the run")
     bureau.kill()
     bureau.wait()
     blines = [json.loads(l) for l in open(blog)]

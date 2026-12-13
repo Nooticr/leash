@@ -61,6 +61,14 @@ Each run gets a fresh bureau. The judge plays the applicants (it drops A03's
 tax return into the folder before answering) and the underwriter.
 `harness/score.py` marks each run without a model. The runs are in `runs/`.
 
+Partway through the judging, the relay was stopped by a time limit on the
+machine that ran it. The 8 Spina runs that it took down never reached the
+program; they were played again at the same kill points. Since then the batch
+keeps the relay up itself (`batch.py --key-file`: it starts one when none
+answers and stops it at the end). The judge also tells when the relay died
+or was started again during a run (`"state": "relay down"`), and the batch
+plays such a run again by itself.
+
 ## Score
 
 | Side | All right | Resumed after a kill | Calls a run | $ a run | Seconds a run |
@@ -129,11 +137,17 @@ The Spina writer worked around two engine gaps, both fixed after the race
 - A listed program (`curl`) was refused `http://...` as a path from the root.
   Web addresses are now let through; `file:///...` still is not.
 
-Its notes also list smaller frictions that are still open:
+Its notes also list three smaller frictions. They are fixed since the race:
 
-- `for` cannot be a record field;
-- `??` does not follow `.last`, `.first` or `.sum`;
-- `{` must be escaped inside strings.
+- a record field may be written as JSON writes it, quoted, so `"for"` works
+  as a field name (unquoted it already did);
+- `??` follows `.last`, `.first` and `.sum`, which give nothing for an empty
+  list;
+- inside a text, a brace that cannot begin a value needs no backslash: `{}`,
+  `{ }`, a `{` at the end, and `{"key": ...}`.
+
+While fixing them, `json()` of a list or a record turned out to be refused by
+the type check. That is fixed too.
 
 Input tokens are the open cost: Spina's prompts carry the output schema and
 the checks in words, which the hand-written prompts of the other two do not.

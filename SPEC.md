@@ -1540,7 +1540,15 @@ fields (`x => { x, double: x * 2 }`) are a record, not a block.
 
 A record written with braces takes a name alone for a field of that name, as
 Rust does: `{ rule, detail }` is `{ rule: rule, detail: detail }`, and so does a
-named one (`Verdict { rule, ok: true }`).
+named one (`Verdict { rule, ok: true }`). A field may also be named in
+quotes, as JSON names it, key words included: `{ "for": "applicants",
+state: "waiting" }` (a quoted name is still letters, digits and `_`).
+
+In a text, `{...}` holds a value; `\{` and `\}` are braces. A brace that
+cannot begin a value is a brace without the backslash: one at the end
+(`text.contains("{")`), one before a `}` (`"{}"`, `"{ }"`), and one before a
+JSON key (`"{\"for\": \"applicants\", \"n\": {n}}"` holds `n`'s value and
+its own braces). A brace opened elsewhere and never closed is still refused.
 
 **Files.** `read_file`, for a model as for a program, reads PDFs (the text
 they show) and Word `.docx` files (their paragraphs) as it reads text. A PDF
@@ -1811,7 +1819,9 @@ always there, and the compiler holds the line between the two:
 - what may be none is not read as if it were there: `.len`, `+`, `>`, a
   comparison with a value, or handing it where the plain type is wanted, are
   each refused, with the three ways out;
-- **`??`** gives what stands for none: `note ?? "-"`;
+- **`??`** gives what stands for none: `note ?? "-"`; also after `.first`,
+  `.last` and `.sum`, which have no value on an empty list (or a sum too
+  large to hold): `lines.last ?? 0`;
 - **`?.`** reads a field or a method if the value is there, and gives none if
   it is not: `note?.upper` is a `Text?`;
 - **`== none`** and **`!= none`** ask. Past the question, the compiler knows:

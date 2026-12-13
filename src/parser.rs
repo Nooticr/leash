@@ -768,6 +768,28 @@ impl<'s> Parser<'s> {
             self.err(&format!("expected `{s}`"))
         }
     }
+    /// A field's name in a value written out: a name, or the same in
+    /// quotes as JSON writes it (`{ "for": "applicants" }`), which is then
+    /// followed by its value.
+    fn field_name(&mut self) -> PResult<String> {
+        if let (Tok::Str(name), Tok::Sym(":")) = (self.peek().clone(), self.peek_n(1).clone()) {
+            let line = self.line();
+            let ok = name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+                && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+            if !ok {
+                return Err(format!(
+                    "line {line}: `\"{name}\"`: a field's name is letters, digits and `_`, the first a letter"
+                ));
+            }
+            self.bump();
+            return Ok(name);
+        }
+        self.ident()
+    }
+
     fn ident(&mut self) -> PResult<String> {
         match self.peek().clone() {
             Tok::Ident(s) => {
@@ -2467,7 +2489,8 @@ impl<'s> Parser<'s> {
     fn lambda_body(&mut self) -> PResult<Expr> {
         let fields = matches!(self.peek_n(1), Tok::Sym("..." | "}"))
             || (matches!(self.peek_n(1), Tok::Ident(_))
-                && matches!(self.peek_n(2), Tok::Sym("," | ":" | "}")));
+                && matches!(self.peek_n(2), Tok::Sym("," | ":" | "}")))
+            || (matches!(self.peek_n(1), Tok::Str(_)) && matches!(self.peek_n(2), Tok::Sym(":")));
         if !self.is_sym("{") || fields {
             return self.expr();
         }
@@ -5093,7 +5116,7 @@ impl<'s> Parser<'s> {
                         self.eat_sym(",");
                         continue;
                     }
-                    let f = self.ident()?;
+                    let f = self.field_name()?;
                     // `{ rule, detail }`: a field and the name it is read from.
                     let v = if self.eat_sym(":") {
                         self.expr()?
@@ -5181,7 +5204,7 @@ impl<'s> Parser<'s> {
                         if self.eat_sym("...") {
                             items.push(StructItem::Spread(self.expr()?));
                         } else {
-                            let f = self.ident()?;
+                            let f = self.field_name()?;
                             let v = if self.eat_sym(":") {
                                 self.expr()?
                             } else {
@@ -5207,6 +5230,18 @@ impl<'s> Parser<'s> {
         let mut rest = raw;
         while let Some(i) = rest.find('{') {
             lit.push_str(&rest[..i]);
+            // A brace that cannot begin a value is a brace: at the end, before
+            // a `}` (`{}`, `{ }`), or before a JSON key (`{"for": ...}`).
+            let after = &rest[i + 1..];
+            let json_key = after.trim_start().strip_prefix('"').is_some_and(|k| {
+                k.find('"')
+                    .is_some_and(|e| k[e + 1..].trim_start().starts_with(':'))
+            });
+            if after.is_empty() || after.trim_start().starts_with('}') || json_key {
+                lit.push('{');
+                rest = after;
+                continue;
+            }
             let Some(j) = closing(&rest[i..]) else {
                 return Err(format!("line {line}: unclosed `{{` in string"));
             };
