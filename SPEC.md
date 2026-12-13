@@ -1669,6 +1669,15 @@ back would have been taken. The run goes on, and says so at its end:
 - `unchecked: ok`, in a task, says its text is free: taken as it comes, and
   nothing said. It is the one way to silence the line, and it is in the
   file.
+- A task whose result is choices alone (`true` or `false`, one of a type's
+  few texts, a record or a list of these) may go without any `ensure` when
+  it says `unchecked: ok`: there is no text in it for a check to read, and a
+  check that has the model agree with what the program already knows only
+  costs attempts. Played with Qwen3.5 0.8B on fourteen support emails, such
+  checks ended two of them: told it was refused, the model handed back the
+  same reading three times. The program decides from such a reading; where
+  it knows better, it says so in a `let`, not in a check. Any other task
+  still says what "ready" means.
 - Not listed: a result a person provided, one an agent with `does` gave
   (another program answers for it), a text a `judge` or a `check` of its
   task reads, a text bounded in length (the long text is refused: `spina

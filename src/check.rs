@@ -2977,15 +2977,26 @@ impl<'a> Checker<'a> {
         if t.goal.is_empty() && !hears {
             self.err(t.line, format!("task `{}` has no `goal`", t.name));
         }
-        if t.ensures.is_empty() {
+        // A reading made of choices alone (one of a type's few texts, true
+        // or false), taken as it comes where the task says so: its type is
+        // all a check could hold it to, and a check that has the model agree
+        // with what the program already knows only costs attempts.
+        if t.ensures.is_empty() && !(t.unchecked_ok && self.closed(&t.out_type, 0)) {
+            let closed = self.closed(&t.out_type, 0);
             self.err(
                 t.line,
                 format!(
-                    "task `{}` has no `ensure`: nothing says what \"ready\" means",
-                    t.name
+                    "task `{}` has no `ensure`: nothing says what \"ready\" means{}",
+                    t.name,
+                    if closed {
+                        " (its result is choices alone: `unchecked: ok` takes it as it comes)"
+                    } else {
+                        ""
+                    }
                 ),
             );
-        } else if t.ensures.iter().all(|e| matches!(e, Ensure::Judge(..))) {
+        } else if !t.ensures.is_empty() && t.ensures.iter().all(|e| matches!(e, Ensure::Judge(..)))
+        {
             self.err(
                 t.line,
                 format!(
@@ -3219,6 +3230,27 @@ impl<'a> Checker<'a> {
             if let Part::Expr(e) = p {
                 self.names(e, scopes, &mut vec![], line);
             }
+        }
+    }
+
+    /// Whether a value of this type is choices alone: true or false, one
+    /// of a type's few texts, or a record or list of these. Nothing free in
+    /// it for a check to read.
+    fn closed(&self, t: &Type, depth: u8) -> bool {
+        if depth > 6 {
+            return false;
+        }
+        match t {
+            Type::Bool => true,
+            Type::Optional(x) | Type::List(x) => self.closed(x, depth + 1),
+            Type::Named(n) => match self.f.type_decl(n) {
+                Some(d) if !d.choices.is_empty() => true,
+                Some(d) if d.params.is_empty() && !d.fields.is_empty() => {
+                    d.fields.iter().all(|(_, f)| self.closed(f, depth + 1))
+                }
+                _ => false,
+            },
+            _ => false,
         }
     }
 

@@ -6826,6 +6826,18 @@ test "it can stop itself" {
         "agent a { provider: http url: \"http://a.invalid\" }\nworkflow main() -> Text {\n  agent: a\n  task t -> out: Text { goal: \"g\" tools: [] }\n  return out\n}\n",
         "task `t` has no `ensure`",
     );
+    // A reading made of choices alone may be taken as it comes, where the
+    // task says so; a free text, or choices nothing says are meant, may not.
+    let reading = "type Kind = \"bug\" | \"question\"\ntype Read { kind: Kind, urgent: Bool, tags: List<Kind> }\nagent a { provider: http url: \"http://a.invalid\" }\nworkflow main() -> Read {\n  agent: a\n  r: Read = task t { goal: \"g\" unchecked: ok }\n  return r\n}\n";
+    accepted(reading);
+    refused(
+        &reading.replace(" unchecked: ok", ""),
+        "its result is choices alone: `unchecked: ok` takes it as it comes",
+    );
+    refused(
+        &reading.replace("urgent: Bool", "urgent: Text"),
+        "task `t` has no `ensure`: nothing says what \"ready\" means",
+    );
 }
 
 #[test]
