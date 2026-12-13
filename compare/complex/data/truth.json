@@ -1,0 +1,20 @@
+{
+  "order_date": "2027-01-10",
+  "quantity": 2000,
+  "budget_cents": 2600000,
+  "address": "12 rue des Docks, 69007 Lyon",
+  "quotes": {
+    "alder":      {"supplier": "Alder Metalworks",        "currency": "EUR", "price_cents": 1180,  "per_units": 1,  "lead_days": 21, "warranty_years": 3, "warranty_stated": true,  "iso9001": "held",    "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-02-28", "total_eur_cents": 2360000, "in": true},
+    "brightwell": {"supplier": "Brightwell Bottles Inc.", "currency": "USD", "price_cents": 1210,  "per_units": 1,  "lead_days": 25, "warranty_years": 2, "warranty_stated": true,  "iso9001": "held",    "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-03-31", "total_eur_cents": 2226400, "in": true},
+    "corvo":      {"supplier": "Corvo Supply",            "currency": "EUR", "price_cents": 26400, "per_units": 24, "lead_days": 28, "warranty_years": 2, "warranty_stated": true,  "iso9001": "pending", "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-02-15", "total_eur_cents": 2200000, "in": false, "why": "iso"},
+    "dunmore":    {"supplier": "Dunmore & Co Ltd",        "currency": "GBP", "price_cents": 940,   "per_units": 1,  "lead_days": 45, "warranty_years": 2, "warranty_stated": true,  "iso9001": "held",    "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-03-05", "total_eur_cents": 2199600, "in": false, "why": "lead"},
+    "eastfield":  {"supplier": "Eastfield Goods",         "currency": "EUR", "price_cents": 1120,  "per_units": 1,  "lead_days": 30, "warranty_years": 2, "warranty_stated": true,  "iso9001": "held",    "discount_percent": 5, "discount_min_units": 1500, "valid_until": "2027-01-31", "total_eur_cents": 2128000, "in": true},
+    "fenwick":    {"supplier": "Fenwick Industrial",      "currency": "EUR", "price_cents": 1090,  "per_units": 1,  "lead_days": 20, "warranty_years": 0, "warranty_stated": false, "iso9001": "held",    "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-02-20", "total_eur_cents": 2180000, "in": false, "why": "warranty"},
+    "granite":    {"supplier": "Granite Peak Trading Ltd","currency": "USD", "price_cents": 1140,  "per_units": 1,  "lead_days": 18, "warranty_years": 5, "warranty_stated": true,  "iso9001": "held",    "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-02-28", "total_eur_cents": 2097600, "in": false, "why": "blocked"},
+    "hollis":     {"supplier": "Hollis Manufacturing",    "currency": "EUR", "price_cents": 1240,  "per_units": 1,  "lead_days": 14, "warranty_years": 3, "warranty_stated": true,  "iso9001": "held",    "discount_percent": 0, "discount_min_units": 0,    "valid_until": "2027-01-05", "total_eur_cents": 2480000, "in": false, "why": "expired"}
+  },
+  "winner": "eastfield",
+  "winner_unit_eur_cents": 1064,
+  "winner_total_eur_cents": 2128000,
+  "note": "Say in the summary when the bottles reach Lyon."
+}
