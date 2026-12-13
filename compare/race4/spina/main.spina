@@ -1,0 +1,623 @@
+// Calder Bank: a day of small-business loan applications.
+//
+//   ./run.sh                      plays the run, or goes on with it
+//   ./run.sh --answer '<json>'    answers what the run waits for, and goes on
+//
+// The model reads (forms, tax returns, replies), judges (purpose, the
+// category of each transaction) and writes (requests, letters, report).
+// Everything else (registry and bureau calls, dates, sums, conversions,
+// payments, DSCR, decisions) is computed here.
+
+use roles { owner, applicant, underwriter }
+use tools { write_file, calc }
+
+// The registry is read with curl: a company it does not know is a 404,
+// which is an answer here, not a failure. curl waits out 429 and 503 as
+// their Retry-After says.
+tools cli { allow: [curl] timeout: 300s }
+
+// Credit reports: the engine sends each call's key as Idempotency-Key, the
+// same after a crash, and waits out 429 and 503.
+api bureau {
+  url: BUREAU_URL
+  tool buy_report(country: Text, number: Text) -> Report once   post "/reports"   "Buy a company's credit report."
+}
+
+agent clerk {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  url:        ANTHROPIC_BASE_URL
+  key:        ANTHROPIC_API_KEY
+  max_tokens: 6000
+  thinking:   off
+  system:     "You work in the small-business lending office of Calder Bank. You read documents exactly as they are written and write plainly."
+  on fail {
+    retry 2
+    notify owner "A model step of the loan run could not be done after three attempts; the run is stopped."
+    abort
+  }
+}
+
+type Lang     = "en" | "fr" | "de" | "es" | "it"
+type Country  = "GB" | "FR" | "DE" | "ES" | "IT" | "CH"
+type Currency = "EUR" | "GBP" | "CHF" | "USD"
+type Category = "revenue" | "payroll" | "rent" | "supplies" | "tax" | "loan_repayment" | "financing" | "internal_transfer" | "other"
+
+type Form {
+  company: Text,          /// the company's name exactly as the form writes it
+  country: Country,       /// the country of the company's registry
+  registration: Text,     /// the registration number alone, as the form writes it (no court, city or register name after it)
+  email: Text,            /// the contact's email address
+  language: Lang,         /// the language the form is written in
+  amount_eur: Text,       /// the amount asked, in euros, digits and a dot with two decimals: "75000.00"
+  term_months: Int,
+  purpose: Text,          /// the purpose of the loan as the form says it
+  purpose_excluded: Bool  /// true only if the purpose is one the policy excludes
+}
+
+type Default { year: Int, amount_eur: Text, creditor: Text }
+type Report { report_id: Text, score: Int, defaults: List<Default>, monthly_debt_service_eur: Text, price_eur: Text }
+
+type Reg { found: Bool, number: Text, name: Text, status: Text, registered_on: Text }
+
+type Stage { id: Text, dir: Text, form: Form, reg: Reg, missing: List<Text> }
+
+type Request { application: Text, to: Text, missing: List<Text>, text: Text }
+
+type Reply { application: Text, text: Text, files: List<Text> }
+type Replies { replies: List<Reply> }
+
+type ReplyRead {
+  withdraws: Bool,          /// true if the applicant withdraws the application
+  corrected_number: Text    /// a registration number the reply gives, as written; "" if it gives none
+}
+
+type Heard { application: Text, asked: Bool, withdraws: Bool, corrected: Text }
+
+type TaxReturn {
+  company: Text,       /// the company the return is for
+  year: Int,           /// the year the return is for
+  turnover: Text,      /// the year's turnover (sales), digits and a dot with two decimals: "470000.00"
+  currency: Currency   /// the currency of the turnover
+}
+
+type Cat { n: Int, category: Category }
+
+type Tx { date: Text, text: Text, cents: Int }
+
+type Fin { ok: Bool, reason: Text, currency: Text, revenue: Int, operating: Int, turnover: Int }
+
+type Bought { bought: Bool, score: Int, recent_default: Bool, eds: Int }
+
+type Pay { p: Int, factor: Int }
+
+type Uw { approve: List<Text>, decline: List<Text>, note: Text? }
+
+type Outcome {
+  application: Text, company: Text, country: Text, registration: Text, email: Text,
+  language: Text, amount_asked: Text, term_months: Int, purpose_excluded: Bool,
+  score: Int?, grade: Text, rate: Text, eds_eur: Text, nocf_eur: Text, dscr: Text,
+  decision: Text, reason: Text, amount: Text, monthly_payment: Text
+}
+
+type Case { application: Text, decision: Text, amount: Text, grade: Text, rate: Text, monthly_payment: Text, dscr: Text }
+
+type Letter { application: Text, to: Text, language: Text, text: Text }
+
+// ---------------------------------------------------------------- reading
+
+fn compact(t: Text) -> Text = t.upper.without(" -./,'()_:")
+
+fn cells(line: Text, delim: Text) -> List<Text> = line.replace("\"", "").split(delim).map(c => c.trim)
+
+fn desc_names() -> List<Text> = ["Description", "Verwendungszweck", "Libellé", "Concepto", "Descrizione", "Descripción", "Beschreibung", "Buchungstext"]
+
+fn is_header(line: Text) -> Bool = desc_names().any(w => line.contains(w))
+
+fn col(header: List<Text>, names: List<Text>) -> Int = header.position(h => names.contains(h)) ?? 0
+
+fn cell(r: List<Text>, i: Int) -> Text = if i > 0 && i <= r.len { r.at(i) } else { "" }
+
+// A statement as its bank exports it: lines above the table, its own
+// columns, separator and number format.
+fn parse(text: Text) -> List<Tx> {
+  let lines = text.lines
+  let h = lines.position(l => is_header(l)) ?? 1
+  let delim = if lines.at(h).contains(";") { ";" } else { "," }
+  let header = cells(lines.at(h), delim)
+  let body = lines.skip(h).filter(l => !l.trim.is_empty)
+  let rows = if delim == "," { csv_rows(lines.skip(h - 1).join("\n")) } else { body.map(l => cells(l, ";")) }
+  let d = col(header, desc_names())
+  let a = col(header, ["Amount", "Betrag", "Importe", "Importo", "Montant", "Amount (GBP)"])
+  let deb = col(header, ["Débit", "Debit", "Addebito", "Soll", "Cargo", "Addebiti"])
+  let cre = col(header, ["Crédit", "Credit", "Accredito", "Haben", "Abono", "Accrediti"])
+  rows.filter(r => r.len >= 3).map(r => Tx {
+    date: cell(r, 1),
+    text: cell(r, d),
+    cents: if a > 0 { scaled(cell(r, a), 2) ?? 0 } else { (scaled(cell(r, cre), 2) ?? 0) - (scaled(cell(r, deb), 2) ?? 0) }
+  })
+}
+
+fn statement_currency(text: Text, country: Text) -> Text {
+  let lines = text.lines
+  let h = lines.position(l => is_header(l)) ?? 1
+  let delim = if lines.at(h).contains(";") { ";" } else { "," }
+  let header = cells(lines.at(h), delim)
+  let c = col(header, ["Währung", "Divisa", "Currency", "Devise", "Moneda", "Valuta"])
+  let first = lines.skip(h).filter(l => !l.trim.is_empty).first.or("")
+  let given = if c > 0 { cell(cells(first, delim), c).upper } else { "" }
+  if ["EUR", "GBP", "CHF", "USD"].contains(given) { given } else { match country { "GB" => "GBP"  "CH" => "CHF"  _ => "EUR" } }
+}
+
+fn listing(txs: List<Tx>, cur: Text) -> Text =
+  txs.enumerate.map(p => { let (i, t) = p  "{i} | {t.date} | {t.text} | {decimal(t.cents, 2)} {cur}" }).join("\n")
+
+// EUR per 100 units, in hundredths: GBP "117.20" is 11720; EUR is 10000.
+fn per100(rates: Text, cur: Text) -> Int = if cur == "EUR" { 10000 } else { scaled(json_at(rates, "eur_per_100.{cur}") ?? "0", 2) ?? 0 }
+
+// ---------------------------------------------------------------- policy
+
+fn full_months(from: Text, to: Text) -> Int {
+  let fy = from.split("-").at(1).to_int ?? 0
+  let fm = from.split("-").at(2).to_int ?? 0
+  let fd = from.split("-").at(3).to_int ?? 0
+  let ty = to.split("-").at(1).to_int ?? 0
+  let tm = to.split("-").at(2).to_int ?? 0
+  let td = to.split("-").at(3).to_int ?? 0
+  (ty * 12 + tm) - (fy * 12 + fm) - (if td < fd { 1 } else { 0 })
+}
+
+fn grade_of(score: Int) -> Text = if score >= 750 { "A" } else if score >= 650 { "B" } else if score >= 560 { "C" } else { "" }
+
+fn rate_of(grade: Text) -> Text = match grade { "A" => "5.40"  "B" => "7.20"  "C" => "9.60"  _ => "" }
+
+// P in cents for a loan of `eur` euros, from the factor (P per euro, times 10^12).
+fn pay_cents(eur: Int, factor: Int) -> Int = div_round(eur * factor, 10000000000)
+
+fn covers(nocf: Int, eds: Int, p: Int) -> Bool = 4 * nocf >= 5 * (eds + p)
+
+fn lang_ok(t: Text, lang: Text) -> Bool {
+  let l = " {t.lower.replace("\n", " ").replace(",", " ").replace(".", " ")} "
+  match lang {
+    "en" => l.contains(" the ") && (l.contains(" your ") || l.contains(" you "))
+    "fr" => l.contains(" vous ") || l.contains(" votre ")
+    "de" => l.contains(" sie ") || l.contains(" ihre ") || l.contains(" ihr ")
+    "es" => l.contains(" su ") || l.contains(" usted ") || l.contains(" sus ")
+    "it" => l.contains(" la ") || l.contains(" il ") || l.contains(" vostra ") || l.contains(" sua ")
+    _ => false
+  }
+}
+
+fn bare(w: Text) -> Text {
+  let a = w.strip_suffix(".") ?? w
+  let b = a.strip_suffix(",") ?? a
+  let c = b.strip_suffix(")") ?? b
+  let d = c.strip_suffix(":") ?? c
+  d.strip_prefix("(") ?? d
+}
+
+// A credit score is a whole number from 300 to 900 standing alone.
+rule no_score(t: Text) = t.replace("\n", " ").split(" ").all(w => !(bare(w).is_digits && bare(w).len == 3 && (bare(w).to_int ?? 0) >= 300 && (bare(w).to_int ?? 0) <= 900))
+
+fn lang_name(lang: Text) -> Text = match lang { "en" => "English"  "fr" => "French"  "de" => "German"  "es" => "Spanish"  "it" => "Italian"  _ => "English" }
+
+fn reason_words(reason: Text) -> Text = match reason {
+  "incomplete"             => "the reply to our request did not give what was missing from the application"
+  "kyc_failed"             => "the company is not registered as active at its company registry"
+  "too_young"              => "the company has been registered for less than 24 full months, the minimum the bank's policy requires"
+  "excluded_purpose"       => "the purpose of the loan is one the bank's lending policy does not finance"
+  "inconsistent_revenue"   => "the revenue in the bank statements does not agree with the turnover in the tax return"
+  "prior_default"          => "the company's credit report shows a default in 2022 or later"
+  "low_credit_score"       => "the company's credit report does not meet the bank's minimum standard"
+  "insufficient_cash_flow" => "the company's monthly cash flow is not enough to cover the loan's payments, even for a smaller amount"
+  "underwriter_declined"   => "the bank's underwriter reviewed the application and declined it"
+  _                        => "it does not meet the bank's lending policy"
+}
+
+fn missing_words(m: Text) -> Text = match m {
+  "application"  => "the application form"
+  "statement"    => "the company's bank statements for March, April and May 2027 (statement.csv)"
+  "tax_return"   => "the company's tax return for 2026"
+  "registration" => "a correct company registration number: the number on the form is not found at the company registry"
+  _              => m
+}
+
+fn lookup_reg(out: Text, number: Text) -> Reg {
+  let code = out.lines.last.or("")
+  let all = out.lines.take(out.lines.len - 1).join("\n")
+  // curl writes the body of every answer it waited out (429, 503) before the last one.
+  let parts = all.split("\}\{")
+  let body = if parts.len > 1 { "\{" + parts.last.or("") } else { all }
+  if code == "200" {
+    Reg { found: true, number: json_at(body, "number") ?? number, name: json_at(body, "name") ?? "", status: json_at(body, "status") ?? "", registered_on: json_at(body, "registered_on") ?? "" }
+  } else {
+    Reg { found: false, number: number, name: "", status: "", registered_on: "" }
+  }
+}
+
+fn reg_answered(out: Text) -> Bool = ["200", "404"].contains(out.lines.last.or(""))
+
+// ---------------------------------------------------------------- the run
+
+main(bureau: Text = "127.0.0.1:18801", root: Text = "data/applications") -> Text {
+  agent: clerk
+  access { run: [owner]  watch: [owner]  decide: [owner, applicant, underwriter] }
+  after workflow { notify owner "The loan applications run is done: the decisions, the letters and the committee report are ready." }
+
+  let host = bureau.replace("http://", "").trim_end.strip_suffix("/") ?? bureau.replace("http://", "")
+  let request = read("data/request.md")
+  let run_date = date_in(request.labelled("- Run date") ?? "") ?? "2027-06-14"
+  let rates = read("data/rates.json")
+  let policy = read("data/policy.md")
+  let ids = files("{root}/*/*").map(p => p.split("/").at(p.split("/").len - 1)).unique.sort
+
+  if ids.is_empty { fail "No application was found under {root}" }
+
+  // 1-2. Each form read, each company looked up at the registry.
+  let stages = for id in ids parallel 4 {
+    let dir = "{root}/{id}"
+    let form_path = ["application.md", "application.pdf", "application.docx"].map(f => "{dir}/{f}").find(p => file_exists(p))
+    if form_path == none { fail "Application {id} has no application form: there is no address to ask for it" }
+    let form_text = read(form_path)
+
+    form: Form = task read_form {
+      goal: """
+        Read this loan application form of Calder Bank. Give the company, the country of its registry (GB, FR, DE, ES, IT or CH: a Swiss company may write in Italian, French or German, and its number begins CHE), its registration number as written, the contact's email, the language the form is written in, the amount asked in euros, the term in months, and the purpose.
+        Then judge the purpose against the bank's policy. These purposes are excluded: crypto-assets (buying, mining, trading or holding them); gambling; weapons; buying land or buildings to sell them on. Buying the premises the company itself works in is NOT excluded. Anything else is not excluded.
+
+        The form:
+        {form_text}
+        """
+      ensure form_text.contains(form.company)                                   else "the company's name exactly as the form writes it"
+      ensure form.email.is_email && form_text.contains(form.email)              else "the email address exactly as the form writes it"
+      ensure compact(form.registration).len >= 5 && compact(form.registration).len <= 16   else "the registration number alone"
+      ensure compact(form_text).contains(compact(form.registration))           else "the registration number as the form writes it"
+      ensure form.amount_eur.is_decimal(2) && (form.amount_eur.to_cents ?? 0) > 0 else "the amount as digits, a dot and two decimals"
+      ensure form_text.without(" .,'").contains("{(form.amount_eur.to_cents ?? 0) / 100}")  else "the amount the form asks"
+      ensure form.term_months >= 6 && form.term_months <= 360                   else "the term in months"
+      ensure form_text.contains("{form.term_months}")                           else "the term the form gives"
+      ensure form.purpose.words >= 2 && form.purpose.words <= 80               else "the purpose, in the form's words"
+      ensure form.company.words <= 12                                          else "the company's name alone"
+    }
+
+    let number = compact(form.registration)
+    call curl(args: ["-s", "--retry", "12", "--retry-connrefused", "--max-time", "30", "-w", "\n%\{http_code\}", "{host}/companies/{form.country}/{number}"]) -> looked: Text
+    if !reg_answered(looked) { fail "The registry did not answer for {id} ({form.country}/{number}): {looked}" }
+    let reg = lookup_reg(looked, number)
+
+    let has_statement = file_exists("{dir}/statement.csv")
+    let has_tax = file_exists("{dir}/tax_return.pdf") || file_exists("{dir}/tax_return.docx")
+    let missing = (if has_statement { [] } else { ["statement"] }) + (if has_tax { [] } else { ["tax_return"] }) + (if reg.found { [] } else { ["registration"] })
+    yield Stage { id, dir, form, reg, missing }
+  }
+
+  let companies = stages.map(s => s.form.company)
+
+  // 3. One request per application that lacks something, all sent together.
+  let wanting = stages.filter(s => !s.missing.is_empty)
+  let requests = for s in wanting parallel 4 {
+    let company = s.form.company
+    let language = s.form.language
+    let app_id = s.id
+    let others = companies.filter(c => c != company)
+    let asked = s.missing.map(m => "- {missing_words(m)}").join("\n")
+    let lang = lang_name(language)
+    note: Text = task write_request {
+      goal: """
+        Write an email in {lang} from Calder Bank to the applicant {company} about their loan application ({app_id}). Ask them for what is missing, listed below (and nothing else), and ask them to reply to this email with it, or to tell us if they withdraw the application. Polite, plain, no placeholders in brackets, signed "Calder Bank, small-business lending". Write the email's text only, with no subject line.
+
+        What is missing:
+        {asked}
+        """
+      ensure note.contains(company)            else "it names the company"
+      ensure note.words >= 40 && note.words <= 300    else "an email of 40 to 300 words"
+      ensure lang_ok(note, language)            else "it is written in {lang}"
+      ensure others.all(c => !note.contains(c))        else "it names no other applicant"
+      ensure !note.contains("[") && !note.contains("\{") else "no placeholder left to fill in"
+    }
+    yield Request { application: s.id, to: s.form.email, missing: s.missing, text: note }
+  }
+
+  replies = if requests.len > 0 {
+    let waiting = { state: "waiting", for_: "applicants", requests }.to_json.replace("\"for_\"", "\"for\"")
+    call write_file(path: "status.json", text: waiting) -> wrote_wait: Text
+    ask applicant -> got: Replies {
+      label: "The applicants' replies to the requests"
+      show:  requests
+    }
+    yield got.replies
+  } else {
+    yield []
+  }
+
+  // Each reply read.
+  let heard = for r in requests parallel 4 {
+    let reply = replies.find(x => x.application == r.application)
+    let said = reply?.text ?? ""
+    let wanted = r.missing.map(m => missing_words(m)).join("; ")
+    let attached = (reply?.files ?? []).join(", ")
+    h = if said.trim.is_empty {
+      yield Heard { application: r.application, asked: true, withdraws: false, corrected: "" }
+    } else {
+      read_reply: ReplyRead = task read_reply {
+        goal: """
+          An applicant of Calder Bank was asked for what was missing from their loan application, and replied. Say whether the reply withdraws the application, and give the registration number the reply gives, if it gives one (as written; "" if it gives none).
+
+          What they were asked for: {wanted}
+          The files attached to the reply: {attached}
+          Their reply:
+          {said}
+          """
+        ensure read_reply.corrected_number == "" || compact(said).contains(compact(read_reply.corrected_number))   else "a number exactly as the reply writes it, or \"\""
+      }
+      yield Heard { application: r.application, asked: true, withdraws: read_reply.withdraws, corrected: compact(read_reply.corrected_number) }
+    }
+    yield h
+  }
+
+  // 4-6. Screening, credit report, cash flow and decision, application by application.
+  let outcomes = for s in stages parallel 4 {
+    let hr = heard.find(x => x.application == s.id)
+    let withdrawn = hr?.withdraws ?? false
+    let relook = !withdrawn && s.missing.contains("registration") && (hr?.corrected ?? "") != ""
+    reg = if relook {
+      call curl(args: ["-s", "--retry", "12", "--retry-connrefused", "--max-time", "30", "-w", "\n%\{http_code\}", "{host}/companies/{s.form.country}/{hr?.corrected ?? ""}"]) -> relooked: Text
+      if !reg_answered(relooked) { fail "The registry did not answer for {s.id}: {relooked}" }
+      yield lookup_reg(relooked, hr?.corrected ?? "")
+    } else {
+      yield s.reg
+    }
+    let has_statement = file_exists("{s.dir}/statement.csv")
+    let tax_path = ["tax_return.pdf", "tax_return.docx"].map(f => "{s.dir}/{f}").find(p => file_exists(p))
+    let complete = has_statement && tax_path != none && reg.found
+    let early = if withdrawn { "withdrawn" }
+      else if !complete { "incomplete" }
+      else if reg.status != "active" { "kyc_failed" }
+      else if full_months(reg.registered_on, run_date) < 24 { "too_young" }
+      else if s.form.purpose_excluded { "excluded_purpose" }
+      else { "" }
+
+    fin = if early == "" {
+      let statement = read("{s.dir}/statement.csv")
+      let txs = parse(statement)
+      let cur = statement_currency(statement, s.form.country)
+      let lines = listing(txs, cur)
+      let amounts = txs.map(t => t.cents)
+      let count = txs.len
+      let company = s.form.company
+      let tax_text = read(tax_path ?? "")
+
+      tax: TaxReturn = task read_tax {
+        goal: """
+          Read this tax return and give the company it is for, the year it is for, the year's turnover (net sales, not profit or assets) and its currency.
+
+          The tax return:
+          {tax_text}
+          """
+        ensure tax.turnover.is_decimal(2) && (tax.turnover.to_cents ?? 0) > 0     else "the turnover as digits, a dot and two decimals"
+        ensure tax_text.without(" .,'").contains("{(tax.turnover.to_cents ?? 0) / 100}")   else "the turnover the return gives"
+        ensure tax.year >= 2000 && tax.year <= 2030                                else "the year of the return"
+      }
+
+      cats: List<Cat> = task categorize {
+        goal: """
+          Put each transaction of the bank statement of {company} in one category. Amounts are signed: money in is positive, money out negative.
+          - revenue: money in from customers (an invoice paid, card takings paid out to the company, a customer's transfer), whoever the customer is
+          - payroll: wages and salaries
+          - rent: rent of the company's premises
+          - supplies: goods, materials, services and equipment for the business
+          - tax: taxes and VAT paid to the tax office
+          - loan_repayment: an instalment paid on a loan
+          - financing: a loan or credit line paid out to the company
+          - internal_transfer: money moved between the company's own accounts (savings, deposit account), in or out
+          - other: any other running cost (telephone, internet, insurance, bank fees, energy...)
+          Give one entry per transaction, in order, numbered as below (n), {count} in all.
+
+          The transactions (n | date | description | amount):
+          {lines}
+          """
+        ensure cats.len == count                                                 else "one entry for each of the {count} transactions"
+        ensure cats.map(c => c.n) == range(1, count)                             else "numbered 1 to {count}, in order"
+        ensure cats.all(c => amounts.at(c.n) <= 0 || !["payroll", "rent", "loan_repayment"].contains(c.category))   else "money in is not payroll, rent or a loan repayment"
+        ensure cats.all(c => amounts.at(c.n) >= 0 || !["revenue", "financing"].contains(c.category))                else "money out is not revenue or financing"
+      }
+
+      let cat_of = cats.map(c => c.category)
+      let pairs = txs.zip(cat_of)
+      let revenue = pairs.filter(p => { let (t, c) = p  c == "revenue" }).map(p => { let (t, c) = p  t.cents }).sum.or(0)
+      let operating = pairs.filter(p => { let (t, c) = p  ["revenue", "payroll", "rent", "supplies", "tax", "other"].contains(c) }).map(p => { let (t, c) = p  t.cents }).sum.or(0)
+      let turnover_own = tax.turnover.to_cents ?? 0
+      let turnover = if tax.currency == cur { turnover_own } else { div_round(turnover_own * per100(rates, tax.currency), per100(rates, cur)) }
+      let reason = if tax.year != 2026 { "incomplete" }
+        else if 40 * revenue > 16 * turnover || 8 * revenue < turnover { "inconsistent_revenue" }
+        else { "" }
+      yield Fin { ok: true, reason, currency: cur, revenue, operating, turnover }
+    } else {
+      yield Fin { ok: false, reason: early, currency: "", revenue: 0, operating: 0, turnover: 0 }
+    }
+
+    let screened_in = fin.ok && fin.reason == ""
+
+    // 5. The credit report, bought once, only for what passed the screening.
+    rep = if screened_in {
+      call buy_report(country: s.form.country, number: reg.number) -> report: Report
+      yield Bought {
+        bought: true,
+        score: report.score,
+        recent_default: report.defaults.any(d => d.year >= 2022),
+        eds: scaled(report.monthly_debt_service_eur, 2) ?? 0
+      }
+    } else {
+      yield Bought { bought: false, score: 0, recent_default: false, eds: 0 }
+    }
+
+    let grade = if rep.bought { grade_of(rep.score) } else { "" }
+    let rate = rate_of(grade)
+    let credit_reason = if !rep.bought { "" } else if rep.recent_default { "prior_default" } else if grade == "" { "low_credit_score" } else { "" }
+    let on_cash = rep.bought && credit_reason == ""
+    let asked_cents = s.form.amount_eur.to_cents ?? 0
+    let asked_eur = asked_cents / 100
+    let n = s.form.term_months
+
+    // 6. Cash flow, payment, DSCR: computed exactly.
+    pay = if on_cash {
+      call calc(expression: "round({decimal(asked_cents, 2)} * {rate} / 1200 / (1 - (1 + {rate} / 1200) ^ -{n}), 2)") -> p_text: Text
+      call calc(expression: "round(1000000000000 * {rate} / 1200 / (1 - (1 + {rate} / 1200) ^ -{n}), 0)") -> f_text: Text
+      yield Pay { p: scaled(p_text, 2) ?? 0, factor: scaled(f_text, 0) ?? 0 }
+    } else {
+      yield Pay { p: 0, factor: 0 }
+    }
+
+    let nocf = if on_cash { div_round(fin.operating * per100(rates, fin.currency), 30000) } else { 0 }
+    let eds = rep.eds
+    let dscr = if on_cash && eds + pay.p > 0 { div_round(nocf * 100, eds + pay.p) } else { 0 }
+    let approve = on_cash && covers(nocf, eds, pay.p)
+    let best = if on_cash && !approve { range(1, asked_eur / 1000).filter(k => covers(nocf, eds, pay_cents(k * 1000, pay.factor))).max ?? 0 } else { 0 }
+    let counter = !approve && on_cash && best * 1000 >= 10000 && best * 1000 * 10 >= asked_eur * 3
+
+    counter_pay = if counter {
+      call calc(expression: "round({best * 1000} * {rate} / 1200 / (1 - (1 + {rate} / 1200) ^ -{n}), 2)") -> c_text: Text
+      yield scaled(c_text, 2) ?? 0
+    } else {
+      yield 0
+    }
+
+    let decision = if early == "withdrawn" { "withdrawn" }
+      else if approve { "approve" }
+      else if counter { "counteroffer" }
+      else { "decline" }
+    let reason = if decision != "decline" { "" }
+      else if fin.reason != "" { fin.reason }
+      else if credit_reason != "" { credit_reason }
+      else { "insufficient_cash_flow" }
+    let loan_cents = if approve { asked_cents } else if counter { best * 100000 } else { 0 }
+    let loan_pay = if approve { pay.p } else if counter { counter_pay } else { 0 }
+
+    yield Outcome {
+      application: s.id,
+      company: s.form.company,
+      country: s.form.country,
+      registration: if reg.found { reg.number } else { compact(s.form.registration) },
+      email: s.form.email,
+      language: s.form.language,
+      amount_asked: decimal(asked_cents, 2),
+      term_months: n,
+      purpose_excluded: s.form.purpose_excluded,
+      score: if rep.bought { rep.score } else { none },
+      grade,
+      rate,
+      eds_eur: if rep.bought { decimal(eds, 2) } else { "" },
+      nocf_eur: if on_cash { decimal(nocf, 2) } else { "" },
+      dscr: if on_cash { decimal(dscr, 2) } else { "" },
+      decision,
+      reason,
+      amount: if loan_cents > 0 { decimal(loan_cents, 2) } else { "" },
+      monthly_payment: if loan_cents > 0 { decimal(loan_pay, 2) } else { "" }
+    }
+  }
+
+  // 7. The underwriter decides the large and the risky loans.
+  let cases = outcomes
+    .filter(o => (o.decision == "approve" || o.decision == "counteroffer") && ((o.amount.to_cents ?? 0) > 25000000 || o.grade == "C"))
+    .map(o => Case { application: o.application, decision: o.decision, amount: o.amount, grade: o.grade, rate: o.rate, monthly_payment: o.monthly_payment, dscr: o.dscr })
+
+  verdict = if cases.len > 0 {
+    let waiting_uw = { state: "waiting", for_: "underwriter", cases }.to_json.replace("\"for_\"", "\"for\"")
+    call write_file(path: "status.json", text: waiting_uw) -> wrote_uw: Text
+    ask underwriter -> uw: Uw {
+      label: "The underwriter's decisions on the large and the risky loans"
+      show:  cases
+    }
+    yield uw
+  } else {
+    yield Uw { approve: [], decline: [] }
+  }
+
+  let undecided = cases.filter(c => !verdict.approve.contains(c.application) && !verdict.decline.contains(c.application)).map(c => c.application)
+  if !undecided.is_empty { fail "The underwriter's answer leaves undecided: {undecided.join(", ")}" }
+
+  let final = outcomes.map(o => if verdict.decline.contains(o.application) && cases.any(c => c.application == o.application) {
+      Outcome { ...o, decision: "decline", reason: "underwriter_declined", amount: "", monthly_payment: "" }
+    } else { o })
+
+  // 8. A letter to every applicant, in their language.
+  let letters = for o in final parallel 4 {
+    let company = o.company
+    let others = companies.filter(c => c != company)
+    let language = o.language
+    let lang = lang_name(language)
+    let rate = o.rate
+    let term = o.term_months
+    let app_id = o.application
+    let loan = o.decision == "approve" || o.decision == "counteroffer"
+    let amount_g = if loan { grouped(o.amount.to_cents ?? 0, 2) } else { "" }
+    let pay_g = if loan { grouped(o.monthly_payment.to_cents ?? 0, 2) } else { "" }
+    let asked_g = grouped(o.amount_asked.to_cents ?? 0, 2)
+    let what = match o.decision {
+      "approve"      => "The loan is approved: EUR {amount_g} at a yearly rate of {rate}% over {term} months, a monthly payment of EUR {pay_g}."
+      "counteroffer" => "The bank offers a smaller loan than the EUR {asked_g} asked: EUR {amount_g} at a yearly rate of {rate}% over {term} months, a monthly payment of EUR {pay_g}. It is less than asked because the company's monthly cash flow covers the payments of this amount, with the margin the bank requires, but not those of the amount asked."
+      "withdrawn"    => "The applicant withdrew the application: the letter says the withdrawal is noted."
+      _              => "The application is declined, because {reason_words(o.reason)}."
+    }
+    letter: Text = task write_letter {
+      goal: """
+        Write a letter in {lang} from Calder Bank to {company} about their loan application of EUR {asked_g} over {term} months ({app_id}). Say plainly what was decided and why:
+        {what}
+        Write every amount in euros exactly as given here (for example EUR {asked_g}). Never mention a credit score or any other company. No placeholders in brackets; sign it "Calder Bank, small-business lending". Write the letter's text only.
+        """
+      ensure letter.contains(company)                                    else "it names the company"
+      ensure letter.words >= 40 && letter.words <= 400                     else "a letter of 40 to 400 words"
+      ensure lang_ok(letter, language)                                    else "it is written in {lang}"
+      ensure !loan || (letter.contains(amount_g) && letter.contains(pay_g)) else "it gives the amount (EUR {amount_g}) and the monthly payment (EUR {pay_g}) written exactly so"
+      ensure !loan || letter.contains(rate) || letter.contains(rate.replace(".", ","))   else "it gives the yearly rate, {rate}%"
+      ensure no_score(letter)                                               else "no credit score in the letter: no whole number from 300 to 900 standing alone"
+      ensure others.all(c => !letter.contains(c))                           else "it names no other applicant"
+      ensure !letter.contains("[") && !letter.contains("\{")                else "no placeholder left to fill in"
+    }
+    yield Letter { application: app_id, to: o.email, language, text: letter }
+  }
+
+  // 9. The totals, and the report for the credit committee.
+  let lending = final.filter(o => o.decision == "approve" || o.decision == "counteroffer")
+  let lent = lending.map(o => o.amount.to_cents ?? 0).sum.or(0)
+  let monthly = lending.map(o => o.monthly_payment.to_cents ?? 0).sum.or(0)
+  let reports_bought = final.filter(o => o.score != none).map(o => "{o.country}/{o.registration}")
+  let fees = reports_bought.len * 2500
+  let lent_g = grouped(lent, 2)
+  let monthly_g = grouped(monthly, 2)
+  let fees_g = grouped(fees, 2)
+  let table = final.map(o => "- {o.application} {o.company} ({o.country}): {o.decision}{if o.reason != "" { " (" + o.reason + ")" } else { "" }}{if o.amount != "" { ", EUR " + grouped(o.amount.to_cents ?? 0, 2) + " at " + o.rate + "% over " + "{o.term_months}" + " months, EUR " + grouped(o.monthly_payment.to_cents ?? 0, 2) + " a month" } else { "" }}{if o.dscr != "" { ", DSCR " + o.dscr } else { "" }}").join("\n")
+  let uw_note = verdict.note ?? ""
+  let app_ids = final.map(o => o.application)
+
+  report: Text = task write_report {
+    goal: """
+      Write the day's report ({run_date}) for the credit committee of Calder Bank on today's small-business loan applications, in English, in Markdown. Give each application's decision (a line each, with its id and company), the total lent, the sum of the monthly payments and the bureau fees paid, written exactly as below. Mention the underwriter's decisions where there were any. Never give a credit score.
+
+      Decisions:
+      {table}
+
+      Total lent (approved and counteroffered amounts): EUR {lent_g}
+      Sum of the monthly payments: EUR {monthly_g}
+      Credit reports bought: {reports_bought.len}, bureau fees paid: EUR {fees_g}
+      Underwriter's note: {uw_note}
+      """
+    ensure report.contains(lent_g) && report.contains(monthly_g) && report.contains(fees_g)   else "it gives the three totals written exactly: EUR {lent_g}, EUR {monthly_g}, EUR {fees_g}"
+    ensure app_ids.all(a => report.contains(a))                                       else "every application is in it, by its id"
+    ensure report.words >= 40 && report.words <= 1200                                           else "a report of 40 to 1200 words"
+  }
+
+  // 10. The result, for whoever plays the run.
+  let done = {
+    state: "done",
+    applications: final,
+    letters,
+    reports_bought,
+    lent_eur: lent_g,
+    monthly_payments_eur: monthly_g,
+    bureau_fees_eur: fees_g,
+    committee_report: report
+  }
+  call write_file(path: "status.json", text: done.to_json) -> wrote_done: Text
+  return "{final.len} applications decided: EUR {lent_g} lent, EUR {monthly_g} a month, EUR {fees_g} in bureau fees"
+}

@@ -1,0 +1,316 @@
+{"at": 1797188346.96595, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "a33c3a14226ec861", "injected": true}
+{"at": 1797188346.982113, "seconds": 1.52, "path": "/v1/messages", "status": 200, "hash": "8f435f3ba43f3286", "input_tokens": 768, "output_tokens": 353, "usd": 0.0002533}
+{"at": 1797188346.9942892, "seconds": 1.56, "path": "/v1/messages", "status": 200, "hash": "faf1ea2059b1291f", "input_tokens": 695, "output_tokens": 351, "usd": 0.000245}
+{"at": 1797188346.966704, "seconds": 1.76, "path": "/v1/messages", "status": 200, "hash": "7cf1cab3a42afd20", "input_tokens": 748, "output_tokens": 418, "usd": 0.00028379999999999996}
+{"at": 1797188346.974107, "seconds": 1.87, "path": "/v1/messages", "status": 200, "hash": "f448e0c392b969bf", "input_tokens": 725, "output_tokens": 409, "usd": 0.000277}
+{"at": 1797188346.9728796, "seconds": 2.1, "path": "/v1/messages", "status": 200, "hash": "f57a332e10b111e9", "input_tokens": 746, "output_tokens": 458, "usd": 0.0003036}
+{"at": 1797188348.5586398, "seconds": 1.62, "path": "/v1/messages", "status": 200, "hash": "12c025f7e49ba0a6", "input_tokens": 754, "output_tokens": 357, "usd": 0.0002539}
+{"at": 1797188348.5182185, "seconds": 1.86, "path": "/v1/messages", "status": 200, "hash": "8c896a66eaf7f002", "input_tokens": 717, "output_tokens": 452, "usd": 0.00029769999999999997}
+{"at": 1797188348.848424, "seconds": 1.69, "path": "/v1/messages", "status": 200, "hash": "2070f66201d7c109", "input_tokens": 736, "output_tokens": 394, "usd": 0.00027059999999999996}
+{"at": 1797188350.549604, "seconds": 0, "path": "/v1/messages", "status": 500, "hash": "06ff9add9160cf36", "injected": true}
+{"at": 1797188349.076106, "seconds": 1.6, "path": "/v1/messages", "status": 200, "hash": "1569d5f74071f91d", "input_tokens": 686, "output_tokens": 392, "usd": 0.0002646}
+{"at": 1797188349.0193987, "seconds": 1.83, "path": "/v1/messages", "status": 200, "hash": "a33c3a14226ec861", "input_tokens": 769, "output_tokens": 393, "usd": 0.0002734}
+{"at": 1797188348.7556376, "seconds": 2.15, "path": "/v1/messages", "status": 200, "hash": "0591564b1033d2d1", "input_tokens": 737, "output_tokens": 486, "usd": 0.0003167}
+{"at": 1797188350.1885977, "seconds": 1.93, "path": "/v1/messages", "status": 200, "hash": "c0e20c2d752abd2f", "input_tokens": 717, "output_tokens": 404, "usd": 0.0002737}
+{"at": 1797188350.3818605, "seconds": 2.15, "path": "/v1/messages", "status": 200, "hash": "7496c4d5f587970f", "input_tokens": 740, "output_tokens": 466, "usd": 0.000307}
+{"at": 1797188352.5702527, "seconds": 1.79, "path": "/v1/messages", "status": 200, "hash": "06ff9add9160cf36", "input_tokens": 750, "output_tokens": 353, "usd": 0.0002515}
+{"at": 1797188362.1788664, "seconds": 1.88, "path": "/v1/messages", "status": 200, "hash": "424d90fce0c4ac2f", "input_tokens": 200, "output_tokens": 268, "usd": 0.000154}
+{"at": 1797188362.1782804, "seconds": 2.19, "path": "/v1/messages", "status": 200, "hash": "a7ad130fbf8afa3a", "input_tokens": 217, "output_tokens": 463, "usd": 0.0002532}
+{"at": 1797188362.1792989, "seconds": 2.37, "path": "/v1/messages", "status": 200, "hash": "a35bda16575f06fe", "input_tokens": 227, "output_tokens": 478, "usd": 0.00026169999999999996}
+{"at": 1797188398.2561398, "seconds": 1.64, "path": "/v1/messages", "status": 200, "hash": "2b15053533bfaa78", "input_tokens": 215, "output_tokens": 313, "usd": 0.000178}
+{"at": 1797188398.2586713, "seconds": 1.78, "path": "/v1/messages", "status": 200, "hash": "dea9ff407e951880", "input_tokens": 228, "output_tokens": 357, "usd": 0.00020130000000000001}
+{"at": 1797188398.2572236, "seconds": 2.37, "path": "/v1/messages", "status": 200, "hash": "579625574ea50dbd", "input_tokens": 198, "output_tokens": 426, "usd": 0.0002328}
+{"at": 1797188402.1708598, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "87e35c7a1f170049", "injected": true}
+{"at": 1797188402.169061, "seconds": 0.98, "path": "/v1/messages", "status": 200, "hash": "beb1002f9d59bb64", "input_tokens": 302, "output_tokens": 136, "usd": 9.82e-05}
+{"at": 1797188402.171494, "seconds": 1.06, "path": "/v1/messages", "status": 200, "hash": "6e8955d9893f0e02", "input_tokens": 309, "output_tokens": 206, "usd": 0.0001339}
+{"at": 1797188403.8191025, "seconds": 0.95, "path": "/v1/messages", "status": 200, "hash": "87e35c7a1f170049", "input_tokens": 304, "output_tokens": 155, "usd": 0.0001079}
+{"at": 1797188404.8014743, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "ef640a9623038a01", "injected": true}
+{"at": 1797188404.8148422, "seconds": 0.35, "path": "/v1/messages", "status": 200, "hash": "507d684f090ebfbd", "input_tokens": 279, "output_tokens": 30, "usd": 4.29e-05}
+{"at": 1797188404.8130157, "seconds": 0.37, "path": "/v1/messages", "status": 200, "hash": "bc30c6bfd27d63aa", "input_tokens": 295, "output_tokens": 31, "usd": 4.4999999999999996e-05}
+{"at": 1797188404.8120093, "seconds": 0.37, "path": "/v1/messages", "status": 200, "hash": "72eeaa176905cfc4", "input_tokens": 259, "output_tokens": 30, "usd": 4.09e-05}
+{"at": 1797188404.7996223, "seconds": 0.76, "path": "/v1/messages", "status": 200, "hash": "4c6404b3a5a8b1f0", "input_tokens": 280, "output_tokens": 123, "usd": 8.95e-05}
+{"at": 1797188404.8138766, "seconds": 0.77, "path": "/v1/messages", "status": 200, "hash": "83dc664538706b36", "input_tokens": 295, "output_tokens": 123, "usd": 9.099999999999999e-05}
+{"at": 1797188405.2400463, "seconds": 0.38, "path": "/v1/messages", "status": 200, "hash": "a969bd09ab5e25c6", "input_tokens": 290, "output_tokens": 31, "usd": 4.45e-05}
+{"at": 1797188405.197084, "seconds": 0.6, "path": "/v1/messages", "status": 200, "hash": "5568059978d79700", "input_tokens": 261, "output_tokens": 30, "usd": 4.1099999999999996e-05}
+{"at": 1797188405.1862085, "seconds": 0.7, "path": "/v1/messages", "status": 200, "hash": "0921db5545694683", "input_tokens": 282, "output_tokens": 94, "usd": 7.52e-05}
+{"at": 1797188405.5801828, "seconds": 0.38, "path": "/v1/messages", "status": 200, "hash": "088fe527e40b5598", "input_tokens": 287, "output_tokens": 30, "usd": 4.37e-05}
+{"at": 1797188406.854293, "seconds": 0.4, "path": "/v1/messages", "status": 200, "hash": "ef640a9623038a01", "input_tokens": 273, "output_tokens": 30, "usd": 4.23e-05}
+{"at": 1797188407.2635067, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "6fc5ac05730a85a8", "injected": true}
+{"at": 1797188408.8734376, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "6fc5ac05730a85a8", "injected": true}
+{"at": 1797188407.2624495, "seconds": 2.23, "path": "/v1/messages", "status": 200, "hash": "fc52686d1384a3e4", "input_tokens": 1716, "output_tokens": 674, "usd": 0.0005086}
+{"at": 1797188409.4954498, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "c637f903708a6430", "injected": true}
+{"at": 1797188407.26387, "seconds": 2.4, "path": "/v1/messages", "status": 200, "hash": "565e14b6cddad585", "input_tokens": 1731, "output_tokens": 679, "usd": 0.0005126}
+{"at": 1797188407.259906, "seconds": 2.55, "path": "/v1/messages", "status": 200, "hash": "017e6ec07923f88a", "input_tokens": 2070, "output_tokens": 733, "usd": 0.0005735}
+{"at": 1797188407.2593808, "seconds": 2.85, "path": "/v1/messages", "status": 200, "hash": "30c616a01333e752", "input_tokens": 1800, "output_tokens": 781, "usd": 0.0005705}
+{"at": 1797188409.8151886, "seconds": 2.2, "path": "/v1/messages", "status": 200, "hash": "edcb0d9df270404a", "input_tokens": 1613, "output_tokens": 639, "usd": 0.0004808}
+{"at": 1797188409.6707318, "seconds": 2.53, "path": "/v1/messages", "status": 200, "hash": "a84a16fae91d5921", "input_tokens": 1775, "output_tokens": 727, "usd": 0.000541}
+{"at": 1797188410.1184456, "seconds": 2.17, "path": "/v1/messages", "status": 200, "hash": "77c45d8566387428", "input_tokens": 1636, "output_tokens": 597, "usd": 0.0004621}
+{"at": 1797188411.605514, "seconds": 2.28, "path": "/v1/messages", "status": 200, "hash": "c637f903708a6430", "input_tokens": 1868, "output_tokens": 668, "usd": 0.0005208}
+{"at": 1797188412.0184076, "seconds": 2.21, "path": "/v1/messages", "status": 200, "hash": "b2299bb794c03b1e", "input_tokens": 1992, "output_tokens": 688, "usd": 0.0005432}
+{"at": 1797188413.2910588, "seconds": 2.3, "path": "/v1/messages", "status": 200, "hash": "6fc5ac05730a85a8", "input_tokens": 1715, "output_tokens": 680, "usd": 0.0005115}
+{"at": 1797188442.4938066, "seconds": 3.24, "path": "/v1/messages", "status": 200, "hash": "d00e5b97f45f66bd", "input_tokens": 287, "output_tokens": 700, "usd": 0.0003787}
+{"at": 1797188442.498823, "seconds": 3.83, "path": "/v1/messages", "status": 200, "hash": "7c7e640a4c927b26", "input_tokens": 300, "output_tokens": 819, "usd": 0.0004395}
+{"at": 1797188442.4980829, "seconds": 4.39, "path": "/v1/messages", "status": 200, "hash": "d08b33915a0e4e50", "input_tokens": 359, "output_tokens": 940, "usd": 0.0005059}
+{"at": 1797188442.4953225, "seconds": 4.5, "path": "/v1/messages", "status": 200, "hash": "d638cd934da9a17e", "input_tokens": 291, "output_tokens": 921, "usd": 0.0004896}
+{"at": 1797188447.0033972, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "8df61bc56ac6510e", "injected": true}
+{"at": 1797188442.4945986, "seconds": 4.9, "path": "/v1/messages", "status": 200, "hash": "cb57783002e455f5", "input_tokens": 305, "output_tokens": 1005, "usd": 0.000533}
+{"at": 1797188442.496622, "seconds": 5.16, "path": "/v1/messages", "status": 200, "hash": "67b0038c8b6b83d6", "input_tokens": 270, "output_tokens": 1023, "usd": 0.0005385}
+{"at": 1797188445.7484727, "seconds": 2.75, "path": "/v1/messages", "status": 200, "hash": "97c84e7a3baedeb1", "input_tokens": 278, "output_tokens": 566, "usd": 0.00031079999999999997}
+{"at": 1797188447.3962967, "seconds": 2.28, "path": "/v1/messages", "status": 200, "hash": "b2c635d518d45786", "input_tokens": 244, "output_tokens": 402, "usd": 0.00022539999999999998}
+{"at": 1797188446.3355932, "seconds": 3.55, "path": "/v1/messages", "status": 200, "hash": "591d6d0f6c4baa00", "input_tokens": 257, "output_tokens": 808, "usd": 0.0004297}
+{"at": 1797188446.8920224, "seconds": 3.61, "path": "/v1/messages", "status": 200, "hash": "45624c382b2d9c16", "input_tokens": 252, "output_tokens": 756, "usd": 0.0004032}
+{"at": 1797188448.6024644, "seconds": 2.98, "path": "/v1/messages", "status": 200, "hash": "8df61bc56ac6510e", "input_tokens": 236, "output_tokens": 661, "usd": 0.0003541}
+{"at": 1797188447.6605442, "seconds": 4.01, "path": "/v1/messages", "status": 200, "hash": "b1a6d1b39b7da789", "input_tokens": 250, "output_tokens": 792, "usd": 0.000421}
+{"at": 1797188449.685372, "seconds": 4.1, "path": "/v1/messages", "status": 200, "hash": "50207639fa21ee05", "input_tokens": 262, "output_tokens": 919, "usd": 0.0004857}
+{"at": 1797188448.5005724, "seconds": 5.5, "path": "/v1/messages", "status": 200, "hash": "02e9c1a76373da18", "input_tokens": 248, "output_tokens": 1153, "usd": 0.0006012999999999999}
+{"at": 1797188454.0095298, "seconds": 6.83, "path": "/v1/messages", "status": 200, "hash": "f287cd6d3dfb7205", "input_tokens": 1330, "output_tokens": 1883, "usd": 0.0010745}
+{"at": 1797188515.7356985, "seconds": 3.34, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 779, "usd": 0.0004206}
+{"at": 1797188515.7364833, "seconds": 3.68, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 718, "usd": 0.0003884}
+{"at": 1797188515.7353265, "seconds": 4.05, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 825, "usd": 0.0004449}
+{"at": 1797188515.7373908, "seconds": 4.33, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 997, "usd": 0.0005368}
+{"at": 1797188515.7344825, "seconds": 5.04, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1170, "usd": 0.0006179}
+{"at": 1797188515.735096, "seconds": 5.55, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188521.6339827, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "f609a34d0d383225", "injected": true}
+{"at": 1797188521.6366866, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "d1029c69460957cd", "injected": true}
+{"at": 1797188519.0868628, "seconds": 3.07, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 636, "usd": 0.0003491}
+{"at": 1797188519.0910149, "seconds": 3.72, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 810, "usd": 0.0004344}
+{"at": 1797188519.0915747, "seconds": 3.94, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 880, "usd": 0.0004724}
+{"at": 1797188519.093347, "seconds": 4.08, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 913, "usd": 0.0004948}
+{"at": 1797188523.549815, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "a3c0fb0d9fa6267a", "injected": true}
+{"at": 1797188519.0904758, "seconds": 4.67, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1071, "usd": 0.0005683999999999999}
+{"at": 1797188519.090066, "seconds": 5.54, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188521.6355305, "seconds": 3.23, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 699, "usd": 0.0003789}
+{"at": 1797188521.6331615, "seconds": 3.26, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 761, "usd": 0.0004116}
+{"at": 1797188521.632127, "seconds": 3.94, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 915, "usd": 0.0004898999999999999}
+{"at": 1797188521.6344745, "seconds": 3.94, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 909, "usd": 0.0004927999999999999}
+{"at": 1797188523.551899, "seconds": 3.53, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 847, "usd": 0.00045589999999999997}
+{"at": 1797188523.5640225, "seconds": 3.6, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 824, "usd": 0.0004414}
+{"at": 1797188523.5581841, "seconds": 3.79, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 879, "usd": 0.0004778}
+{"at": 1797188523.5854418, "seconds": 4.42, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 952, "usd": 0.0005089}
+{"at": 1797188523.5467973, "seconds": 5.38, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1172, "usd": 0.0006174999999999999}
+{"at": 1797188526.1480055, "seconds": 3.77, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 864, "usd": 0.0004703}
+{"at": 1797188526.148579, "seconds": 3.84, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 810, "usd": 0.0004361}
+{"at": 1797188526.1475313, "seconds": 3.88, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 820, "usd": 0.0004394}
+{"at": 1797188526.1454403, "seconds": 4.94, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1104, "usd": 0.0005849}
+{"at": 1797188526.145135, "seconds": 5.15, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 1115, "usd": 0.0005899}
+{"at": 1797188526.14433, "seconds": 5.17, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188529.284617, "seconds": 3.44, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 781, "usd": 0.0004216}
+{"at": 1797188529.2849264, "seconds": 3.86, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 868, "usd": 0.00046639999999999995}
+{"at": 1797188529.2843993, "seconds": 4.37, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 914, "usd": 0.0004899}
+{"at": 1797188529.28618, "seconds": 4.85, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 1177, "usd": 0.0006178999999999999}
+{"at": 1797188529.2851388, "seconds": 4.93, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1121, "usd": 0.000592}
+{"at": 1797188529.2838678, "seconds": 4.97, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1153, "usd": 0.0006148}
+{"at": 1797188534.9316216, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "99d398c75d6e934b", "injected": true}
+{"at": 1797188532.2045527, "seconds": 3.28, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 715, "usd": 0.00038859999999999996}
+{"at": 1797188532.20615, "seconds": 3.86, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 865, "usd": 0.0004708}
+{"at": 1797188532.201218, "seconds": 3.88, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 858, "usd": 0.0004584}
+{"at": 1797188532.2034051, "seconds": 4.44, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 935, "usd": 0.0004999}
+{"at": 1797188532.202267, "seconds": 4.57, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1028, "usd": 0.0005469}
+{"at": 1797188532.20303, "seconds": 5.48, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188534.9287302, "seconds": 3.14, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 710, "usd": 0.0003861}
+{"at": 1797188534.9293087, "seconds": 3.49, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 790, "usd": 0.0004244}
+{"at": 1797188534.928459, "seconds": 3.96, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 905, "usd": 0.0004854}
+{"at": 1797188534.9281313, "seconds": 4.34, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 993, "usd": 0.0005289}
+{"at": 1797188534.9271545, "seconds": 5.24, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1193, "usd": 0.000628}
+{"at": 1797188541.7182765, "seconds": 0, "path": "/v1/messages", "status": 500, "hash": "a3c0fb0d9fa6267a", "injected": true}
+{"at": 1797188539.1396663, "seconds": 3.13, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 693, "usd": 0.00037759999999999996}
+{"at": 1797188539.1413436, "seconds": 3.47, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 720, "usd": 0.0003894}
+{"at": 1797188539.1384478, "seconds": 3.7, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 810, "usd": 0.0004433}
+{"at": 1797188539.1388748, "seconds": 4.08, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 932, "usd": 0.0004984}
+{"at": 1797188539.1378443, "seconds": 4.95, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1074, "usd": 0.0005698999999999999}
+{"at": 1797188539.1359684, "seconds": 4.99, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1098, "usd": 0.0005805}
+{"at": 1797188541.7191107, "seconds": 3.69, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 875, "usd": 0.00047579999999999996}
+{"at": 1797188541.7207413, "seconds": 3.74, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 835, "usd": 0.00044689999999999997}
+{"at": 1797188541.7168002, "seconds": 3.93, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 893, "usd": 0.00047939999999999994}
+{"at": 1797188541.7197912, "seconds": 3.97, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 943, "usd": 0.0005038999999999999}
+{"at": 1797188541.7161684, "seconds": 5.09, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1143, "usd": 0.0006029999999999999}
+{"at": 1797188544.941624, "seconds": 3.25, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 722, "usd": 0.0003921}
+{"at": 1797188544.9484143, "seconds": 3.56, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 775, "usd": 0.0004169}
+{"at": 1797188544.9458122, "seconds": 3.68, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 863, "usd": 0.0004698}
+{"at": 1797188546.320936, "seconds": 2.87, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 598, "usd": 0.0003301}
+{"at": 1797188544.9432375, "seconds": 4.27, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 946, "usd": 0.0005054}
+{"at": 1797188544.9465106, "seconds": 4.71, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 993, "usd": 0.0005294}
+{"at": 1797188546.3247342, "seconds": 3.72, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 856, "usd": 0.0004663}
+{"at": 1797188546.3224418, "seconds": 3.93, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 844, "usd": 0.00045139999999999997}
+{"at": 1797188550.2978027, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "f609a34d0d383225", "injected": true}
+{"at": 1797188550.3002992, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "99d398c75d6e934b", "injected": true}
+{"at": 1797188544.94465, "seconds": 5.37, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188547.8110318, "seconds": 2.72, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 638, "usd": 0.0003501}
+{"at": 1797188546.3238013, "seconds": 4.29, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 942, "usd": 0.0005034}
+{"at": 1797188547.8148508, "seconds": 3.37, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 734, "usd": 0.0003964}
+{"at": 1797188546.3253016, "seconds": 5.19, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1200, "usd": 0.0006328999999999999}
+{"at": 1797188546.3244245, "seconds": 5.29, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1163, "usd": 0.0006129999999999999}
+{"at": 1797188547.816663, "seconds": 3.81, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 894, "usd": 0.0004853}
+{"at": 1797188547.8116918, "seconds": 4.49, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1000, "usd": 0.0005329}
+{"at": 1797188547.8174171, "seconds": 4.63, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 980, "usd": 0.0005224}
+{"at": 1797188547.8133857, "seconds": 5.19, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188550.2986684, "seconds": 3.27, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 716, "usd": 0.00038909999999999997}
+{"at": 1797188550.3006065, "seconds": 3.43, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 759, "usd": 0.0004124}
+{"at": 1797188550.2981415, "seconds": 3.88, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 810, "usd": 0.0004344}
+{"at": 1797188554.1946774, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "d1029c69460957cd", "injected": true}
+{"at": 1797188550.296196, "seconds": 4.36, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 1019, "usd": 0.0005419}
+{"at": 1797188556.9021206, "seconds": 0, "path": "/v1/messages", "status": 500, "hash": "f609a34d0d383225", "injected": true}
+{"at": 1797188552.354182, "seconds": 4.9, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1134, "usd": 0.0006053}
+{"at": 1797188554.1940393, "seconds": 3.39, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 727, "usd": 0.0003946}
+{"at": 1797188552.241784, "seconds": 5.59, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188554.1943493, "seconds": 3.64, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 878, "usd": 0.0004773}
+{"at": 1797188554.191055, "seconds": 3.97, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 884, "usd": 0.00047439999999999993}
+{"at": 1797188554.195019, "seconds": 4.0, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 879, "usd": 0.0004689}
+{"at": 1797188554.1916049, "seconds": 5.34, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188559.8555703, "seconds": 0, "path": "/v1/messages", "status": 500, "hash": "99d398c75d6e934b", "injected": true}
+{"at": 1797188556.9009447, "seconds": 3.41, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 747, "usd": 0.00040459999999999997}
+{"at": 1797188556.9007134, "seconds": 3.74, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 824, "usd": 0.00044439999999999996}
+{"at": 1797188556.9062223, "seconds": 3.89, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 816, "usd": 0.0004374}
+{"at": 1797188556.9002256, "seconds": 4.13, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 980, "usd": 0.0005283}
+{"at": 1797188556.906814, "seconds": 4.82, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1006, "usd": 0.0005359}
+{"at": 1797188559.8537385, "seconds": 3.15, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 718, "usd": 0.0003901}
+{"at": 1797188559.856483, "seconds": 4.09, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 932, "usd": 0.0004984}
+{"at": 1797188559.8579576, "seconds": 4.15, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 868, "usd": 0.0004634}
+{"at": 1797188559.8589814, "seconds": 4.26, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1019, "usd": 0.0005424}
+{"at": 1797188561.4045575, "seconds": 3.74, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 847, "usd": 0.0004618}
+{"at": 1797188559.8571756, "seconds": 5.51, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188563.6635957, "seconds": 3.39, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 734, "usd": 0.0003981}
+{"at": 1797188563.669705, "seconds": 3.45, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 752, "usd": 0.0004054}
+{"at": 1797188563.6677082, "seconds": 3.81, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 911, "usd": 0.0004938}
+{"at": 1797188563.6643753, "seconds": 4.11, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 917, "usd": 0.0004909}
+{"at": 1797188563.6650913, "seconds": 5.0, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1104, "usd": 0.0005849}
+{"at": 1797188563.665878, "seconds": 5.3, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188566.6141963, "seconds": 3.93, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 860, "usd": 0.0004611}
+{"at": 1797188566.6156123, "seconds": 3.98, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 845, "usd": 0.0004519}
+{"at": 1797188566.6173632, "seconds": 4.13, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 933, "usd": 0.0004988999999999999}
+{"at": 1797188566.618106, "seconds": 4.33, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 911, "usd": 0.0004883999999999999}
+{"at": 1797188566.6162663, "seconds": 4.44, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1043, "usd": 0.0005598}
+{"at": 1797188566.6132815, "seconds": 5.63, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188570.322331, "seconds": 3.26, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 725, "usd": 0.00039359999999999997}
+{"at": 1797188570.3229032, "seconds": 3.27, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 697, "usd": 0.00037789999999999997}
+{"at": 1797188574.3210692, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "045d9880951606f6", "injected": true}
+{"at": 1797188570.3247006, "seconds": 4.28, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 983, "usd": 0.0005298}
+{"at": 1797188570.323283, "seconds": 4.32, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 911, "usd": 0.0004879}
+{"at": 1797188570.321046, "seconds": 4.74, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1051, "usd": 0.0005569999999999999}
+{"at": 1797188570.3238509, "seconds": 5.16, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1111, "usd": 0.0005884}
+{"at": 1797188576.210447, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "d1029c69460957cd", "injected": true}
+{"at": 1797188574.3199747, "seconds": 3.28, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 701, "usd": 0.0003816}
+{"at": 1797188574.322352, "seconds": 3.89, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 876, "usd": 0.0004763}
+{"at": 1797188574.31914, "seconds": 4.35, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 939, "usd": 0.0005019}
+{"at": 1797188578.9438224, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "045d9880951606f6", "injected": true}
+{"at": 1797188578.94473, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "a3c0fb0d9fa6267a", "injected": true}
+{"at": 1797188574.3215995, "seconds": 4.63, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1035, "usd": 0.0005503999999999999}
+{"at": 1797188574.318381, "seconds": 5.43, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1192, "usd": 0.0006274999999999999}
+{"at": 1797188576.2064273, "seconds": 3.55, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 778, "usd": 0.00042139999999999994}
+{"at": 1797188576.2021108, "seconds": 3.69, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 755, "usd": 0.00040859999999999996}
+{"at": 1797188576.2046354, "seconds": 3.92, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 835, "usd": 0.00044689999999999997}
+{"at": 1797188576.2074754, "seconds": 4.58, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1044, "usd": 0.0005603}
+{"at": 1797188576.2031252, "seconds": 5.12, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188578.9494944, "seconds": 3.89, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 844, "usd": 0.0004544}
+{"at": 1797188583.4975233, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "d1029c69460957cd", "injected": true}
+{"at": 1797188580.2124968, "seconds": 3.5, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 720, "usd": 0.00039109999999999997}
+{"at": 1797188578.956693, "seconds": 5.18, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1173, "usd": 0.000618}
+{"at": 1797188580.2141948, "seconds": 3.98, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 873, "usd": 0.00046939999999999997}
+{"at": 1797188580.2149274, "seconds": 4.33, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 981, "usd": 0.0005288}
+{"at": 1797188580.2159603, "seconds": 4.92, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1054, "usd": 0.0005585}
+{"at": 1797188580.2181258, "seconds": 4.97, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 1127, "usd": 0.0005959}
+{"at": 1797188580.2136295, "seconds": 5.12, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 1167, "usd": 0.0006128999999999999}
+{"at": 1797188583.492265, "seconds": 2.81, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 651, "usd": 0.0003566}
+{"at": 1797188583.4946656, "seconds": 3.43, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 729, "usd": 0.0003939}
+{"at": 1797188583.4956179, "seconds": 4.43, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 1002, "usd": 0.0005334}
+{"at": 1797188583.494915, "seconds": 4.81, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1034, "usd": 0.0005553}
+{"at": 1797188588.3334484, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "045d9880951606f6", "injected": true}
+{"at": 1797188583.4937983, "seconds": 5.15, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1100, "usd": 0.0005814999999999999}
+{"at": 1797188586.0328796, "seconds": 3.59, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 780, "usd": 0.0004211}
+{"at": 1797188586.0302715, "seconds": 3.75, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 872, "usd": 0.0004743}
+{"at": 1797188586.0314105, "seconds": 4.23, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 914, "usd": 0.0004894}
+{"at": 1797188586.0332701, "seconds": 4.46, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 938, "usd": 0.0004984}
+{"at": 1797188586.0325174, "seconds": 4.72, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1004, "usd": 0.0005348999999999999}
+{"at": 1797188586.032132, "seconds": 5.23, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1189, "usd": 0.0006259999999999999}
+{"at": 1797188588.331479, "seconds": 3.79, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 856, "usd": 0.0004604}
+{"at": 1797188588.3345494, "seconds": 3.84, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 851, "usd": 0.0004566}
+{"at": 1797188588.3343327, "seconds": 3.86, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 877, "usd": 0.00047139999999999997}
+{"at": 1797188588.3351119, "seconds": 4.59, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1039, "usd": 0.0005578}
+{"at": 1797188588.3307345, "seconds": 5.26, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1153, "usd": 0.0006079999999999999}
+{"at": 1797188593.8265524, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "d1029c69460957cd", "injected": true}
+{"at": 1797188591.353666, "seconds": 2.77, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 625, "usd": 0.0003436}
+{"at": 1797188591.3528492, "seconds": 3.85, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 770, "usd": 0.0004144}
+{"at": 1797188591.353193, "seconds": 3.95, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 902, "usd": 0.00048339999999999993}
+{"at": 1797188591.3494856, "seconds": 4.09, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 967, "usd": 0.0005218}
+{"at": 1797188591.3519664, "seconds": 4.38, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 932, "usd": 0.0004989}
+{"at": 1797188591.3481443, "seconds": 4.75, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1065, "usd": 0.0005639999999999999}
+{"at": 1797188593.8546312, "seconds": 3.04, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 655, "usd": 0.0003586}
+{"at": 1797188593.8385527, "seconds": 3.7, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 816, "usd": 0.0004374}
+{"at": 1797188593.8389366, "seconds": 3.98, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 959, "usd": 0.0005119}
+{"at": 1797188593.8599231, "seconds": 4.85, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 1115, "usd": 0.0005958}
+{"at": 1797188593.8268037, "seconds": 5.15, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1091, "usd": 0.0005769999999999999}
+{"at": 1797188595.9666505, "seconds": 3.01, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 679, "usd": 0.00037059999999999996}
+{"at": 1797188595.962614, "seconds": 4.01, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 855, "usd": 0.0004569}
+{"at": 1797188595.9651113, "seconds": 4.04, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 902, "usd": 0.0004892999999999999}
+{"at": 1797188595.964838, "seconds": 4.14, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 925, "usd": 0.0004948999999999999}
+{"at": 1797188595.9641101, "seconds": 4.84, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1065, "usd": 0.0005639999999999999}
+{"at": 1797188595.9635437, "seconds": 5.31, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 1195, "usd": 0.0006303999999999999}
+{"at": 1797188608.8406465, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "045d9880951606f6", "injected": true}
+{"at": 1797188608.8429456, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "a3c0fb0d9fa6267a", "injected": true}
+{"at": 1797188608.8380945, "seconds": 3.41, "path": "/v1/messages", "status": 200, "hash": "218a730028774918", "input_tokens": 324, "output_tokens": 833, "usd": 0.0004489}
+{"at": 1797188608.8389182, "seconds": 4.27, "path": "/v1/messages", "status": 200, "hash": "99d398c75d6e934b", "input_tokens": 383, "output_tokens": 952, "usd": 0.0005143}
+{"at": 1797188608.8463714, "seconds": 4.4, "path": "/v1/messages", "status": 200, "hash": "d1029c69460957cd", "input_tokens": 329, "output_tokens": 948, "usd": 0.0005069}
+{"at": 1797188610.9121633, "seconds": 3.19, "path": "/v1/messages", "status": 200, "hash": "a3c0fb0d9fa6267a", "input_tokens": 311, "output_tokens": 678, "usd": 0.0003701}
+{"at": 1797188608.8375854, "seconds": 5.43, "path": "/v1/messages", "status": 200, "hash": "f609a34d0d383225", "input_tokens": 315, "output_tokens": 1200, "usd": 0.0006314999999999999}
+{"at": 1797188611.281256, "seconds": 3.99, "path": "/v1/messages", "status": 200, "hash": "045d9880951606f6", "input_tokens": 294, "output_tokens": 844, "usd": 0.00045139999999999997}
+{"at": 1797188612.2664142, "seconds": 3.54, "path": "/v1/messages", "status": 200, "hash": "cf9c09797158e9e8", "input_tokens": 302, "output_tokens": 694, "usd": 0.00037719999999999995}
+{"at": 1797188613.1150534, "seconds": 2.95, "path": "/v1/messages", "status": 200, "hash": "2245ae374731c2b1", "input_tokens": 281, "output_tokens": 714, "usd": 0.0003851}
+{"at": 1797188613.2564297, "seconds": 3.29, "path": "/v1/messages", "status": 200, "hash": "1ac07f8472177c4f", "input_tokens": 276, "output_tokens": 738, "usd": 0.0003966}
+{"at": 1797188614.1112742, "seconds": 3.12, "path": "/v1/messages", "status": 200, "hash": "7d569351b413472c", "input_tokens": 260, "output_tokens": 666, "usd": 0.00035899999999999994}
+{"at": 1797188617.237633, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "df695efd54241d45", "injected": true}
+{"at": 1797188617.2385967, "seconds": 0, "path": "/v1/messages", "status": 500, "hash": "96cc7068fffb1da7", "injected": true}
+{"at": 1797188614.2717094, "seconds": 3.52, "path": "/v1/messages", "status": 200, "hash": "df695efd54241d45", "input_tokens": 268, "output_tokens": 725, "usd": 0.0003893}
+{"at": 1797188615.2823365, "seconds": 4.03, "path": "/v1/messages", "status": 200, "hash": "87e312310e408f1b", "input_tokens": 274, "output_tokens": 848, "usd": 0.0004514}
+{"at": 1797188615.8092804, "seconds": 4.44, "path": "/v1/messages", "status": 200, "hash": "96cc7068fffb1da7", "input_tokens": 272, "output_tokens": 941, "usd": 0.0004977}
+{"at": 1797188617.229809, "seconds": 3.33, "path": "/v1/messages", "status": 200, "hash": "1ac07f8472177c4f", "input_tokens": 276, "output_tokens": 717, "usd": 0.0003861}
+{"at": 1797188620.575566, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "20563a79f9eee143", "injected": true}
+{"at": 1797188617.235794, "seconds": 3.54, "path": "/v1/messages", "status": 200, "hash": "7d569351b413472c", "input_tokens": 260, "output_tokens": 732, "usd": 0.000392}
+{"at": 1797188617.2267337, "seconds": 3.59, "path": "/v1/messages", "status": 200, "hash": "2245ae374731c2b1", "input_tokens": 281, "output_tokens": 808, "usd": 0.0004321}
+{"at": 1797188617.2352169, "seconds": 3.63, "path": "/v1/messages", "status": 200, "hash": "87e312310e408f1b", "input_tokens": 274, "output_tokens": 770, "usd": 0.0004124}
+{"at": 1797188618.9759617, "seconds": 3.13, "path": "/v1/messages", "status": 200, "hash": "df695efd54241d45", "input_tokens": 268, "output_tokens": 606, "usd": 0.0003298}
+{"at": 1797188619.4206846, "seconds": 3.65, "path": "/v1/messages", "status": 200, "hash": "96cc7068fffb1da7", "input_tokens": 272, "output_tokens": 788, "usd": 0.0004212}
+{"at": 1797188621.7642887, "seconds": 3.0, "path": "/v1/messages", "status": 200, "hash": "df695efd54241d45", "input_tokens": 268, "output_tokens": 600, "usd": 0.0003268}
+{"at": 1797188621.7674716, "seconds": 3.36, "path": "/v1/messages", "status": 200, "hash": "96cc7068fffb1da7", "input_tokens": 272, "output_tokens": 683, "usd": 0.0003687}
+{"at": 1797188621.7650607, "seconds": 3.37, "path": "/v1/messages", "status": 200, "hash": "7d569351b413472c", "input_tokens": 260, "output_tokens": 702, "usd": 0.00037699999999999995}
+{"at": 1797188621.7681606, "seconds": 3.79, "path": "/v1/messages", "status": 200, "hash": "87e312310e408f1b", "input_tokens": 274, "output_tokens": 792, "usd": 0.0004234}
+{"at": 1797188621.766119, "seconds": 4.17, "path": "/v1/messages", "status": 200, "hash": "2245ae374731c2b1", "input_tokens": 281, "output_tokens": 938, "usd": 0.0004971}
+{"at": 1797188621.7665126, "seconds": 4.91, "path": "/v1/messages", "status": 200, "hash": "20563a79f9eee143", "input_tokens": 286, "output_tokens": 1094, "usd": 0.0005756}
+{"at": 1797188676.8708715, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "190b98ef894500c9", "injected": true}
+{"at": 1797188676.8710964, "seconds": 1.0, "path": "/v1/messages", "status": 200, "hash": "1b0f7baec483f660", "input_tokens": 285, "output_tokens": 136, "usd": 9.65e-05}
+{"at": 1797188676.8714387, "seconds": 1.2, "path": "/v1/messages", "status": 200, "hash": "279e63985586ad58", "input_tokens": 318, "output_tokens": 218, "usd": 0.0001408}
+{"at": 1797188679.1634758, "seconds": 1.07, "path": "/v1/messages", "status": 200, "hash": "190b98ef894500c9", "input_tokens": 308, "output_tokens": 190, "usd": 0.0001258}
+{"at": 1797188680.2739196, "seconds": 0.67, "path": "/v1/messages", "status": 200, "hash": "6cb1b75e556606c0", "input_tokens": 291, "output_tokens": 91, "usd": 7.46e-05}
+{"at": 1797188680.9529622, "seconds": 2.09, "path": "/v1/messages", "status": 200, "hash": "e4c3b9510ec4f3d5", "input_tokens": 1637, "output_tokens": 623, "usd": 0.00047519999999999995}
+{"at": 1797188689.6440148, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "a5c97009d8b0dbc4", "injected": true}
+{"at": 1797188689.6453764, "seconds": 3.53, "path": "/v1/messages", "status": 200, "hash": "cbbb0f42654f0033", "input_tokens": 313, "output_tokens": 757, "usd": 0.0004098}
+{"at": 1797188689.6442797, "seconds": 4.04, "path": "/v1/messages", "status": 200, "hash": "f99f29397065bba6", "input_tokens": 341, "output_tokens": 858, "usd": 0.0004631}
+{"at": 1797188689.6759143, "seconds": 4.45, "path": "/v1/messages", "status": 200, "hash": "c0e99fab64d167b3", "input_tokens": 324, "output_tokens": 947, "usd": 0.0005059}
+{"at": 1797188689.6581204, "seconds": 4.51, "path": "/v1/messages", "status": 200, "hash": "c1e5e6eda8232fc2", "input_tokens": 290, "output_tokens": 934, "usd": 0.0004959999999999999}
+{"at": 1797188689.6522455, "seconds": 4.77, "path": "/v1/messages", "status": 200, "hash": "c5d3a53223a0ec94", "input_tokens": 359, "output_tokens": 1121, "usd": 0.0005964}
+{"at": 1797188691.2839198, "seconds": 5.22, "path": "/v1/messages", "status": 200, "hash": "a5c97009d8b0dbc4", "input_tokens": 345, "output_tokens": 1200, "usd": 0.0006345}
+{"at": 1797188693.197528, "seconds": 3.51, "path": "/v1/messages", "status": 200, "hash": "8c1e59a608f646c6", "input_tokens": 332, "output_tokens": 727, "usd": 0.0003967}
+{"at": 1797188693.6846688, "seconds": 3.54, "path": "/v1/messages", "status": 200, "hash": "d4a3405846a7bcb3", "input_tokens": 311, "output_tokens": 805, "usd": 0.00043359999999999997}
+{"at": 1797188694.4264276, "seconds": 3.07, "path": "/v1/messages", "status": 200, "hash": "71919a21a8ebc606", "input_tokens": 298, "output_tokens": 599, "usd": 0.0003293}
+{"at": 1797188694.1767867, "seconds": 3.79, "path": "/v1/messages", "status": 200, "hash": "128a3e3b23c3e144", "input_tokens": 304, "output_tokens": 790, "usd": 0.0004254}
+{"at": 1797188694.1321812, "seconds": 3.92, "path": "/v1/messages", "status": 200, "hash": "e0efea0e4ca8347b", "input_tokens": 306, "output_tokens": 880, "usd": 0.00047059999999999995}
+{"at": 1797188696.7165256, "seconds": 3.2, "path": "/v1/messages", "status": 200, "hash": "0477698a23854d5e", "input_tokens": 302, "output_tokens": 737, "usd": 0.00039869999999999993}
+{"at": 1797188696.5120456, "seconds": 3.4, "path": "/v1/messages", "status": 200, "hash": "3b3e81311bb1bbc5", "input_tokens": 304, "output_tokens": 775, "usd": 0.00041789999999999997}
+{"at": 1797188697.2336538, "seconds": 4.23, "path": "/v1/messages", "status": 200, "hash": "d3a0865f761f1eac", "input_tokens": 316, "output_tokens": 952, "usd": 0.0005076}
+{"at": 1797188701.4843352, "seconds": 5.2, "path": "/v1/messages", "status": 200, "hash": "084ac97c427f56d7", "input_tokens": 1308, "output_tokens": 1407, "usd": 0.0008342999999999998}
+{"at": 1797188733.1366315, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "e681b6d43d3ab717", "injected": true}
+{"at": 1797188733.1321373, "seconds": 2.89, "path": "/v1/messages", "status": 200, "hash": "f99f29397065bba6", "input_tokens": 341, "output_tokens": 665, "usd": 0.0003666}
+{"at": 1797188733.1379461, "seconds": 3.72, "path": "/v1/messages", "status": 200, "hash": "846c13984717107f", "input_tokens": 354, "output_tokens": 805, "usd": 0.00043789999999999996}
+{"at": 1797188733.1342525, "seconds": 4.2, "path": "/v1/messages", "status": 200, "hash": "c0e99fab64d167b3", "input_tokens": 324, "output_tokens": 951, "usd": 0.0005078999999999999}
+{"at": 1797188737.341327, "seconds": 0, "path": "/v1/messages", "status": 529, "hash": "e0efea0e4ca8347b", "injected": true}
+{"at": 1797188733.1328993, "seconds": 4.77, "path": "/v1/messages", "status": 200, "hash": "a5c97009d8b0dbc4", "input_tokens": 345, "output_tokens": 1108, "usd": 0.0005885}
+{"at": 1797188733.1351895, "seconds": 5.01, "path": "/v1/messages", "status": 200, "hash": "c5d3a53223a0ec94", "input_tokens": 359, "output_tokens": 1067, "usd": 0.0005694}
+{"at": 1797188736.035197, "seconds": 3.36, "path": "/v1/messages", "status": 200, "hash": "8c1e59a608f646c6", "input_tokens": 332, "output_tokens": 648, "usd": 0.00035719999999999995}
+{"at": 1797188735.29173, "seconds": 4.58, "path": "/v1/messages", "status": 200, "hash": "e681b6d43d3ab717", "input_tokens": 413, "output_tokens": 1049, "usd": 0.0005658}
+{"at": 1797188736.8649104, "seconds": 3.88, "path": "/v1/messages", "status": 200, "hash": "d4a3405846a7bcb3", "input_tokens": 311, "output_tokens": 901, "usd": 0.0004816}
+{"at": 1797188737.9072742, "seconds": 3.12, "path": "/v1/messages", "status": 200, "hash": "a82f47ee323efe38", "input_tokens": 290, "output_tokens": 685, "usd": 0.0003715}
+{"at": 1797188738.148975, "seconds": 3.43, "path": "/v1/messages", "status": 200, "hash": "71919a21a8ebc606", "input_tokens": 298, "output_tokens": 684, "usd": 0.0003718}
+{"at": 1797188739.3987913, "seconds": 3.4, "path": "/v1/messages", "status": 200, "hash": "3b3e81311bb1bbc5", "input_tokens": 304, "output_tokens": 754, "usd": 0.0004074}
+{"at": 1797188739.875266, "seconds": 3.74, "path": "/v1/messages", "status": 200, "hash": "0477698a23854d5e", "input_tokens": 302, "output_tokens": 774, "usd": 0.00041719999999999995}
+{"at": 1797188739.4252827, "seconds": 4.19, "path": "/v1/messages", "status": 200, "hash": "e0efea0e4ca8347b", "input_tokens": 306, "output_tokens": 922, "usd": 0.0004916}
+{"at": 1797188740.7550309, "seconds": 3.82, "path": "/v1/messages", "status": 200, "hash": "d3a0865f761f1eac", "input_tokens": 316, "output_tokens": 849, "usd": 0.0004561}
+{"at": 1797188744.5805085, "seconds": 5.75, "path": "/v1/messages", "status": 200, "hash": "f389379d111ae57b", "input_tokens": 1330, "output_tokens": 1605, "usd": 0.0009354999999999999}

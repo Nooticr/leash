@@ -1,0 +1,80 @@
+test "one complete application is decided on its cash flow" {
+  run main(bureau: "http://127.0.0.1:18801", root: "fixtures/one") as owner
+  task read_form returns Form { company: "Harrow & Finch Joinery Ltd", country: "GB", registration: "09876543", email: "owen@harrowfinch.example", language: "en", amount_eur: "80000.00", term_months: 48, purpose: "New CNC router and dust extraction", purpose_excluded: false }
+  tool curl returns "\{\"country\": \"GB\", \"number\": \"09876543\", \"name\": \"Harrow & Finch Joinery Ltd\", \"registered_on\": \"2014-05-12\", \"status\": \"active\"\}\n200"
+  task read_tax returns TaxReturn { company: "Harrow & Finch Joinery Ltd", year: 2026, turnover: "470000.00", currency: "GBP" }
+  task categorize returns [
+    Cat { n: 1, category: "rent" }, Cat { n: 2, category: "supplies" }, Cat { n: 3, category: "revenue" },
+    Cat { n: 4, category: "revenue" }, Cat { n: 5, category: "revenue" }, Cat { n: 6, category: "payroll" },
+    Cat { n: 7, category: "loan_repayment" }
+  ]
+  tool buy_report returns { report_id: "R1", company: { name: "x" }, score: 700, defaults: [{ year: 2019, amount_eur: "1000.00", creditor: "X" }], monthly_debt_service_eur: "900.00", price_eur: "25.00" }
+  task write_letter returns "Dear Harrow & Finch Joinery Ltd, we are pleased to tell you that your loan is approved: EUR 80,000.00 at a yearly rate of 7.20% over 48 months, with a monthly payment of EUR 1,923.13 to be paid each month. We thank you for your trust and look forward to working with the company over the years ahead. Calder Bank, small-business lending"
+  task write_report returns "# Credit committee report\n\nToday one application was decided. A01 Harrow & Finch Joinery Ltd (GB) is approved for EUR 80,000.00 over 48 months at 7.20%, a monthly payment of EUR 1,923.13. The total lent today is EUR 80,000.00 and the sum of the monthly payments is EUR 1,923.13. One credit report was bought, and the bureau fees paid come to EUR 25.00. No case went to the underwriter today, and no application was withdrawn or declined. The committee is asked to note these decisions."
+  tool write_file returns "ok"
+  expect done
+}
+
+test "a missing tax return is asked for, and the applicant withdraws" {
+  run main(bureau: "127.0.0.1:18801", root: "fixtures/two") as owner
+  task read_form returns Form { company: "Boulangeries Marchand SAS", country: "FR", registration: "812 345 678", email: "helene@boulangeries-marchand.example", language: "fr", amount_eur: "60000.00", term_months: 36, purpose: "Achat d'un four à sole", purpose_excluded: false }
+  tool curl returns "\{\"country\": \"FR\", \"number\": \"812345678\", \"name\": \"Boulangeries Marchand SAS\", \"registered_on\": \"2015-09-01\", \"status\": \"active\"\}\n200"
+  task write_request returns "Madame, Monsieur, nous avons bien reçu la demande de prêt de Boulangeries Marchand SAS, mais il nous manque votre liasse fiscale 2026. Pourriez-vous nous la faire parvenir en réponse à ce courriel, ou nous dire si vous retirez votre demande ? Nous vous remercions par avance. Calder Bank, small-business lending"
+  answer got with provide Replies { replies: [Reply { application: "A03", text: "Bonjour, nous retirons notre demande, merci.", files: [] }] }
+  task read_reply returns ReplyRead { withdraws: true, corrected_number: "" }
+  task write_letter returns "Madame, Monsieur, nous avons bien noté le retrait de la demande de prêt de Boulangeries Marchand SAS. Nous restons à votre disposition pour toute nouvelle demande et vous remercions de la confiance que vous nous avez accordée. Votre dossier est désormais clos de notre côté, sans aucune suite. Calder Bank, small-business lending"
+  task write_report returns "# Credit committee report\n\nToday one application was decided. A03 Boulangeries Marchand SAS (FR) withdrew its application after we asked for its tax return. The total lent today is EUR 0.00 and the sum of the monthly payments is EUR 0.00. No credit report was bought, and the bureau fees paid come to EUR 0.00. No case went to the underwriter today. The committee is asked to note these decisions, and that the run went as the policy says it should."
+  tool write_file returns "ok"
+  expect done
+  expect result.contains("EUR 0.00 lent")
+}
+
+test "a large loan goes to the underwriter, who declines it" {
+  run main(bureau: "127.0.0.1:18801", root: "fixtures/one") as owner
+  task read_form returns Form { company: "Harrow & Finch Joinery Ltd", country: "GB", registration: "09876543", email: "owen@harrowfinch.example", language: "en", amount_eur: "80000.00", term_months: 48, purpose: "New CNC router and dust extraction", purpose_excluded: false }
+  tool curl returns "\{\"country\": \"GB\", \"number\": \"09876543\", \"name\": \"Harrow & Finch Joinery Ltd\", \"registered_on\": \"2014-05-12\", \"status\": \"active\"\}\n200"
+  task read_tax returns TaxReturn { company: "Harrow & Finch Joinery Ltd", year: 2026, turnover: "470000.00", currency: "GBP" }
+  task categorize returns [
+    Cat { n: 1, category: "rent" }, Cat { n: 2, category: "supplies" }, Cat { n: 3, category: "revenue" },
+    Cat { n: 4, category: "revenue" }, Cat { n: 5, category: "revenue" }, Cat { n: 6, category: "payroll" },
+    Cat { n: 7, category: "loan_repayment" }
+  ]
+  tool buy_report returns { report_id: "R1", score: 600, defaults: [], monthly_debt_service_eur: "900.00", price_eur: "25.00" }
+  answer uw with provide Uw { approve: [], decline: ["A01"], note: "too risky" }
+  task write_letter returns "Dear Harrow & Finch Joinery Ltd, we are sorry to tell you that your loan application has been declined: the bank's underwriter reviewed the application and declined it. We thank you for your trust and remain at your disposal for any further request you may wish to make in the future. Calder Bank, small-business lending"
+  task write_report returns "# Credit committee report\n\nToday one application was decided. A01 Harrow & Finch Joinery Ltd (GB) was declined by the underwriter (underwriter_declined). The total lent today is EUR 0.00 and the sum of the monthly payments is EUR 0.00. One credit report was bought, and the bureau fees paid come to EUR 25.00. The underwriter's note: too risky. The committee is asked to note these decisions and the reasons given for them today."
+  tool write_file returns "ok"
+  expect done
+  expect result.contains("EUR 25.00 in bureau fees")
+}
+
+test "the registry's answer is read after the refusals curl waited out" {
+  run main(bureau: "127.0.0.1:18801", root: "fixtures/two") as owner
+  task read_form returns Form { company: "Boulangeries Marchand SAS", country: "FR", registration: "812 345 678", email: "helene@boulangeries-marchand.example", language: "fr", amount_eur: "60000.00", term_months: 36, purpose: "Achat d'un four à sole", purpose_excluded: false }
+  tool curl returns "\{\"error\": \"rate_limited\", \"message\": \"at most 2 requests a second\"\}\{\"country\": \"FR\", \"number\": \"812345678\", \"name\": \"Boulangeries Marchand SAS\", \"registered_on\": \"2015-09-01\", \"status\": \"active\"\}\n200"
+  task write_request returns "Madame, Monsieur, nous avons bien reçu la demande de prêt de Boulangeries Marchand SAS, mais il nous manque votre liasse fiscale 2026. Pourriez-vous nous la faire parvenir en réponse à ce courriel, ou nous dire si vous retirez votre demande ? Nous vous remercions par avance. Calder Bank, small-business lending"
+  answer got with provide Replies { replies: [Reply { application: "A03", text: "Nous n'avons pas encore ce document.", files: [] }] }
+  task read_reply returns ReplyRead { withdraws: false, corrected_number: "" }
+  task write_letter returns "Madame, Monsieur, votre demande de prêt de Boulangeries Marchand SAS est refusée, car votre réponse à notre demande ne contenait pas la liasse fiscale 2026 qui manquait au dossier. Nous restons à votre disposition pour toute nouvelle demande et vous remercions de votre confiance. Calder Bank, small-business lending"
+  task write_report returns "# Credit committee report\n\nToday one application was decided. A03 Boulangeries Marchand SAS (FR) was declined as incomplete: its reply did not give the tax return. The total lent today is EUR 0.00 and the sum of the monthly payments is EUR 0.00. No credit report was bought, and the bureau fees paid come to EUR 0.00. No case went to the underwriter today. The committee is asked to note these decisions."
+  tool write_file returns "ok"
+  expect done
+}
+
+test "a loan the cash flow does not cover is counteroffered" {
+  run main(bureau: "127.0.0.1:18801", root: "fixtures/one") as owner
+  task read_form returns Form { company: "Harrow & Finch Joinery Ltd", country: "GB", registration: "09876543", email: "owen@harrowfinch.example", language: "en", amount_eur: "80000.00", term_months: 48, purpose: "New CNC router and dust extraction", purpose_excluded: false }
+  tool curl returns "\{\"country\": \"GB\", \"number\": \"09876543\", \"name\": \"Harrow & Finch Joinery Ltd\", \"registered_on\": \"2014-05-12\", \"status\": \"active\"\}\n200"
+  task read_tax returns TaxReturn { company: "Harrow & Finch Joinery Ltd", year: 2026, turnover: "470000.00", currency: "GBP" }
+  task categorize returns [
+    Cat { n: 1, category: "rent" }, Cat { n: 2, category: "supplies" }, Cat { n: 3, category: "revenue" },
+    Cat { n: 4, category: "revenue" }, Cat { n: 5, category: "revenue" }, Cat { n: 6, category: "payroll" },
+    Cat { n: 7, category: "loan_repayment" }
+  ]
+  tool buy_report returns { report_id: "R1", score: 700, defaults: [], monthly_debt_service_eur: "28000.00", price_eur: "25.00" }
+  task write_letter returns "Dear Harrow & Finch Joinery Ltd, we can offer you a smaller loan than the EUR 80,000.00 you asked for: EUR 71,000.00 at a yearly rate of 7.20% over 48 months, with a monthly payment of EUR 1,706.78, because the cash flow covers this amount. Calder Bank, small-business lending"
+  task write_report returns "# Credit committee report\n\nToday one application was decided. A01 Harrow & Finch Joinery Ltd (GB) was counteroffered EUR 71,000.00 at 7.20% over 48 months, EUR 1,706.78 a month. The total lent today is EUR 71,000.00 and the sum of the monthly payments is EUR 1,706.78. One credit report was bought; the bureau fees paid come to EUR 25.00."
+  tool write_file returns "ok"
+  expect done
+  expect result.contains("EUR 71,000.00 lent, EUR 1,706.78 a month")
+}
