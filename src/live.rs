@@ -2034,6 +2034,18 @@ fn encoded(text: &str) -> String {
 /// leaf. A small model shown `{"type": "string"}` hands in `{"type": "string"}`;
 /// shown `"<text>"`, it writes the text.
 fn shape_of(schema: &Value) -> String {
+    let drawn = drawn_as(schema);
+    // What the program says of a field, said where it is filled in.
+    match schema["description"].as_str() {
+        Some(d) if drawn.ends_with('>') || drawn.ends_with(">\"") => {
+            let at = drawn.rfind('>').unwrap_or(drawn.len());
+            format!("{}: {d}{}", &drawn[..at], &drawn[at..])
+        }
+        _ => drawn,
+    }
+}
+
+fn drawn_as(schema: &Value) -> String {
     if let Some(options) = schema["enum"].as_array() {
         // A range of whole numbers said as its values: said as a range.
         if let (true, Some(lo), Some(hi)) = (
@@ -2141,6 +2153,23 @@ mod thinking_tests {
         assert_eq!(
             (t, e, room),
             (Some(json!({"type": "adaptive"})), Some("high"), None)
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_is_drawn_with_what_the_program_says_of_it() {
+        let s = json!({"type": "object", "properties": {
+            "vendor": {"type": "string", "description": "as printed at the top"},
+            "days": {"type": "integer"},
+        }});
+        assert_eq!(
+            shape_of(&s),
+            r#"{"vendor": "<text: as printed at the top>", "days": <whole number>}"#
         );
     }
 }

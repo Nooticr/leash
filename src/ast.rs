@@ -1130,6 +1130,9 @@ pub struct TypeDecl {
     /// For a type made from one that takes types: which, given what.
     pub origin: Option<(String, Vec<Type>)>,
     pub fields: Vec<(String, Type)>,
+    /// What `///` comments say of fields, as Rust writes them: before a
+    /// field, or after it on its line. Sent with the shape a model fills in.
+    pub docs: Vec<(String, String)>,
     /// `type Kind = "bug" | "question"`: the type is one of these texts and
     /// has no fields. Empty for a record.
     pub choices: Vec<String>,

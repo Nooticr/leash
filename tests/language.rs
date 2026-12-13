@@ -12984,6 +12984,33 @@ test "t" {
 }
 
 #[test]
+fn doc_comments_on_fields_are_told_to_the_model() {
+    let p = accepted(
+        r#"type Doc {
+  /// the supplier's name as printed at the top
+  vendor: Text,
+  /// the total,
+  /// as written
+  total: Text   /// with its currency
+  lines: List<Text> // a plain comment says nothing
+  iban: Text? /// none when no IBAN is printed
+}
+
+workflow main(d: Doc) -> Text {
+  return d.vendor
+}
+"#,
+    );
+    let wf = p.file.workflows.iter().find(|w| w.name == "main").unwrap();
+    let doc = spina::expr::schema(&wf.params[0].ty, &p.file);
+    let said = |f: &str| doc["properties"][f]["description"].clone();
+    assert_eq!(said("vendor"), "the supplier's name as printed at the top");
+    assert_eq!(said("total"), "the total, as written with its currency");
+    assert!(said("lines").is_null(), "{doc}");
+    assert_eq!(said("iban"), "none when no IBAN is printed");
+}
+
+#[test]
 fn a_program_method_comes_before_the_language_member_of_its_name() {
     plays(
         r#"type Money { cents: Int }

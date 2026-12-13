@@ -1985,6 +1985,7 @@ impl<'s> Parser<'s> {
                 params: vec![],
                 origin: None,
                 fields: vec![],
+                docs: vec![],
                 choices,
                 variants: vec![],
                 line,
@@ -1993,11 +1994,17 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut fields = vec![];
+        let mut docs: Vec<(String, String)> = vec![];
         while !self.is_sym("}") {
+            let mut said = self.docs_before();
             let f = self.ident()?;
             self.expect_sym(":")?;
-            fields.push((f, self.ty()?));
+            fields.push((f.clone(), self.ty()?));
             self.eat_sym(",");
+            said.extend(self.doc_after());
+            if !said.is_empty() {
+                docs.push((f, said.join(" ")));
+            }
         }
         self.type_params.clear();
         self.expect_sym("}")?;
@@ -2006,10 +2013,43 @@ impl<'s> Parser<'s> {
             params,
             origin: None,
             fields,
+            docs,
             choices: vec![],
             variants: vec![],
             line,
         })
+    }
+
+    /// What lies in the source between the token before this one and this
+    /// one: comments, which the lexer leaves out.
+    fn gap_before(&self) -> &'s str {
+        let (Some(prev), Some(here)) = (
+            self.pos.checked_sub(1).and_then(|p| self.toks.get(p)),
+            self.toks.get(self.pos),
+        ) else {
+            return "";
+        };
+        self.src.get(prev.end..here.start).unwrap_or("")
+    }
+
+    /// `///` lines on their own just before the next token. The first line
+    /// of the gap ends the line of the token before: a comment there is that
+    /// token's.
+    fn docs_before(&self) -> Vec<String> {
+        self.gap_before()
+            .split('\n')
+            .skip(1)
+            .filter_map(|l| l.trim().strip_prefix("///"))
+            .map(|d| d.trim().to_string())
+            .filter(|d| !d.is_empty())
+            .collect()
+    }
+
+    /// A `///` after the token just read, on its line.
+    fn doc_after(&self) -> Option<String> {
+        let first = self.gap_before().split('\n').next()?;
+        let d = first.trim().strip_prefix("///")?.trim();
+        (!d.is_empty()).then(|| d.to_string())
     }
 
     /// `enum Outcome { Sent(to: Text, at: Int)  Bounced(reason: Text)  Skipped }`
@@ -2067,6 +2107,7 @@ impl<'s> Parser<'s> {
             params,
             origin: None,
             fields: vec![],
+            docs: vec![],
             choices: vec![],
             variants,
             line,

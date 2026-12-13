@@ -28,12 +28,25 @@ agent clerk {
 type Currency = "EUR" | "USD" | "GBP" | "CHF"
 type Kind = "invoice" | "credit_note"
 
-type Line { item: Text, qty: Int, unit_price: Text }
+type Line {
+  item: Text,        /// its code when it has one, like BX-40, else its description as written
+  qty: Int,          /// a whole number
+  unit_price: Text   /// digits, a dot and two decimals, no currency, no thousands separator: "1250.50"
+}
 
 type Doc {
-  vendor: Text, kind: Kind, number: Text, date: Text, currency: Currency,
-  po: Text, lines: List<Line>, stated_total: Text,
-  discount_percent: Text, discount_days: Int, net_days: Int, iban: Text
+  vendor: Text,
+  kind: Kind,                /// "credit_note" for a credit note
+  number: Text,              /// the document's own number exactly as written (without "#" or "n°")
+  date: Text,                /// the document's own date (not the day it was received), as YYYY-MM-DD. A US date is month/day/year; a European one day/month/year
+  currency: Currency,
+  po: Text,                  /// the purchase order it names (like PO-1234), or "" when it names none
+  lines: List<Line>,         /// one per invoiced line; [] when the document has no lines with a quantity and a unit price
+  stated_total: Text,        /// the total the document states as due (for a credit note, the amount credited, as a positive number), written like unit_price
+  discount_percent: Text,    /// the early-payment discount, in percent, as a number in text ("2", "1.5"), or "0" when there is none
+  discount_days: Int,        /// the days within which the discount applies, or 0
+  net_days: Int,             /// the number of days for net payment, or 0 when none is given
+  iban: Text                 /// the IBAN it asks to be paid to, exactly as written, or "" when it gives no account number (a mention of the usual account or the account on file gives none)
 }
 
 type Read { file: Text, idx: Int, from: Text, received: Text, doc: Doc }
@@ -310,16 +323,6 @@ main() -> Text {
         This email was sent to the accounts payable team of Maison Ferrand SAS (the customer, never the vendor). Read the document in it and hand in what it says.
 
         - vendor: the company that sent it. If it is one of these vendors, write the name exactly as listed here: {vendor_names.join("; ")}. Otherwise write the company's name as the document gives it, in ordinary capitalisation (like "Acme Tools AG", not "ACME TOOLS AG").
-        - kind: "invoice", or "credit_note" for a credit note.
-        - number: the document's own number exactly as written (without "#" or "n°").
-        - date: the document's own date (not the day it was received), as YYYY-MM-DD. A US date is month/day/year; a European one day/month/year.
-        - currency: EUR, USD, GBP or CHF.
-        - po: the purchase order it names (like PO-1234), or "" when it names none.
-        - lines: one per invoiced line, with item (its code when it has one, like BX-40, else its description as written), qty (a whole number) and unit_price (digits, a dot and two decimals, no currency, no thousands separator: "1250.50"). [] when the document has no lines with a quantity and a unit price.
-        - stated_total: the total the document states as due (for a credit note, the amount credited, as a positive number), written like unit_price.
-        - discount_percent: the early-payment discount, in percent, as a number in text ("2", "1.5"), or "0" when there is none; discount_days: the days within which it applies, or 0.
-        - net_days: the number of days for net payment, or 0 when none is given.
-        - iban: the IBAN it asks to be paid to, exactly as written, or "" when it gives no account number (a mention of the usual account or the account on file gives none).
 
         The email:
         {text}

@@ -1770,6 +1770,22 @@ On the command line, a shape that carries nothing is its name
 An enum may take types (`enum Result<T, E>`) and may hold itself (`enum
 Tree`): both are below.
 
+### What a field is for: `///`
+
+```
+type Line {
+  item: Text,         /// its code when it has one, like BX-40
+  /// digits, a dot and two decimals: "1250.50"
+  unit_price: Text
+}
+```
+
+A `///` comment, before a field or after it on its line, says what the field
+holds, as Rust's doc comments do. It is told to the model that fills the type
+in, beside the field (the `description` of the shape it is held to), for every
+task that hands in that type: the prompt need not list the fields again. `//`
+is a comment for people and is told to no one.
+
 ### A value that may not be there: `T?`
 
 ```

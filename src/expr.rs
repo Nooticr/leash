@@ -1942,7 +1942,14 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                 let props: Map<String, Value> = decl
                     .fields
                     .iter()
-                    .map(|(n, ty)| (n.clone(), schema_in(ty, f, full, inside)))
+                    .map(|(n, ty)| {
+                        let mut s = schema_in(ty, f, full, inside);
+                        let said = decl.docs.iter().find(|(d, _)| d == n);
+                        if let (Some((_, d)), Some(o)) = (said, s.as_object_mut()) {
+                            o.insert("description".into(), json!(d));
+                        }
+                        (n.clone(), s)
+                    })
                     .collect();
                 let required: Vec<&String> = decl
                     .fields
