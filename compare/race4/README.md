@@ -149,8 +149,23 @@ Its notes also list three smaller frictions. They are fixed since the race:
 While fixing them, `json()` of a list or a record turned out to be refused by
 the type check. That is fixed too.
 
-Input tokens are the open cost: Spina's prompts carry the output schema and
+Input tokens were the open cost: Spina's prompts carry the output schema and
 the checks in words, which the hand-written prompts of the other two do not.
+Since the race, the engine asks the provider to keep what does not change
+between calls (tools, system text, result shape, and the checks when they
+are the same for every application) and reads it back at a tenth of the
+price. Five runs to the end on the same harness, every mark right:
+
+| | input sent afresh | input read back | $ a run |
+|---|---|---|---|
+| Spina in the race | 121k | 0 | 0.021 |
+| Spina now | 55k | 65k | 0.0148 |
+| Python in the race | 40k | 0 | 0.019 |
+| LangGraph in the race | 45k | 0 | 0.016 |
+
+The relay now prices cached input as the API bills it, and can write each
+request it forwards to a folder (`RELAY_CAPTURE`), which is how the part
+that repeats was found.
 
 ## Costs
 

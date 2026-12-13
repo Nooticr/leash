@@ -448,7 +448,13 @@ impl LiveHost {
         self.post_events(url, headers, &body, |_, v| {
             match v["type"].as_str().unwrap_or("") {
                 "message_start" => {
-                    whole["usage"]["input_tokens"] = v["message"]["usage"]["input_tokens"].clone();
+                    for k in [
+                        "input_tokens",
+                        "cache_read_input_tokens",
+                        "cache_creation_input_tokens",
+                    ] {
+                        whole["usage"][k] = v["message"]["usage"][k].clone();
+                    }
                 }
                 "content_block_start" => {
                     let i = v["index"].as_u64().unwrap_or(blocks.len() as u64) as usize;
@@ -823,6 +829,12 @@ impl LiveHost {
             "messages": messages,
         });
         let tool = |t: &ToolSpec| json!({"name": t.name, "description": t.description, "input_schema": t.schema});
+        // What every call of a task sends first (its tools, the system text
+        // and the result's shape) is the same for every item the task is
+        // played on: it is marked to be kept, and read back at a tenth of
+        // the price or less. Where it is under the provider's least length,
+        // it is not kept, and costs nothing more.
+        let kept = json!({"type": "ephemeral"});
         match shape {
             Some(schema) => {
                 body["output_config"] =
@@ -841,8 +853,11 @@ impl LiveHost {
                 body["tools"] = req.tools.iter().map(tool).collect();
             }
         }
+        if let Some(last) = body["tools"].as_array_mut().and_then(|t| t.last_mut()) {
+            last["cache_control"] = kept.clone();
+        }
         if !req.system.is_empty() {
-            body["system"] = json!(req.system);
+            body["system"] = json!([{"type": "text", "text": req.system, "cache_control": kept}]);
         }
         // Depth is an effort level; the model decides when to think. Unset
         // leaves the model's own default in place; `off` turns thinking off,
@@ -882,6 +897,10 @@ impl LiveHost {
             raw: v["content"].clone(),
             input_tokens: v["usage"]["input_tokens"].as_u64().unwrap_or(0),
             output_tokens: v["usage"]["output_tokens"].as_u64().unwrap_or(0),
+            cache_read: v["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0),
+            cache_write: v["usage"]["cache_creation_input_tokens"]
+                .as_u64()
+                .unwrap_or(0),
             ..Default::default()
         };
         for block in v["content"]
@@ -1596,6 +1615,7 @@ impl LiveHost {
             input_tokens: view["usage"]["input_tokens"].as_u64().unwrap_or(0),
             output_tokens: view["usage"]["output_tokens"].as_u64().unwrap_or(0),
             raw: json!({"endpoint": url, "run": id}),
+            ..Default::default()
         })
     }
 

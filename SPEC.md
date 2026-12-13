@@ -2899,6 +2899,25 @@ as the cuts (0.0067 dollar), for the same reason. So the engine sends what
 it sent: the shape, each value under its name, each check as it is
 written.
 
+**What is the same from one call to the next is kept.** Over Anthropic's
+API, the start of every call (the tools, the system text and the result's
+shape) is marked for the provider to keep, and read back at a tenth of the
+price (a twentieth on Claude Opus 5.5 and Sonnet 5.5, a fortieth on Fable
+5.1 and 5.2); writing it the first time costs a quarter more. A task's
+checks follow the system text there, instead of closing the message, when
+they read the same for every item the task is played on; checks written
+with the item's values stay in the message, where no other item would read
+them back. What changes stays in the message: the task, what it reads, and
+every refusal so far. A run's `cost` counts what was read back
+(`cache_read`) and written (`cache_write`) apart, and its money prices
+them as the provider does. Measured on the fourth race (`compare/race4`,
+Claude Haiku 5.5, five runs to the end, every mark right): a run sent
+55,000 tokens afresh and read 65,000 back, where it had sent 121,000, and
+cost 0.0148 dollar where it had cost 0.021; the same workflow by hand in
+Python cost 0.019, in LangGraph 0.016. Under the provider's least length
+(512 tokens on the current models), nothing is kept and nothing more is
+paid.
+
 None of this has to be taken on trust. `spina explain <program>` plays the
 program's tests and prints each turn as the engine made it: the system
 text, the message word for word, the shape the model is held to, the tools

@@ -81,6 +81,36 @@ fn call_key(run: &str, addr: &str, tool: &str, args: &Value, nth: u32) -> String
 
 /// What a turn cost in money, when the agent has a price: millionths of the
 /// currency, counted in whole numbers.
+/// What a turn cost: input read from the provider's cache at the share the
+/// provider bills for it, input written to it at a quarter more.
+fn turn_money(agent: &AgentDecl, t: &crate::host::Turn) -> Value {
+    let read_share = cache_read_share(&agent.model);
+    let input = t.input_tokens + t.cache_read / read_share + t.cache_write * 5 / 4;
+    money(agent, input, t.output_tokens)
+}
+
+/// How many cached input tokens cost as much as one sent afresh.
+fn cache_read_share(model: &str) -> u64 {
+    if [
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    ]
+    .iter()
+    .any(|m| model.starts_with(m))
+    {
+        40
+    } else if ["claude-opus-5-5", "claude-sonnet-5-5"]
+        .iter()
+        .any(|m| model.starts_with(m))
+    {
+        20
+    } else {
+        10
+    }
+}
+
 fn money(agent: &AgentDecl, input: u64, output: u64) -> Value {
     match &agent.price {
         Some((p_in, p_out, currency)) => {
@@ -3384,6 +3414,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ));
         }
         let mut contract = String::new();
+        // Whether the checks are written with values of this item in them.
+        let mut checks_vary = false;
         if !t.ensures.is_empty() {
             contract.push_str(&format!(
                 "\n\n`{}` is accepted only if every one of these holds:",
@@ -3411,6 +3443,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     expr::rules_asked(e, &mut asked);
                     let mut found = vec![];
                     expr::templates(e, &mut found);
+                    checks_vary |= !found.is_empty();
                     for (text, x) in &found {
                         let Ok(v) = self.eval(x) else { continue };
                         // As a text, quoted: a value that holds a quote
@@ -3479,7 +3512,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 ));
             }
         }
-        if !says_checks {
+        // Over Anthropic's API, the checks follow the system text instead of
+        // closing the message. They are the same for every item a task is
+        // played on, and there they are kept with the rest of what does not
+        // change (the provider caches it): measured on Claude Haiku 5.5 on
+        // the fourth race, a third of what each message held was its
+        // checks and the line before them. What changes stays in the
+        // message: the task, what it reads, and every refusal so far. And
+        // so do checks written with this item's values, which no other item
+        // would read back.
+        let checks_apart = !says_checks
+            && !checks_vary
+            && !plain
+            && !contract.is_empty()
+            && agent.provider == "anthropic"
+            && agent.does.is_none()
+            && agent.tool_calls.is_none();
+        let system = if checks_apart {
+            format!("{system}\n\n{}", contract.trim_start())
+                .trim_start()
+                .to_string()
+        } else {
+            system
+        };
+        if !says_checks && !checks_apart {
             prompt.push_str(&contract);
         }
         // Every refusal so far, not the last alone: told only the last, an
@@ -3879,10 +3935,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.charge(0, ms);
                 // The day's total first, the turn's own record after: a process
                 // killed between the two has counted the turn, never missed it.
-                if let Err(why) = self.account(
-                    &format!("{a}:{attempt}:{turn}"),
-                    &money(agent, reply.input_tokens, reply.output_tokens),
-                ) {
+                if let Err(why) =
+                    self.account(&format!("{a}:{attempt}:{turn}"), &turn_money(agent, &reply))
+                {
                     self.flying.fetch_sub(1, Ordering::SeqCst);
                     return Err(Fault::Policy(why));
                 }
@@ -3893,7 +3948,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     attempt,
                     json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
                         "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
-                        "money": money(agent, reply.input_tokens, reply.output_tokens),
+                        "cache_read": reply.cache_read, "cache_write": reply.cache_write,
+                        "money": turn_money(agent, &reply),
                         "key": key, "print": print, "reply": whole}),
                 );
                 self.flying.fetch_sub(1, Ordering::SeqCst);
@@ -5778,8 +5834,7 @@ fn turn_of(v: &Value) -> crate::host::Turn {
             })
             .collect(),
         raw: v["raw"].clone(),
-        input_tokens: 0,
-        output_tokens: 0,
+        ..Default::default()
     }
 }
 

@@ -163,6 +163,10 @@ pub struct Turn {
     /// What the turn cost, as the provider counts it. 0 when it does not say.
     pub input_tokens: u64,
     pub output_tokens: u64,
+    /// Input read from the provider's cache, and input written to it, as
+    /// the provider counts them; not in `input_tokens`.
+    pub cache_read: u64,
+    pub cache_write: u64,
 }
 
 /// What a handler receives when a hook says `call name`.

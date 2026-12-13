@@ -3193,6 +3193,73 @@ fn the_anthropic_door_asks_for_a_result_under_its_shape_where_a_task_has_no_tool
         .contains("Hand in `fact` when it is ready, and nothing else."));
 }
 
+/// What every call of a task sends first is the same for every item the
+/// task is played on: on the fourth race, half of what a call held. It is
+/// marked to be kept, and the checks go after the system text when they
+/// read the same for every item; checks written with the item's values stay
+/// in the message, where they change no kept text.
+#[test]
+fn what_does_not_change_between_calls_is_kept_by_the_provider() {
+    let answer = |v: Value| {
+        json!({"content": [{"type": "text", "text": v.to_string()}], "stop_reason": "end_turn",
+            "usage": {"input_tokens": 100, "output_tokens": 10, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 400}})
+    };
+    let (url, seen) = model_server(vec![
+        answer(json!({"fact": {"text": "a fact", "quote": "q"}})),
+        answer(json!({"note": "a note on a fact"})),
+    ]);
+    let src = format!(
+        r#"
+agent claude {{ provider: anthropic url: "{url}" model: "claude-haiku-5-5" system: "You read carefully."
+  price {{ input: "1.00" output: "5.00" currency: USD }} }}
+use roles {{ owner }}
+type Fact {{ text: Text, quote: Text }}
+workflow main() -> Text {{
+  agent: claude
+  on fail {{ retry 1 then notify owner "x" then abort }}
+  task t -> fact: Fact {{ goal: "Find a fact." tools: [] ensure fact.quote.words <= 20 }}
+  task w -> note: Text {{ goal: "Write a note on {{fact.text}}." tools: [] ensure note.contains("{{fact.text}}") }}
+  ensure note.exists
+  return note
+}}"#
+    );
+    let j = scratch("kept.jsonl");
+    let r = Engine::live(&accepted(&src))
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a note on a fact"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    let kept = json!({"type": "ephemeral"});
+    // The last tool and the system text are marked; the system text is
+    // followed by the checks that read the same for every item.
+    let tools = seen[0]["tools"].as_array().unwrap();
+    assert_eq!(tools.last().unwrap()["cache_control"], kept);
+    let system = &seen[0]["system"][0];
+    assert_eq!(system["cache_control"], kept);
+    let text = system["text"].as_str().unwrap();
+    assert!(text.starts_with("You read carefully."), "{text}");
+    assert!(text.contains("fact.quote.words <= 20"), "{text}");
+    let message = seen[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(!message.contains("fact.quote.words"), "{message}");
+    // Written with this item's fact, the second task's check stays in the
+    // message, and the system text is the agent's alone.
+    assert_eq!(seen[1]["system"][0]["text"], "You read carefully.");
+    let message = seen[1]["messages"][0]["content"].as_str().unwrap();
+    assert!(message.contains("note.contains(\"a fact\")"), "{message}");
+    // A token read back costs a tenth of one sent, one written a quarter
+    // more: two turns of 100 + 1000 / 10 + 400 * 1.25 = 700 in at 1.00 and
+    // 10 out at 5.00 a million.
+    let s = spina::status(&j).unwrap();
+    assert_eq!(s["cost"]["cache_read"], 2000);
+    assert_eq!(s["cost"]["cache_write"], 800);
+    assert_eq!(s["cost"]["money"]["USD"], "0.001500");
+}
+
 #[test]
 fn a_server_that_refuses_the_shape_is_handed_the_tool_from_then_on() {
     let call = |args: Value| {

@@ -13,6 +13,11 @@ so a request answered once and sent again shows.
 Like the real API on a bad day, a share of the calls (fail_rate, 0.10 by
 default) is answered 529 overloaded or 500 without reaching the model, and
 not billed.
+
+Cached input is priced as the API bills it on claude-haiku-5-5: a read at a
+tenth of an input token, a write at 1.25 times. With RELAY_CAPTURE=DIR set,
+each request body answered 200 is also written to DIR (the key is never in a
+body: the relay adds it as a header).
 """
 import hashlib
 import json
@@ -98,8 +103,15 @@ def serve(logdir, name, port, budget, fail):
                     "hash": hashlib.sha256(raw).hexdigest()[:16]}
             if r.status_code == 200 and self.path.startswith("/v1/messages") and "count_tokens" not in self.path:
                 u = r.json().get("usage", {})
-                cost = u.get("input_tokens", 0) * 0.10e-6 + u.get("output_tokens", 0) * 0.50e-6
+                read, wrote = u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
+                cost = (u.get("input_tokens", 0) + read * 0.1 + wrote * 1.25) * 0.10e-6 + u.get("output_tokens", 0) * 0.50e-6
                 line.update(input_tokens=u.get("input_tokens", 0), output_tokens=u.get("output_tokens", 0), usd=cost)
+                if read or wrote:
+                    line.update(cache_read=read, cache_write=wrote)
+                if os.environ.get("RELAY_CAPTURE"):
+                    os.makedirs(os.environ["RELAY_CAPTURE"], exist_ok=True)
+                    with open(os.path.join(os.environ["RELAY_CAPTURE"], f"{began:.6f}-{name}.json"), "w") as f:
+                        json.dump({"request": body, "usage": u}, f)
                 with lock:
                     state["spent"] += cost
                     state["ok"] += 1

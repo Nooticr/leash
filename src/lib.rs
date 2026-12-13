@@ -1454,6 +1454,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "model_turns": count("agent.turn"),
         "input_tokens": sum("agent.turn", "input_tokens"),
         "output_tokens": sum("agent.turn", "output_tokens"),
+        "cache_read": sum("agent.turn", "cache_read"),
+        "cache_write": sum("agent.turn", "cache_write"),
         // Calls, not sendings: a call the engine asked again is one.
         "tool_calls": j
             .events
