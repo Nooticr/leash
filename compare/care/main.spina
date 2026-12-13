@@ -709,9 +709,18 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
       // The clause's time limit is the program's: past it, the policy allows
       // none of it, whatever the model chose (two small models chose a
       // refund three times over, told the limit was past).
+      // What the clause it names allows, where the model chose nothing: a
+      // model of 0.8B named clause 3 for an order not shipped, then said an
+      // "unfulfilled" order is not one "not shipped yet".
+      let clause = clause_of(policy, j.clause).lower
+      let chosen = if j.action != "none" || clause == "" { j.action }
+        else if clause.contains("cancel") && o.fulfillmentStatus == "unfulfilled" { "cancel" }
+        else if clause.contains("replace") && delivered != "" && wants != "refund" { "replace" }
+        else if clause.contains("refund") && delivered != "" { "refund" }
+        else { "none" }
       let limit = limit_of(clause_of(policy, j.clause))
-      let late = ["refund", "replace"].contains(j.action) && days > limit
-      let act = if late { "none" } else { j.action }
+      let late = ["refund", "replace"].contains(chosen) && days > limit
+      let act = if late { "none" } else { chosen }
       let line = j.why.split(" ").take(60).join(" ")
       let why = if late { "Delivered {days} days ago, past the {limit} days of the clause it falls under. {line}" } else { line }
       // The items the email names by their scent cover the claim, whatever
