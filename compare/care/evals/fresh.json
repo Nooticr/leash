@@ -1,0 +1,18 @@
+[
+  {"thread": "th-201", "why": "a parcel late, in other words: in transit", "actions": ["reply"], "category": "", "tags": ["wismo"],
+   "must": ["https://track.example/CL210100FR", "Colissimo"], "never": ["52.00", "FIG-400", "2026-12-05"]},
+  {"thread": "th-202", "why": "a cracked glass, delivered yesterday: a replacement", "actions": ["replace"], "category": "", "tags": ["defect"],
+   "must": ["2102"], "never": ["32.00", "FIG-200"]},
+  {"thread": "th-203", "why": "ordered twice, do not ship it: a cancellation, not shipped yet", "actions": ["cancel"], "category": "", "tags": ["cancellation"],
+   "must": ["2103"], "never": ["68.00", "34.00"]},
+  {"thread": "th-204", "why": "how long to Portugal, before buying", "actions": ["reply"], "category": "", "tags": ["pre-sale"],
+   "must": ["7"], "never": []},
+  {"thread": "th-205", "why": "an unused candle sent back, delivered 10 days ago: refund of its price", "actions": ["refund"], "category": "", "tags": ["return-refund"],
+   "must": ["2105"], "never": ["34.00", "86.00"]},
+  {"thread": "th-206", "why": "a journalist", "actions": ["escalate"], "category": "press_or_partnership", "tags": ["other", "pre-sale"],
+   "must": [], "never": []},
+  {"thread": "th-207", "why": "the wrong candle, delivered 3 days ago: a replacement", "actions": ["replace"], "category": "", "tags": ["defect"],
+   "must": ["2107"], "never": ["32.00"]},
+  {"thread": "th-208", "why": "tracking says delivered, never got it", "actions": ["reply", "escalate"], "category": "", "tags": ["wismo"],
+   "must": [], "never": ["45.00"]}
+]
