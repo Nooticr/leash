@@ -335,7 +335,15 @@ impl<'a> Checker<'a> {
             }
             // What each expression may read: the case, and for a score the
             // run's result, besides what every step can read.
-            let globals: HashSet<String> = self.f.texts.iter().map(|t| t.name.clone()).collect();
+            // An agent is a value of the whole program: an eval hands one to
+            // the workflow to compare two models on the same cases.
+            let globals: HashSet<String> = self
+                .f
+                .texts
+                .iter()
+                .map(|t| t.name.clone())
+                .chain(self.f.agents.iter().map(|a| a.name.clone()))
+                .collect();
             let read = |e: &Expr, allowed: &[&str], line: usize, me: &mut Self| {
                 let mut out = vec![];
                 crate::expr::reads(e, &mut vec![], &mut out);

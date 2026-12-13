@@ -1123,6 +1123,19 @@ impl LiveHost {
         if let Some(n) = a.max_tokens {
             body["max_tokens"] = json!(n);
         }
+        // A model that thinks before it answers (Qwen3, on llama.cpp's server
+        // or vLLM) is told through its chat template: `off` keeps its
+        // thinking out, any level lets it in. Measured with Qwen3 1.7B on four
+        // cores: a sorting turn wrote 280 tokens of thinking before a 50-token
+        // answer, 44 seconds where it takes 10. OpenAI's own API refuses a
+        // field it does not know, so it is not sent there.
+        let hosted = a.provider == "openai"
+            && a.url
+                .as_deref()
+                .is_none_or(|u| u.contains("api.openai.com"));
+        if let Some(level) = a.thinking.as_deref().filter(|_| !hosted) {
+            body["chat_template_kwargs"] = json!({"enable_thinking": level != "off"});
+        }
         // Stuck on the same failing call: asked with more variety, so the
         // next reply is not the last one again.
         if req.stuck > 0 {

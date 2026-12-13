@@ -63,11 +63,17 @@ pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, Stri
         .as_object()
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
         .unwrap_or_default();
-    // What every step can read, a test can read too.
+    // What every step can read, a test can read too; and an agent, named,
+    // is the agent as a value (its name).
     let globals: HashMap<String, Value> = file
-        .texts
+        .agents
         .iter()
-        .map(|t| (t.name.clone(), Value::String(t.content.clone())))
+        .map(|a| (a.name.clone(), Value::String(a.name.clone())))
+        .chain(
+            file.texts
+                .iter()
+                .map(|t| (t.name.clone(), Value::String(t.content.clone()))),
+        )
         .collect();
     let scopes = [scope];
     let env = Env {

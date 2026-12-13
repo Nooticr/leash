@@ -13494,6 +13494,59 @@ test "loops inside loops, rounds that read the round before, a chain" {
     );
 }
 
+/// An eval hands the workflow an agent by its name: the same cases, played
+/// by another model. A server that is not OpenAI's own is told, through
+/// the chat template, whether the model may think first.
+#[test]
+fn an_eval_hands_the_workflow_the_agent_it_names() {
+    let (big, big_seen) = model_server(vec![said(r#"{"label": "positive"}"#)]);
+    let (small, small_seen) = model_server(vec![said(r#"{"label": "positive"}"#)]);
+    let src = format!(
+        r#"
+agent big {{ provider: openai url: "{big}" model: "big" tool_calls: json }}
+agent small {{ provider: openai url: "{small}" model: "tiny" tool_calls: json thinking: off }}
+use roles {{ owner }}
+workflow classify(text: Text, brain: Agent = big) -> Text {{
+  agent: brain
+  access {{ decide: [owner] }}
+  on fail {{ notify owner "x" abort }}
+  task sort -> label: Text {{ goal: "Positive or negative? {{text}}" ensure label == "positive" || label == "negative" }}
+  return label
+}}
+
+eval "on the small one" {{
+  cases [ {{ text: "I love it" }} ]
+  run classify(text: case.text, brain: small) as owner
+  score "positive": result == "positive"
+}}
+"#
+    );
+    let p = accepted(&src);
+    let dir = std::env::temp_dir().join(format!("spina-eval-agent-{}", std::process::id()));
+    let opts = spina::evaluate::Options {
+        dir: Some(dir.clone()),
+        parallel: 1,
+        ..Default::default()
+    };
+    let r = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    assert_eq!(r["done"], 1, "{r}");
+    assert_eq!(r["scores"][0]["held"], 1, "{r}");
+    assert!(big_seen.lock().unwrap().is_empty());
+    let asked = small_seen.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0]["chat_template_kwargs"]["enable_thinking"], false,
+        "{}",
+        asked[0]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    // A name that is neither an agent nor a text is still refused.
+    refused(
+        &src.replace("brain: small)", "brain: tiny)"),
+        "`tiny` is not known here",
+    );
+}
+
 /// A tool's answer in a test can depend on what it was asked.
 #[test]
 fn a_test_answers_a_tool_by_what_it_was_asked() {
