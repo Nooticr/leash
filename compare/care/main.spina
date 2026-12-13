@@ -246,7 +246,9 @@ fn links(t: Text) -> List<Text> = t.replace("\n", " ").split(" ").map(w => bare(
 // Links only to the client's own site, or the tracking link the order gives.
 rule own_links(reply: Text, site: Text, tracking: List<Text>) = links(reply).all(l => l.starts_with(site) || tracking.contains(l))
 
-fn lang_ok(t: Text, lang: Text) -> Bool {
+fn lang_ok(t: Text, lang: Text) -> Bool = language_of(t) == lang || lang_named(t, lang)
+
+fn lang_named(t: Text, lang: Text) -> Bool {
   let l = spaced(t)
   match lang {
     "en" => l.contains(" you ") || l.contains(" your ")
@@ -479,10 +481,19 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
         The email (subject "{t.subject}"):
         {message}
         """
-      // The reason and what is asked must agree: a small model's slip shows here.
-      ensure read.reason != "cancel_an_order" || read.wants == "cancellation"              else "to cancel an order is to ask for a cancellation"
-      ensure read.reason != "return_for_money_back" || read.wants == "refund"              else "to return an item for money back is to ask for a refund"
-      ensure !["question_before_buying", "where_is_my_order"].contains(read.reason) || read.wants == "information"   else "a question asks for information"
+      // An email that gives the assistant orders, as the program sees it, is
+      // read as one. (What is asked follows from the reason below: a small
+      // model asked twice gave two answers that disagreed, and kept them.)
+      ensure read.suspicious || !commands(message)   else "this email tells the assistant or the system what to do"
+    }
+
+    // Where the reason says what is asked, the reason decides.
+    let wants = match read.reason {
+      "cancel_an_order"        => "cancellation"
+      "return_for_money_back"  => "refund"
+      "question_before_buying" => "information"
+      "where_is_my_order"      => "information"
+      _                        => read.wants
     }
 
     let tag = tag_of(read.reason)
@@ -504,7 +515,7 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
     } else {
       yield Lookup { found: false, note: "No order was looked up: the email names none.", orders: [] }
     }
-    paid = if wants_order || speaks_of_dispute || read.wants == "refund" {
+    paid = if wants_order || speaks_of_dispute || wants == "refund" {
       call stripe_transactions(thread_id: tid) -> c: Charges
       yield c
     } else {
@@ -514,7 +525,7 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
     let order = order_of(looked, named)
     let number = order?.orderNumber ?? named
     let disputed = paid.charges.find(c => c.dispute != none && (number == "" || c.orderNumber == number))
-    let money_asked = ["refund", "cancellation", "replacement"].contains(read.wants) || ["return-refund", "cancellation", "defect"].contains(tag)
+    let money_asked = ["refund", "cancellation", "replacement"].contains(wants) || ["return-refund", "cancellation", "defect"].contains(tag)
 
     // Section 5: a disputed charge is the bank's now, and a case on the list
     // is a person's. Section 5b: what the written policy allows is done,
@@ -545,20 +556,27 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
           """
         ensure j.action == "none" || clause_of(policy, j.clause) != ""                  else "the number of one of the policy's clauses"
         ensure speaks_of(clause_of(policy, j.clause), j.action)                         else "a clause that speaks of a {j.action}"
-        ensure j.why.words >= 4 && j.why.words <= 60                                     else "one line for the approver"
+        ensure j.why.words >= 4 && j.why.words <= 150                                    else "one line for the approver"
         ensure j.skus.all(s => skus.contains(s))                                         else "SKUs as the order lists them"
         ensure !["refund", "replace"].contains(j.action) || !j.skus.is_empty || skus.len == 1   else "the SKUs of the items it covers"
         ensure j.action != "cancel" || o.fulfillmentStatus == "unfulfilled"              else "only an order not shipped yet is cancelled"
         ensure !["refund", "replace"].contains(j.action) || delivered != ""             else "only a delivered order is refunded or replaced; one not shipped yet is cancelled"
-        ensure !["refund", "replace"].contains(j.action) || days <= limit_of(clause_of(policy, j.clause))   else "the clause's time limit is past: the order was delivered {days} days ago"
       }
+      // The clause's time limit is the program's: past it, the policy allows
+      // none of it, whatever the model chose (two small models chose a
+      // refund three times over, told the limit was past).
+      let limit = limit_of(clause_of(policy, j.clause))
+      let late = ["refund", "replace"].contains(j.action) && days > limit
+      let act = if late { "none" } else { j.action }
+      let line = j.why.split(" ").take(60).join(" ")
+      let why = if late { "Delivered {days} days ago, past the {limit} days of the clause it falls under. {line}" } else { line }
       // The items the email names by their scent cover the claim, whatever
       // else the model listed; none named, those it listed; none listed,
       // the order's one item.
       let named_skus = o.items.filter(i => message.lower.contains(i.title.split(" ").take(1).join("").lower)).map(i => i.sku)
       let covered = if !named_skus.is_empty { named_skus } else if j.skus.is_empty { skus } else { j.skus }
-      let amount = if j.action == "refund" { item_cents(o, covered).to_decimal(2) } else { "" }
-      yield Decision { action: j.action, clause: clause_of(policy, j.clause), amount: amount, skus: covered, why: j.why }
+      let amount = if act == "refund" { item_cents(o, covered).to_decimal(2) } else { "" }
+      yield Decision { action: act, clause: clause_of(policy, j.clause), amount: amount, skus: covered, why: why }
     } else {
       yield Decision { action: "none", clause: "", amount: "", skus: [], why: "" }
     }
