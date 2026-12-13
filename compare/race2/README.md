@@ -54,8 +54,10 @@ escaper and five JSON writers. All of that is now part of the language:
 `.to_date`, `.add_days`, `days_between`, `csv_rows`, `json_at`, `labelled`,
 `.sum_by`, `.find`, `.div_round`, records written with `.to_json`, records
 read with `OrderLine.from_csv(...)`, `.currencies`, files read with
-`read(...)` (PDF and Word included), and IBANs checked with `.is_iban` and
-`.to_iban`.
+`read(...)` (PDF and Word included), IBANs checked with `.is_iban` and
+`.to_iban`, Rust's iterator methods (`.enumerate`, `.partition`,
+`.group_by`, ...), record field shorthand (`{ rule, detail }`) and `///`
+field comments that are told to the model in place of a list in the prompt.
 
 `spina-lib/` is the agent's program with those helpers replaced by the
 language's own, and nothing else changed:
@@ -63,12 +65,13 @@ language's own, and nothing else changed:
 | | Lines |
 |---|---|
 | `spina/main.spina`, as the agent wrote it | 564 |
-| `spina-lib/main.spina` | 412 |
+| `spina-lib/main.spina` | 413 (27.3k characters, from 34.1k) |
 
 On the same engine both play the same way (`runs/spina-new.jsonl`,
 `runs/spina-lib.jsonl`). The original was played 5 times to the end. The
-shortened versions were played 15 times to the end, at 469, 438 and 412 lines.
-All 20 runs ended done with every mark right except the note, but one: in a
+shortened versions were played 20 times to the end, at 469, 438, 412 lines
+and the present version (`runs/spina-doc.jsonl`, $0.016 a run).
+All 25 runs ended done with every mark right except the note, but one: in a
 438-line run the model read "Terms: 2% 10 days" as no discount, and the
 program's checks let that through.
 
