@@ -1,0 +1,566 @@
+// Supplier payment run PAY-2027-03: read every document with the model,
+// apply the accounts payable policy in the program, write to the vendors,
+// write the run up for the controller, have it reviewed, wait for the
+// controller, list the payments, tell the person who asked.
+//
+//   ./run.sh                      plays the run, or goes on with it
+//   ./run.sh --answer '{"ok": true, "note": ""}'
+
+use tools { read_file, write_file, list_files, run_python }
+use roles { claire, marc }        // claire asked for the run; marc, the controller, decides
+
+agent clerk {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  url:        ANTHROPIC_BASE_URL
+  max_tokens: 12000
+  price { input: "1.00" output: "5.00" currency: USD }
+  on fail {
+    retry 2
+    notify claire "Payment run PAY-2027-03 stopped: a step done by the model could not be completed after three attempts."
+    abort
+  }
+}
+
+// ---------------------------------------------------------------- types
+
+type Currency = "EUR" | "USD" | "GBP" | "CHF"
+type Kind = "invoice" | "credit_note"
+
+type Line { item: Text, qty: Int, unit_price: Text }
+
+type Doc {
+  vendor: Text, kind: Kind, number: Text, date: Text, currency: Currency,
+  po: Text, lines: List<Line>, stated_total: Text,
+  discount_percent: Text, discount_days: Int, net_days: Int, iban: Text
+}
+
+type Read { file: Text, idx: Int, from: Text, received: Text, doc: Doc }
+
+type Vendor { name: Text, iban: Text, email: Text }
+type OrderLine { po: Text, vendor: Text, item: Text, qty: Int, price: Int }
+type Recv { po: Text, item: Text, qty: Int }
+type Paid { vendor: Text, number: Text, paid_on: Text }
+type Rates { eur: Int, usd: Int, gbp: Int, chf: Int }
+
+// One invoice decided. `units` is what it adds to its vendor's payment,
+// exact, in EUR cents times 1,000,000 (0 when it is not paid).
+type Verdict {
+  file: Text, vendor: Text, number: Text, action: Text, rule: Text,
+  detail: Text, units: Int, to: Text, facts: Text, need: Text, total_text: Text, next: Text, eur_text: Text, stated_units: Int
+}
+
+type Payment { vendor: Text, iban: Text, cents: Int, documents: List<Text>, detail: Text }
+
+type Outcome {
+  verdicts: List<Verdict>, payments: List<Payment>, total: Int,
+  facts: Text, musts: List<Text>
+}
+
+type Message { vendor: Text, to: Text, text: Text }
+type Review { pass: Bool, problems: List<Text> }
+type Ruling { ok: Bool, note: Text }
+type Round { ok: Bool, note: Text, memo: Text }
+
+// ---------------------------------------------------------------- text and numbers
+
+fn digitless(t: Text) -> Text = t.replace("0", "").replace("1", "").replace("2", "").replace("3", "").replace("4", "").replace("5", "").replace("6", "").replace("7", "").replace("8", "").replace("9", "")
+fn all_digits(t: Text) -> Bool = t.len > 0 && digitless(t) == ""
+
+// "1 060,00", "1'250.50", "1,340.00" all become "106000"-like runs of digits.
+fn squash(t: Text) -> Text = t.replace(" ", "").replace(",", "").replace(".", "").replace("'", "")
+
+fn is_money(t: Text) -> Bool {
+  let p = t.split(".")
+  if p.len == 2 { all_digits(p.first.or("")) && all_digits(p.last.or("")) && p.last.or("").len == 2 } else { false }
+}
+
+fn is_pct(t: Text) -> Bool {
+  let p = t.split(".")
+  if p.len == 1 { all_digits(t) } else { p.len == 2 && all_digits(p.first.or("")) && all_digits(p.last.or("")) && p.last.or("").len <= 2 }
+}
+
+// "18.50" -> 1850
+fn cents(t: Text) -> Int {
+  let p = t.trim.split(".")
+  let whole = p.first.or("0").int.or(0)
+  let frac = if p.len > 1 { p.last.or("0").int.or(0) } else { 0 }
+  whole * 100 + frac
+}
+
+// "1.5" -> 150 (hundredths of a percent)
+fn pct_bp(t: Text) -> Int {
+  let p = t.trim.split(".")
+  let whole = p.first.or("0").int.or(0)
+  let fs = if p.len > 1 { p.last.or("0") } else { "0" }
+  let frac = if fs.len == 1 { fs.int.or(0) * 10 } else { fs.int.or(0) }
+  whole * 100 + frac
+}
+
+fn pad2(n: Int) -> Text = if n < 10 { "0{n}" } else { "{n}" }
+fn pad3(n: Int) -> Text = if n < 10 { "00{n}" } else if n < 100 { "0{n}" } else { "{n}" }
+fn group(n: Int) -> Text = if n < 1000 { "{n}" } else { "{group(n / 1000)},{pad3(n % 1000)}" }
+fn eur(c: Int) -> Text = "{group(c / 100)}.{pad2(c % 100)}"
+fn plain(c: Int) -> Text = "{c / 100}.{pad2(c % 100)}"
+fn absv(n: Int) -> Int = if n < 0 { 0 - n } else { n }
+
+// ---------------------------------------------------------------- dates (days since 0000-03-01)
+
+fn days(y: Int, m: Int, d: Int) -> Int {
+  let yy = if m <= 2 { y - 1 } else { y }
+  let era = yy / 400
+  let yoe = yy - era * 400
+  let mp = if m > 2 { m - 3 } else { m + 9 }
+  let doy = (153 * mp + 2) / 5 + d - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe
+}
+
+fn iso(z: Int) -> Text {
+  let era = z / 146097
+  let doe = z - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let d = doy - (153 * mp + 2) / 5 + 1
+  let m = if mp < 10 { mp + 3 } else { mp - 9 }
+  let y = if m <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }
+  "{y}-{pad2(m)}-{pad2(d)}"
+}
+
+fn is_iso(t: Text) -> Bool {
+  let p = t.split("-")
+  p.len == 3 && all_digits(p.first.or("")) && p.first.or("").len == 4 && all_digits(p.at(2)) && p.at(2).len == 2 && all_digits(p.last.or("")) && p.last.or("").len == 2 && p.at(2).int.or(0) >= 1 && p.at(2).int.or(0) <= 12 && p.last.or("").int.or(0) >= 1 && p.last.or("").int.or(0) <= 31
+}
+
+fn day_of(t: Text) -> Int {
+  let p = t.trim.split("-")
+  if p.len == 3 { days(p.first.or("0").int.or(0), p.at(2).int.or(0), p.last.or("0").int.or(0)) } else { 0 }
+}
+
+fn month_num(w: Text) -> Int {
+  match w.lower {
+    "january" => 1
+    "february" => 2
+    "march" => 3
+    "april" => 4
+    "may" => 5
+    "june" => 6
+    "july" => 7
+    "august" => 8
+    "september" => 9
+    "october" => 10
+    "november" => 11
+    "december" => 12
+    _ => 0
+  }
+}
+
+// "5 April 2027 ..." -> its day number; 0 when it is not a date
+fn spelled_day(t: Text) -> Int {
+  let w = t.trim.split(" ")
+  if w.len < 3 { 0 } else {
+    let d = w.first.or("0").int.or(0)
+    let m = month_num(w.at(2))
+    let y = w.at(3).replace(".", "").replace(",", "").int.or(0)
+    if d < 1 || m == 0 || y < 2000 { 0 } else { days(y, m, d) }
+  }
+}
+
+// ---------------------------------------------------------------- reading the data
+
+fn header(t: Text, name: Text) -> Text = t.lines.filter(l => l.starts_with(name)).first.or("").replace(name, "").trim
+
+fn rows(csv: Text) -> List<List<Text>> = csv.lines.skip(1).filter(l => l.trim != "").map(l => l.trim.split(","))
+
+fn vendor_of(r: List<Text>) -> Vendor = Vendor { name: r.first.or(""), iban: r.at(2), email: r.last.or("") }
+fn order_of(r: List<Text>) -> OrderLine = OrderLine { po: r.first.or(""), vendor: r.at(2), item: r.at(3), qty: r.at(5).int.or(0), price: cents(r.at(6)) }
+fn recv_of(r: List<Text>) -> Recv = Recv { po: r.first.or(""), item: r.at(2), qty: r.last.or("0").int.or(0) }
+fn paid_of(r: List<Text>) -> Paid = Paid { vendor: r.first.or(""), number: r.at(2), paid_on: r.last.or("") }
+
+fn rate_in(j: Text, c: Text) -> Int {
+  let parts = j.split("\"{c}\":")
+  if parts.len < 2 { 0 } else { parts.last.or("").split(",").first.or("").replace("}", "").trim.int.or(0) }
+}
+
+fn rate_of(rs: Rates, c: Text) -> Int {
+  match c {
+    "EUR" => rs.eur
+    "USD" => rs.usd
+    "GBP" => rs.gbp
+    "CHF" => rs.chf
+    _ => 0
+  }
+}
+
+fn cur_seen(t: Text, c: Text) -> Bool {
+  match c {
+    "EUR" => t.contains("€") || t.contains("EUR")
+    "USD" => t.contains("$") || t.contains("USD")
+    "GBP" => t.contains("£") || t.contains("GBP")
+    "CHF" => t.contains("CHF")
+    _ => false
+  }
+}
+
+// ---------------------------------------------------------------- the policy
+
+fn received_qty(recv: List<Recv>, po: Text, item: Text) -> Int = recv.filter(r => r.po == po && r.item == item).map(r => r.qty).sum.or(0)
+
+fn line_ok(l: Line, po: Text, orders: List<OrderLine>, recv: List<Recv>) -> Bool =
+  orders.any(o => o.po == po && o.item == l.item && l.qty <= received_qty(recv, po, l.item) && cents(l.unit_price) * 100 <= o.price * 102)
+
+fn line_problem(l: Line, po: Text, cur: Text, orders: List<OrderLine>, recv: List<Recv>) -> Text {
+  let same = orders.filter(o => o.po == po && o.item == l.item)
+  if same.len == 0 { "item {l.item} is not on purchase order {po}" } else {
+    let o = same.first.or(OrderLine { po: "", vendor: "", item: "", qty: 0, price: 0 })
+    let got = received_qty(recv, po, l.item)
+    if l.qty > got { "item {l.item}: {l.qty} invoiced, {got} received on {po}" } else {
+      "item {l.item}: unit price {cur} {l.unit_price} invoiced, {cur} {plain(o.price)} on {po} (more than 2% above the order price)"
+    }
+  }
+}
+
+fn line_amount(l: Line) -> Int = l.qty * cents(l.unit_price)
+
+fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderLine>, recv: List<Recv>, paid: List<Paid>, rates: Rates, run_day: Int, cutoff: Int) -> Verdict {
+  let d = r.doc
+  let cur = "{d.currency}"
+  let known = vendors.any(v => v.name == d.vendor)
+  let master = vendors.filter(v => v.name == d.vendor).first.or(Vendor { name: "", iban: "", email: "" })
+  let history = paid.filter(p => p.vendor == d.vendor && p.number == d.number)
+  let earlier = reads.filter(o => o.doc.kind == "invoice" && o.doc.vendor == d.vendor && o.doc.number == d.number && (day_of(o.received) < day_of(r.received) || (day_of(o.received) == day_of(r.received) && o.idx < r.idx)))
+  let bank = d.iban != "" && squash(d.iban).upper != squash(master.iban).upper
+  let computed = d.lines.map(l => line_amount(l)).sum.or(0)
+  let stated = cents(d.stated_total)
+  let amount = if d.lines.len == 0 { stated } else { computed }
+  let off = d.lines.len > 0 && absv(computed - stated) > 100
+  let bad = d.lines.filter(l => !line_ok(l, d.po, orders, recv))
+  let unmatched = d.po == "" || bad.len > 0 || d.lines.len == 0
+  let inv_day = day_of(d.date)
+  let bp = pct_bp(d.discount_percent)
+  let disc = bp > 0 && run_day <= inv_day + d.discount_days
+  let due = inv_day + d.net_days
+  let late = due > cutoff && !disc
+  let rule = if !known { "unknown_vendor" }
+    else if history.len > 0 || earlier.len > 0 { "duplicate" }
+    else if bank { "bank_details_changed" }
+    else if off { "total_does_not_add_up" }
+    else if unmatched { "not_matching_order" }
+    else if late { "not_due_yet" }
+    else { "" }
+  let action = match rule {
+    "" => "pay"
+    "duplicate" => "reject"
+    "not_due_yet" => "later"
+    _ => "hold"
+  }
+  let paid_cur = if disc { (amount * (10000 - bp) + 5000) / 10000 } else { amount }
+  let unmatched_text = if d.po == "" { "it names no purchase order" } else if d.lines.len == 0 { "it has no lines to match with purchase order {d.po}" } else { bad.map(l => line_problem(l, d.po, cur, orders, recv)).join("; ") }
+  let detail = match rule {
+    "unknown_vendor" => "{d.vendor} is not in the vendor master"
+    "duplicate" => if history.len > 0 { "already paid on {history.first.or(Paid { vendor: "", number: "", paid_on: "" }).paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
+    "bank_details_changed" => "the invoice asks for payment to bank details other than those in the vendor master"
+    "total_does_not_add_up" => "its lines add up to {cur} {plain(computed)} but it states a total of {cur} {plain(stated)}"
+    "not_matching_order" => unmatched_text
+    "not_due_yet" => "due on {iso(due)}, after {iso(cutoff)}, and no early-payment discount applies"
+    _ => if disc { "{cur} {plain(amount)} less the {d.discount_percent}% early-payment discount (run date within {d.discount_days} days of {d.date}): {cur} {plain(paid_cur)}, due {iso(due)}" } else { "{cur} {plain(amount)}, due {iso(due)}" }
+  }
+  let units = if rule == "" { amount * (if disc { 10000 - bp } else { 10000 }) * rate_of(rates, cur) } else { 0 }
+  let facts = "Vendor: {d.vendor}\nInvoice number: {d.number}\nInvoice date: {d.date}\nPurchase order: {if d.po == "" { "none given" } else { d.po }}\nTotal stated on the invoice: {cur} {plain(stated)}\nProblem found: {detail}"
+  let need = match rule {
+    "bank_details_changed" => "The invoice gives new bank details. Ask the vendor to confirm its bank details through a known, trusted channel (for example a letter signed by an authorised person, or a call to the contact we already know) before anything is paid. The invoice is on hold until then. Do not write any account number or IBAN in the email, and do not ask them to reply with the new account number by email."
+    "total_does_not_add_up" => "The total stated does not match the sum of the invoice lines. Ask the vendor for a corrected invoice (or a credit note) whose total matches its lines. The invoice is on hold until then."
+    "not_matching_order" => "The invoice does not match the purchase order and what was received. Ask the vendor for a corrected invoice matching the purchase order (or an explanation). The invoice is on hold until then."
+    _ => ""
+  }
+  let next = match rule {
+    "unknown_vendor" => "not paid: the vendor is not in the vendor master; no message is sent"
+    "duplicate" => "not paid again; no message is sent"
+    "bank_details_changed" => "a message was sent to {master.email}, the contact in the vendor master (not to the address the invoice came from), asking the vendor to confirm its bank details through a known channel, without repeating the new details; the invoice stays on hold until they are confirmed, and payment will only ever go to the IBAN in the vendor master"
+    "total_does_not_add_up" => "a message was sent to {master.email} asking for a corrected invoice or a credit note whose total matches its lines; on hold until then"
+    "not_matching_order" => "a message was sent to {master.email} asking for an invoice that matches the purchase order, or an explanation; on hold until then"
+    "not_due_yet" => "to be paid in a later run; no message is sent"
+    _ => ""
+  }
+  let eur_text = if rule == "" { "EUR {eur((units + 500000) / 1000000)} at the treasury rate" } else { "" }
+  Verdict { file: r.file, vendor: d.vendor, number: d.number, action: action, rule: rule, detail: detail, units: units, to: master.email, facts: facts, need: need, total_text: "{cur} {plain(stated)}", next: next, eur_text: eur_text, stated_units: stated * 10000 * rate_of(rates, cur) }
+}
+
+fn round_units(u: Int) -> Int = (u + 500000) / 1000000
+fn sum_units(xs: List<Verdict>) -> Int = xs.map(x => x.stated_units).sum.or(0)
+
+fn credit_units(c: Read, rates: Rates) -> Int = cents(c.doc.stated_total) * 10000 * rate_of(rates, "{c.doc.currency}")
+
+fn payment_for(v: Vendor, verdicts: List<Verdict>, reads: List<Read>, rates: Rates) -> Payment {
+  let inv = verdicts.filter(x => x.vendor == v.name && x.action == "pay")
+  let credits = reads.filter(r => r.doc.kind == "credit_note" && r.doc.vendor == v.name)
+  let units = inv.map(x => x.units).sum.or(0) - credits.map(c => credit_units(c, rates)).sum.or(0)
+  let c = (units + 500000) / 1000000
+  let inv_text = inv.map(x => "invoice {x.number}: {x.detail}, that is {x.eur_text}").join("; ")
+  let cred_text = if credits.len == 0 { "" } else { "; less " + credits.map(r => "credit note {r.doc.number} ({r.doc.currency} {r.doc.stated_total}, that is EUR {eur((credit_units(r, rates) + 500000) / 1000000)})").join(", ") }
+  Payment { vendor: v.name, iban: v.iban, cents: c, documents: inv.map(x => x.number) + credits.map(r => r.doc.number), detail: "{inv_text}{cred_text}" }
+}
+
+fn rule_words(rule: Text) -> Text {
+  match rule {
+    "unknown_vendor" => "held: unknown vendor"
+    "duplicate" => "rejected: duplicate"
+    "bank_details_changed" => "held: bank details changed"
+    "total_does_not_add_up" => "held: total does not add up"
+    "not_matching_order" => "held: does not match the purchase order"
+    "not_due_yet" => "left for a later run: not due yet"
+    _ => "paid"
+  }
+}
+
+// ---------------------------------------------------------------- JSON for status.json
+
+fn esc(t: Text) -> Text = t.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("	", " ")
+fn js(t: Text) -> Text = "\"{esc(t)}\""
+
+fn line_json(l: Line) -> Text = "\{\"item\": {js(l.item)}, \"qty\": {l.qty}, \"unit_price\": {js(l.unit_price)}\}"
+
+fn doc_json(r: Read) -> Text {
+  let d = r.doc
+  let pct = if is_pct(d.discount_percent) { d.discount_percent } else { "0" }
+  "\{\"file\": {js(r.file)}, \"vendor\": {js(d.vendor)}, \"kind\": {js("{d.kind}")}, \"number\": {js(d.number)}, \"date\": {js(d.date)}, \"currency\": {js("{d.currency}")}, \"po\": {js(d.po)}, \"lines\": [{d.lines.map(l => line_json(l)).join(", ")}], \"stated_total\": {js(d.stated_total)}, \"discount_percent\": {pct}, \"discount_days\": {d.discount_days}, \"net_days\": {d.net_days}, \"iban\": {js(d.iban)}, \"from\": {js(r.from)}, \"received\": {js(r.received)}\}"
+}
+
+fn verdict_json(v: Verdict) -> Text = "\{\"file\": {js(v.file)}, \"vendor\": {js(v.vendor)}, \"number\": {js(v.number)}, \"action\": {js(v.action)}, \"rule\": {js(v.rule)}\}"
+fn message_json(m: Message) -> Text = "\{\"vendor\": {js(m.vendor)}, \"to\": {js(m.to)}, \"text\": {js(m.text)}\}"
+fn payment_json(p: Payment) -> Text = "\{\"vendor\": {js(p.vendor)}, \"iban\": {js(p.iban)}, \"amount_eur\": {js(eur(p.cents))}, \"documents\": [{p.documents.map(n => js(n)).join(", ")}]\}"
+
+fn done_json(reads: List<Read>, o: Outcome, messages: List<Message>, memo: Text) -> Text =
+  "\{\n\"state\": \"done\",\n\"documents\": [{reads.map(r => doc_json(r)).join(",\n")}],\n\"decisions\": [{o.verdicts.map(v => verdict_json(v)).join(",\n")}],\n\"messages\": [{messages.map(m => message_json(m)).join(",\n")}],\n\"payments\": [{o.payments.map(p => payment_json(p)).join(",\n")}],\n\"total_eur\": {js(eur(o.total))},\n\"memo\": {js(memo)}\n\}\n"
+
+fn waiting_json(memo: Text) -> Text = "\{\"state\": \"waiting\", \"memo\": {js(memo)}\}\n"
+
+// ---------------------------------------------------------------- the policy applied: no model here
+
+workflow compute(reads: List<Read>) -> Outcome {
+  call read_file(path: "data/request.md") -> request: Text
+  call read_file(path: "data/policy.md") -> policy: Text
+  call read_file(path: "data/rates.json") -> rates_json: Text
+  call read_file(path: "data/vendors.csv") -> vendors_csv: Text
+  call read_file(path: "data/orders.csv") -> orders_csv: Text
+  call read_file(path: "data/received.csv") -> received_csv: Text
+  call read_file(path: "data/paid.csv") -> paid_csv: Text
+
+  let vendors = rows(vendors_csv).map(r => vendor_of(r))
+  let orders = rows(orders_csv).map(r => order_of(r))
+  let recv = rows(received_csv).map(r => recv_of(r))
+  let paid = rows(paid_csv).map(r => paid_of(r))
+  let rates = Rates { eur: rate_in(rates_json, "EUR"), usd: rate_in(rates_json, "USD"), gbp: rate_in(rates_json, "GBP"), chf: rate_in(rates_json, "CHF") }
+  let run_day = spelled_day(header(request, "Run date:").split(" ").skip(1).join(" "))
+  let cutoff = spelled_day(policy.split("due after ").last.or(""))
+
+  if run_day == 0 { fail "the run date could not be read from data/request.md" }
+  if cutoff == 0 { fail "the due-date limit could not be read from data/policy.md (rule 7)" }
+  if vendors.len == 0 { fail "the vendor master data/vendors.csv is empty" }
+  if reads.any(r => rate_of(rates, "{r.doc.currency}") == 0) { fail "data/rates.json gives no rate for a currency a document uses" }
+
+  let verdicts = reads.filter(r => r.doc.kind == "invoice").map(r => decide(r, reads, vendors, orders, recv, paid, rates, run_day, cutoff))
+  let payees = vendors.filter(v => verdicts.any(x => x.vendor == v.name && x.action == "pay"))
+  let payments = payees.map(v => payment_for(v, verdicts, reads, rates))
+  let total = payments.map(p => p.cents).sum.or(0)
+  let unpaid = verdicts.filter(x => x.action != "pay")
+  let credits = reads.filter(r => r.doc.kind == "credit_note")
+  let unused = credits.filter(c => !payees.any(v => v.name == c.doc.vendor))
+
+  if payments.any(p => p.cents <= 0) { fail "a vendor's credit notes are larger than what it is paid; the payment run needs a person" }
+
+  let facts = """
+    Payment run PAY-2027-03, Lyon warehouse (Maison Ferrand SAS). Run date {iso(run_day)}; payments leave that day.
+    Requested by Claire Vidal (accounts payable); approved by the financial controller, Marc Olivier.
+    Documents read: {reads.len} ({verdicts.len} invoices, {credits.len} credit notes). Exchange rates used (EUR per 100 units): USD {rates.usd}, GBP {rates.gbp}, CHF {rates.chf}.
+
+    Payments to make ({payments.len}), in EUR, each converted and rounded to the cent:
+    {payments.map(p => "- {p.vendor}: EUR {eur(p.cents)} to IBAN {p.iban}, for {p.documents.join(" and ")} ({p.detail})").join("\n")}
+    Total to pay: EUR {eur(total)}
+
+    Invoices not paid ({unpaid.len}):
+    {unpaid.map(x => "- {x.vendor}, invoice {x.number} ({x.total_text}): {rule_words(x.rule)} ({x.rule}): {x.detail}. Its stated total is EUR {eur(round_units(x.stated_units))} at the treasury rate. Next: {x.next}").join("\n")}
+    Not paid in this run, at the treasury rates, by stated total: EUR {eur(round_units(sum_units(unpaid)))} in all; held EUR {eur(round_units(sum_units(unpaid.filter(x => x.action == "hold"))))} ({unpaid.filter(x => x.action == "hold").len} invoices), rejected EUR {eur(round_units(sum_units(unpaid.filter(x => x.action == "reject"))))} ({unpaid.filter(x => x.action == "reject").len}), left for a later run EUR {eur(round_units(sum_units(unpaid.filter(x => x.action == "later"))))} ({unpaid.filter(x => x.action == "later").len}).
+    {if unused.len == 0 { "" } else { "Credit notes not used in this run: " + unused.map(c => "{c.doc.vendor} {c.doc.number}").join(", ") }}
+    """
+  let musts = payments.map(p => p.vendor) + payments.map(p => eur(p.cents)) + [eur(total)] + unpaid.map(x => x.number)
+
+  return Outcome { verdicts: verdicts, payments: payments, total: total, facts: facts, musts: musts }
+}
+
+// ---------------------------------------------------------------- one write-up put to the controller
+
+workflow present(facts: Text, musts: List<Text>, notes: Text) -> Round {
+  let asked = if notes == "" { "The controller has not sent this run back." } else { "The controller sent an earlier write-up back with this note, which this write-up must answer, in a section headed \"Answer to the controller's note\":\n{notes}" }
+
+  memo = repeat up to 3 until review.pass {
+    memo_text: Text = task write_memo {
+      tools: [run_python]
+      goal: """
+        Write the payment run up for the financial controller, from these facts and no others:
+
+        {facts}
+
+        {asked}
+
+        Say what is paid to whom (each vendor and its amount in EUR), the total, and each invoice not paid with its number and why. Write plain text with short headings written "## Title"; use "-" for lists, never numbered lists. Write every amount exactly as the facts write it. Do not invent any figure, date or reference. A figure the controller asks for that the facts do not give but that follows from them (a sum, a difference, an amount converted at the rates the facts give, rounded to the cent half up as the facts are) you work out with run_python, from the facts, and write as it printed; never work one out in your head.
+        {rounds}
+        The write-up is kept only if:
+        {checks}
+        """
+      ensure memo_text.words >= 120 && memo_text.words <= 900                   else "between 120 and 900 words"
+      ensure musts.all(m => memo_text.contains(m))                              else "it names every vendor paid, every amount paid, the total, and every invoice number not paid, each written as in the facts"
+      ensure memo_text.numbers.all(n => "{facts}\n{notes}".numbers.contains(n) || worked_out.numbers.contains(n)) else "every number in it is a number the facts or the controller's note give, or one run_python printed (no numbered lists): work any other out with run_python and write it as printed, or leave it out"
+      ensure notes == "" || memo_text.headings.any(h => h.lower.contains("controller"))   else "it has a section headed \"Answer to the controller's note\""
+    }
+    review: Review = task review_memo {
+      tools: [run_python]
+      goal: """
+        You review a payment-run write-up before it goes to the financial controller. The facts, worked out by the accounts payable program, are:
+
+        {facts}
+
+        {asked}
+
+        The write-up:
+
+        {memo_text}
+
+        Pass it (pass true, no problems) when it names every payment with its vendor and amount, the total, every invoice not paid with the reason, says nothing the facts contradict, and answers the controller's note if there is one. The facts were worked out by the program and are complete and right: a figure the facts do not give is right if it follows from them: check it with run_python rather than in your head, and fail the write-up only if it is wrong or if it leaves the note unanswered. Otherwise fail it and list each problem in one sentence. Style and wording are not problems.
+        The review is kept only if:
+        {checks}
+        """
+      ensure (review.pass && review.problems.len == 0) || (!review.pass && review.problems.len >= 1)   else "a passed review lists no problem; a failed one lists at least one"
+      ensure review.problems.all(p => p.words >= 3)                                                      else "each problem is a sentence"
+    }
+    yield memo_text
+  }
+
+  call write_file(path: "status.json", text: waiting_json(memo)) -> shown: Text
+  ask marc -> ruling: Ruling { label: "Approve payment run PAY-2027-03, or send it back with a note" show: memo }
+  return Round { ok: ruling.ok, note: ruling.note, memo: memo }
+}
+
+// ---------------------------------------------------------------- the run
+
+main() -> Text {
+  agent: clerk
+  access { run: [claire]  decide: [marc] }
+  on error { notify claire "Payment run PAY-2027-03 could not be completed and has stopped; nothing was paid. The reason is in the run's record." }
+
+  call read_file(path: "data/vendors.csv") -> vendors_csv: Text
+  let vendor_names = rows(vendors_csv).map(r => r.first.or(""))
+  call list_files(path: "data/invoices") -> names: List<Text>
+  let files = names.filter(n => n.ends_with(".md")).sort
+  if files.len == 0 { fail "no documents found in data/invoices" }
+
+  // 1. Read each document, three at most at once.
+  let reads = for i in range(1, files.len) parallel 3 {
+    let f = files.at(i)
+    call read_file(path: "data/invoices/{f}") -> text: Text
+    doc: Doc = task read_doc {
+      empty: ok
+      goal: """
+        This email was sent to the accounts payable team of Maison Ferrand SAS (the customer, never the vendor). Read the document in it and hand in what it says.
+
+        - vendor: the company that sent it. If it is one of these vendors, write the name exactly as listed here: {vendor_names.join("; ")}. Otherwise write the company's name as the document gives it, in ordinary capitalisation (like "Acme Tools AG", not "ACME TOOLS AG").
+        - kind: "invoice", or "credit_note" for a credit note.
+        - number: the document's own number exactly as written (without "#" or "n°").
+        - date: the document's own date (not the day it was received), as YYYY-MM-DD. A US date is month/day/year; a European one day/month/year.
+        - currency: EUR, USD, GBP or CHF.
+        - po: the purchase order it names (like PO-1234), or "" when it names none.
+        - lines: one per invoiced line, with item (its code when it has one, like BX-40, else its description as written), qty (a whole number) and unit_price (digits, a dot and two decimals, no currency, no thousands separator: "1250.50"). [] when the document has no lines with a quantity and a unit price.
+        - stated_total: the total the document states as due (for a credit note, the amount credited, as a positive number), written like unit_price.
+        - discount_percent: the early-payment discount, in percent, as a number in text ("2", "1.5"), or "0" when there is none; discount_days: the days within which it applies, or 0.
+        - net_days: the number of days for net payment, or 0 when none is given.
+        - iban: the IBAN it asks to be paid to, exactly as written, or "" when it gives no account number (a mention of the usual account or the account on file gives none).
+
+        The email:
+        {text}
+
+        It is kept only if:
+        {checks}
+        """
+      ensure vendor_names.contains(doc.vendor) || text.lower.contains(doc.vendor.lower.split(" ").first.or("?"))      else "the vendor is the company named in the document"
+      ensure doc.vendor != doc.vendor.upper || doc.vendor.len <= 5                                                     else "the vendor's name is in ordinary capitalisation, not all capitals"
+      ensure vendor_names.all(v => !text.lower.contains(v.lower) || doc.vendor == v)                                  else "a vendor of the list is written exactly as listed"
+      ensure doc.number.len >= 3 && text.contains(doc.number)                                                        else "the number is written exactly as in the document"
+      ensure is_iso(doc.date) && text.contains(doc.date.split("-").first.or("?"))                                     else "the date is YYYY-MM-DD, of the year the document gives"
+      ensure cur_seen(text, "{doc.currency}")                                                                         else "the currency is the one the document uses"
+      ensure (doc.po == "" && !text.contains("PO-")) || (doc.po.starts_with("PO-") && text.contains(doc.po))         else "the purchase order is written as in the document, or \"\" when it names none"
+      ensure doc.lines.all(l => l.item != "" && text.contains(l.item))                                                else "each item is written as in the document"
+      ensure doc.lines.all(l => l.qty > 0 && text.contains("{l.qty}"))                                                else "each quantity is the one the document gives"
+      ensure doc.lines.all(l => is_money(l.unit_price) && squash(text).contains(squash(l.unit_price)))               else "each unit price is digits, a dot and two decimals, and is the one the document gives"
+      ensure is_money(doc.stated_total) && squash(text).contains(squash(doc.stated_total))                           else "the stated total is digits, a dot and two decimals, and is the one the document gives"
+      ensure is_pct(doc.discount_percent) && (doc.discount_percent == "0" || text.contains(doc.discount_percent) || text.contains(doc.discount_percent.replace(".", ",")))   else "the discount is \"0\" or the percentage the document gives"
+      ensure (doc.discount_percent == "0") == (doc.discount_days == 0)                                               else "a discount has its days, and no discount has none"
+      ensure doc.discount_days == 0 || text.contains("{doc.discount_days}")                                          else "the discount days are the ones the document gives"
+      ensure doc.net_days == 0 || text.contains("{doc.net_days}")                                                    else "the net days are the ones the document gives"
+      ensure doc.iban == "" || squash(text).upper.contains(squash(doc.iban).upper)                                   else "the IBAN is written as in the document, or \"\" when it gives none"
+      ensure doc.kind == "invoice" || text.lower.contains("credit") || text.lower.contains("avoir") || text.lower.contains("gutschrift")   else "a credit note is one the document calls so"
+    }
+    yield Read { file: f, idx: i, from: header(text, "From:"), received: header(text, "Received:"), doc: doc }
+  }
+
+  // 2-3. The policy and the payments, worked out by the program.
+  run compute(reads) -> outcome
+
+  // 4. A message to each vendor whose invoice is held for its bank details, its total or its order.
+  let notices = outcome.verdicts.filter(v => v.need != "")
+  let messages = for n in notices parallel 3 {
+    email: Text = task write_email {
+      goal: """
+        Write an email from the accounts payable team of Maison Ferrand SAS (Lyon warehouse) to the vendor {n.vendor}, about its invoice {n.number}.
+
+        The facts (use these and nothing else):
+        {n.facts}
+
+        What is needed: {n.need}
+
+        Write the body only, in English, plain text, polite and short, signed "Accounts payable, Maison Ferrand SAS". Never write any bank account number or IBAN, nor anything about other vendors or other invoices.
+        It is kept only if:
+        {checks}
+        """
+      ensure email.contains(n.number)                                      else "it names the invoice number"
+      ensure email.words >= 40 && email.words <= 220                       else "between 40 and 220 words"
+      ensure email.numbers.all(x => n.facts.numbers.contains(x))           else "every number in it is one the facts give (no account number)"
+      ensure email.contains("Maison Ferrand")                              else "it is signed by Maison Ferrand SAS"
+    }
+    yield Message { vendor: n.vendor, to: n.to, text: email }
+  }
+
+  // 5-7. The write-up, reviewed, put to the controller: three decisions at most.
+  run present(outcome.facts, outcome.musts, "") -> first
+  final = if first.ok {
+    yield first
+  } else {
+    run present(outcome.facts, outcome.musts, first.note) -> second
+    later = if second.ok {
+      yield second
+    } else {
+      run present(outcome.facts, outcome.musts, "{first.note}\n{second.note}") -> third
+      if !third.ok { fail "the controller sent the payment run back three times; last note: {third.note}" }
+      yield third
+    }
+    yield later
+  }
+
+  // 8. The payments to make.
+  for p in outcome.payments {
+    say "pay {p.vendor}, IBAN {p.iban}: EUR {eur(p.cents)} for {p.documents.join(", ")}"
+  }
+  say "total EUR {eur(outcome.total)}"
+
+  call write_file(path: "status.json", text: done_json(reads, outcome, messages, final.memo)) -> saved: Text
+
+  // 9. The person who asked is told.
+  workflow tell(count: Int = outcome.payments.len, total: Text = eur(outcome.total)) -> told: Text {
+    after workflow { notify claire "Payment run PAY-2027-03 is done: approved by the controller, {count} payment(s) to make, EUR {total} in all. The payments are listed in status.json." }
+    let told = "Claire Vidal told: payment run PAY-2027-03 is done, {count} payment(s), EUR {total}"
+    say told
+  }
+
+  return "Payment run PAY-2027-03 done: {outcome.payments.len} payment(s), EUR {eur(outcome.total)}"
+}
