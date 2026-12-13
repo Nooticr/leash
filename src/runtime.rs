@@ -551,8 +551,10 @@ pub struct Runtime<'a, 'h> {
     /// wrote (`drawn_from`), by tool and arguments: the check that follows
     /// uses that answer rather than call again.
     early: HashMap<String, Value>,
-    /// What the tools answered in the attempt being played: `worked_out`.
+    /// What the tools answered in this task, this attempt and the ones before: `worked_out`.
     worked: Vec<String>,
+    /// The task `worked` was gathered for.
+    worked_at: String,
     /// Time the checks of the `ensure` being evaluated took, and model turns
     /// its judge was paid: both go on the event that records the verdict.
     check_ms: i64,
@@ -617,6 +619,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             checks: vec![],
             early: HashMap::new(),
             worked: vec![],
+            worked_at: String::new(),
             check_ms: 0,
             judged: 0,
             told: Arc::new(AtomicBool::new(false)),
@@ -759,6 +762,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             checks: vec![],
             early: HashMap::new(),
             worked: vec![],
+            worked_at: String::new(),
             check_ms: 0,
             judged: 0,
             told: self.told.clone(),
@@ -3256,7 +3260,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         });
         // Each attempt asks afresh: a page may have changed since.
         self.early.clear();
-        self.worked.clear();
+        // What the task's tools worked out stays worked out from one
+        // attempt to the next of the same task: a number its code printed
+        // before a refusal is no less computed after it.
+        if self.worked_at != a {
+            self.worked.clear();
+            self.worked_at = a.to_string();
+        }
         if agent.tool_calls.as_deref() == Some("json") && t.fixes.is_empty() {
             self.drawn_from(t, &mut tools);
             // On the record now, under this task, whatever comes of the turn.
@@ -3429,7 +3439,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .any(|en| en.src().contains(crate::types::WORKED_OUT))
             {
                 contract.push_str(&format!(
-                    "\n  where `{}` is everything your tools answered in this attempt: what a tool worked out for you counts as given",
+                    "\n  where `{}` is everything your tools answered in this task: what a tool worked out for you counts as given",
                     crate::types::WORKED_OUT
                 ));
             }

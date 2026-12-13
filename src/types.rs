@@ -4,7 +4,7 @@
 //! attempt, or not found at all. Where a type cannot be known (a context
 //! value, the answer of a tool), nothing is claimed and the run decides.
 
-/// In a task's checks: what its tools answered in the attempt being checked.
+/// In a task's checks: what its tools answered in this attempt and the ones before.
 pub const WORKED_OUT: &str = "worked_out";
 
 use crate::ast::*;

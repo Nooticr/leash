@@ -15,7 +15,7 @@ agent clerk {
   model:      "claude-haiku-5-5"
   key:        ANTHROPIC_API_KEY
   url:        ANTHROPIC_BASE_URL
-  max_tokens: 4096
+  max_tokens: 16000
   on fail {
     retry 2
     notify buyer "A step of the supplier choice failed three times; the run has stopped and nothing was ordered."
@@ -266,7 +266,7 @@ workflow decide(facts: Text, policy: Text, winner: Text, total: Text, unit: Text
       ensure note == "" || memo.contains("Answer to your note:")   else "it answers the manager's note in a paragraph beginning \"Answer to your note:\""
       ensure memo.words >= 120                            else "at least 120 words"
       ensure memo.words <= 700                            else "at most 700 words"
-      ensure memo.numbers.all(n => "{facts} {policy} PR-2027-014 2,000 {note}".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in it is one the facts or the policy give, or one run_python printed"
+      ensure memo.numbers.all(n => "{facts} {policy} PR-2027-014 2,000 {note}".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in it is one the facts or the policy give, or one run_python printed: work any other out with run_python and write it as printed, or leave it out"
     }
     review: Review = task check_memo {
       tools: [run_python]
@@ -450,7 +450,7 @@ main -> Outcome {
         {checks}
         """
       ensure risk.notes.words >= 12 && risk.notes.words <= 120   else "notes of 12 to 120 words"
-      ensure risk.notes.numbers.all(n => "{p.text} {money(p.total)} {p.q.valid_until} {iso_of(order_day)} 30 {qty} 2,000".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in the notes is one the quote or the facts give, or one run_python printed"
+      ensure risk.notes.numbers.all(n => "{p.text} {money(p.total)} {p.q.valid_until} {iso_of(order_day)} 30 {qty} 2,000".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in the notes is one the quote or the facts give, or one run_python printed: work any other out with run_python and write it as printed, or leave it out"
       on fail {
         retry 2
         notify buyer "The risks of {p.q.supplier} could not be weighed; the run has stopped and nothing was ordered."

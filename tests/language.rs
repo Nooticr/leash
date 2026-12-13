@@ -12440,6 +12440,59 @@ workflow main() -> Text {{
 }
 
 #[test]
+fn what_the_code_printed_stays_worked_out_after_a_refusal() {
+    let call = |id: &str, name: &str, args: Value| {
+        json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+            {"id": id, "type": "function", "function": {"name": name, "arguments": args.to_string()}}]}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+    };
+    let (url, _seen) = model_server(vec![
+        // The difference worked out, then a figure written that it is not,
+        call("a", "run_python", json!({"code": "print(23600 - 21280)"})),
+        call(
+            "b",
+            "submit",
+            json!({"memo": "Brightwell costs 2,330 EUR more."}),
+        ),
+        // then, after the refusal, the figure the code printed, without
+        // running the code again.
+        call(
+            "c",
+            "submit",
+            json!({"memo": "Brightwell costs 2,320.00 EUR more."}),
+        ),
+    ]);
+    let journal = scratch("worked-out-kept.jsonl");
+    let p = accepted(&format!(
+        r#"
+agent a {{ provider: openai url: "{url}" model: "tiny" max_turns: 6 }}
+use roles {{ owner }}
+use tools {{ run_python }}
+workflow main() -> Text {{
+  agent: a
+  on fail {{ retry 1 then notify owner "x" then abort }}
+  memo: Text = task write {{
+    goal: "How much more does Brightwell cost than Eastfield (23,600.00 and 21,280.00 EUR)?"
+    tools: [run_python]
+    ensure memo.numbers.all(n => "23,600.00 21,280.00".numbers.contains(n) || worked_out.numbers.contains(n))   else "every number in it is given or worked out with a tool"
+  }}
+  return memo
+}}"#
+    ));
+    let r = Engine::live(&p)
+        .journal(&journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(&r.outcome, Outcome::Done(v) if v == "Brightwell costs 2,320.00 EUR more."),
+        "{:?}",
+        r.outcome
+    );
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.matches("\"ensure.failed\"").count(), 1, "{text}");
+}
+
+#[test]
 fn numbers_in_a_text_are_read_as_their_values() {
     assert_eq!(
         spina::expr::numbers_in("EUR 21,280.00 on 2027-02-09, at €11.80 (5%)."),

@@ -1479,7 +1479,8 @@ the decimal part, so that one number written two ways reads the same.
 and a decimal point with no digit before it are not read: `-5` holds `"5"`.)
 
 In a task's own checks, `worked_out` is everything its tools answered in
-the attempt being checked, as one text: a check can count as given what a
+the attempt being checked and the attempts before it, as one text (a number
+its code printed before a refusal is no less worked out after it): a check can count as given what a
 tool worked out (`worked_out.numbers.contains(n)`). The agent is told what
 the name holds when a check reads it.
 
