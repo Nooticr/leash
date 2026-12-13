@@ -54,6 +54,8 @@ struct TestHost<'a> {
     /// Tasks that ran although the test says nothing of them.
     unscripted: Arc<Mutex<Vec<String>>>,
     said: Arc<Mutex<Vec<Exchange>>>,
+    /// The lines with a `when` that answered at least once.
+    played: Arc<Mutex<Vec<usize>>>,
 }
 
 fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
@@ -78,14 +80,49 @@ fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
 }
 
 impl TestHost<'_> {
+    /// Of the test's lines for this task or tool, the one that answers here:
+    /// the first whose `when` holds (read in `scope`), else the one written
+    /// without a `when`.
+    fn pick<'t>(
+        &self,
+        lines: Vec<(usize, &'t Option<Expr>)>,
+        scope: &Value,
+        what: &str,
+    ) -> Result<Option<usize>, String> {
+        for (i, when) in &lines {
+            let Some(cond) = when else { continue };
+            match eval_in(self.file, cond, scope) {
+                Ok(Value::Bool(true)) => {
+                    let mut played = self.played.lock().unwrap();
+                    if !played.contains(i) {
+                        played.push(*i);
+                    }
+                    return Ok(Some(*i));
+                }
+                Ok(Value::Bool(false)) => {}
+                Ok(v) => return Err(format!("the `when` of `{what}` is {v}, not true or false")),
+                Err(m) => return Err(format!("the `when` of `{what}`: {m}")),
+            }
+        }
+        Ok(lines.iter().find(|(_, w)| w.is_none()).map(|(i, _)| *i))
+    }
+
     /// What the test says this agent does on this turn.
     fn scripted(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        let attempts = self
+        let lines = self
             .test
             .steps
             .iter()
-            .find_map(|s| match s {
-                TestStep::Task(n, a) if n == req.task => Some(a),
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                TestStep::Task(n, _, when) if n == req.task => Some((i, when)),
+                _ => None,
+            })
+            .collect();
+        let at = self.pick(lines, req.scope, &format!("task {}", req.task))?;
+        let attempts = at
+            .and_then(|i| match &self.test.steps[i] {
+                TestStep::Task(_, a, _) => Some(a),
                 _ => None,
             })
             .ok_or_else(|| {
@@ -149,6 +186,7 @@ impl Host for TestHost<'_> {
             called: self.called.clone(),
             unscripted: self.unscripted.clone(),
             said: self.said.clone(),
+            played: self.played.clone(),
         }))
     }
 
@@ -225,20 +263,33 @@ impl Host for TestHost<'_> {
         self.test
             .steps
             .iter()
-            .any(|s| matches!(s, TestStep::Tool(n, _) if n == short))
+            .any(|s| matches!(s, TestStep::Tool(n, _, _) if n == short))
     }
 
-    fn tool(&mut self, full: &str, _: &Value) -> Result<Value, String> {
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
         let short = full.rsplit('.').next().unwrap_or(full);
-        self.test
+        let lines = self
+            .test
             .steps
             .iter()
-            .find_map(|s| match s {
-                TestStep::Tool(n, e) if n == short => Some(e),
+            .enumerate()
+            .filter_map(|(i, s)| match s {
+                TestStep::Tool(n, _, when) if n == short => Some((i, when)),
                 _ => None,
             })
-            .ok_or_else(|| format!("this test does not say what tool `{short}` returns"))
-            .and_then(|e| eval_in(self.file, e, &Value::Null))
+            .collect();
+        // A tool's `when` reads the call's arguments by name.
+        let at = self.pick(lines, args, &format!("tool {short}"))?;
+        match at.map(|i| &self.test.steps[i]) {
+            Some(TestStep::Tool(_, e, _)) => eval_in(self.file, e, &Value::Null),
+            _ => Err(match at {
+                None if self.answers_for(full) => format!(
+                    "no `tool {short}` line of this test answers this call ({})",
+                    crate::expr::one_line(&args.to_string())
+                ),
+                _ => format!("this test does not say what tool `{short}` returns"),
+            }),
+        }
     }
 
     fn judge(&mut self, _: &AgentDecl, task: &str, _: &str, _: &Value) -> Option<bool> {
@@ -336,6 +387,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     let stopper = crate::host::Stopper::new();
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
+    let played: Arc<Mutex<Vec<usize>>> = Arc::default();
     // Run, answer what the test answers, resume: as a real run would be.
     loop {
         let mut host = TestHost {
@@ -344,6 +396,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             called: Arc::default(),
             unscripted: Arc::default(),
             said: said.clone(),
+            played: played.clone(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         // In a test a spawned run is put on record and not played: it is a
@@ -455,6 +508,33 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 "`cancel as {role}` was never reached: a test stops a run while it waits on a person, and this one was {state} first"
             ));
         }
+        let played = played.lock().unwrap();
+        // Which line it is, among the test's lines for the same task or tool.
+        let nth = |same: &dyn Fn(&TestStep) -> bool| {
+            let k = test.steps[..=i].iter().filter(|x| same(x)).count();
+            match k {
+                1 => "1st".to_string(),
+                2 => "2nd".to_string(),
+                3 => "3rd".to_string(),
+                k => format!("{k}th"),
+            }
+        };
+        match s {
+            TestStep::Task(n, _, Some(_)) if !played.contains(&i) => {
+                let k = nth(&|x| matches!(x, TestStep::Task(m, ..) if m == n));
+                report.failures.push(format!(
+                    "the {k} `task {n}` line never answered: its `when` held nowhere the task ran"
+                ))
+            }
+            TestStep::Tool(n, _, Some(_)) if !played.contains(&i) => {
+                let k = nth(&|x| matches!(x, TestStep::Tool(m, ..) if m == n));
+                report.failures.push(format!(
+                    "the {k} `tool {n}` line never answered: no call made its `when` hold"
+                ))
+            }
+            _ => {}
+        }
+        drop(played);
         if let (TestStep::Answer(name, choice, _), false) = (s, used[i]) {
             report
                 .failures

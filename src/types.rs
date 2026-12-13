@@ -56,6 +56,25 @@ struct Typer<'a> {
     again: bool,
 }
 
+/// What a loop's round or item reads of the one before (`previous(name)`):
+/// each name its steps give a value to, as a value that may be none.
+fn carried(steps: &[Step]) -> HashMap<String, Option<Type>> {
+    let mut names = vec![];
+    crate::link::loop_names(steps, &mut names);
+    names
+        .into_iter()
+        .map(|(n, t)| {
+            (
+                crate::expr::previous_key(&n),
+                t.map(|t| match t {
+                    Type::Optional(_) => t,
+                    t => Type::Optional(Box::new(t)),
+                }),
+            )
+        })
+        .collect()
+}
+
 /// The key, beside a name in its scope, that says the name holds two kinds
 /// of choice. No name can be written with a NUL in it.
 fn mixed_key(name: &str) -> String {
@@ -468,10 +487,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         }
         for s in &test.steps {
             match s {
-                TestStep::Given(_, e) | TestStep::Tool(_, e) | TestStep::Answer(_, _, Some(e)) => {
-                    read(e, test.line, &mut t)
-                }
-                TestStep::Task(_, attempts) => {
+                TestStep::Given(_, e)
+                | TestStep::Tool(_, e, _)
+                | TestStep::Answer(_, _, Some(e)) => read(e, test.line, &mut t),
+                TestStep::Task(_, attempts, _) => {
                     for a in attempts {
                         for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
                             read(e, test.line, &mut t);
@@ -1908,6 +1927,16 @@ impl<'a> Typer<'a> {
                     (true, _) => Some(one),
                 }
             }
+            // What the name was a round or an item before: none the first time.
+            Expr::Rule(name, args) if name == crate::expr::PREVIOUS => match args.as_slice() {
+                [Expr::Var(n)] => scopes
+                    .iter()
+                    .rev()
+                    .find_map(|sc| sc.get(&crate::expr::previous_key(n)))
+                    .cloned()
+                    .flatten(),
+                _ => None,
+            },
             Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
                 let f = crate::math::function(name).expect("just asked");
                 for (i, a) in args.iter().enumerate() {
@@ -3742,7 +3771,11 @@ impl<'a> Typer<'a> {
                         None => None,
                     };
                     let over_mix = self.mixed_in(&f.iter, scopes, &[]);
-                    scopes.push(HashMap::new());
+                    scopes.push(if f.parallel.is_none() {
+                        carried(&f.steps)
+                    } else {
+                        HashMap::new()
+                    });
                     bind(scopes, &f.var, item, over_mix);
                     self.yields.push(vec![]);
                     self.yield_mix.push(None);
@@ -3812,7 +3845,9 @@ impl<'a> Typer<'a> {
                     }
                 }
                 Step::Repeat(r) => {
-                    scopes.push(HashMap::from([("round".to_string(), Some(Type::Int))]));
+                    let mut round = carried(&r.steps);
+                    round.insert("round".to_string(), Some(Type::Int));
+                    scopes.push(round);
                     self.yields.push(vec![]);
                     self.yield_mix.push(None);
                     self.steps(&r.steps, scopes, out, wf);

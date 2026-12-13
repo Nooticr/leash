@@ -13318,3 +13318,116 @@ workflow main() -> Text {
         "a field's name is letters, digits and `_`",
     );
 }
+
+/// What the complex workflow could not say (compare/complex): a `repeat`
+/// inside a `repeat`, a round that reads what the round before was
+/// answered, a chain over a list of any length; and a test that gives a
+/// task one answer for one item and another for the next.
+#[test]
+fn loops_inside_loops_and_rounds_that_read_the_round_before() {
+    let src = r#"agent a { provider: anthropic model: "claude-haiku-5-5" }
+use roles { owner, manager }
+type Review { ok: Bool, note: Text }
+workflow main(steps: List<Text> = ["shorten", "translate", "polish"]) -> Text {
+  agent: a
+  access { decide: [owner, manager] }
+  on fail { notify owner "x" abort }
+  // Two loops, one inside the other; the manager's note is read the round after.
+  final = repeat up to 3 until review.ok {
+    let pass = round
+    draft = repeat up to 2 until text.words <= 5 {
+      task write -> text: Text {
+        goal: "Write it (pass {pass}, try {round}). The manager said: {previous(review)?.note ?? "nothing yet"}"
+        ensure text.exists
+      }
+      yield text
+    }
+    ask manager -> review: Review { label: "Review the draft" show: draft }
+    yield draft
+  }
+  // A chain over a list of any length: each step works on what the one before made.
+  chain = for s in steps {
+    task apply -> out: Text { goal: "{s}: {previous(out) ?? final}" ensure out.exists }
+    yield out
+  }
+  return chain.last ?? final
+}
+
+test "loops inside loops, rounds that read the round before, a chain" {
+  run main() as owner
+  task write when round == 1 returns "far too many words in this draft"
+  task write when previous(review) == none returns "first short draft"
+  task write returns "second short draft"
+  answer review with provide Review { ok: false, note: "warmer" }
+  answer review with provide Review { ok: true, note: "fine" }
+  task apply when s == "shorten" returns "short"
+  task apply when s == "translate" && previous(out) == "short" returns "court"
+  task apply when s == "polish" && previous(out) == "court" returns "court et poli"
+  expect done
+  expect result == "court et poli"
+}
+"#;
+    plays(src);
+    // `previous` stands in a loop, one whose items come in order, and
+    // reads a name a step of the loop gives a value to.
+    let one = |body: &str| {
+        format!("agent a {{ provider: anthropic model: \"m\" }}\nuse roles {{ owner }}\nworkflow main(xs: List<Text> = [\"a\"]) -> Text {{\n  agent: a\n  access {{ decide: [owner] }}\n  on fail {{ notify owner \"x\" abort }}\n{body}\n}}")
+    };
+    refused(
+        &one("  task t -> out: Text { goal: \"{previous(out) ?? \"-\"}\" ensure out.exists }\n  return out"),
+        "it stands inside a `repeat` or a `for`",
+    );
+    refused(
+        &one("  all = for x in xs parallel 2 {\n    task t -> out: Text { goal: \"{x} {previous(out) ?? \"-\"}\" ensure out.exists }\n    yield out\n  }\n  return all.first ?? \"\""),
+        "come in no order",
+    );
+    refused(
+        &one("  all = for x in xs {\n    task t -> out: Text { goal: \"{x} {previous(other) ?? \"-\"}\" ensure out.exists }\n    yield out\n  }\n  return all.first ?? \"\""),
+        "no step of the loops around gives `other` a value",
+    );
+    // `previous` gives what may be none: the first time there is nothing.
+    refused(
+        &one("  all = for x in xs {\n    task t -> out: Text { goal: \"{x} {previous(out).len}\" ensure out.exists }\n    yield out\n  }\n  return all.first ?? \"\""),
+        "",
+    );
+    // A `when` that held nowhere would let the test pass by accident.
+    test_fails(
+        &src.replace(
+            "task apply when s == \"shorten\" returns \"short\"",
+            "task apply when s == \"shorten\" returns \"short\"\n  task apply when s == \"never\" returns \"x\"",
+        ),
+        "the 2nd `task apply` line never answered",
+    );
+    // A `round` of the program's own is still refused inside a `repeat`.
+    refused(
+        &one("  let round = 2\n  r = repeat up to 2 until out.exists {\n    task t -> out: Text { goal: \"g\" ensure out.exists }\n    yield out\n  }\n  return r"),
+        "`round` is already a name here",
+    );
+}
+
+/// A tool's answer in a test can depend on what it was asked.
+#[test]
+fn a_test_answers_a_tool_by_what_it_was_asked() {
+    plays(
+        r#"
+tools web { use: [fetch_page] }
+use roles { owner }
+workflow main(urls: List<Text> = ["https://acme.example", "https://bolt.example"]) -> List<Text> {
+  access { decide: [owner] }
+  pages = for u in urls {
+    call fetch_page(url: u) -> page: Text
+    yield page
+  }
+  return pages
+}
+
+test "each page its own answer" {
+  run main() as owner
+  tool fetch_page when url.contains("acme") returns "Acme makes anvils."
+  tool fetch_page returns "Some other page."
+  expect done
+  expect result == ["Acme makes anvils.", "Some other page."]
+}
+"#,
+    );
+}

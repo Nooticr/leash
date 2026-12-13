@@ -2394,9 +2394,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .cloned()
                             .collect()
                     };
+                    // What the round before left, read with `previous(name)`.
+                    let mut left = HashMap::new();
                     for round in 0..r.max.max(0) as usize {
-                        self.scopes
-                            .push(HashMap::from([("round".to_string(), json!(round + 1))]));
+                        let mut scope = carry(&left);
+                        scope.insert("round".to_string(), json!(round + 1));
+                        self.scopes.push(scope);
                         self.yields.push(vec![]);
                         // An agent cannot aim at a condition it was never shown.
                         let mut note = if measures.is_empty() {
@@ -2451,7 +2454,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 was.push_str(&format!("; `{name}` was {}", expr::short(v, 400)));
                             }
                         }
-                        self.scopes.pop();
+                        left = self.scopes.pop().unwrap_or_default();
                         let out = self.yields.pop().unwrap();
                         body?;
                         met = match verdict {
@@ -2584,10 +2587,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     } else {
                         drop(forks);
                         let mut stopped = false;
+                        // What the item before left, read with `previous(name)`.
+                        let mut left = HashMap::new();
                         for (i, item) in items.into_iter().enumerate() {
-                            self.scopes.push(HashMap::from([(f.var.clone(), item)]));
+                            let mut scope = carry(&left);
+                            scope.insert(f.var.clone(), item);
+                            self.scopes.push(scope);
                             let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
-                            self.scopes.pop();
+                            left = self.scopes.pop().unwrap_or_default();
                             match r {
                                 Ok(Flow::Next) => {}
                                 // In a parallel loop one item waiting on a human
@@ -5817,6 +5824,15 @@ fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
         out.push("calc".into());
     }
     out
+}
+
+/// The scope a round or an item begins with: what the one before left, each
+/// under the name `previous(name)` reads.
+fn carry(left: &HashMap<String, Value>) -> HashMap<String, Value> {
+    left.iter()
+        .filter(|(k, _)| !k.starts_with('\u{0}'))
+        .map(|(k, v)| (crate::expr::previous_key(k), v.clone()))
+        .collect()
 }
 
 /// A turn as the journal holds it, whole.

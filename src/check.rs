@@ -2,6 +2,9 @@
 //! keep without trusting an agent: a task with no definition of "ready", a
 //! failure nobody hears about, a tool or a role that does not exist.
 
+/// Marks the scope a `repeat` opens: its `round` is the loop's own.
+const ROUND_COUNTER: &str = "\u{0}round";
+
 use crate::ast::*;
 use std::collections::{HashMap, HashSet};
 
@@ -38,6 +41,9 @@ struct Checker<'a> {
     /// The inputs of the workflow being read that are agents, and those
     /// among them whose own `on fail` its tasks rest on.
     handed: HashSet<String>,
+    /// The loops around, innermost last: the names each gives a value to,
+    /// and whether it is a `for ... parallel`, whose items have no order.
+    loops: Vec<(HashSet<String>, bool)>,
 }
 
 type Scopes = Vec<HashSet<String>>;
@@ -128,6 +134,7 @@ pub fn check(f: &File) -> Vec<String> {
         types: HashSet::new(),
         around: (vec![], false),
         handed: HashSet::new(),
+        loops: vec![],
     };
     for e in &f.tools {
         for n in &e.names {
@@ -283,6 +290,22 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 impl<'a> Checker<'a> {
+    /// Why `previous(...)` cannot stand here, if it cannot: it takes one
+    /// name, one the loop around it gives a value to, in a loop whose
+    /// rounds or items come one after the other.
+    fn previous_refused(&self, args: &[Expr]) -> Option<String> {
+        let [Expr::Var(n)] = args else {
+            return Some("`previous` takes one name: `previous(note)`".into());
+        };
+        // The nearest loop around that gives the name a value.
+        match self.loops.iter().rev().find(|(b, _)| b.contains(n)) {
+            _ if self.loops.is_empty() => Some(format!("`previous({n})` is what `{n}` was a round or an item before: it stands inside a `repeat` or a `for`")),
+            Some((_, true)) => Some(format!("`previous({n})`: the items of a `for ... parallel` come in no order, so none is the one before (take `parallel` away to chain them)")),
+            None => Some(format!("`previous({n})`: no step of the loops around gives `{n}` a value (one inside an `if` or a loop of its own is gone when the round or the item ends)")),
+            _ => None,
+        }
+    }
+
     /// The policy speaks of tools, roles and prices that exist: a line that
     /// could never apply protects nothing and is refused.
     fn program_policy(&mut self) {
@@ -543,7 +566,7 @@ impl<'a> Checker<'a> {
         let steps = || self.f.tests.iter().flat_map(|t| &t.steps);
         let scripted: HashSet<&str> = steps()
             .flat_map(|s| match s {
-                TestStep::Task(_, attempts) => attempts
+                TestStep::Task(_, attempts, _) => attempts
                     .iter()
                     .flat_map(|a| a.calls.iter().map(|(n, _)| n.as_str()))
                     .collect(),
@@ -552,7 +575,7 @@ impl<'a> Checker<'a> {
             .collect();
         let answered: HashSet<&str> = steps()
             .filter_map(|s| match s {
-                TestStep::Tool(n, _) => Some(n.as_str()),
+                TestStep::Tool(n, _, _) => Some(n.as_str()),
                 _ => None,
             })
             .collect();
@@ -1988,13 +2011,13 @@ impl<'a> Checker<'a> {
             let mut expects = 0;
             for s in &t.steps {
                 match s {
-                    TestStep::Task(n, _) | TestStep::Judge(n, _) if !tasks.contains(n.as_str()) => {
+                    TestStep::Task(n, _, _) | TestStep::Judge(n, _) if !tasks.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
                     }
                     // What the engine works out itself is not said for it.
                     // What touches the machine's files may be: a test then
                     // reads and writes nothing.
-                    TestStep::Tool(n, _)
+                    TestStep::Tool(n, _, _)
                         if self.f.full_tool(n).is_some_and(|f| f.starts_with("spina."))
                             && !crate::files::NAMES.contains(&n.as_str()) =>
                     {
@@ -2003,7 +2026,7 @@ impl<'a> Checker<'a> {
                             format!("`tool {n} returns`: `{n}` is the engine's own tool and answers for itself, in a test too"),
                         );
                     }
-                    TestStep::Tool(n, _) if !self.tools.contains(n.as_str()) => {
+                    TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
                     TestStep::Given(n, _)
@@ -2758,11 +2781,24 @@ impl<'a> Checker<'a> {
                     }
                     // `round` is the loop's own counter: a value of that name
                     // from outside would be hidden without a word.
-                    if scopes.iter().any(|sc| sc.contains("round")) {
+                    // A `repeat` inside another counts its own rounds: its
+                    // `round` hides the outer one (`let pass = round` keeps it).
+                    if scopes
+                        .iter()
+                        .any(|sc| sc.contains("round") && !sc.contains(ROUND_COUNTER))
+                    {
                         self.err(r.line, "`round` is already a name here: inside a `repeat` it is the round's number, so rename the other".into());
                     }
-                    scopes.push(HashSet::from(["round".to_string()]));
+                    scopes.push(HashSet::from([
+                        "round".to_string(),
+                        ROUND_COUNTER.to_string(),
+                    ]));
+                    let mut b = vec![];
+                    crate::link::loop_names(&r.steps, &mut b);
+                    self.loops
+                        .push((b.into_iter().map(|(n, _)| n).collect(), false));
                     self.steps(&r.steps, scopes, inh, true);
+                    self.loops.pop();
                     // The condition is read at the end of a round, with what it produced.
                     self.names(&r.until, scopes, &mut vec![], r.line);
                     scopes.pop();
@@ -2789,7 +2825,14 @@ impl<'a> Checker<'a> {
                     }
                     self.not_a_global(&f.var, f.line);
                     scopes.push(HashSet::from([f.var.clone()]));
+                    let mut b = vec![];
+                    crate::link::loop_names(&f.steps, &mut b);
+                    self.loops.push((
+                        b.into_iter().map(|(n, _)| n).collect(),
+                        f.parallel.is_some(),
+                    ));
                     self.steps(&f.steps, scopes, inh, true);
+                    self.loops.pop();
                     scopes.pop();
                     if f.bind.is_some() && !f.steps.iter().any(|s| matches!(s, Step::Yield(..))) {
                         self.err(
@@ -3543,6 +3586,11 @@ impl<'a> Checker<'a> {
                 if self.f.rule(name).is_none() && self.f.agent(name).is_some() =>
             {
                 self.agent_made(name, args, &[], scopes, locals, line)
+            }
+            Expr::Rule(name, args) if name == crate::expr::PREVIOUS => {
+                if let Some(why) = self.previous_refused(args) {
+                    self.err(line, why);
+                }
             }
             Expr::Rule(name, args) if crate::expr::is_built_in(name) => {
                 let f = crate::math::function(name).expect("just asked");

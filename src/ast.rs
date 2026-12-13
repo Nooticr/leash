@@ -1432,9 +1432,14 @@ pub enum Expectation {
 #[derive(Debug, Clone)]
 pub enum TestStep {
     Given(String, Expr),
-    Tool(String, Expr),
+    /// `tool fetch_page when url.contains("acme") returns "..."`: what the
+    /// tool answers, when the call's arguments, read by name, make the
+    /// condition hold (always, without one).
+    Tool(String, Expr, Option<Expr>),
     Judge(String, bool),
-    Task(String, Vec<ScriptAttempt>),
+    /// `task write when lead.name == "Ana" returns "..."`: what the task
+    /// does, when what stands where it runs makes the condition hold.
+    Task(String, Vec<ScriptAttempt>, Option<Expr>),
     /// Step name, choice, value for `provide`.
     Answer(String, String, Option<Expr>),
     /// `later 49h`: when nobody answers, this much time goes by.

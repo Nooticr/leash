@@ -2152,6 +2152,42 @@ parallel {
   }
   ```
 
+- **A loop inside a loop.** A `repeat` may hold a `repeat`, and a `for` a
+  `for`, either way round. Inside the inner `repeat`, `round` counts its own
+  rounds; `let pass = round` before it keeps the outer one. A value of the
+  program's own named `round` is still refused around a `repeat`.
+- **`previous(name)`: what the round or the item before left.** In a
+  `repeat`, it is what `name` was at the end of the round before; in a
+  `for` whose items come one after the other, what it was at the end of the
+  item before. The first time it is none, so it is a value that may be
+  none (`previous(review)?.note ?? "nothing yet"`). It reads the nearest
+  loop around whose own steps give `name` a value (a value given inside an
+  `if` or a loop of its own is gone when the round ends); it is refused
+  outside a loop and in a `for ... parallel`, whose items come in no order.
+  A round can so read what the round before was answered:
+
+  ```
+  final = repeat up to 3 until review.ok {
+    task write -> draft: Text {
+      goal: "Write the memo. The manager said: {previous(review)?.note ?? "nothing yet"}"
+      ensure draft.words <= 300
+    }
+    ask manager -> review: Review { label: "Review the memo" show: draft }
+    yield draft
+  }
+  ```
+
+  And a chain is a `for` over a list of any length, each item working on
+  what the one before made; its last value is where the chain ends:
+
+  ```
+  made = for step in steps {
+    task apply -> out: Text { goal: "{step}:\n\n{previous(out) ?? text}" ensure out.exists }
+    yield out
+  }
+  return made.last ?? text
+  ```
+
 There is no `while`, and a workflow does not run itself: the plan stays
 finite. An `fn` may call itself, since it adds nothing to the plan (§5).
 
@@ -2605,7 +2641,22 @@ test "a spike begins the campaign, from where the team stands" {
 `returns … then returns …` is counted by attempts: the first for a task's
 first attempt, the next for its second, the last for every attempt after.
 Each item of a `for` and each round of a `repeat` begins the sequence again,
-so a result refused once is refused once an item. A `judge` has one answer
+so a result refused once is refused once an item.
+
+A task or a tool may have several lines, each with a `when`: the first whose
+condition holds answers, and the line without one answers the rest. A
+task's `when` reads what stands where the task runs (the loop's item,
+`round`, `previous(...)`, what earlier steps made); a tool's reads the
+call's arguments by name. A line with a `when` that never answered fails the
+test: it would have let it pass by accident.
+
+```
+task write when round == 1 returns "far too many words in this draft"
+task write returns "a short draft"
+task apply when step == "translate" && previous(out) == "short" returns "court"
+tool fetch_page when url.contains("acme") returns "Acme makes anvils."
+tool fetch_page returns "Some other page."
+``` A `judge` has one answer
 for the whole test; a task with a `judge` and no such line fails there ("no
 judge answered"). `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
@@ -3635,10 +3686,9 @@ What the files rest on:
   programs were right wherever the Python was, and a little more (every
   reply opened as its team's rules ask, where three of the Python's
   fifteen came back in bold): what a larger model gets right, it gets
-  right in either. A chain over a
-  list of prompts whose length is not known when the program is written
-  cannot be written: the plan is finite, and each call of a chain is a
-  step of it.
+  right in either. A chain over a list of prompts whose length is not
+  known when the program is written is a `for` whose items read
+  `previous(...)` (§6).
 - **What is proven, and what is not.** Played for real on two models
   (compare/README.md): programs that write their checks ended right or
   said they had failed, every time, where the published Python and the
@@ -3657,13 +3707,9 @@ What the files rest on:
   Python and in LangGraph, and played sixty times. The three were right
   whenever they ended and said so when they did not; Spina's requirements
   took 8 lines where the others took about 100, and it cost 20 to 50% more
-  tokens. Two things it could not say: a `repeat` cannot hold another (the
-  inner loop is a workflow of its own), and a round cannot read what the
-  round before it was answered (a manager's note to answer next time is
-  written out as one ask per round). And a test gives a task one script
-  for every item of a loop and every time it is played, and a tool one
-  answer for every call: a loop over different inputs is tested one input
-  at a time.
+  tokens. What it could not say then (a `repeat` inside a `repeat`, a round
+  that reads what the round before was answered, a test that answers each
+  item of a loop its own way) it says since (§6, §9).
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
   room. `examples/report` was played once for real, on 1,700 words of
   notes and a 3B model: three pieces read side by side, a report with its

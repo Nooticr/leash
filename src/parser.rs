@@ -1867,8 +1867,13 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Given(n, self.expr()?));
             } else if self.eat_kw("tool") {
                 let n = self.ident()?;
+                let when = if self.eat_kw("when") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
                 self.expect_kw("returns")?;
-                t.steps.push(TestStep::Tool(n, self.expr()?));
+                t.steps.push(TestStep::Tool(n, self.expr()?, when));
             } else if self.eat_kw("judge") {
                 let n = self.ident()?;
                 self.expect_kw("returns")?;
@@ -1880,6 +1885,11 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Judge(n, v));
             } else if self.eat_kw("task") {
                 let n = self.ident()?;
+                let when = if self.eat_kw("when") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
                 let mut attempts = vec![];
                 loop {
                     let mut a = ScriptAttempt::default();
@@ -1895,7 +1905,7 @@ impl<'s> Parser<'s> {
                         break;
                     }
                 }
-                t.steps.push(TestStep::Task(n, attempts));
+                t.steps.push(TestStep::Task(n, attempts, when));
             } else if self.eat_kw("answer") {
                 let n = self.ident()?;
                 self.expect_kw("with")?;

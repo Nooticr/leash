@@ -201,6 +201,28 @@ impl Linker {
     }
 }
 
+/// The names a loop's own steps give a value to, each with its type where
+/// the step says it: what is left of a round or an item when it ends, and
+/// what the next one reads with `previous(name)`. A name given a value
+/// inside an `if`, a `for` or a `repeat` of its own is gone by then.
+pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
+    for s in steps {
+        match s {
+            Step::Task(t) => out.push((t.out_name.clone(), Some(t.out_type.clone()))),
+            Step::Ask(a) => out.push((a.out_name.clone(), Some(a.out_type.clone()))),
+            Step::Call(c) => out.push((c.out_name.clone(), Some(c.out_type.clone()))),
+            Step::Let(name, _, _, ty) => out.push((name.clone(), ty.clone())),
+            Step::Run(r) => out.push((r.out_name.clone(), None)),
+            Step::Workflow(w) => out.extend(w.out_name.clone().map(|n| (n, None))),
+            Step::For(f) => out.extend(f.bind.clone().map(|n| (n, None))),
+            Step::If(i) => out.extend(i.bind.clone().map(|n| (n, None))),
+            Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
+            Step::Parallel(steps, _) | Step::Seq(steps) => loop_names(steps, out),
+            _ => {}
+        }
+    }
+}
+
 /// Every name the steps of a workflow give a value to, however deep.
 pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
     for s in steps {

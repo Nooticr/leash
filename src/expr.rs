@@ -306,6 +306,8 @@ pub fn reads(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<String>) {
         }
         Expr::List(items) | Expr::Tuple(items) => items.iter().for_each(|x| reads(x, bound, out)),
         Expr::Check(_, args) => args.iter().for_each(|(_, x)| reads(x, bound, out)),
+        // What a round or an item before left: no name read where it stands.
+        Expr::Rule(name, _) if name == PREVIOUS => {}
         Expr::Rule(_, args) => args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Agent(r) => r.args.iter().for_each(|x| reads(x, bound, out)),
         Expr::Struct(_, items) => {
@@ -692,6 +694,10 @@ pub fn eval(
             let (_, shape) = env.file.variant(name).expect("just found");
             shape_made(shape, args, &[], env, locals, host)?
         }
+        Expr::Rule(name, args) if name == PREVIOUS => match args.as_slice() {
+            [Expr::Var(n)] => env.get(&previous_key(n), locals).unwrap_or(Value::Null),
+            _ => return Err("`previous` takes one name".into()),
+        },
         Expr::Rule(name, args) if is_built_in(name) => {
             let mut given = vec![];
             for a in args {
@@ -2061,6 +2067,16 @@ pub fn matches_text(e: &Expr) -> bool {
 pub const BUILT_IN: [&str; 3] = ["range", "min", "max"];
 
 /// A function of the language (`abs`, `scaled`, `add_days`...): see `math`.
+/// `previous(note)`: what `note` was at the end of the round before (in a
+/// `repeat`) or of the item before (in a `for`); none the first time.
+pub const PREVIOUS: &str = "previous";
+
+/// The name the engine keeps the value of `previous(name)` under, where
+/// the round or item that reads it stands.
+pub fn previous_key(name: &str) -> String {
+    format!("\u{0}previous:{name}")
+}
+
 pub fn is_built_in(name: &str) -> bool {
     crate::math::function(name).is_some()
 }
