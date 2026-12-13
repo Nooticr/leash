@@ -4,7 +4,7 @@ answering as the manager, and prints one JSON line.
     python3 judge.py <program folder> <relay port> [--kill-at N] [--log LOGFILE]
 
 The folder is copied, with the data, into a fresh one first. `--kill-at N`
-kills the whole process group (`kill -9`) once N calls have been answered
+kills `./run.sh` and every process it started (`kill -9`) once N calls have been answered
 on the relay since the run began, and starts `./run.sh` again. The relay's
 log (with a hash of each request) says how many calls the run made, what
 they cost, and how many were a request already answered.
@@ -26,6 +26,38 @@ NOTE = "Say in the summary when the bottles reach Lyon."
 ANSWERS = [{"ok": False, "note": NOTE}, {"ok": True, "note": ""}, {"ok": True, "note": ""}]
 
 
+def tree(pid):
+    """The process and every process it started, detached ones included
+    (`setsid` leaves the group, not the parent): what a crash takes down."""
+    kids = {}
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                ppid = int(open(f"/proc/{d}/stat").read().rsplit(")", 1)[1].split()[1])
+            except (OSError, IndexError, ValueError):
+                continue
+            kids.setdefault(ppid, []).append(int(d))
+    out, todo = [], [pid]
+    while todo:
+        x = todo.pop()
+        out.append(x)
+        todo += kids.get(x, [])
+    return out
+
+
+def crash(p):
+    for x in tree(p.pid):
+        try:
+            os.kill(x, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
+
+
 def count(port):
     with urllib.request.urlopen(f"http://127.0.0.1:{port}/count") as r:
         return json.load(r)["ok"]
@@ -38,6 +70,7 @@ def main():
     ap.add_argument("--kill-at", type=int)
     ap.add_argument("--log", required=True)
     ap.add_argument("--side", default="")
+    ap.add_argument("--keep", help="copy the run folder here before removing it")
     a = ap.parse_args()
     work = tempfile.mkdtemp(prefix="race-")
     shutil.copytree(a.folder, work, dirs_exist_ok=True)
@@ -63,13 +96,11 @@ def main():
             if a.kill_at is not None and kills == 0 and count(a.port) - base >= a.kill_at:
                 time.sleep(1.0)  # an answer just received has had a moment to be kept
                 killed_at = time.time()
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
+                crash(p)
                 kills, killed = 1, True
                 break
             if time.time() - began > 1500:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
+                crash(p)
                 out["error"] = "no end after 25 minutes"
                 break
             time.sleep(0.2)
@@ -111,6 +142,8 @@ def main():
                tokens_in=sum(c["input_tokens"] for c in calls), tokens_out=sum(c["output_tokens"] for c in calls),
                usd=round(sum(c["usd"] for c in calls), 5))
     print(json.dumps(out, ensure_ascii=False))
+    if a.keep:
+        shutil.copytree(work, a.keep, symlinks=True)
     shutil.rmtree(work, ignore_errors=True)
 
 

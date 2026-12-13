@@ -113,6 +113,16 @@ has the detail):
   about 100, and it cost 20 to 50% more tokens. One mistake of six while
   writing was silent: LangGraph's `max_concurrency` lost finished reads to
   a crash, found only by a kill test. `complex/README.md` has it all.
+- **The same workflow, raced by three agents from one spec** (`race/`: each
+  agent wrote it alone, in Spina, Python or LangGraph, without the answers
+  or the others' code). Python was handed in first (9 minutes), LangGraph
+  next (11), Spina last (14). Judged forty times each way, they were level:
+  16, 17 and 16 runs right out of 20, all failing on the same thing (a
+  manager's note asking for a date no program works out), and every killed
+  run resumed without paying twice. Spina's runs cost two and a half times
+  more, because the engine could not turn the model's thinking off; that
+  is fixed, but the program its agent wrote needs the thinking (7 runs
+  right out of 20 without it). `race/README.md` has it all.
 
 ## What the published code lets through
 
