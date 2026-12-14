@@ -149,6 +149,11 @@ fn steps(f: &File, list: &[Step], addr: &str, idx: &str, depth: usize) -> Vec<No
                 n.note = w.time.clone();
                 out.push(n);
             }
+            Step::WaitSignal(w) => {
+                let mut n = Node::new(format!("{addr}.{}{idx}", w.num), "wait", Kind::Wait);
+                n.note = format!("for {}, at most {}", w.signal, w.timeout);
+                out.push(n);
+            }
             Step::Parallel(list, _) | Step::Seq(list) => {
                 out.extend(steps(f, list, addr, idx, depth))
             }

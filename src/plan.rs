@@ -159,6 +159,37 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                 "wait    ",
                 &w.time,
             ),
+            Step::WaitSignal(w) => line(
+                out,
+                &format!("{addr}.{}{idx}", w.num),
+                depth,
+                &w.out_name,
+                "wait    ",
+                &format!("for signal {}, at most {}", w.signal, w.timeout),
+            ),
+            Step::Follow(fo) => {
+                line(
+                    out,
+                    &format!("{addr}.{}{idx}", fo.num),
+                    depth,
+                    "follow",
+                    "follow  ",
+                    &format!("every {} for {} until {}", fo.every, fo.within, fo.until_src),
+                );
+                steps(f, &fo.look, addr, depth + 1, &format!("{idx}[i]"), out);
+                steps(f, &fo.steps, addr, depth + 1, &format!("{idx}[i]"), out);
+            }
+            Step::Watch(w) => {
+                steps(f, &w.look, addr, depth, idx, out);
+                line(
+                    out,
+                    &format!("{addr}.{}{idx}", w.num),
+                    depth,
+                    &w.signal,
+                    "watch   ",
+                    &format!("emits {} for each new item by {}", w.signal, w.key_src),
+                )
+            }
             Step::Call(c) => line(
                 out,
                 &format!("{addr}.{}{idx}", c.num),

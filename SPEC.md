@@ -2959,6 +2959,124 @@ workflow digest(topic: Text = "the week") -> Text {
   `overlap allow` to begin it anyway.
 - `spina schedule <program>` and `GET /schedules` give the next moments.
 
+### Waiting for a signal: `wait for signal`
+
+```
+signal customer_replied: Reply
+
+task write_to_customer -> note: Text { … }
+wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
+// `reply` is a Reply, or none when the three days went by
+```
+
+The run is parked on its journal, as for `wait 3d`: no process holds it. A
+signal that arrives by `emit`, `spina emit` or `POST /signals` wakes **that**
+run, and `on signal` workflows begin new runs as they always did: one signal
+can do both.
+
+- **Matching.** Inside `where`, the name the step gives its result (`reply`)
+  is the signal's value; everything else is what the run has. The step needs
+  a `timeout` (1 second to 90 days) and the condition must be true or false.
+  A signal is the run's own when its `where` holds, read when the run is
+  played. So that the server does not play every waiting run for every
+  signal, the engine also writes on the journal, when the wait begins, a hint
+  made of the `==` between a field of the signal and a value the run has
+  (`reply.thread == tid` becomes `thread = t1`), joined by `&&`; a signal
+  that does not fit the hint wakes nobody. The hint only decides who is
+  played, never who takes: a wait with a `where` of any other shape still
+  works, it is played for every signal of that name.
+- **Exactly once.** Signals are kept in the inbox, the folder `signals/`
+  beside the journals (7 days), one file for each id; the sender's own id
+  (`--id`, the `id` of the body, or `Idempotency-Key`) makes a retried
+  delivery one signal. A run takes a signal by writing `signal.received` on
+  its own journal, with the signal whole: that line is the commit. A run
+  killed before it takes the signal when it is played again; one killed after
+  it reads the signal from its journal and never asks the inbox again, so the
+  same signal reaches a run once, however often it is played, and a second
+  wait of the same run does not take it again. The same signal is taken
+  separately by each run whose wait it fits.
+- **A signal just before the wait** is kept: a run takes the signals that
+  arrived from the moment it began, up to the end of its wait. One that came
+  before the run began is not its own.
+- **Time.** `timeout` is written to the journal as a moment
+  (`signal.waiting`, with `until`); played before it with nothing to take,
+  the run parks again, calling no model and no tool. At the moment it writes
+  `signal.timeout` and `reply` is none. A signal that arrives after is not
+  taken.
+- **Seen from outside.** `spina status` and `GET /runs/{id}` give
+  `waits_for` (the signal, the hint, `until`) and `wakes_at`; the state is
+  `waiting`. `spina serve` plays a run when a signal fits it (and looks at the
+  waiting runs every thirty seconds, which also covers a signal that came while
+  the server was down); `spina emit` plays it in a process of its own.
+- **Stopped while waiting**: wound up as a run that waits on a person (§11).
+- **Tests**: `signal customer_replied(Reply { … })` sends the signal while
+  the run waits, `later 3d` brings the timeout on.
+
+### Events that do not flood: `gather`, `at most`, `skip`
+
+```
+workflow triage(batch: List<Review>) -> Text {
+  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4
+  …
+}
+```
+
+- **`skip r when …`** is read for each signal, with the signal as `r` and the
+  program's own values, before anything else: no model, tool or person is
+  asked. A signal it holds for begins no run for this workflow (the journal of
+  an `emit` says `skipped`).
+- **`gather 2m`**: the signals of this name that arrive are kept, and once
+  the first of them has waited two minutes one run begins, given the **list**
+  (the first input is `List<Signal>`). `at most 6 per hour` counts the runs
+  begun in the last hour; what arrives over it waits and rides on the next run,
+  which is given it all. `at most` needs `gather`.
+- **A batch is a file**, written whole and once (`signals/batches/<run>.json`)
+  before its run begins, and the run's id is made from it. A process that dies
+  between the two leaves a batch that the next look begins; no signal is in two
+  batches. A signal waits at most a day to be gathered.
+- **Who looks**: `spina serve` every five seconds, `spina tick <program>`
+  when asked, and `spina emit` after it kept the signal. `GET /follows` lists
+  what each gathering workflow holds.
+
+### Watchers that cost no model: `watch`
+
+```
+watch r: Review in list_reviews() every 10m as owner by r.id from now emit review_received(r)
+watch r: Review in list_reviews() every 1h  as owner by r.id changed from start emit review_received(r)
+```
+
+A `watch` is a workflow of its own, named `watch_<signal>`, with a `schedule
+every …` as the role, so it is on the plan, begins as schedules do (§6) and
+each look is a run with a journal. It calls the tool (which answers a
+`List<Review>`), reads each item's key with `by`, and compares the keys with
+those the engine has seen (`watch/` beside the journals, only ever added to).
+A new item is told with `emit`, with the value written after it. `changed`
+also tells an item seen again with other content. **`from now`** (the
+default): the first look only notes what is there; **`from start`**: it tells
+everything. Before anything is emitted or kept, what is to be told is written to
+the journal (`watch.looked`), so a look that dies half way tells each item
+once and keeps what it saw; played again it calls no tool. `every` is 1 minute
+to 1 day.
+
+### Following: `follow`
+
+```
+follow get_pr(id: pr.id) -> now: Pr every 30m for 2d until now.checks == "green"
+       wake on pr_updated as u where u.id == pr.id {
+  say "still {now.checks}"
+}
+```
+
+The tool is called at once, then after each interval, until the condition
+holds or the two days are over; `now` is the last look. It is a `call` for
+each look (recorded and played back like one). After a look that did not
+end it, the steps between the braces (optional) are played, and the run is
+parked, as for a wait for a signal: with `wake on`, a signal that fits brings
+the next look forward. The journal says `follow.looked` for each look and
+`follow.done` with `until` or `deadline`; after it, the run goes on either
+way (it can test the value again). `spina status` and `GET /follows` list each
+run's open follows: the tool, the look it is at, the next look and the deadline.
+
 ## 7. Hooks
 
 ```

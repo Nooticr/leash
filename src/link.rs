@@ -167,6 +167,7 @@ impl Linker {
                     self.steps(&mut i.els);
                 }
                 Step::Repeat(r) => self.steps(&mut r.steps),
+                Step::Follow(f) => self.steps(&mut f.steps),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list),
                 _ => {}
             }
@@ -220,6 +221,8 @@ pub fn loop_names(steps: &[Step], out: &mut Vec<(String, Option<Type>)>) {
             }
             Step::If(i) => out.extend(i.bind.clone().map(|n| (n, None))),
             Step::Repeat(r) => out.extend(r.bind.clone().map(|n| (n, None))),
+            Step::WaitSignal(w) => out.push((w.out_name.clone(), None)),
+            Step::Follow(f) => loop_names(&f.look, out),
             Step::Parallel(steps, _) | Step::Seq(steps) => loop_names(steps, out),
             _ => {}
         }
@@ -257,6 +260,13 @@ pub fn bound_names(steps: &[Step], out: &mut HashSet<String>) {
             }
             Step::If(i) => out.extend(i.bind.clone()),
             Step::Repeat(r) => out.extend(r.bind.clone()),
+            Step::WaitSignal(w) => {
+                out.insert(w.out_name.clone());
+            }
+            Step::Watch(w) => {
+                out.insert(w.item.clone());
+                out.insert("sent".to_string());
+            }
             _ => {}
         }
         for b in s.blocks() {

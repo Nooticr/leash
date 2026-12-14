@@ -438,6 +438,10 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     let mut unscripted: Vec<String> = vec![];
     let mut used = vec![false; test.steps.len()];
     let stopper = crate::host::Stopper::new();
+    // Signals the test sends, and what its watchers have seen, last as long
+    // as the test: each walk of the run is a look at the same inbox.
+    let inbox = Arc::new(crate::inbox::MemoryInbox::new());
+    let watched = Arc::new(crate::events::MemorySeen::new());
     let mut outcome;
     let said: Arc<Mutex<Vec<Exchange>>> = Arc::default();
     let played: Arc<Mutex<Vec<usize>>> = Arc::default();
@@ -460,6 +464,8 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             Ok(())
         }));
         rt.board(board.clone());
+        rt.inbox(inbox.clone());
+        rt.seen(watched.clone());
         rt.holes = Some(holes.clone());
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
@@ -504,6 +510,41 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                         stopper.stop(role, why);
                     }
                     break;
+                }
+                // A signal arrives from outside while the run waits.
+                TestStep::Signal(name, e, _) => {
+                    used[i] = true;
+                    moved = true;
+                    let sent = eval_in(file, e, &Value::Null)
+                        .and_then(|v| {
+                            crate::inbox::signal_for(
+                                file,
+                                name,
+                                &v,
+                                &crate::inbox::fresh_id(name),
+                                &test.role,
+                                crate::inbox::now_ms() + skew,
+                            )
+                        })
+                        .and_then(|s| {
+                            use crate::inbox::Inbox;
+                            inbox.put(&s)?;
+                            Ok(s)
+                        });
+                    match sent {
+                        Ok(s) => {
+                            for (w, l) in file.listeners(name) {
+                                let skipped = l.skip.as_ref().is_some_and(|(b, c, src)| {
+                                    crate::events::skips(file, b, c, src, &s.value)
+                                        .unwrap_or(false)
+                                });
+                                if !skipped && l.gather.is_none() {
+                                    begun.lock().unwrap().push(w.name.clone());
+                                }
+                            }
+                        }
+                        Err(m) => fail(&mut report, format!("signal `{name}`: {m}")),
+                    }
                 }
                 TestStep::Answer(name, choice, value) => {
                     let open = pending.iter().find(|ask| {
@@ -556,6 +597,11 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         ));
     }
     for (i, s) in test.steps.iter().enumerate() {
+        if let (TestStep::Signal(name, _, _), false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`signal {name}` was never sent: a test sends it while the run waits, and this one was {state} first"
+            ));
+        }
         if let (TestStep::Cancel(role, _), false) = (s, used[i]) {
             report.failures.push(format!(
                 "`cancel as {role}` was never reached: a test stops a run while it waits on a person, and this one was {state} first"

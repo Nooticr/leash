@@ -466,6 +466,18 @@ enum Flow {
 
 type R<T> = Result<T, Stop>;
 
+/// What a run waits for in `await_signal`: a signal under a condition, or a
+/// time alone, for how long.
+struct SigWait<'x> {
+    signal: Option<&'x str>,
+    bind: &'x str,
+    cond: Option<&'x Expr>,
+    within_ms: u64,
+    for_text: &'x str,
+    def: u32,
+    follow: bool,
+}
+
 pub type Observer<'a> = Box<dyn FnMut(&Value) + Send + 'a>;
 
 /// A run to begin on its own, asked for by a `spawn` step.
@@ -485,6 +497,14 @@ pub struct Spawn {
 /// What begins a spawned run: a process, a thread, a queue. The engine does
 /// not choose; whoever embeds it does.
 pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 'a>;
+
+/// Told when a signal is put in the inbox by an `emit` step: the runs that
+/// wait for it can be played now instead of at the next look.
+pub type SignalWatcher<'a> = Arc<dyn Fn(&crate::inbox::Signal) + Send + Sync + 'a>;
+
+/// One run at a time takes a signal from the inbox: two waits of one run, side
+/// by side, do not take the same one.
+static CLAIM: Mutex<()> = Mutex::new(());
 
 /// From how many words a text is long: one the task writes out whole is
 /// then sent to the model once, in the task, and not again among what it
@@ -643,6 +663,11 @@ pub struct Runtime<'a, 'h> {
     /// Who started the run: a spawned run is started by the same role.
     role: String,
     spawner: Option<Spawner<'a>>,
+    /// Where signals are kept for the runs that wait for them, what is told
+    /// when this run leaves one there, and what a `watch` has seen.
+    inbox: Option<Arc<dyn crate::inbox::Inbox + 'a>>,
+    on_signal: Option<SignalWatcher<'a>>,
+    seen: Option<Arc<dyn crate::events::Seen + 'a>>,
     /// The names each enclosing `repeat` condition reads.
     round_reads: Vec<Vec<String>>,
     /// A judge's turn, kept until the event that records it can be written.
@@ -735,6 +760,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             fresh: false,
             role: String::new(),
             spawner: None,
+            inbox: None,
+            on_signal: None,
+            seen: None,
             rounds: vec![],
             round_measures: vec![],
             skew_ms: 0,
@@ -849,6 +877,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.spawner = Some(s);
     }
 
+    /// Where the signals this run waits for arrive, and where its own `emit`
+    /// steps leave theirs.
+    pub fn inbox(&mut self, i: Arc<dyn crate::inbox::Inbox + 'a>) {
+        self.inbox = Some(i);
+    }
+
+    /// What is told when this run's `emit` steps leave a signal in the inbox.
+    pub fn on_signal(&mut self, f: SignalWatcher<'a>) {
+        self.on_signal = Some(f);
+    }
+
+    /// What the `watch` workflows have seen, kept between their runs.
+    pub fn seen(&mut self, s: Arc<dyn crate::events::Seen + 'a>) {
+        self.seen = Some(s);
+    }
+
     fn worker<'w>(&self, host: &'w mut (dyn Host + 'w)) -> Runtime<'a, 'w> {
         Runtime {
             file: self.file,
@@ -880,6 +924,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             fresh: false,
             role: self.role.clone(),
             spawner: self.spawner.clone(),
+            inbox: self.inbox.clone(),
+            on_signal: self.on_signal.clone(),
+            seen: self.seen.clone(),
             rounds: self.rounds.clone(),
             round_measures: self.round_measures.clone(),
             round_reads: self.round_reads.clone(),
@@ -2636,10 +2683,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                 }
                 Step::Emit(em) => {
-                    let signal = self
-                        .file
-                        .signal(&em.signal)
-                        .expect("checked at compile time");
                     let a = format!("{addr}.{}{idx}", em.num);
                     let p = format!("{path}/{}{idx}", em.signal);
                     if self.journal.recorded(&a, "signal.emitted", 0).is_some() {
@@ -2647,45 +2690,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.stop_here()?;
                     let v = self.ev(&em.value)?;
-                    conform(&v, &signal.ty, self.file)
-                        .map_err(|m| Stop::Failed(format!("`emit {}`: {m}", em.signal)))?;
-                    let place: String = a
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
-                    // Each workflow that listens begins a run of its own, as
-                    // the role it listens as, with the signal as its input.
-                    let mut begun = vec![];
-                    for (w, listen) in self.file.listeners(&em.signal) {
-                        let name: String = w
-                            .name
-                            .chars()
-                            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                            .collect();
-                        let req = Spawn {
-                            id: format!("{}-{place}-{name}", self.run_id),
-                            workflow: w.name.clone(),
-                            inputs: json!({w.params[0].name.clone(): v}),
-                            role: listen.role.clone(),
-                            origin: json!({"run": self.run_id, "step": a, "signal": em.signal}),
-                        };
-                        let res = match &self.spawner {
-                            Some(begin) => begin(&req),
-                            None => Err("nothing here can begin the runs that listen".to_string()),
-                        };
-                        if let Err(m) = res {
-                            return Err(Stop::Failed(format!("`emit {}`: {m}", em.signal)));
-                        }
-                        begun.push(json!({"workflow": req.workflow, "run": req.id}));
-                    }
-                    self.emit(
+                    self.send_signal(&a, &p, &em.signal, v, em.def)?;
+                }
+                Step::WaitSignal(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let p = format!("{path}/{}{idx}", w.out_name);
+                    let got = self.await_signal(
                         &a,
                         &p,
-                        "signal.emitted",
                         0,
-                        json!({"signal": em.signal, "value": v, "begun": begun, "def": em.def}),
-                    );
+                        &SigWait {
+                            signal: Some(&w.signal),
+                            bind: &w.out_name,
+                            cond: w.cond.as_ref(),
+                            within_ms: expr::duration_ms(&w.timeout).unwrap_or(0) as u64,
+                            for_text: &w.timeout,
+                            def: w.def,
+                            follow: false,
+                        },
+                    )?;
+                    self.bind(&w.out_name, got.unwrap_or(Value::Null));
                 }
+                Step::Follow(f) => self.follow(f, addr, path, idx)?,
+                Step::Watch(w) => self.watch(w, addr, path, idx)?,
                 Step::Task(t) => self.task(t, addr, path, idx)?,
                 Step::Workflow(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
@@ -6675,6 +6702,452 @@ impl<'a, 'h> Runtime<'a, 'h> {
     fn task_failed(&mut self, a: &str, p: &str, reason: &str) -> R<()> {
         self.emit(a, p, "task.failed", 0, json!({"reason": reason}));
         Err(Stop::Failed(format!("{p}: {reason}")))
+    }
+
+    /// `emit`, and what a `watch` does for each item: tells the signal to
+    /// whoever may take it. It is kept in the inbox for the runs that wait
+    /// for it (under an id made from this step, so a step played again leaves
+    /// it once); each workflow that listens begins a run of its own, as the
+    /// role it listens as, unless its `skip` says this signal is not worth
+    /// one, or it gathers signals (its runs are begun later, from the inbox).
+    fn send_signal(
+        &mut self,
+        a: &str,
+        p: &str,
+        name: &str,
+        v: Value,
+        def: u32,
+    ) -> R<()> {
+        if self.journal.recorded(a, "signal.emitted", 0).is_some() {
+            return Ok(());
+        }
+        let signal = self.file.signal(name).expect("checked at compile time");
+        conform(&v, &signal.ty, self.file)
+            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+        let place: String = a
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        if let Some(inbox) = self.inbox.clone() {
+            let id = format!("{}-{place}", self.run_id);
+            let sig = crate::inbox::signal_for(
+                self.file,
+                name,
+                &v,
+                &id,
+                &self.run_id,
+                now_ms() + self.skew_ms,
+            )
+            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            let fresh = inbox
+                .put(&sig)
+                .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            if let (true, Some(told)) = (fresh, &self.on_signal) {
+                told(&sig);
+            }
+        }
+        let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
+        for (w, listen) in self.file.listeners(name) {
+            if let Some((bound, cond, src)) = &listen.skip {
+                if crate::events::skips(self.file, bound, cond, src, &v)
+                    .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?
+                {
+                    skipped.push(w.name.clone());
+                    continue;
+                }
+            }
+            if listen.gather.is_some() {
+                gathered.push(w.name.clone());
+                continue;
+            }
+            let wname: String = w
+                .name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect();
+            let req = Spawn {
+                id: format!("{}-{place}-{wname}", self.run_id),
+                workflow: w.name.clone(),
+                inputs: json!({w.params[0].name.clone(): v}),
+                role: listen.role.clone(),
+                origin: json!({"run": self.run_id, "step": a, "signal": name}),
+            };
+            let res = match &self.spawner {
+                Some(begin) => begin(&req),
+                None => Err("nothing here can begin the runs that listen".to_string()),
+            };
+            if let Err(m) = res {
+                return Err(Stop::Failed(format!("`emit {name}`: {m}")));
+            }
+            begun.push(json!({"workflow": req.workflow, "run": req.id}));
+        }
+        self.emit(
+            a,
+            p,
+            "signal.emitted",
+            0,
+            json!({"signal": name, "value": v, "begun": begun, "skipped": skipped,
+                   "gathered": gathered, "def": def}),
+        );
+        Ok(())
+    }
+
+    /// What a wait for a signal may be told about the signals that are its
+    /// own without playing the run: the fields its `where` says equal a value
+    /// the run has (`reply.thread == tid`), as texts. Anything else is left to
+    /// the `where` itself.
+    fn hints(&mut self, cond: Option<&Expr>, bind: &str) -> Value {
+        fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+            match e {
+                Expr::Binary(l, "&&", r) => {
+                    conjuncts(l, out);
+                    conjuncts(r, out);
+                }
+                other => out.push(other),
+            }
+        }
+        let mut hints = serde_json::Map::new();
+        let Some(cond) = cond else {
+            return Value::Object(hints);
+        };
+        let mut list = vec![];
+        conjuncts(cond, &mut list);
+        for c in list {
+            let Expr::Binary(l, "==", r) = c else { continue };
+            let side = |x: &Expr| match x {
+                Expr::Field(o, f) if matches!(&**o, Expr::Var(v) if v == bind) => Some(f.clone()),
+                _ => None,
+            };
+            let (field, other) = match (side(l), side(r)) {
+                (Some(f), None) => (f, &**r),
+                (None, Some(f)) => (f, &**l),
+                _ => continue,
+            };
+            let mut names = vec![];
+            expr::reads(other, &mut vec![], &mut names);
+            if names.iter().any(|n| n == bind) {
+                continue;
+            }
+            if let Some(t) = self.eval(other).ok().as_ref().and_then(crate::inbox::key_text) {
+                hints.insert(field, Value::String(t));
+            }
+        }
+        Value::Object(hints)
+    }
+
+    /// Waits for a signal of the run's own, or for a time. The wait is on the
+    /// journal as it begins (`signal.waiting`: what for, what the engine may
+    /// match without playing the run, until when) and as it ends
+    /// (`signal.received`, with the signal whole, or `signal.timeout`). A run
+    /// that is played again reads the end back from its journal, whatever the
+    /// inbox holds now. Parked, no process holds it: whoever plays it next
+    /// looks in the inbox again.
+    fn await_signal(
+        &mut self,
+        a: &str,
+        p: &str,
+        round: u32,
+        w: &SigWait,
+    ) -> R<Option<Value>> {
+        if let Some(got) = self.journal.recorded(a, "signal.received", round) {
+            return Ok(Some(got["data"]["value"].clone()));
+        }
+        if self.journal.recorded(a, "signal.timeout", round).is_some() {
+            return Ok(None);
+        }
+        self.stop_here()?;
+        let hints = match w.signal {
+            Some(_) => self.hints(w.cond, w.bind),
+            None => Value::Null,
+        };
+        self.emit(
+            a,
+            p,
+            "signal.waiting",
+            round,
+            json!({"signal": w.signal, "match": hints, "for": w.for_text, "round": round,
+                   "until": now_ms() + self.skew_ms + w.within_ms, "follow": w.follow,
+                   "def": w.def}),
+        );
+        let waiting = self
+            .journal
+            .recorded(a, "signal.waiting", round)
+            .map(|e| e["data"].clone())
+            .unwrap_or(Value::Null);
+        let until = waiting["until"].as_u64().unwrap_or(0);
+        if let (Some(name), Some(inbox)) = (w.signal, self.inbox.clone()) {
+            let since = self
+                .journal
+                .with(|j| j.events.first().and_then(|e| e["ts"].as_u64()))
+                .unwrap_or(0);
+            let _one_at_a_time = CLAIM.lock().unwrap_or_else(|e| e.into_inner());
+            let taken = self.journal.with(|j| crate::inbox::taken(&j.events));
+            let list = inbox
+                .list(name, since, until, &taken)
+                .map_err(|m| Stop::Failed(format!("`wait for signal {name}`: {m}")))?;
+            for s in list {
+                if !s.fits(&waiting["match"]) {
+                    continue;
+                }
+                if let Some(cond) = w.cond {
+                    self.scopes
+                        .push(HashMap::from([(w.bind.to_string(), s.value.clone())]));
+                    let r = self.eval(cond);
+                    self.scopes.pop();
+                    match r {
+                        Ok(Value::Bool(true)) => {}
+                        Ok(Value::Bool(false)) => continue,
+                        Ok(v) => {
+                            return Err(Stop::Failed(format!(
+                                "`where` of a wait for `{name}` is {v}, not true or false"
+                            )))
+                        }
+                        Err(m) => {
+                            return Err(Stop::Failed(format!(
+                                "`where` of a wait for `{name}`: {m}"
+                            )))
+                        }
+                    }
+                }
+                // This line is what makes the signal this run's: from here the
+                // journal answers, not the inbox.
+                self.emit(
+                    a,
+                    p,
+                    "signal.received",
+                    round,
+                    json!({"signal": s.name, "id": s.id, "value": s.value, "at": s.at,
+                           "by": s.by, "round": round, "def": w.def}),
+                );
+                return Ok(Some(s.value));
+            }
+        }
+        if now_ms() + self.skew_ms >= until {
+            self.emit(
+                a,
+                p,
+                "signal.timeout",
+                round,
+                json!({"after": w.for_text, "round": round, "def": w.def}),
+            );
+            return Ok(None);
+        }
+        Err(Stop::Waiting)
+    }
+
+    /// `follow`: looks with a tool, and looks again after each interval (or
+    /// at once, when a signal that fits comes), until the condition holds or
+    /// the time is up. Each look is a `call`, so it is recorded and played
+    /// back like one.
+    fn follow(&mut self, f: &'a Follow, addr: &str, path: &str, idx: &str) -> R<()> {
+        let a = format!("{addr}.{}{idx}", f.num);
+        let at = format!("{addr}{idx}");
+        let p = format!("{path}/follow{idx}");
+        let Some(Step::Call(look)) = f.look.first() else {
+            return Err(Stop::Failed("a `follow` looks with a call".into()));
+        };
+        if let Some(done) = self.journal.recorded(&a, "follow.done", 0) {
+            self.bind(&look.out_name, done["data"]["value"].clone());
+            return Ok(());
+        }
+        self.stop_here()?;
+        let every = expr::duration_ms(&f.every).unwrap_or(0) as u64;
+        let within = expr::duration_ms(&f.within).unwrap_or(0) as u64;
+        self.emit(
+            &a,
+            &p,
+            "follow.started",
+            0,
+            json!({"tool": look.tool, "every": f.every, "for": f.within, "until": f.until_src,
+                   "wake": f.wake.as_ref().map(|w| w.signal.clone()),
+                   "deadline": now_ms() + self.skew_ms + within, "def": f.def}),
+        );
+        let deadline = self
+            .journal
+            .recorded(&a, "follow.started", 0)
+            .and_then(|e| e["data"]["deadline"].as_u64())
+            .unwrap_or(0);
+        let mut round: u32 = 0;
+        let (reason, value) = loop {
+            self.stop_here()?;
+            let ridx = format!("{idx}[{round}]");
+            self.steps(&f.look, addr, path, &ridx)?;
+            let value = self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|s| s.get(&look.out_name).cloned())
+                .unwrap_or(Value::Null);
+            let held = match self.journal.recorded(&at, "follow.looked", round) {
+                Some(ev) => ev["data"]["held"] == true,
+                None => match self.ev(&f.until)? {
+                    Value::Bool(b) => b,
+                    v => {
+                        return Err(Stop::Failed(format!(
+                            "`until {}` is {v}, not true or false",
+                            f.until_src
+                        )))
+                    }
+                },
+            };
+            let past = now_ms() + self.skew_ms >= deadline;
+            let body = !held && !past;
+            self.emit(
+                &at,
+                &p,
+                "follow.looked",
+                round,
+                json!({"seq": f.num, "round": round + 1, "held": held, "body": body,
+                       "value": value, "def": f.def}),
+            );
+            if held || past {
+                break (if held { "until" } else { "deadline" }, value);
+            }
+            if !f.steps.is_empty() {
+                self.scopes.push(HashMap::new());
+                let r = self.steps(&f.steps, addr, path, &ridx);
+                self.scopes.pop();
+                r?;
+            }
+            // The pause: until the next look, or the signal that fits.
+            let left = deadline.saturating_sub(now_ms() + self.skew_ms);
+            let wake = f.wake.as_ref();
+            self.await_signal(
+                &a,
+                &p,
+                round,
+                &SigWait {
+                    signal: wake.map(|w| w.signal.as_str()),
+                    bind: wake.map(|w| w.bind.as_str()).unwrap_or(""),
+                    cond: wake.and_then(|w| w.cond.as_ref()),
+                    within_ms: every.min(left),
+                    for_text: &f.every,
+                    def: f.def,
+                    follow: true,
+                },
+            )?;
+            round += 1;
+        };
+        self.emit(
+            &a,
+            &p,
+            "follow.done",
+            0,
+            json!({"reason": reason, "looks": round + 1, "value": value, "def": f.def}),
+        );
+        self.bind(&look.out_name, value);
+        Ok(())
+    }
+
+    /// What a top-level `watch` plays on its schedule: look with the tool,
+    /// compare the items by key with those the engine has seen, emit a signal
+    /// for each new one. What is to be told, and what is seen after it, is
+    /// written on the journal before anything is emitted or kept, so that a
+    /// run that dies half way tells each item once, and keeps what it saw.
+    fn watch(&mut self, w: &'a Watch, addr: &str, path: &str, idx: &str) -> R<()> {
+        let a = format!("{addr}.{}{idx}", w.num);
+        let p = format!("{path}/watch{idx}");
+        if let Some(done) = self.journal.recorded(&a, "watch.done", 0) {
+            self.bind("sent", done["data"]["sent"].clone());
+            return Ok(());
+        }
+        self.steps(&w.look, addr, path, idx)?;
+        let items = match self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|s| s.get("seen_now").cloned())
+        {
+            Some(Value::Array(v)) => v,
+            _ => vec![],
+        };
+        let store = self.seen.clone().ok_or_else(|| {
+            Stop::Failed("nothing here keeps what a `watch` has seen".to_string())
+        })?;
+        let looked = match self.journal.recorded(&a, "watch.looked", 0) {
+            Some(ev) => ev["data"].clone(),
+            None => {
+                self.stop_here()?;
+                let known = store
+                    .get(&w.name)
+                    .map_err(|m| Stop::Failed(format!("`watch`: {m}")))?;
+                let first = known.is_none();
+                let known = known.unwrap_or_default();
+                let mut delta = serde_json::Map::new();
+                let mut told = vec![];
+                for item in &items {
+                    self.scopes
+                        .push(HashMap::from([(w.item.clone(), item.clone())]));
+                    let key = self.eval(&w.key);
+                    self.scopes.pop();
+                    let key = key
+                        .map_err(|m| Stop::Failed(format!("`by {}`: {m}", w.key_src)))
+                        .and_then(|k| {
+                            crate::inbox::key_text(&k).ok_or_else(|| {
+                                Stop::Failed(format!(
+                                    "`by {}` is {k}, which is not a text or a number",
+                                    w.key_src
+                                ))
+                            })
+                        })?;
+                    if delta.contains_key(&key) {
+                        continue;
+                    }
+                    let hash = crate::events::hash_of(item);
+                    let why = match known.get(&key) {
+                        None => "new",
+                        Some(h) if *h != hash && w.changed => "changed",
+                        Some(_) => continue,
+                    };
+                    delta.insert(key.clone(), json!(hash));
+                    if !first || w.from_start {
+                        told.push(json!({"key": key, "why": why, "item": item}));
+                    }
+                }
+                self.emit(
+                    &a,
+                    &p,
+                    "watch.looked",
+                    0,
+                    json!({"first": first, "items": items.len(), "told": told, "delta": delta,
+                           "def": w.def}),
+                );
+                self.journal
+                    .recorded(&a, "watch.looked", 0)
+                    .map(|e| e["data"].clone())
+                    .unwrap_or(Value::Null)
+            }
+        };
+        // What was seen is kept from the journal, so that it is the same
+        // whenever this is played, and only ever added to.
+        let mut known = store
+            .get(&w.name)
+            .map_err(|m| Stop::Failed(format!("`watch`: {m}")))?
+            .unwrap_or_default();
+        if let Some(delta) = looked["delta"].as_object() {
+            for (k, h) in delta {
+                known.insert(k.clone(), h.as_str().unwrap_or("").to_string());
+            }
+        }
+        store
+            .put(&w.name, &known)
+            .map_err(|m| Stop::Failed(format!("`watch`: {m}")))?;
+        let told = looked["told"].as_array().cloned().unwrap_or_default();
+        for (i, t) in told.iter().enumerate() {
+            let ai = format!("{a}[{i}]");
+            if self.journal.recorded(&ai, "signal.emitted", 0).is_some() {
+                continue;
+            }
+            self.stop_here()?;
+            self.scopes
+                .push(HashMap::from([(w.item.clone(), t["item"].clone())]));
+            let v = self.ev(&w.value);
+            self.scopes.pop();
+            self.send_signal(&ai, &format!("{p}[{i}]"), &w.signal, v?, w.def)?;
+        }
+        self.emit(&a, &p, "watch.done", 0, json!({"sent": told.len(), "def": w.def}));
+        self.bind("sent", json!(told.len()));
+        Ok(())
     }
 
     /// A step a human performs: it has its place in the order like any other.

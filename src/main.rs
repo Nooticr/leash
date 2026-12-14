@@ -79,13 +79,16 @@ const USAGE: &str = "spina: a workflow language for agents
   spina tools check <program>            has a locked tool changed on its server?
   spina schedule <program>               when each scheduled workflow begins next
   spina team   <program> [--runs DIR]    the team's goal, figures, targets and runs
-  spina emit   <program> <signal> --as ROLE [--value JSON] [--runs DIR]
+  spina emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
+                                         say from outside that something happened: it begins what
+                                         listens and wakes the runs waiting for it
+  spina tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
+                                         (`spina serve` does it by itself)
   spina notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
   spina carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
-                                         say from outside that something happened
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
 Keys and addresses kept in variables come from the environment, from a `.env`
@@ -227,6 +230,7 @@ fn real_main() -> i32 {
                 | "emit"
                 | "notes"
                 | "carried"
+                | "tick"
         )
     );
     let tools_cmd = pos.first().is_some_and(|c| c == "tools");
@@ -304,6 +308,7 @@ fn real_main() -> i32 {
                 }
             })
         }
+        Some("tick") if pos.len() == 2 => cmd_tick(&pos[1], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
         Some("lsp") if pos.len() == 1 => spina::lsp::serve().map(|_| 0),
@@ -823,8 +828,61 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     }
 }
 
+/// Begins a run as a process of its own, beside the journals in `runs`: what
+/// a spawn, a signal and a gathered batch do on the command line. A run whose
+/// journal already holds its first line is begun already.
+fn begin_process(
+    program: &str,
+    runs: &std::path::Path,
+    env_file: Option<&String>,
+    req: &spina::runtime::Spawn,
+) -> Result<(), String> {
+    let journal = runs.join(format!("{}.jsonl", req.id));
+    if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
+    let mut args = vec![
+        "run".to_string(),
+        program.to_string(),
+        "--workflow".into(),
+        req.workflow.clone(),
+        "--as".into(),
+        req.role.clone(),
+        "--input".into(),
+        req.inputs.to_string(),
+        "--journal".into(),
+        journal.to_string_lossy().to_string(),
+        "--origin".into(),
+        req.origin.to_string(),
+    ];
+    if let Some(f) = env_file {
+        args.extend(["--env-file".to_string(), f.clone()]);
+    }
+    detached(&args, &journal.with_extension("log").to_string_lossy())?;
+    println!("began {} as {}: {}", req.workflow, req.role, journal.display());
+    Ok(())
+}
+
+/// Plays a parked run again, in a process of its own: `spina run <program>
+/// --journal <journal>` goes on from its journal.
+fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> Result<(), String> {
+    let mut args = vec![
+        "run".to_string(),
+        program.to_string(),
+        "--journal".into(),
+        journal.to_string_lossy().to_string(),
+    ];
+    if let Some(f) = env_file {
+        args.extend(["--env-file".to_string(), f.clone()]);
+    }
+    detached(&args, &journal.with_extension("wake.log").to_string_lossy())
+}
+
 /// `spina emit <program> <signal>`: says from outside that something
-/// happened; every workflow that listens begins a run of its own.
+/// happened. The signal is kept in `runs/signals/` first, so that nothing
+/// that goes wrong after loses it. Every workflow that listens begins a run
+/// of its own (or gathers it), and every run that waits for it is woken.
+/// `--id` is the sender's own name for the event: the same id is one signal.
 fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let by = flags
@@ -839,36 +897,71 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     spina::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
-    let begun = spina::signal_from_outside(&program, signal, &value, by)?;
-    if begun.is_empty() {
-        println!("signal {signal}: nobody listens");
+    let dir = std::path::Path::new(runs);
+    let env_file = flags.get("env-file");
+    let got = spina::receive_signal(
+        &program,
+        dir,
+        signal,
+        &value,
+        by,
+        flags.get("id").map(String::as_str),
+    )?;
+    if got.duplicate {
+        println!("signal {signal} ({}): already received", got.signal.id);
     }
-    for req in begun {
-        let journal = std::path::Path::new(runs).join(format!("{}.jsonl", req.id));
-        let mut args = vec![
-            "run".to_string(),
-            path.to_string(),
-            "--workflow".into(),
-            req.workflow.clone(),
-            "--as".into(),
-            req.role.clone(),
-            "--input".into(),
-            req.inputs.to_string(),
-            "--journal".into(),
-            journal.to_string_lossy().to_string(),
-            "--origin".into(),
-            req.origin.to_string(),
-        ];
-        if let Some(f) = flags.get("env-file") {
-            args.extend(["--env-file".to_string(), f.clone()]);
+    for waiting in &got.waiting {
+        wake(waiting, path, env_file)?;
+        println!("woke the run waiting for it: {}", waiting.display());
+    }
+    for w in &got.skipped {
+        println!("{w}: skipped, its `skip` holds for this signal");
+    }
+    for w in &got.gathered {
+        println!("{w}: kept to be gathered; `spina tick` or `spina serve` begins the run when its window ends");
+    }
+    if got.begun.is_empty() && got.waiting.is_empty() && got.gathered.is_empty() && !got.duplicate
+    {
+        println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it");
+    }
+    for req in &got.begun {
+        begin_process(path, dir, env_file, req)?;
+    }
+    // A gathering listener whose window is already over begins now.
+    tick_now(&program, path, dir, env_file)?;
+    Ok(0)
+}
+
+fn tick_now(
+    program: &Program,
+    path: &str,
+    runs: &std::path::Path,
+    env_file: Option<&String>,
+) -> Result<Vec<String>, String> {
+    spina::events::tick(program, runs, spina::inbox::now_ms(), &|req| {
+        begin_process(path, runs, env_file, req)
+    })
+}
+
+/// `spina tick <program>`: looks at the signals that are gathered, and begins
+/// the runs whose window is over (and that the hour's cap allows).
+fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let dir = std::path::Path::new(runs);
+    let begun = tick_now(&program, path, dir, flags.get("env-file"))?;
+    if begun.is_empty() {
+        println!("nothing to begin");
+    }
+    for held in spina::events::held(&program, dir, spina::inbox::now_ms()) {
+        if held["waiting"].as_u64().unwrap_or(0) > 0 {
+            println!(
+                "{}: {} signal(s) of {} waiting for their window or for the hour's cap",
+                held["workflow"].as_str().unwrap_or(""),
+                held["waiting"],
+                held["signal"].as_str().unwrap_or("")
+            );
         }
-        detached(&args, &journal.with_extension("log").to_string_lossy())?;
-        println!(
-            "began {} as {}: {}",
-            req.workflow,
-            req.role,
-            journal.display()
-        );
     }
     Ok(0)
 }
@@ -2009,6 +2102,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         let program_path = program_path.clone();
         let env_file = env_file.clone();
         let board = spina::board::FileBoard(beside.join("board.json"));
+        let (signal_dir, signal_program_path, signal_env) =
+            (beside.clone(), program_path.clone(), env_file.clone());
         let seen = view.clone();
         let mut engine = Engine::live(&program)
             .print_events(!quiet && !tree)
@@ -2022,6 +2117,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 }
             })
             .board(board)
+            .on_signal(move |sig| {
+                // What this run emits wakes the runs that wait for it, each in
+                // a process of its own, and begins what was gathered once its
+                // window is over.
+                for waiting in spina::inbox::waiting_for(&signal_dir, sig) {
+                    let _ = wake(&waiting, &signal_program_path, signal_env.as_ref());
+                }
+                if let Ok(p) = load(&signal_program_path) {
+                    let _ = tick_now(&p, &signal_program_path, &signal_dir, signal_env.as_ref());
+                }
+            })
             .on_spawn(move |req| {
                 let journal = beside.join(format!("{}.jsonl", req.id));
                 let mut args = vec![
@@ -2094,6 +2200,15 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             s.finish();
         }
         let run = run?;
+        // A signal that arrived while it walked to where it waits is taken
+        // now: nobody else is going to play it.
+        if let (Outcome::Waiting, true, Some(j)) =
+            (&run.outcome, run.pending.is_empty(), journal.as_deref())
+        {
+            if spina::signal_ready(j) && !tree {
+                continue;
+            }
+        }
         // A run that has ended is sent to the collector named: a trace of a
         // run still waiting on a person is sent when it ends.
         if let (Some(to), Some(j)) = (flags.get("trace"), journal.as_deref()) {
@@ -2197,7 +2312,41 @@ fn parked_until(journal: Option<&str>) -> Option<i64> {
         .and_then(|s| s["wakes_at"].as_i64())
 }
 
+/// What a run waiting for a signal says: which, until when.
+fn waiting_for_said(w: &Value) -> String {
+    let until = w["until"]
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_default();
+    let fits = match w["match"].as_object() {
+        Some(m) if !m.is_empty() => format!(
+            " ({})",
+            m.iter()
+                .map(|(k, v)| format!("{k} = {}", v.as_str().unwrap_or("")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        _ => String::new(),
+    };
+    match w["signal"].as_str() {
+        Some(s) => format!("waiting for signal {s}{fits} until {until}"),
+        None => format!("following: the next look at {until}"),
+    }
+}
+
 fn timer_said(journal: Option<&str>) -> String {
+    let waits = journal
+        .and_then(|j| spina::status(j).ok())
+        .and_then(|s| s["waits_for"].as_array().cloned())
+        .unwrap_or_default();
+    if let Some(first) = waits.first() {
+        return format!(
+            "{}; `spina emit` or `POST /signals` wakes it, `spina serve` looks at its time, or play it again with `spina run <program> --journal {}`",
+            waiting_for_said(first),
+            journal.unwrap_or("RUN.jsonl")
+        );
+    }
     match parked_until(journal) {
         Some(ms) => format!(
             "a `wait` until {}; `spina serve` goes on with it then, or play it again with `spina run <program> --journal {}`",
@@ -2667,6 +2816,9 @@ fn cmd_status(
     };
     if tree {
         if let Some(code) = status_tree(path, program, watch)? {
+            if let Ok(s) = spina::status(path) {
+                print_waits(&s);
+            }
             return Ok(code);
         }
         if watch || flags.get("view").is_some() {
@@ -2760,7 +2912,39 @@ fn cmd_status(
     for d in s["pending"].as_array().into_iter().flatten() {
         print_ask(d);
     }
+    print_waits(&s);
     Ok(0)
+}
+
+/// What a run waits for besides a person: a signal, until when; and the
+/// things it is following, each with its next look and its deadline.
+fn print_waits(s: &Value) {
+    let when = |v: &Value| {
+        v.as_i64()
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+            .unwrap_or_default()
+    };
+    for w in s["waits_for"].as_array().into_iter().flatten() {
+        if w["follow"] != true {
+            println!("{}", waiting_for_said(w));
+        }
+    }
+    for f in s["follows"].as_array().into_iter().flatten() {
+        let wake = f["wake"]
+            .as_str()
+            .map(|w| format!(", or when {w} comes"))
+            .unwrap_or_default();
+        println!(
+            "following with {} every {} until {} (look {}, next {}{wake}, gives up {})",
+            f["tool"].as_str().unwrap_or(""),
+            f["every"].as_str().unwrap_or(""),
+            f["until"].as_str().unwrap_or(""),
+            f["looks"],
+            when(&f["next_look"]),
+            when(&f["deadline"]),
+        );
+    }
 }
 
 /// The run as a tree, once or until it ends. `None`: its program is not

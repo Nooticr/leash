@@ -496,6 +496,17 @@ impl Step {
             Step::Say(s) => parts_mut(&mut s.text, &mut out),
             Step::Fail(parts, _) => parts_mut(parts, &mut out),
             Step::Emit(e) => out.push(&mut e.value),
+            Step::WaitSignal(w) => out.extend(w.cond.iter_mut()),
+            Step::Follow(f) => {
+                out.push(&mut f.until);
+                if let Some(w) = &mut f.wake {
+                    out.extend(w.cond.iter_mut());
+                }
+            }
+            Step::Watch(w) => {
+                out.push(&mut w.key);
+                out.push(&mut w.value);
+            }
             Step::Post(p) => out.push(&mut p.value),
             Step::Keep(k) => match &mut k.op {
                 KeepOp::Note { value, .. } => out.push(value),
@@ -530,6 +541,8 @@ impl Step {
             Step::For(f) => vec![&mut f.steps],
             Step::If(i) => vec![&mut i.then, &mut i.els],
             Step::Repeat(r) => vec![&mut r.steps],
+            Step::Follow(f) => vec![&mut f.look, &mut f.steps],
+            Step::Watch(w) => vec![&mut w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             _ => vec![],
         }
@@ -792,6 +805,16 @@ pub struct SignalDecl {
 pub struct Listen {
     pub signal: String,
     pub role: String,
+    /// `gather 2m`: the signals that arrive within this window of the first
+    /// one begin one run, which is given the list. As written.
+    pub gather: Option<String>,
+    /// `at most 6 per hour`: runs this listener may begin in an hour; what
+    /// arrives over it is gathered into the next.
+    pub cap: Option<i64>,
+    /// `skip r when r.stars >= 4`: signals it does not begin a run for, read
+    /// before any model is asked: the name the signal has there, the
+    /// condition, and its text.
+    pub skip: Option<(String, Expr, String)>,
     pub line: usize,
 }
 
@@ -840,6 +863,80 @@ pub struct Say {
 pub struct Wait {
     /// As written: `30s`, `5m`.
     pub time: String,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// `wait for signal customer_replied where reply.thread == tid timeout 3d ->
+/// reply`: the run waits, parked on its journal, for a signal that is its
+/// own, and goes on with the value (or none, when the time ran out).
+#[derive(Debug, Clone)]
+pub struct WaitSignal {
+    pub signal: String,
+    /// What makes a signal this run's: read with the signal's value named as
+    /// the step names its result (`reply`), and the run's own values.
+    pub cond: Option<Expr>,
+    pub cond_src: String,
+    /// As written: `3d`. A wait for a signal always has an end.
+    pub timeout: String,
+    /// The name given the value: the signal's type with `?`, none when the
+    /// time ran out.
+    pub out_name: String,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// `follow get_pr(id: pr.id) -> now: Pr every 30m for 2d until now.checks ==
+/// "green" wake on pr_updated as u where u.id == pr.id { ... }`: look at
+/// something with a tool, and look again, until a condition holds or the time
+/// is up.
+#[derive(Debug, Clone)]
+pub struct Follow {
+    /// The look: one `call`, a tool the engine calls itself.
+    pub look: Vec<Step>,
+    pub every: String,
+    /// How long it is followed, from the first look.
+    pub within: String,
+    pub until: Expr,
+    pub until_src: String,
+    pub wake: Option<FollowWake>,
+    /// Steps played after each look that did not end the follow.
+    pub steps: Vec<Step>,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+/// `wake on pr_updated as u where u.id == pr.id`: a signal that brings the
+/// next look forward.
+#[derive(Debug, Clone)]
+pub struct FollowWake {
+    pub signal: String,
+    pub bind: String,
+    pub cond: Option<Expr>,
+    pub cond_src: String,
+}
+
+/// `watch r in list_reviews() by r.id from now emit review_received(r)`, as
+/// the step of the workflow a top-level `watch` stands for: the engine calls
+/// the tool, compares the items by key with the keys it has seen, and
+/// emits a signal for each new one.
+#[derive(Debug, Clone)]
+pub struct Watch {
+    pub name: String,
+    pub item: String,
+    /// One `call`, binding the list of items under `item`'s plural.
+    pub look: Vec<Step>,
+    pub key: Expr,
+    pub key_src: String,
+    /// Items seen again with other content are told too.
+    pub changed: bool,
+    /// The first look tells every item, not only those that come after.
+    pub from_start: bool,
+    pub signal: String,
+    pub value: Expr,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -1333,6 +1430,12 @@ pub enum Step {
     Fail(Vec<Part>, usize),
     /// `emit signal(value)`: tells whoever listens that something happened.
     Emit(Emit),
+    /// `wait for signal name where ... timeout 3d -> reply`
+    WaitSignal(WaitSignal),
+    /// `follow tool(...) -> now: T every 30m for 2d until ... { ... }`
+    Follow(Follow),
+    /// What a top-level `watch` plays, on its schedule.
+    Watch(Watch),
     /// `post metric = value`: moves one of the team's figures.
     Post(Post),
     /// A note written, an item carried, deferred, closed or taken.
@@ -1350,6 +1453,8 @@ impl Step {
             Step::For(f) => vec![&f.steps],
             Step::If(i) => vec![&i.then, &i.els],
             Step::Repeat(r) => vec![&r.steps],
+            Step::Follow(f) => vec![&f.look, &f.steps],
+            Step::Watch(w) => vec![&w.look],
             Step::Parallel(steps, _) | Step::Seq(steps) => vec![steps],
             _ => vec![],
         }
@@ -1736,6 +1841,9 @@ pub enum TestStep {
     Answer(String, String, Option<Expr>),
     /// `later 49h`: when nobody answers, this much time goes by.
     Later(String),
+    /// `signal customer_replied(Reply { ... })`: while the run waits, this
+    /// signal arrives from outside.
+    Signal(String, Expr, usize),
     /// `cancel as owner "no longer needed"`: while the run waits, this role
     /// tells it to stop.
     Cancel(String, String),

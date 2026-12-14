@@ -368,7 +368,7 @@ fn named_seen(
             k >= 1
                 && matches!(
                     ident(toks.get(k - 1)).as_deref(),
-                    Some("run" | "call" | "spawn" | "start")
+                    Some("run" | "call" | "spawn" | "start" | "follow")
                 )
         };
         // The shape of an enum begins with a capital: before `=>` it is
@@ -1400,6 +1400,12 @@ impl<'s> Parser<'s> {
                 )
             {
                 f.workflows.push(self.main_block()?);
+            } else if self.is_kw("watch")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym(":"))
+            {
+                let w = self.watch(&f)?;
+                f.workflows.push(w);
             } else if self.is_kw("task") {
                 f.workflows.push(self.task_of_its_own()?);
             } else if self.is_kw("let") {
@@ -2260,6 +2266,13 @@ impl<'s> Parser<'s> {
                     }
                     _ => return Err(format!("line {l}: `later` takes a duration: 30m, 49h, 2d")),
                 }
+            } else if self.is_kw("signal") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                self.bump();
+                let name = self.ident()?;
+                self.expect_sym("(")?;
+                let value = self.expr()?;
+                self.expect_sym(")")?;
+                t.steps.push(TestStep::Signal(name, value, l));
             } else if self.is_kw("cancel") && matches!(self.peek_n(1), Tok::Ident(w) if w == "as") {
                 self.bump();
                 self.bump();
@@ -2297,7 +2310,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later`, `cancel as` and `expect`",
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later`, `signal`, `cancel as` and `expect`",
                 );
             }
         }
@@ -4053,6 +4066,130 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `watch r: Review in list_reviews() every 10m as owner by r.id changed
+    /// from now emit review_received(r)`: a workflow of its own, begun on
+    /// its schedule, whose one step looks with the tool, compares the items
+    /// with those it has seen and emits a signal for each new one.
+    fn watch(&mut self, f: &File) -> PResult<Workflow> {
+        let line = self.line();
+        let start = self.pos;
+        self.bump();
+        let item = self.ident()?;
+        self.expect_sym(":")?;
+        let item_ty = self.ty()?;
+        self.expect_kw("in")?;
+        let tool = self.ident()?;
+        let args = self.named_args()?;
+        let (mut every, mut role, mut key) = (None, None, None);
+        let (mut changed, mut from_start, mut said_from) = (false, false, false);
+        let mut emit = None;
+        loop {
+            if self.is_kw("every") && every.is_none() {
+                self.bump();
+                let Tok::Dur(d) = self.bump() else {
+                    return Err(format!("line {line}: `every` takes a duration: `every 10m`"));
+                };
+                every = Some(d);
+            } else if self.is_kw("as") && role.is_none() {
+                self.bump();
+                role = Some(self.ident()?);
+            } else if self.is_kw("by") && key.is_none() {
+                self.bump();
+                key = Some(self.expr_src()?);
+            } else if self.is_kw("changed") && !changed {
+                self.bump();
+                changed = true;
+            } else if self.is_kw("from") && !said_from {
+                self.bump();
+                said_from = true;
+                match self.ident()?.as_str() {
+                    "start" => from_start = true,
+                    "now" => {}
+                    _ => return Err(format!("line {line}: `from` is `from now` or `from start`")),
+                }
+            } else if self.is_kw("emit") && emit.is_none() {
+                self.bump();
+                let signal = self.ident()?;
+                self.expect_sym("(")?;
+                let value = self.expr()?;
+                self.expect_sym(")")?;
+                emit = Some((signal, value));
+            } else {
+                break;
+            }
+        }
+        let (Some(every), Some(role), Some((key, key_src)), Some((signal, value))) =
+            (every, role, key, emit)
+        else {
+            return Err(format!(
+                "line {line}: a `watch` says how often, as whom, by which key and what it emits: `watch r: Review in list_reviews() every 10m as owner by r.id emit review_received(r)`"
+            ));
+        };
+        if !crate::expr::duration_ms(&every).is_some_and(|ms| (60_000..=86_400_000).contains(&ms)) {
+            return Err(format!("line {line}: `every` takes from 1m to 1d (`every 10m`)"));
+        }
+        let mut name = format!("watch_{signal}");
+        let mut k = 1;
+        while f.workflows.iter().any(|w| w.name == name) {
+            k += 1;
+            name = format!("watch_{signal}_{k}");
+        }
+        let mut n = 0usize;
+        let look = vec![Step::Call(CallStep {
+            tool: tool.clone(),
+            args,
+            out_name: "seen_now".into(),
+            out_type: Type::List(Box::new(item_ty)),
+            line,
+            num: next_num(&mut n),
+            def: self.fingerprint(start),
+        })];
+        let def = self.fingerprint(start);
+        let watch = Step::Watch(Watch {
+            name: name.clone(),
+            item,
+            look,
+            key,
+            key_src,
+            changed,
+            from_start,
+            signal,
+            value,
+            line,
+            num: next_num(&mut n),
+            def,
+        });
+        let body = Body {
+            schedules: vec![Schedule {
+                when: When::Every(every),
+                zone: None,
+                role,
+                overlap: false,
+                inputs: vec![],
+                inputs_src: String::new(),
+                line,
+            }],
+            steps: vec![watch, Step::Return(Expr::Var("sent".into()), line)],
+            frame: def,
+            ..Default::default()
+        };
+        Ok(Workflow {
+            name,
+            params: vec![],
+            out_name: None,
+            out_type: Type::Int,
+            body,
+            line,
+            num: 0,
+            def,
+            frame: def,
+            from_task: false,
+            by_has_policy: false,
+            leans: vec![],
+            rests: vec![],
+        })
+    }
+
     fn schedule(&mut self) -> PResult<Schedule> {
         let line = self.line();
         self.bump();
@@ -4306,9 +4443,55 @@ impl<'s> Parser<'s> {
                 } else if self.eat_kw("signal") {
                     let signal = self.ident()?;
                     self.expect_kw("as")?;
+                    let role = self.ident()?;
+                    let (mut gather, mut cap, mut skip) = (None, None, None);
+                    // `gather 2m`, `at most 6 per hour`, `skip r when ...`,
+                    // in any order, each once.
+                    loop {
+                        if self.is_kw("gather") && gather.is_none() {
+                            self.bump();
+                            let Tok::Dur(d) = self.bump() else {
+                                return Err(format!(
+                                    "line {line}: `gather` takes a duration: `gather 2m`"
+                                ));
+                            };
+                            if !crate::expr::duration_ms(&d)
+                                .is_some_and(|ms| (1_000..=86_400_000).contains(&ms))
+                            {
+                                return Err(format!(
+                                    "line {line}: `gather` takes from 1s to 1d (`gather 2m`)"
+                                ));
+                            }
+                            gather = Some(d);
+                        } else if self.is_kw("at")
+                            && matches!(self.peek_n(1), Tok::Ident(k) if k == "most")
+                            && cap.is_none()
+                        {
+                            self.bump();
+                            self.bump();
+                            let n = self.int()?;
+                            if n < 1 || !self.eat_kw("per") || !self.eat_kw("hour") {
+                                return Err(format!(
+                                    "line {line}: `at most` takes a number of runs an hour, at least 1: `at most 6 per hour`"
+                                ));
+                            }
+                            cap = Some(n);
+                        } else if self.is_kw("skip") && skip.is_none() {
+                            self.bump();
+                            let name = self.ident()?;
+                            self.expect_kw("when")?;
+                            let (e, src) = self.expr_src()?;
+                            skip = Some((name, e, src));
+                        } else {
+                            break;
+                        }
+                    }
                     b.listens.push(Listen {
                         signal,
-                        role: self.ident()?,
+                        role,
+                        gather,
+                        cap,
+                        skip,
                         line,
                     });
                 } else {
@@ -4751,6 +4934,146 @@ impl<'s> Parser<'s> {
             };
             Ok(Step::Say(Say {
                 text,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("wait")
+            && matches!(self.peek_n(1), Tok::Ident(k) if k == "for")
+            && matches!(self.peek_n(2), Tok::Ident(k) if k == "signal")
+        {
+            let start = self.pos;
+            self.bump();
+            self.bump();
+            self.bump();
+            let signal = self.ident()?;
+            let (cond, cond_src) = if self.eat_kw("where") {
+                let (e, src) = self.expr_src()?;
+                (Some(e), src)
+            } else {
+                (None, String::new())
+            };
+            let timeout = if self.eat_kw("timeout") {
+                match self.bump() {
+                    Tok::Dur(d) => d,
+                    _ => return Err(format!("line {line}: `timeout` takes a duration: `timeout 3d`")),
+                }
+            } else {
+                return Err(format!(
+                    "line {line}: a wait for a signal has an end, so that the run is never left waiting for ever: `wait for signal {signal} timeout 3d -> reply`"
+                ));
+            };
+            if !crate::expr::duration_ms(&timeout)
+                .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
+            {
+                return Err(format!(
+                    "line {line}: `timeout` takes from 1s to 90 days (30s, 5m, 1h, 3d)"
+                ));
+            }
+            self.expect_sym("->")?;
+            let out_name = self.ident()?;
+            Ok(Step::WaitSignal(WaitSignal {
+                signal,
+                cond,
+                cond_src,
+                timeout,
+                out_name,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("follow")
+            && matches!(self.peek_n(1), Tok::Ident(_))
+            && matches!(self.peek_n(2), Tok::Sym("("))
+        {
+            let start = self.pos;
+            self.bump();
+            let tool = self.ident()?;
+            let args = self.named_args()?;
+            self.expect_sym("->")?;
+            let out_name = self.ident()?;
+            self.expect_sym(":")?;
+            let out_type = self.ty()?;
+            let look = vec![Step::Call(CallStep {
+                tool,
+                args,
+                out_name,
+                out_type,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            })];
+            let (mut every, mut within, mut until) = (None, None, None);
+            let mut wake = None;
+            loop {
+                if self.is_kw("every") && every.is_none() {
+                    self.bump();
+                    let Tok::Dur(d) = self.bump() else {
+                        return Err(format!("line {line}: `every` takes a duration: `every 30m`"));
+                    };
+                    every = Some(d);
+                } else if self.is_kw("for") && within.is_none() {
+                    self.bump();
+                    let Tok::Dur(d) = self.bump() else {
+                        return Err(format!("line {line}: `for` takes a duration: `for 2d`"));
+                    };
+                    within = Some(d);
+                } else if self.is_kw("until") && until.is_none() {
+                    self.bump();
+                    until = Some(self.expr_src()?);
+                } else if self.is_kw("wake")
+                    && matches!(self.peek_n(1), Tok::Ident(k) if k == "on")
+                    && wake.is_none()
+                {
+                    self.bump();
+                    self.bump();
+                    let signal = self.ident()?;
+                    self.expect_kw("as")?;
+                    let bind = self.ident()?;
+                    let (cond, cond_src) = if self.eat_kw("where") {
+                        let (e, src) = self.expr_src()?;
+                        (Some(e), src)
+                    } else {
+                        (None, String::new())
+                    };
+                    wake = Some(FollowWake {
+                        signal,
+                        bind,
+                        cond,
+                        cond_src,
+                    });
+                } else {
+                    break;
+                }
+            }
+            let (Some(every), Some(within), Some((until, until_src))) = (every, within, until)
+            else {
+                return Err(format!(
+                    "line {line}: a `follow` says how often, for how long and until what: `follow get_pr(id: id) -> pr: Pr every 30m for 2d until pr.checks == \"green\"`"
+                ));
+            };
+            for (what, d) in [("every", &every), ("for", &within)] {
+                if !crate::expr::duration_ms(d)
+                    .is_some_and(|ms| (1_000..=90 * 86_400_000).contains(&ms))
+                {
+                    return Err(format!(
+                        "line {line}: `{what}` takes from 1s to 90 days (30m, 6h, 2d)"
+                    ));
+                }
+            }
+            let steps = if self.is_sym("{") {
+                self.block(n)?
+            } else {
+                vec![]
+            };
+            Ok(Step::Follow(Follow {
+                look,
+                every,
+                within,
+                until,
+                until_src,
+                wake,
+                steps,
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),

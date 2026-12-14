@@ -21,11 +21,13 @@ pub mod evaluate;
 pub mod expr;
 pub mod failure;
 pub mod files;
+pub mod events;
 pub mod flow;
 pub mod format;
 pub mod generic;
 pub mod host;
 pub mod hub;
+pub mod inbox;
 pub mod journal;
 pub mod lexer;
 pub mod link;
@@ -1229,11 +1231,14 @@ pub struct Engine<'a> {
     observers: Vec<Observer<'a>>,
     spawner: Option<runtime::Spawner<'a>>,
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
+    inbox: Option<std::sync::Arc<dyn inbox::Inbox + 'a>>,
+    on_signal: Option<runtime::SignalWatcher<'a>>,
+    seen: Option<std::sync::Arc<dyn events::Seen + 'a>>,
+    skew_ms: u64,
     origin: Value,
     halt: host::Halt,
     keep_version: bool,
     no_sleep: bool,
-    skew_ms: u64,
 }
 
 impl<'a> Engine<'a> {
@@ -1246,11 +1251,14 @@ impl<'a> Engine<'a> {
             observers: vec![],
             spawner: None,
             board: None,
+            inbox: None,
+            on_signal: None,
+            seen: None,
+            skew_ms: 0,
             origin: Value::Null,
             halt: Default::default(),
             keep_version: true,
             no_sleep: false,
-            skew_ms: 0,
         }
     }
 
@@ -1340,6 +1348,39 @@ impl<'a> Engine<'a> {
     /// a run keeps them in memory and nobody else sees them.
     pub fn board(mut self, b: impl board::Board + 'a) -> Self {
         self.board = Some(std::sync::Arc::new(b));
+        self
+    }
+
+    /// Where signals for waiting runs are kept (`wait for signal`, and what
+    /// `emit` leaves for them). The command line and the server keep them in
+    /// a folder beside the journals; without one given, a run with a journal
+    /// uses `signals/` beside it and a run with none keeps them in memory.
+    pub fn inbox(mut self, i: impl inbox::Inbox + 'a) -> Self {
+        self.inbox = Some(std::sync::Arc::new(i));
+        self
+    }
+
+    /// Told when an `emit` step of the run leaves a signal in the inbox: the
+    /// runs that wait for it can be played now, and the signals that are
+    /// gathered looked at. The server does so, and the command line; without
+    /// one, the runs take it when they are next played.
+    pub fn on_signal(mut self, f: impl Fn(&inbox::Signal) + Send + Sync + 'a) -> Self {
+        self.on_signal = Some(std::sync::Arc::new(f));
+        self
+    }
+
+    /// The engine's clock runs this far ahead of the machine's: for a test
+    /// or a simulation that plays a run as if days had gone by, with no one
+    /// waiting for them.
+    pub fn clock_ahead(mut self, ms: u64) -> Self {
+        self.skew_ms = ms;
+        self
+    }
+
+    /// Where what a `watch` has seen is kept: `watch/` beside the journal, or
+    /// memory when the run has none.
+    pub fn seen(mut self, s: impl events::Seen + 'a) -> Self {
+        self.seen = Some(std::sync::Arc::new(s));
         self
     }
 
@@ -1462,6 +1503,19 @@ impl<'a> Engine<'a> {
         }
         if let Some(b) = self.board {
             rt.board(b);
+        }
+        match (self.inbox, &self.journal) {
+            (Some(i), _) => rt.inbox(i),
+            (None, Some(j)) => rt.inbox(std::sync::Arc::new(inbox::FileInbox::beside(j))),
+            (None, None) => rt.inbox(std::sync::Arc::new(inbox::MemoryInbox::new())),
+        }
+        match (self.seen, &self.journal) {
+            (Some(s), _) => rt.seen(s),
+            (None, Some(j)) => rt.seen(std::sync::Arc::new(events::FileSeen::beside(j))),
+            (None, None) => rt.seen(std::sync::Arc::new(events::MemorySeen::new())),
+        }
+        if let Some(f) = self.on_signal {
+            rt.on_signal(f);
         }
         rt.origin = self.origin;
         rt.no_sleep = self.no_sleep;
@@ -1747,7 +1801,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
             "task.attempt_failed" => "retrying",
             "workflow.done" | "task.done" | "ask.done" => "done",
             "workflow.failed" | "task.failed" | "ask.rejected" => "failed",
-            "ask.waiting" => "waiting",
+            "ask.waiting" | "signal.waiting" => "waiting",
+            "signal.received" | "signal.timeout" | "follow.done" | "watch.done" => "done",
             _ => continue,
         };
         // By address: two steps can share a name (the same workflow run
@@ -1772,9 +1827,45 @@ pub fn status(journal: &str) -> Result<Value, String> {
         })
         .filter_map(|e| e["data"]["until"].as_u64())
         .min();
+    // A wait for a signal ends at the signal or at its time, whichever comes
+    // first: the time is when it is looked at again if nothing came.
+    let waits_for = inbox::open_waits(&j.events);
+    let wakes_at = wakes_at
+        .into_iter()
+        .chain(waits_for.iter().filter_map(|w| w["until"].as_u64()))
+        .min();
     if run == "running" && (!pending.is_empty() || wakes_at.is_some()) {
         run = "waiting";
     }
+    // What the run is following: each `follow` begun and not yet over.
+    let ended_now = matches!(run, "done" | "failed" | "cancelled");
+    let follows: Vec<Value> = if ended_now {
+        vec![]
+    } else {
+        j.events
+            .iter()
+            .filter(|e| e["kind"] == "follow.started")
+            .filter(|e| {
+                !j.events
+                    .iter()
+                    .any(|d| d["kind"] == "follow.done" && d["addr"] == e["addr"])
+            })
+            .map(|e| {
+                let looks = j
+                    .events
+                    .iter()
+                    .filter(|d| d["kind"] == "follow.looked" && d["path"] == e["path"])
+                    .count();
+                let next = waits_for.iter().find(|w| w["addr"] == e["addr"]);
+                json!({
+                    "step": e["path"], "addr": e["addr"], "tool": e["data"]["tool"],
+                    "every": e["data"]["every"], "until": e["data"]["until"],
+                    "deadline": e["data"]["deadline"], "wake": e["data"]["wake"],
+                    "looks": looks, "next_look": next.map(|w| w["until"].clone()),
+                })
+            })
+            .collect()
+    };
     if !held.is_null() && run != "done" && run != "failed" && run != "cancelled" {
         run = "held";
         reason = held;
@@ -1861,7 +1952,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
-        "pending": pending, "wakes_at": wakes_at, "output": output, "reason": reason,
+        "pending": pending, "wakes_at": wakes_at, "waits_for": waits_for,
+        "follows": follows, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
         "unchecked": unchecked,
     }))
@@ -2250,6 +2342,13 @@ pub fn signal_from_outside(
         .file
         .listeners(signal)
         .into_iter()
+        // What gathers is begun from the inbox, and what skips is not begun.
+        .filter(|(_, l)| l.gather.is_none())
+        .filter(|(_, l)| {
+            !l.skip.as_ref().is_some_and(|(bound, cond, src)| {
+                events::skips(&program.file, bound, cond, src, value).unwrap_or(false)
+            })
+        })
         .map(|(w, listen)| runtime::Spawn {
             id: format!("sig-{}-{stamp:x}{unique}-{}", plain(signal), plain(&w.name)),
             workflow: w.name.clone(),
@@ -2258,6 +2357,96 @@ pub fn signal_from_outside(
             origin: serde_json::json!({"signal": signal, "from": "outside", "by": by}),
         })
         .collect())
+}
+
+/// Whether a run waits for a signal that is already in the inbox beside its
+/// journal: it should be played now, not when its time comes.
+pub fn signal_ready(journal: &str) -> bool {
+    let Ok(j) = Journal::existing(journal) else {
+        return false;
+    };
+    inbox::ready(&j.events, &inbox::FileInbox::beside(journal))
+}
+
+/// What a signal from outside did when it arrived.
+#[derive(Debug)]
+pub struct Received {
+    pub signal: inbox::Signal,
+    /// A signal with this id had already arrived: this is a retry. Nothing
+    /// new was kept, and what it began or woke is as it was.
+    pub duplicate: bool,
+    /// The runs of the workflows that listen, to begin. Their ids come from
+    /// the signal's id, so a retry names the same runs.
+    pub begun: Vec<runtime::Spawn>,
+    /// The workflows whose `skip` said this signal is not for them.
+    pub skipped: Vec<String>,
+    /// The workflows that gather: the signal waits in the inbox for their
+    /// window, and `events::tick` begins the run.
+    pub gathered: Vec<String>,
+    /// The journals of runs that wait for this signal and have not taken it:
+    /// each is to be played now.
+    pub waiting: Vec<PathBuf>,
+}
+
+/// A signal from outside, kept for the runs that wait for it and told to the
+/// workflows that listen. `runs` is the folder of the journals: the signal is
+/// written in `runs/signals/` before anything else happens, so that whatever
+/// goes wrong next (the process dies, a run is busy), the signal is not lost
+/// and the next play of a waiting run takes it. `id` is the sender's own name
+/// for the event (a webhook's event id): the same id twice is one signal.
+/// Nothing is begun or played here: the caller does.
+pub fn receive_signal(
+    program: &Program,
+    runs: &Path,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+) -> Result<Received, String> {
+    let id = match id {
+        Some(i) if i.is_empty() || i.len() > 200 || i.chars().any(char::is_control) => {
+            return Err("the id of a signal is 1 to 200 characters, none of them a control".into())
+        }
+        Some(i) => i.to_string(),
+        None => inbox::fresh_id(signal),
+    };
+    let sig = inbox::signal_for(&program.file, signal, value, &id, by, inbox::now_ms())?;
+    use inbox::Inbox;
+    let kept = inbox::FileInbox(runs.join("signals")).put(&sig)?;
+    let plain = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    let hash = events::hash_of(&serde_json::json!(id));
+    let (mut begun, mut skipped, mut gathered) = (vec![], vec![], vec![]);
+    for (w, listen) in program.file.listeners(signal) {
+        if let Some((bound, cond, src)) = &listen.skip {
+            if events::skips(&program.file, bound, cond, src, value)? {
+                skipped.push(w.name.clone());
+                continue;
+            }
+        }
+        if listen.gather.is_some() {
+            gathered.push(w.name.clone());
+            continue;
+        }
+        begun.push(runtime::Spawn {
+            id: format!("sig-{}-{hash}-{}", plain(signal), plain(&w.name)),
+            workflow: w.name.clone(),
+            inputs: serde_json::json!({w.params[0].name.clone(): value}),
+            role: listen.role.clone(),
+            origin: serde_json::json!({"signal": signal, "from": "outside", "by": by}),
+        });
+    }
+    Ok(Received {
+        waiting: inbox::waiting_for(runs, &sig),
+        signal: sig,
+        duplicate: !kept,
+        begun,
+        skipped,
+        gathered,
+    })
 }
 
 /// Every `.spina` file under `dir`, but not in a folder that is a program of

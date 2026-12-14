@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 50] = [
+pub const EVENT_KINDS: [&str; 58] = [
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -88,6 +88,14 @@ pub const EVENT_KINDS: [&str; 50] = [
     "wait.done",
     "call.done",
     "signal.emitted",
+    "signal.waiting",
+    "signal.received",
+    "signal.timeout",
+    "follow.started",
+    "follow.looked",
+    "follow.done",
+    "watch.looked",
+    "watch.done",
     "metric.posted",
     "note.written",
     "queue.put",
@@ -1048,9 +1056,24 @@ impl<'a> Checker<'a> {
                         ),
                     );
                 }
-                // The signal is what the workflow is given.
+                // The signal is what the workflow is given: one, or the list of
+                // those gathered in a window.
+                let given = if l.gather.is_some() {
+                    Type::List(Box::new(sig.ty.clone()))
+                } else {
+                    sig.ty.clone()
+                };
                 match w.params.first() {
-                    Some(p) if p.ty == sig.ty => {}
+                    Some(p) if p.ty == given => {}
+                    _ if l.gather.is_some() => self.err(
+                        l.line,
+                        format!(
+                            "`{}` gathers `{}`: its first input must be the list of them, a {}",
+                            w.name,
+                            l.signal,
+                            crate::expr::type_name(&given)
+                        ),
+                    ),
                     _ => self.err(
                         l.line,
                         format!(
@@ -1060,6 +1083,15 @@ impl<'a> Checker<'a> {
                             crate::expr::type_name(&sig.ty)
                         ),
                     ),
+                }
+                if l.cap.is_some() && l.gather.is_none() {
+                    self.err(
+                        l.line,
+                        format!("`on signal {} ... at most N per hour`: what comes over the cap is gathered into the next run, so it needs `gather` (`gather 2m at most 6 per hour`)", l.signal),
+                    );
+                }
+                if let Some((bound, cond, _)) = &l.skip {
+                    self.names(cond, &vec![HashSet::from([bound.clone()])], &mut vec![], l.line);
                 }
                 if let Some(p) = w.params.iter().skip(1).find(|p| p.default.is_none()) {
                     self.err(
@@ -2218,6 +2250,8 @@ impl<'a> Checker<'a> {
                     Step::For(_)
                     | Step::If(_)
                     | Step::Repeat(_)
+                    | Step::Follow(_)
+                    | Step::Watch(_)
                     | Step::Parallel(..)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -2249,6 +2283,8 @@ impl<'a> Checker<'a> {
                     Step::For(_)
                     | Step::If(_)
                     | Step::Repeat(_)
+                    | Step::Follow(_)
+                    | Step::Watch(_)
                     | Step::Parallel(..)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -2348,6 +2384,9 @@ impl<'a> Checker<'a> {
                                 }
                             ),
                         )
+                    }
+                    TestStep::Signal(n, _, line) if self.f.signal(n).is_none() => {
+                        self.err(*line, format!("test \"{}\": no signal `{n}`", t.name))
                     }
                     TestStep::Cancel(role, _) => {
                         self.role(role, t.line);
@@ -2803,6 +2842,8 @@ impl<'a> Checker<'a> {
                     Step::For(_)
                     | Step::If(_)
                     | Step::Repeat(_)
+                    | Step::Follow(_)
+                    | Step::Watch(_)
                     | Step::Parallel(..)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -3059,6 +3100,60 @@ impl<'a> Checker<'a> {
                 }
                 Step::Say(say) => self.parts(&say.text, scopes, say.line),
                 Step::Wait(_) => {}
+                Step::WaitSignal(w) => {
+                    if self.f.signal(&w.signal).is_none() {
+                        let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                        self.err(
+                            w.line,
+                            format!("`wait for signal {}`: no signal of that name{hint}", w.signal),
+                        );
+                    }
+                    if let Some(c) = &w.cond {
+                        // The condition reads the signal under the name the
+                        // step gives its result, and what the run has.
+                        let mut inner = scopes.clone();
+                        inner.push(HashSet::from([w.out_name.clone()]));
+                        self.names(c, &inner, &mut vec![], w.line);
+                    }
+                    self.bind(scopes, &w.out_name, w.line);
+                }
+                Step::Follow(f) => {
+                    self.steps(&f.look, scopes, inh, true);
+                    self.names(&f.until, scopes, &mut vec![], f.line);
+                    if let Some(w) = &f.wake {
+                        if self.f.signal(&w.signal).is_none() {
+                            let hint =
+                                near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                            self.err(
+                                f.line,
+                                format!("`wake on {}`: no signal of that name{hint}", w.signal),
+                            );
+                        }
+                        if let Some(c) = &w.cond {
+                            let mut inner = scopes.clone();
+                            inner.push(HashSet::from([w.bind.clone()]));
+                            self.names(c, &inner, &mut vec![], f.line);
+                        }
+                    }
+                    scopes.push(HashSet::new());
+                    self.steps(&f.steps, scopes, inh, true);
+                    scopes.pop();
+                }
+                Step::Watch(w) => {
+                    self.steps(&w.look, scopes, inh, true);
+                    if self.f.signal(&w.signal).is_none() {
+                        let hint = near(&w.signal, self.f.signals.iter().map(|s| s.name.as_str()));
+                        self.err(
+                            w.line,
+                            format!("`emit {}`: no signal of that name{hint}", w.signal),
+                        );
+                    }
+                    let mut inner = scopes.clone();
+                    inner.push(HashSet::from([w.item.clone()]));
+                    self.names(&w.key, &inner, &mut vec![], w.line);
+                    self.names(&w.value, &inner, &mut vec![], w.line);
+                    self.bind(scopes, "sent", w.line);
+                }
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
                     if !self.tools.contains(c.tool.as_str()) {
@@ -4285,6 +4380,8 @@ impl<'a> Checker<'a> {
                     Step::For(_)
                     | Step::If(_)
                     | Step::Repeat(_)
+                    | Step::Follow(_)
+                    | Step::Watch(_)
                     | Step::Parallel(..)
                     | Step::Seq(_) => {
                         for b in s.blocks() {
@@ -4301,6 +4398,7 @@ impl<'a> Checker<'a> {
             for s in steps {
                 match s {
                     Step::Emit(e) => out.push(&e.signal),
+                    Step::Watch(w) => out.push(&w.signal),
                     Step::Workflow(w) => emitted(&w.body.steps, out),
                     _ => {
                         for b in s.blocks() {
