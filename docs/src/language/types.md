@@ -205,7 +205,9 @@ always there, and the compiler holds the line between the two:
   `.last` and `.sum`, which have no value on an empty list (or a sum too
   large to hold): `lines.last ?? 0`;
 - **`?.`** reads a field or a method if the value is there, and gives none if
-  it is not: `note?.upper` is a `Text?`;
+  it is not: `note?.upper` is a `Text?`. The compiler types `.first`, `.last`
+  and `.sum` as the plain type, so `?.` after them is refused; `??` after them
+  is what gives the value for an empty list;
 - **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
   inside `if note != none { … }`, in the `else` of `if note == none`, after
   an `if note == none { fail "…" }` or an `ensure note != none`, to the

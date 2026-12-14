@@ -112,6 +112,9 @@ holds.
   anyone: when its retries are spent and it says nothing more, the task
   fails with that reason, and the run tells whoever began it as for any
   failure.
+- `wait` and `backoff` are written only in a section for a kind
+  (`on fail transient { retry 3 backoff 2s }`); the plain `on fail` refuses
+  them.
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff). Each

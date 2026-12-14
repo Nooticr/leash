@@ -177,6 +177,9 @@ Five steps need no agent:
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
+`notify` is not a step: it is an action of a hook or an `on fail` ([§7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)). A
+step that tells someone is a `say`, or an `ask` that waits for them.
+
 A program is a directory with an entry file, `main.leash`. Every `.leash` file
 under that directory is part of it, imported or not; a folder that has a
 `main.leash` of its own is another program and is not read, nor are hidden
@@ -239,7 +242,8 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
   `model:`, once in the whole program: one of the catalogue by its path, or
   any model of the hub written out, `hub::text("owner/name", "q4_k_m")`
   ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), "Models by name"). No other value is named at the top: values live
-  inside workflows.
+  inside workflows. There is no `const`: a value the whole program shares is
+  an `fn` with no inputs, `fn vat_percent() -> Int = 20` ([§5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)).
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
   name, `run welcome(name, company) -> note`, from any workflow. Its agent is
   the one of the workflow that runs it, unless it says `by:` itself; its

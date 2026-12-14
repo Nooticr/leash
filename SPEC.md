@@ -98,6 +98,9 @@ Five steps need no agent:
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment (§6) |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
+`notify` is not a step: it is an action of a hook or an `on fail` (§7). A
+step that tells someone is a `say`, or an `ask` that waits for them.
+
 A program is a directory with an entry file, `main.leash`. Every `.leash` file
 under that directory is part of it, imported or not; a folder that has a
 `main.leash` of its own is another program and is not read, nor are hidden
@@ -160,7 +163,8 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
   `model:`, once in the whole program: one of the catalogue by its path, or
   any model of the hub written out, `hub::text("owner/name", "q4_k_m")`
   (§3, "Models by name"). No other value is named at the top: values live
-  inside workflows.
+  inside workflows. There is no `const`: a value the whole program shares is
+  an `fn` with no inputs, `fn vat_percent() -> Int = 20` (§5).
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
   name, `run welcome(name, company) -> note`, from any workflow. Its agent is
   the one of the workflow that runs it, unless it says `by:` itself; its
@@ -2259,6 +2263,15 @@ in, beside the field (the `description` of the shape it is held to), for every
 task that hands in that type: the prompt need not list the fields again. `//`
 is a comment for people and is told to no one.
 
+### Operators
+
+From loosest to tightest: `||`; `&&`; a comparison (`==`, `!=`, `<`, `<=`,
+`>`, `>=`); `??`; `+` and `-`; `*`, `/` and `%`; `!x` and `-x`; then `.`,
+`?.` and calls. So `a ?? 0 > 3` is `(a ?? 0) > 3`. An expression holds one
+comparison: `a < b < c` is refused; write `a < b && b < c`. `!`, `&&` and
+`||` take a `Bool` only; `not` and `and` are reserved words, not operators.
+Brackets group: `(a + b) * c`.
+
 ### A value that may not be there: `T?`
 
 ```
@@ -2282,7 +2295,9 @@ always there, and the compiler holds the line between the two:
   `.last` and `.sum`, which have no value on an empty list (or a sum too
   large to hold): `lines.last ?? 0`;
 - **`?.`** reads a field or a method if the value is there, and gives none if
-  it is not: `note?.upper` is a `Text?`;
+  it is not: `note?.upper` is a `Text?`. The compiler types `.first`, `.last`
+  and `.sum` as the plain type, so `?.` after them is refused; `??` after them
+  is what gives the value for an empty list;
 - **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
   inside `if note != none { … }`, in the `else` of `if note == none`, after
   an `if note == none { fail "…" }` or an `ensure note != none`, to the
@@ -3185,6 +3200,9 @@ holds.
   anyone: when its retries are spent and it says nothing more, the task
   fails with that reason, and the run tells whoever began it as for any
   failure.
+- `wait` and `backoff` are written only in a section for a kind
+  (`on fail transient { retry 3 backoff 2s }`); the plain `on fail` refuses
+  them.
 - `wait` and `backoff` hold the work **before each retry**. The wait before
   retry *n* is the `wait`, plus the `backoff` doubled each time
   (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff). Each
