@@ -186,7 +186,8 @@ impl LiveHost {
                 .iter()
                 .chain(&file.handler_sets)
                 .filter_map(|e| e.key.clone())
-                .chain(file.agents.iter().filter_map(|a| a.key.clone())),
+                .chain(file.agents.iter().filter_map(|a| a.key.clone()))
+                .chain(file.screens.iter().filter_map(|s| s.key.clone())),
         );
         // An address kept in a variable of the machine (`url: SERVICE_URL`)
         // is read here, once: where a service lives is the machine's to say.
@@ -390,6 +391,58 @@ impl LiveHost {
                 }
             }
         }
+    }
+
+    /// `leash.moderate` and `leash.injection_scan`: the text goes to the
+    /// backend the program configures (`moderation { ... }`), and the answer
+    /// is `ok`, or `flagged` and what was found.
+    fn screen(&mut self, which: &str, args: &Value) -> Result<Value, String> {
+        let text = args["text"].as_str().unwrap_or("").to_string();
+        // The tool is `moderate`; the program declares `moderation`.
+        let declared = if which == "moderate" { "moderation" } else { which };
+        let Some(cfg) = self.file.screens.iter().find(|s| s.which == declared).cloned() else {
+            return Err(format!(
+                "`{which}` has no backend: declare `{declared} {{ url: \"https://…\" key: NAME }}` or `{declared} {{ tool: set.tool }}` in the program"
+            ));
+        };
+        let answer = if let Some(tool) = &cfg.tool {
+            let full = self.file.full_tool(tool).unwrap_or_else(|| tool.clone());
+            self.tool(&full, &json!({"text": text}))?
+        } else {
+            let url = cfg
+                .url
+                .clone()
+                .or_else(|| {
+                    cfg.url_var
+                        .as_ref()
+                        .and_then(|v| std::env::var(v).ok())
+                        .filter(|v| !v.trim().is_empty())
+                })
+                .ok_or_else(|| format!("`{which}`: its address is not set (`url: {}`)", cfg.url_var.as_deref().unwrap_or("…")))?;
+            let ep = Endpoint {
+                name: declared.to_string(),
+                url: Some(url),
+                key: cfg.key.clone(),
+                timeout: cfg.timeout.clone(),
+                ..Default::default()
+            };
+            let call = ApiTool {
+                name: which.to_string(),
+                method: "post".into(),
+                path: String::new(),
+                has_input: true,
+                ..Default::default()
+            };
+            let protocol = cfg.protocol.as_deref().unwrap_or(if which == "moderate" { "openai" } else { "json" });
+            let mut body = json!({"input": text});
+            if protocol == "openai" {
+                if let Some(m) = &cfg.model {
+                    body["model"] = json!(m);
+                }
+            }
+            self.request(&ep, &call, &body, "")?
+        };
+        crate::house::verdict(&answer).map(Value::String)
     }
 
     fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Reply, String> {
@@ -986,6 +1039,7 @@ impl LiveHost {
         if let Some(r) = room {
             body["max_tokens"] = json!(r);
         }
+        crate::house::sampling(&mut body, a, crate::house::Door::Anthropic);
         let mut headers = vec![("anthropic-version", "2026-10-21".to_string())];
         if let Some(k) = key_of(&a.key, "ANTHROPIC_API_KEY") {
             headers.push(("x-api-key", k));
@@ -1078,6 +1132,7 @@ impl LiveHost {
         if let Some(n) = a.max_tokens {
             body["max_completion_tokens"] = json!(n);
         }
+        crate::house::sampling(&mut body, a, crate::house::Door::OpenAi);
         let base = a
             .url
             .as_deref()
@@ -1229,6 +1284,7 @@ impl LiveHost {
         if let Some(n) = a.max_tokens {
             body["max_tokens"] = json!(n);
         }
+        crate::house::sampling(&mut body, a, crate::house::Door::OpenAi);
         // A model that thinks before it answers (Qwen3, on llama.cpp's server
         // or vLLM) is told through its chat template: `off` keeps its
         // thinking out, any level lets it in. Measured with Qwen3 1.7B on four
@@ -1448,12 +1504,13 @@ impl LiveHost {
                     "id": r.id, "name": r.name, "content": r.content, "is_error": r.is_error})).collect::<Vec<_>>()}),
             })
             .collect();
-        let body = json!({
+        let mut body = json!({
             "agent": a.name, "model": a.model, "thinking": a.thinking,
             "task": req.task, "path": req.path, "attempt": req.attempt, "turn": req.turn,
             "system": req.system, "messages": messages, "inputs": req.inputs,
             "tools": req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "schema": t.schema})).collect::<Vec<_>>(),
         });
+        crate::house::sampling(&mut body, a, crate::house::Door::Custom);
         let mut headers = vec![];
         if let Some(k) = key_of(&a.key, "") {
             headers.push(("authorization", format!("Bearer {k}")));
@@ -1960,6 +2017,10 @@ impl Host for LiveHost {
 
     fn tool_keyed(&mut self, full: &str, args: &Value, key: &str) -> Result<Value, String> {
         let (set, name) = full.split_once('.').unwrap_or(("", full));
+        // The engine's screens answer through the backend the program names.
+        if set == crate::builtin::SET && matches!(name, "moderate" | "injection_scan") {
+            return self.screen(name, args);
+        }
         // A program of this machine, run directly, in the set's directory.
         if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {
             let base = self.file.root.clone().unwrap_or_default();

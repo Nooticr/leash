@@ -1155,6 +1155,7 @@ fn lints(f: &ast::File, report: &mut Report) {
         matches!(
             p,
             ast::Policy::LimitTurns(..)
+                | ast::Policy::LimitTokens(..)
                 | ast::Policy::LimitMoney(..)
                 | ast::Policy::LimitRun(ast::RunLimit::Rounds, ..)
         )

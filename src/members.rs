@@ -44,6 +44,7 @@ enum G {
 enum P {
     Int,
     Text,
+    TextList,
 }
 
 struct M {
@@ -69,6 +70,9 @@ const MEMBERS: &[M] = &[
     M { name: "to_iban", on: On::Text, params: &[], gives: G::MaybeText, says: "the first IBAN it writes, checked, in capitals and without spaces: \"IBAN: gb82 west 1234 5698 7654 32\" is \"GB82WEST12345698765432\"; none if it writes none that holds" },
     M { name: "iban_country", on: On::Text, params: &[], gives: G::MaybeText, says: "the country of an IBAN, its first two letters (\"FR\"), or none when it is not one" },
     M { name: "iban_printed", on: On::Text, params: &[], gives: G::MaybeText, says: "an IBAN as it is printed, in groups of four: \"GB82 WEST 1234 5698 7654 32\", or none when it is not one" },
+    M { name: "language", on: On::Text, params: &[], gives: G::Text, says: "the language it is written in, as a code (\"de\", \"en\", \"fr\"…), or \"und\" when it is too short or too mixed to tell: worked out from its script and its little words, the same on every machine" },
+    M { name: "in_language", on: On::Text, params: &[P::Text], gives: G::Bool, says: "it is not written in another language than the code given: it is in it, or too short to tell (`.language` is \"und\")" },
+    M { name: "contains_any", on: On::Text, params: &[P::TextList], gives: G::Bool, says: "it holds at least one of the texts of a list, letter for letter (`out.lower.contains_any([\"refund by\"])` for capitals aside)" },
     M { name: "is_upper", on: On::Text, params: &[], gives: G::Bool, says: "it has letters, all of them capitals" },
     M { name: "is_lower", on: On::Text, params: &[], gives: G::Bool, says: "it has letters, none of them capitals" },
     // Text: what it turns into.
@@ -312,6 +316,7 @@ pub fn typed(name: &str, recv: &Type, given: usize) -> Option<Result<(Vec<Type>,
         .map(|p| match p {
             P::Int => Type::Int,
             P::Text => Type::Text,
+            P::TextList => Type::List(Box::new(Type::Text)),
         })
         .collect();
     Some(Ok((params, gives(m, recv))))
@@ -398,6 +403,15 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
                 let gone = text_arg(0)?;
                 Value::String(t.chars().filter(|c| !gone.contains(*c)).collect())
             }
+            "language" => Value::String(crate::language::detect(t).to_string()),
+            "in_language" => Value::Bool(crate::language::in_language(t, &text_arg(0)?)),
+            "contains_any" => Value::Bool(match &args[0] {
+                Value::Array(list) => list
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|w| !w.is_empty() && t.contains(w)),
+                other => return Err(format!("`.contains_any` takes a list of texts, not {other}")),
+            }),
             "is_iban" => Value::Bool(iban(t).is_some()),
             "to_iban" => some(iban_in(t).map(Value::String)),
             "iban_country" => some(iban(t).map(|i| Value::String(i[..2].to_string()))),

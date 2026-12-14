@@ -661,6 +661,21 @@ impl Journal {
         (turns, micros)
     }
 
+    /// The tokens the models of this run have read and written, from the
+    /// events of their turns: what they were sent (fresh, read back from the
+    /// provider's cache, written to it) and what they wrote.
+    pub fn tokens(&self) -> (i64, i64) {
+        let (mut read, mut wrote) = (0, 0);
+        for e in self.events.iter().filter(|e| e["kind"] == "agent.turn") {
+            let d = &e["data"];
+            for k in ["input_tokens", "cache_read", "cache_write"] {
+                read += d[k].as_i64().unwrap_or(0);
+            }
+            wrote += d["output_tokens"].as_i64().unwrap_or(0);
+        }
+        (read, wrote)
+    }
+
     /// How many calls agents have made to the tools a pattern speaks of.
     /// A call is named by its key: made again after a refused attempt or a
     /// crash, it is the same call and counts once. `but` is the call being
@@ -913,6 +928,9 @@ impl Shared {
     }
     pub fn spent(&self, currency: &str) -> (i64, i64) {
         self.with(|j| j.spent(currency))
+    }
+    pub fn tokens(&self) -> (i64, i64) {
+        self.with(|j| j.tokens())
     }
     pub fn calls_to(&self, pattern: &str, but: &str) -> i64 {
         self.with(|j| j.calls_to(pattern, but))

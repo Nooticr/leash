@@ -131,6 +131,32 @@ fn declarations(file: &File) -> u32 {
             ));
         }
     }
+    // What an agent holds its tasks to, and what is sent with each turn:
+    // only when there is any, so a program written before reads as it did.
+    for a in &file.agents {
+        if a.temperature.is_some()
+            || a.top_p.is_some()
+            || a.seed.is_some()
+            || !a.stop.is_empty()
+            || !a.house.is_empty()
+        {
+            all.push_str(&format!(
+                "agent {} sends {:?} {:?} {:?} {:?} holds {:?}\n",
+                a.name,
+                a.temperature,
+                a.top_p,
+                a.seed,
+                a.stop,
+                crate::house::describe(&a.house)
+            ));
+        }
+    }
+    for s in &file.screens {
+        all.push_str(&format!(
+            "screen {} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+            s.which, s.url, s.url_var, s.key, s.protocol, s.model, s.tool
+        ));
+    }
     for (kind, sets) in [("tools", &file.tools), ("handlers", &file.handler_sets)] {
         for e in sets {
             // The name of the variable an address is kept in, like a key's:

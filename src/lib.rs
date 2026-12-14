@@ -27,9 +27,11 @@ pub mod flow;
 pub mod format;
 pub mod generic;
 pub mod host;
+pub mod house;
 pub mod hub;
 pub mod inbox;
 pub mod journal;
+pub mod language;
 pub mod lexer;
 pub mod link;
 pub mod live;
@@ -147,6 +149,11 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     // What a value is given to is settled before anything is checked.
     if errs.is_empty() {
         errs = link::link(file);
+    }
+    // What each agent holds its tasks to is written into them before their
+    // checks are read.
+    if errs.is_empty() {
+        errs = house::apply(file);
     }
     if errs.is_empty() {
         errs = check::check(file);
@@ -743,6 +750,8 @@ pub(crate) fn merge_with(
         merged.traits.extend(f.traits);
         merged.impls.extend(f.impls);
         merged.rules.extend(f.rules);
+        merged.rule_sets.extend(f.rule_sets);
+        merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
@@ -1055,6 +1064,7 @@ fn inputs_of(t: &ast::EvalTemplate) -> String {
 /// given it. Answers what is wrong: a model named twice, or not at all.
 fn name_models(file: &mut ast::File) -> Vec<String> {
     let mut wrong = inherit_agents(file);
+    wrong.extend(house::settle(file));
     wrong.extend(expand_evals(file));
     for (i, m) in file.models.iter().enumerate() {
         if file.models[..i].iter().any(|o| o.name == m.name) {

@@ -439,6 +439,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         if let Some(parts) = &a.system_parts {
             t.parts(parts, &scopes, a.line);
         }
+        for p in a.house.persona.iter().filter(|p| p.field != "language") {
+            t.parts(&p.parts, &scopes, p.line);
+        }
         for (setting, input) in &a.given {
             let want = match setting.as_str() {
                 "max_tokens" | "max_turns" => Type::Int,

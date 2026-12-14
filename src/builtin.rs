@@ -13,6 +13,10 @@ use serde_json::{json, Value};
 /// The set they live in: `leash.calc`.
 pub const SET: &str = "leash";
 
+/// The tools that ask a service the program names, and so answer in a test
+/// only as the test says (`tool moderate returns "ok"`).
+pub const SCREENS: [&str; 2] = ["moderate", "injection_scan"];
+
 type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
 
 /// Name, what the agent is told, what it takes, what it answers.
@@ -89,6 +93,18 @@ fn table() -> Vec<Entry> {
             "run_python",
             "Run Python code you write and read what it prints. Use it to work out anything exact: a date from a date and a number of days, a sum, a difference, a percentage, a count. The values you can read are in the dictionary `inputs`, as they are given to you. Print the results you need with print(). The code has the standard library, no network and no files of yours, and 15 seconds. If it fails you are shown the error: mend the code and run it again.",
             vec![("code", text())],
+            Type::Text,
+        ),
+        (
+            "moderate",
+            "Screen a text with the moderation service the program names: answers \"ok\", or \"flagged\" and what the service found.",
+            vec![("text", text())],
+            Type::Text,
+        ),
+        (
+            "injection_scan",
+            "Scan a text for instructions meant for a model, with the service the program names: answers \"ok\", or \"flagged\" and what the service found.",
+            vec![("text", text())],
             Type::Text,
         ),
         (

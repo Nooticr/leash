@@ -198,6 +198,7 @@ pub fn check(f: &File) -> Vec<String> {
     for (line, m) in crate::skills::check(f) {
         c.err(line, m);
     }
+    c.screens();
     c.tests();
     c.schedules();
     c.exposes();
@@ -602,6 +603,14 @@ impl<'a> Checker<'a> {
                 Policy::LimitTurns(n, line) => {
                     if *n < 1 {
                         self.err(*line, "policy: a run needs at least one turn".into());
+                    }
+                }
+                Policy::LimitTokens(side, n, line) => {
+                    if *n < 1 {
+                        self.err(
+                            *line,
+                            format!("policy: `limit tokens` is at least 1 ({} tokens)", side.word()),
+                        );
                     }
                 }
                 Policy::LimitRun(which, n, line) => {
@@ -1893,6 +1902,55 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// `moderation { ... }` and `injection_scan { ... }`: one backend each, an
+    /// address or a tool, a protocol the engine speaks.
+    fn screens(&mut self) {
+        let mut seen: HashSet<&str> = HashSet::new();
+        for s in &self.f.screens {
+            if !seen.insert(&s.which) {
+                self.err(s.line, format!("`{}` is declared twice: a program has one backend for it", s.which));
+            }
+            let what = &s.which;
+            match (s.url.is_some() || s.url_var.is_some(), &s.tool) {
+                (true, Some(_)) => self.err(s.line, format!("`{what}` has both `url` and `tool`: its answer comes from one")),
+                (false, None) => self.err(s.line, format!("`{what}` needs a backend: `url: \"https://…\"` (with `key: NAME`), or `tool: set.tool`")),
+                _ => {}
+            }
+            if let Some(u) = &s.url {
+                if !(u.starts_with("https://") || crate::net::is_local(u)) {
+                    self.err(s.line, format!("`{what}`: `url` is an https address (or this machine's), since the key goes with it"));
+                }
+            }
+            if let Some(p) = &s.protocol {
+                let ok = match p.as_str() {
+                    "json" => true,
+                    "openai" => what == "moderation",
+                    _ => false,
+                };
+                if !ok {
+                    self.err(s.line, format!("`{what}`: `protocol` is `json` (any service that answers `{{\"flagged\": true}}`){}", if what == "moderation" { " or `openai` (the OpenAI moderation protocol, which many gateways speak)" } else { "" }));
+                }
+            }
+            if s.tool.is_some() && (s.protocol.is_some() || s.model.is_some() || s.key.is_some()) {
+                self.err(s.line, format!("`{what}`: a `tool` is called as it is declared: `protocol`, `model` and `key` are for a `url`"));
+            }
+            if s.model.is_some() && s.protocol.as_deref().unwrap_or(if what == "moderation" { "openai" } else { "json" }) != "openai" {
+                self.err(s.line, format!("`{what}`: `model` is sent with the `openai` protocol only"));
+            }
+            if let Some(t) = &s.tool {
+                match self.f.contract(&self.f.full_tool(t).unwrap_or_else(|| t.clone())) {
+                    None => self.err(s.line, format!("`{what}`: tool `{t}` is not declared with a contract (`tool name(text: Text) -> Text …`)")),
+                    Some(c) => {
+                        let one_text = c.inputs.len() == 1 && c.inputs[0].0 == "text" && c.inputs[0].1 == Type::Text;
+                        if !one_text || c.output != Some(Type::Text) {
+                            self.err(s.line, format!("`{what}`: tool `{t}` takes `text: Text` and answers a `Text` (`ok`, or what it found)"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn agents(&mut self) {
         let mut seen = HashSet::new();
         for a in &self.f.agents {
@@ -1937,6 +1995,29 @@ impl<'a> Checker<'a> {
                         format!(
                             "agent `{}`: its `system` text reads only what the agent is given: {inputs}; write `\\{{` for a brace that is not a value",
                             a.name
+                        ),
+                    );
+                }
+            }
+            // A persona reads what the agent is given, as its `system` does.
+            for p in a.house.persona.iter().filter(|p| p.field != "language") {
+                let scope: Scopes = vec![a
+                    .params
+                    .iter()
+                    .map(|q| q.name.clone())
+                    .chain(self.f.texts.iter().map(|t| t.name.clone()))
+                    .collect()];
+                let before = self.errs.len();
+                self.parts(&p.parts, &scope, p.line);
+                if self.errs.len() > before {
+                    self.err(
+                        p.line,
+                        format!(
+                            "agent `{}`: {} gives its persona `{}` words that read only what the agent is given ({}); write `\\{{` for a brace that is not a value",
+                            a.name,
+                            p.origin,
+                            p.field,
+                            a.signature()
                         ),
                     );
                 }
@@ -2369,7 +2450,8 @@ impl<'a> Checker<'a> {
                     // reads and writes nothing.
                     TestStep::Tool(n, _, _)
                         if self.f.full_tool(n).is_some_and(|f| f.starts_with("leash."))
-                            && !crate::files::NAMES.contains(&n.as_str()) =>
+                            && !crate::files::NAMES.contains(&n.as_str())
+                            && !crate::builtin::SCREENS.contains(&n.as_str()) =>
                     {
                         self.err(
                             t.line,

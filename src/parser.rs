@@ -1194,6 +1194,15 @@ impl<'s> Parser<'s> {
                     line,
                     ..Default::default()
                 });
+            } else if self.is_kw("rules")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.rule_sets.push(self.rule_set()?);
+            } else if (self.is_kw("moderation") || self.is_kw("injection_scan"))
+                && matches!(self.peek_n(1), Tok::Sym("{"))
+            {
+                f.screens.push(self.screen()?);
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
             } else if self.is_kw("enum") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -1417,6 +1426,22 @@ impl<'s> Parser<'s> {
                                 "line {line}: a number of turns is a whole number"
                             ))?;
                             f.policy.push(Policy::LimitTurns(n, line));
+                        } else if matches!(self.peek(), Tok::Ident(w) if matches!(w.as_str(), "input" | "output"))
+                            && matches!(self.peek_n(1), Tok::Ident(w) if w == "tokens")
+                        {
+                            // `at most 200000 input tokens`
+                            let side = if self.is_kw("input") { TokenSide::Input } else { TokenSide::Output };
+                            self.bump();
+                            self.bump();
+                            let n = whole.ok_or(format!(
+                                "line {line}: a number of tokens is a whole number"
+                            ))?;
+                            f.policy.push(Policy::LimitTokens(side, n, line));
+                        } else if self.eat_kw("tokens") {
+                            let n = whole.ok_or(format!(
+                                "line {line}: a number of tokens is a whole number"
+                            ))?;
+                            f.policy.push(Policy::LimitTokens(TokenSide::Both, n, line));
                         } else if let Some(which) = self.run_limit_word() {
                             let n = whole.ok_or(format!(
                                 "line {line}: a number of {} is a whole number",
@@ -1520,6 +1545,17 @@ impl<'s> Parser<'s> {
                             f.policy.push(Self::total(&path, most, line)?);
                         } else if self.eat_kw("turns") {
                             f.policy.push(Policy::LimitTurns(self.int()?, line));
+                        } else if self.eat_kw("tokens") {
+                            // `limit tokens input 200000`, `limit tokens output 20000`,
+                            // `limit tokens 250000` (both together)
+                            let side = if self.eat_kw("input") {
+                                TokenSide::Input
+                            } else if self.eat_kw("output") {
+                                TokenSide::Output
+                            } else {
+                                TokenSide::Both
+                            };
+                            f.policy.push(Policy::LimitTokens(side, self.int()?, line));
                         } else if let Some(which) = self.run_limit_word() {
                             // `limit steps 50000000`, `limit rounds unlimited`.
                             let n = if self.eat_kw("unlimited") {
@@ -1804,7 +1840,28 @@ impl<'s> Parser<'s> {
             a.base = Some((self.ident()?, line));
         }
         self.expect_sym("{")?;
+        let origin = format!("agent {}", a.name);
         while !self.is_sym("}") {
+            // House rules: `persona { }`, `ensure`, `forbid`, `fix:`,
+            // `disclose:`, and the sets attached with `rules: [a, b]`.
+            if self.house_line(&origin, &mut a.own_house)? {
+                self.eat_sym(",");
+                continue;
+            }
+            if self.setting("rules")? {
+                let line = self.line();
+                for name in self.ident_list()? {
+                    if a.rule_sets.iter().any(|(n, _)| n == &name) {
+                        return Err(format!(
+                            "line {line}: agent `{}` attaches the rules `{name}` twice",
+                            a.name
+                        ));
+                    }
+                    a.rule_sets.push((name, line));
+                }
+                self.eat_sym(",");
+                continue;
+            }
             let line = self.line();
             let key = self.ident()?;
             a.set.push(key.clone());
@@ -1850,9 +1907,20 @@ impl<'s> Parser<'s> {
                         | "size"
                         | "language"
                         | "serve"
+                        | "temperature"
+                        | "top_p"
+                        | "seed"
+                        | "stop"
                 )
             {
                 self.bump();
+                match key.as_str() {
+                    "temperature" => a.temperature = None,
+                    "top_p" => a.top_p = None,
+                    "seed" => a.seed = None,
+                    "stop" => a.stop.clear(),
+                    _ => {}
+                }
                 self.eat_sym(",");
                 continue;
             }
@@ -1958,6 +2026,33 @@ impl<'s> Parser<'s> {
                         a.name
                     ))
                 }
+                // What a provider is sent besides the words.
+                "temperature" => a.temperature = Some(self.thousandths(&a.name, "temperature", 2000)?),
+                "top_p" => a.top_p = Some(self.thousandths(&a.name, "top_p", 1000)?),
+                "seed" => match self.bump() {
+                    Tok::Int(n) => a.seed = Some(n),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `seed` is a whole number: `seed: 7`",
+                            a.name
+                        ))
+                    }
+                },
+                "stop" => {
+                    a.stop.clear();
+                    self.expect_sym("[")?;
+                    while !self.is_sym("]") {
+                        a.stop.push(self.string()?);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                    if a.stop.is_empty() || a.stop.iter().any(|w| w.is_empty()) {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `stop` is a list of words that end the reply, none of them empty: `stop: [\"END\"]`",
+                            a.name
+                        ));
+                    }
+                }
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
@@ -1991,14 +2086,14 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
-                                "price", "voice", "size", "language"
+                                "price", "voice", "size", "language", "temperature", "top_p", "stop", "seed", "rules"
                             ]
                             .into_iter()
                         )
@@ -2030,6 +2125,174 @@ impl<'s> Parser<'s> {
             .or(from_hub)
             .filter(|k| *k != crate::catalogue::Kind::Text);
         Ok(a)
+    }
+
+    /// `0.2`, `1`, `0.95`: a number of at most three decimals, in
+    /// thousandths, no more than `most` of them.
+    fn thousandths(&mut self, agent: &str, key: &str, most: i64) -> PResult<i64> {
+        let line = self.line();
+        let text = match self.bump() {
+            Tok::Int(n) => n.to_string(),
+            Tok::Dec(d) => d,
+            _ => String::new(),
+        };
+        let milli = decimal_micros(&text)
+            .filter(|m| m % 1000 == 0)
+            .map(|m| m / 1000)
+            .filter(|m| (0..=most).contains(m));
+        milli.ok_or_else(|| {
+            format!(
+                "line {line}: agent `{agent}`: `{key}` is a number from 0 to {}, of at most three decimals: `{key}: {}`",
+                most / 1000,
+                if most > 1000 { "0.2" } else { "0.9" }
+            )
+        })
+    }
+
+    /// One line of house rules, in an agent or in a `rules` set: `persona
+    /// { role: "…" voice: "…" language: de }`, `ensure …`, `forbid … else
+    /// "…"`, `fix: …`, `disclose: "…"`. Whether one was there.
+    fn house_line(&mut self, origin: &str, h: &mut crate::house::HouseRules) -> PResult<bool> {
+        use crate::house::*;
+        let line = self.line();
+        if self.is_kw("persona") && matches!(self.peek_n(1), Tok::Sym("{")) {
+            self.bump();
+            self.bump();
+            while !self.is_sym("}") {
+                let l = self.line();
+                let field = self.ident()?;
+                self.expect_sym(":")?;
+                let (parts, src) = match (field.as_str(), self.peek().clone()) {
+                    ("language", Tok::Ident(code)) => {
+                        self.bump();
+                        (vec![Part::Lit(code.clone())], code)
+                    }
+                    ("role" | "voice" | "language", Tok::Str(_)) => {
+                        let raw = self.raw_string()?;
+                        (self.parts(&raw, l)?, plain(&raw))
+                    }
+                    ("role" | "voice" | "language", _) => {
+                        return Err(format!(
+                            "line {l}: persona `{field}` is a text: `{field}: \"…\"`"
+                        ))
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {l}: a persona holds `role`, `voice` and `language`, not `{field}`"
+                        ))
+                    }
+                };
+                h.persona.push(PersonaItem {
+                    field,
+                    parts,
+                    src,
+                    origin: origin.to_string(),
+                    line: l,
+                });
+                self.eat_sym(",");
+            }
+            self.expect_sym("}")?;
+            return Ok(true);
+        }
+        if self.is_kw("ensure") {
+            let mut en = self.ensure()?;
+            match &mut en {
+                Ensure::Expr(_, src, _) => *src = format!("{origin}: {src}"),
+                Ensure::Judge(_, text) => *text = format!("{origin}: {text}"),
+            }
+            h.checks.push(HouseCheck { ensure: en, origin: origin.to_string(), line });
+            return Ok(true);
+        }
+        if self.is_kw("forbid") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            let (e, src) = self.expr_src()?;
+            let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+                self.bump();
+                let raw = self.raw_string()?;
+                Some(self.parts(&raw, line)?)
+            } else {
+                None
+            };
+            let en = Ensure::Expr(Expr::Not(Box::new(e)), format!("{origin}: forbid {src}"), says);
+            h.checks.push(HouseCheck { ensure: en, origin: origin.to_string(), line });
+            return Ok(true);
+        }
+        if self.setting("fix")? {
+            let (expr, src) = self.expr_src()?;
+            h.fixes.push(HouseFix { expr, src, origin: origin.to_string(), line });
+            return Ok(true);
+        }
+        if self.setting("disclose")? {
+            let text = self.string()?;
+            if text.trim().is_empty() {
+                return Err(format!("line {line}: `disclose` is the words to be present: `disclose: \"I am an AI assistant.\"`"));
+            }
+            h.disclose.push(Disclosure { text, origin: origin.to_string(), line });
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// `rules maison { persona { … } ensure … forbid … fix: … disclose: "…" }`.
+    fn rule_set(&mut self) -> PResult<crate::house::RuleSet> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        let origin = format!("rules {name}");
+        let mut set = crate::house::RuleSet { name, line, ..Default::default() };
+        while !self.is_sym("}") {
+            if !self.house_line(&origin, &mut set.rules)? {
+                return Err(format!(
+                    "line {}: a `rules` block holds `persona {{ }}`, `ensure`, `forbid`, `fix:` and `disclose:`",
+                    self.line()
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(set)
+    }
+
+    /// `moderation { url: … key: … protocol: openai }`, `injection_scan { tool: guard.scan }`.
+    fn screen(&mut self) -> PResult<crate::house::Screen> {
+        let line = self.line();
+        let which = self.ident()?;
+        let mut s = crate::house::Screen { which: which.clone(), line, ..Default::default() };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            if self.setting("url")? {
+                (s.url, s.url_var) = self.address(&format!("`{which}`"))?;
+            } else if self.setting("key")? {
+                s.key = Some(self.ident()?);
+            } else if self.setting("protocol")? {
+                s.protocol = Some(self.ident()?);
+            } else if self.setting("model")? {
+                s.model = Some(self.string()?);
+            } else if self.setting("tool")? {
+                s.tool = Some(self.dotted()?);
+            } else if self.setting("timeout")? {
+                match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => {
+                        s.timeout = Some(d)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {}: `timeout` takes a duration of a second or more: 30s, 2m",
+                            self.line()
+                        ))
+                    }
+                }
+            } else {
+                return Err(format!(
+                    "line {}: `{which}` holds `url`, `key`, `protocol`, `model`, `tool` and `timeout`",
+                    self.line()
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(s)
     }
 
     /// `price { input: "4.00" output: "20.00" currency: USD }`, per million
@@ -6178,6 +6441,7 @@ impl<'s> Parser<'s> {
                 None,
             )],
             on_fail: t.on_fail.clone(),
+            house: true,
             line,
             num: next_num(n),
             def: crate::journal::key_of(&[&t.def.to_string(), "pick", &criterion]),
@@ -6270,6 +6534,7 @@ impl<'s> Parser<'s> {
             unchecked_ok: false,
             ensures: vec![],
             on_fail: None,
+            house: false,
             line,
             num: 0,
             def: 0,
@@ -6947,6 +7212,7 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.agents.iter().map(|a| a.name.clone()))
         .chain(f.types.iter().map(|t| t.name.clone()))
         .chain(f.rules.iter().map(|r| r.name.clone()))
+        .chain(f.rule_sets.iter().map(|r| r.name.clone()))
         .chain(
             f.fns
                 .iter()

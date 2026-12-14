@@ -1,0 +1,20 @@
+// House rules of the care desk, declared once and attached to agents.
+//
+// A rule reads the result as `out`. The compiler writes each rule into every
+// task of an agent that gives a text, as a check or a fix of that task: the
+// same retries, the same words told to the model, the same journal.
+
+// The voice of the desk, and the words it never writes.
+rules maison {
+  persona { role: "the care desk of Atelier Nord"  voice: "warm, plain"  language: de }
+  forbid out.lower.contains_any(["bis morgen", "innerhalb von 24 stunden", "garantiert"])
+    else "never promise a date or a refund as certain"
+  disclose: "Ich bin ein KI-Assistent."
+}
+
+// What may leave the desk at all.
+rules sicher {
+  fix: out.trim
+  ensure check moderate(text: out) == "ok"      else "the reply passes moderation"
+  forbid out.contains("IBAN")                   else "never write a bank account into a reply"
+}

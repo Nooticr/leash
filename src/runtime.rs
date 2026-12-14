@@ -2015,6 +2015,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             agent.system = Some(text);
         }
+        // What the persona and the disclosure add to what the agent is told.
+        if !decl.house.persona.is_empty() || !decl.house.disclose.is_empty() {
+            let around = std::mem::replace(&mut self.scopes, vec![values.clone()]);
+            let said = crate::house::prompt(&decl.house, |p| {
+                let mut text = String::new();
+                for part in &p.parts {
+                    match part {
+                        Part::Lit(t) => text.push_str(t),
+                        Part::Expr(e) => match self.eval(e) {
+                            Ok(v) => text.push_str(&expr::text(&v)),
+                            Err(m) => return Err(format!("{}, persona `{}`: {m}", p.origin, p.field)),
+                        },
+                    }
+                }
+                Ok(text)
+            });
+            self.scopes = around;
+            match said {
+                Ok(Some(words)) => {
+                    agent.system = Some(match agent.system.take() {
+                        Some(s) if !s.trim().is_empty() => format!("{s}\n\n{words}"),
+                        _ => words,
+                    });
+                }
+                Ok(None) => {}
+                Err(m) => return Err(format!("agent `{}`: {m}", decl.name)),
+            }
+        }
         for (setting, input) in &decl.given {
             let v = values.get(input).cloned().unwrap_or(Value::Null);
             let whole = |least: i64| {
@@ -3710,6 +3738,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 None => return self.task_failed(&a, &p, "no agent for this task"),
             },
         };
+        // An agent the compiler could not name (it was handed over as a
+        // value) holds the task to its house rules now.
+        let t: &'a Task = crate::house::held(t, &first.agent);
         // What happens when it fails: what the task says, else what its
         // agent says, else what the workflows around it say, innermost first.
         let file: &'a File = self.file;
@@ -5934,6 +5965,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self.journal.spent("").0 + self.flying.load(Ordering::SeqCst) >= *most =>
                 {
                     return Some(format!("the policy allows {most} model turn(s) per run"));
+                }
+                Policy::LimitTokens(side, most, _) => {
+                    let (read, wrote) = self.journal.tokens();
+                    let used = match side {
+                        TokenSide::Input => read,
+                        TokenSide::Output => wrote,
+                        TokenSide::Both => read + wrote,
+                    };
+                    if used >= *most {
+                        return Some(format!(
+                            "the policy allows {most} {} token(s) per run, and {used} are spent",
+                            side.word()
+                        ));
+                    }
                 }
                 Policy::LimitMoney(most, currency, text, false, _)
                     if self.journal.spent(currency).1 >= *most =>

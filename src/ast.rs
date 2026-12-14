@@ -1117,6 +1117,9 @@ pub enum Policy {
     LimitTotal(String, String, i64, usize),
     /// `limit turns 300`: model turns per run.
     LimitTurns(i64, usize),
+    /// `limit tokens input 200000`, `limit tokens output 20000`, `limit
+    /// tokens 220000`: tokens the models of a run read, write, or both.
+    LimitTokens(TokenSide, i64, usize),
     /// `limit money "2.00" USD`: millionths of the currency, per run; or,
     /// with `per day`, for every run of the program together, each day.
     LimitMoney(i64, String, String, bool, usize),
@@ -1233,6 +1236,24 @@ pub struct RuleBound {
 /// What a program may raise, or lift, to let a computation go on: the steps
 /// of one evaluation, the calls of an `fn` open at once, the rounds of a
 /// loop with no `up to`.
+/// What `limit tokens` counts: what the models read, what they write, or both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenSide {
+    Input,
+    Output,
+    Both,
+}
+
+impl TokenSide {
+    pub fn word(self) -> &'static str {
+        match self {
+            TokenSide::Input => "input",
+            TokenSide::Output => "output",
+            TokenSide::Both => "input and output",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunLimit {
     Steps,
@@ -1408,6 +1429,10 @@ pub struct Task {
     pub unchecked_ok: bool,
     pub ensures: Vec<Ensure>,
     pub on_fail: Option<Vec<Action>>,
+    /// The house rules of its agent are among `ensures` and `fixes` (or it
+    /// has none to hold to): settled by the compiler where the agent is
+    /// named, by the runtime where it is handed over as a value.
+    pub house: bool,
     pub line: usize,
     pub num: usize,
     /// A fingerprint of the task as written, blind to layout: a run records
@@ -1806,6 +1831,20 @@ impl Skill {
 #[derive(Debug, Clone, Default)]
 pub struct AgentDecl {
     pub name: String,
+    /// `temperature: 0.2`, `top_p: 0.9`, in thousandths; `seed: 7`;
+    /// `stop: ["END"]`: what is sent to a provider that takes them.
+    pub temperature: Option<i64>,
+    pub top_p: Option<i64>,
+    pub seed: Option<i64>,
+    pub stop: Vec<String>,
+    /// The house rules its own block wrote, those of the agent it starts
+    /// from first.
+    pub own_house: crate::house::HouseRules,
+    /// `rules: [maison, rgpd]`: the sets attached, the base's first.
+    pub rule_sets: Vec<(String, usize)>,
+    /// Everything that holds for its tasks: its own lines, its base's and
+    /// every attached set. Settled with the program.
+    pub house: crate::house::HouseRules,
     /// `agent writer(company: Text, tone: Text = "warm")`: what the agent is
     /// given by the workflow or the task that names it. Read in its `system`
     /// text, in what its `on fail` tells people, and by the settings below
@@ -2182,6 +2221,10 @@ pub struct File {
     pub traits: Vec<TraitDecl>,
     pub impls: Vec<ImplDecl>,
     pub rules: Vec<RuleDecl>,
+    /// `rules maison { … }`: house rules with a name, attached to agents.
+    pub rule_sets: Vec<crate::house::RuleSet>,
+    /// `moderation { … }`, `injection_scan { … }`: where those tools answer.
+    pub screens: Vec<crate::house::Screen>,
     pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
     pub signals: Vec<SignalDecl>,
@@ -2481,6 +2524,27 @@ impl AgentDecl {
         if !writes(self, "language") {
             self.language = base.language.clone();
         }
+        for k in ["temperature", "top_p", "seed", "stop"] {
+            if !writes(self, k) {
+                match k {
+                    "temperature" => self.temperature = base.temperature,
+                    "top_p" => self.top_p = base.top_p,
+                    "seed" => self.seed = base.seed,
+                    _ => self.stop = base.stop.clone(),
+                }
+            }
+        }
+        // House rules only add: what the base holds, this agent holds too.
+        let mut own = base.own_house.clone();
+        own.extend(&self.own_house);
+        self.own_house = own;
+        let mut sets = base.rule_sets.clone();
+        for s in std::mem::take(&mut self.rule_sets) {
+            if !sets.iter().any(|(n, _)| n == &s.0) {
+                sets.push(s);
+            }
+        }
+        self.rule_sets = sets;
         if !writes(self, "price") {
             self.price = base.price.clone();
             self.cached_price = base.cached_price;
