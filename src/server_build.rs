@@ -993,6 +993,10 @@ fn compile(
 
 fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     let began = Instant::now();
+    let _busy = crate::hub::Busy::start(format!(
+        "building `{}` (runs the local model), once: this takes minutes",
+        r.program
+    ));
     let url = format!("{}/{}", sources(), r.repo);
     let log = home.join(format!("{}.log", r.program));
     let _ = std::fs::remove_file(&log);

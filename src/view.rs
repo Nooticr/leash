@@ -1647,6 +1647,29 @@ pub fn draw(view: &Mutex<View>, drawn: &Mutex<usize>, tick: usize, live: bool) {
         );
         lines.splice(at..at + cut, [gap]);
     }
+    // A model being fetched is shown as a bar right under the header: it
+    // can take minutes, and nothing else on the screen moves meanwhile.
+    if live {
+        if let Some(f) = crate::hub::fetching() {
+            let mut head = Line::default();
+            head.push(format!("   ⇣ fetching the model {}, once", f.what), C::Dim);
+            let mut bar = Line::default();
+            bar.push(
+                format!("     {}", crate::hub::fetch_bar(&f, cols.saturating_sub(8))),
+                C::Dim,
+            );
+            let at = 1.min(lines.len());
+            lines.splice(at..at, [head, bar]);
+        }
+        if let Some((what, since)) = crate::hub::busy() {
+            let spin = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][tick % 10];
+            let t = since.elapsed().as_secs();
+            let mut l = Line::default();
+            l.push(format!("   {spin} {what} · {} min {:02} s", t / 60, t % 60), C::Dim);
+            let at = 1.min(lines.len());
+            lines.splice(at..at, [l]);
+        }
+    }
     let mut out = String::new();
     let mut n = drawn.lock().unwrap_or_else(|e| e.into_inner());
     if *n > 0 {
@@ -1672,6 +1695,7 @@ impl Screen {
         let stop = Arc::new(AtomicBool::new(false));
         let drawn = Arc::new(Mutex::new(0usize));
         let (v, s, dr) = (view.clone(), stop.clone(), drawn.clone());
+        crate::hub::SCREEN_SHOWS_FETCH.store(true, Ordering::Relaxed);
         let thread = std::thread::spawn(move || {
             let mut tick = 0;
             while !s.load(Ordering::Relaxed) {
@@ -1690,6 +1714,7 @@ impl Screen {
 
     /// Stops drawing, and leaves the last picture, still, on the screen.
     pub fn finish(mut self) {
+        crate::hub::SCREEN_SHOWS_FETCH.store(false, Ordering::Relaxed);
         self.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.thread.take() {
             let _ = t.join();

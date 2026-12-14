@@ -521,6 +521,97 @@ fn unverified_ok() -> bool {
     off || base() != HUB
 }
 
+/// A model being fetched, for whoever shows progress: the run's screen draws
+/// it as a bar; without a screen, `fetch` draws it itself on stderr.
+#[derive(Clone, Debug)]
+pub struct Fetching {
+    pub what: String,
+    pub got: u64,
+    pub total: Option<u64>,
+    pub began: std::time::Instant,
+}
+
+static FETCHING: std::sync::Mutex<Option<Fetching>> = std::sync::Mutex::new(None);
+/// Set while a run's screen is drawn, so the bar goes there and not under it.
+pub static SCREEN_SHOWS_FETCH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+static BUSY: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Something long the engine does before a run can go on (building the local
+/// model server), for the run's screen to show while it lasts.
+pub struct Busy;
+
+impl Busy {
+    pub fn start(what: String) -> Busy {
+        *BUSY.lock().unwrap_or_else(|e| e.into_inner()) = Some((what, std::time::Instant::now()));
+        Busy
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        *BUSY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// What the engine is busy with now, and since when.
+pub fn busy() -> Option<(String, std::time::Instant)> {
+    BUSY.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The model being fetched now, if any.
+pub fn fetching() -> Option<Fetching> {
+    FETCHING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn set_fetching(f: Option<Fetching>) {
+    *FETCHING.lock().unwrap_or_else(|e| e.into_inner()) = f;
+}
+
+/// `[██████░░░░░░]  42%  1.2 of 2.9 GB · 18.4 MB/s · 1 min 32 s left`
+pub fn fetch_bar(f: &Fetching, width: usize) -> String {
+    let secs = f.began.elapsed().as_secs_f64().max(0.001);
+    let rate = f.got as f64 / secs;
+    let mb = |n: u64| {
+        if n >= 1_000_000_000 {
+            format!("{:.1} GB", n as f64 / 1e9)
+        } else {
+            format!("{} MB", n / 1_000_000)
+        }
+    };
+    let speed = format!("{:.1} MB/s", rate / 1e6);
+    match f.total {
+        Some(all) if all > 0 => {
+            let frac = (f.got as f64 / all as f64).clamp(0.0, 1.0);
+            let left = if rate > 0.0 {
+                let s = ((all - f.got.min(all)) as f64 / rate) as u64;
+                if s >= 60 {
+                    format!(" · {} min {} s left", s / 60, s % 60)
+                } else {
+                    format!(" · {s} s left")
+                }
+            } else {
+                String::new()
+            };
+            let tail = format!(
+                " {:>3}%  {} of {} · {speed}{left}",
+                (frac * 100.0) as u32,
+                mb(f.got),
+                mb(all)
+            );
+            let bar_w = width.saturating_sub(tail.chars().count() + 2).clamp(10, 40);
+            let full = (frac * bar_w as f64).round() as usize;
+            format!(
+                "[{}{}]{tail}",
+                "█".repeat(full),
+                "░".repeat(bar_w - full)
+            )
+        }
+        _ => format!("{} · {speed}", mb(f.got)),
+    }
+}
+
 fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
     let file = &pick.file;
     std::fs::create_dir_all(path.parent().unwrap())
@@ -554,13 +645,26 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
         Some(n) => format!(" ({} MB)", n / 1_000_000),
         None => String::new(),
     };
-    eprintln!("leash: fetching the model {repo}/{file}{size}, once");
+    let on_screen = SCREEN_SHOWS_FETCH.load(std::sync::atomic::Ordering::Relaxed);
+    if !on_screen {
+        eprintln!("leash: fetching the model {repo}/{file}{size}, once");
+    }
     let began = std::time::Instant::now();
+    let what = format!("{repo}/{file}");
+    set_fetching(Some(Fetching { what: what.clone(), got: 0, total: expected, began }));
+    // Without a run's screen: a bar redrawn in place on a terminal, and a
+    // line now and then anywhere else (a log, a pipe).
+    let tty = {
+        use std::io::IsTerminal;
+        std::io::stderr().is_terminal() && std::env::var("TERM").map_or(true, |t| t != "dumb")
+    };
     let mut hash = Sha256::new();
+    let mut barred = false;
     let copied = (|| -> std::io::Result<u64> {
         use std::io::Read;
         let mut buf = vec![0u8; 1 << 16];
-        let (mut got, mut told) = (0u64, std::time::Instant::now());
+        let (mut got, mut told, mut drew) =
+            (0u64, std::time::Instant::now(), std::time::Instant::now());
         loop {
             let n = reader.read(&mut buf)?;
             if n == 0 {
@@ -569,7 +673,23 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
             out.write_all(&buf[..n])?;
             hash.update(&buf[..n]);
             got += n as u64;
-            if told.elapsed() >= Duration::from_secs(15) {
+            let now = Fetching { what: what.clone(), got, total: expected, began };
+            set_fetching(Some(now.clone()));
+            let screen = SCREEN_SHOWS_FETCH.load(std::sync::atomic::Ordering::Relaxed);
+            if screen {
+                continue;
+            }
+            if tty {
+                if drew.elapsed() >= Duration::from_millis(150) {
+                    drew = std::time::Instant::now();
+                    let cols = std::env::var("COLUMNS")
+                        .ok()
+                        .and_then(|c| c.parse().ok())
+                        .unwrap_or(100usize);
+                    eprint!("\r\x1b[2Kleash: {}", fetch_bar(&now, cols.saturating_sub(8)));
+                    barred = true;
+                }
+            } else if told.elapsed() >= Duration::from_secs(15) {
                 told = std::time::Instant::now();
                 match expected {
                     Some(all) if all > 0 => eprintln!(
@@ -582,12 +702,20 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
             }
         }
     })();
+    set_fetching(None);
+    if barred {
+        eprint!("\r\x1b[2K");
+    }
     let got = copied.map_err(|e| {
         let _ = std::fs::remove_file(&part);
         format!("downloading `{file}`: {e}")
     })?;
-    if began.elapsed() >= Duration::from_secs(15) {
-        eprintln!("leash: the model is fetched");
+    if !on_screen && (began.elapsed() >= Duration::from_secs(15) || barred) {
+        eprintln!(
+            "leash: the model is fetched ({} MB in {} s)",
+            got / 1_000_000,
+            began.elapsed().as_secs()
+        );
     }
     out.flush().map_err(|e| e.to_string())?;
     // Without a size announced, a download cut short could not be told
@@ -714,5 +842,28 @@ mod tests {
         );
         // Asked for, the draft is the one.
         assert_eq!(pick("mtp-*Q8_0*", &files), ["mtp-gemma-4-E2B-it-Q8_0.gguf"]);
+    }
+}
+
+#[cfg(test)]
+mod bar {
+    use super::*;
+
+    #[test]
+    fn fetch_bar_shows_share_sizes_and_speed() {
+        let f = Fetching {
+            what: "a/b".into(),
+            got: 1_200_000_000,
+            total: Some(2_400_000_000),
+            began: std::time::Instant::now() - Duration::from_secs(60),
+        };
+        let b = fetch_bar(&f, 100);
+        assert!(b.starts_with('['), "{b}");
+        assert!(b.contains(" 50%"), "{b}");
+        assert!(b.contains("1.2 GB of 2.4 GB"), "{b}");
+        assert!(b.contains("MB/s"), "{b}");
+        assert!(b.contains("left"), "{b}");
+        let open = Fetching { total: None, ..f };
+        assert!(fetch_bar(&open, 100).starts_with("1.2 GB"));
     }
 }
