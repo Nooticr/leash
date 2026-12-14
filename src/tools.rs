@@ -398,7 +398,7 @@ pub fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
             return Err(format!(
                 "{}: `{}` would be written outside its folder",
                 archive.display(),
-                entry.name()
+                entry.name().map(|n| n.to_string()).unwrap_or_default()
             ));
         };
         let path = into.join(name);
