@@ -2118,6 +2118,16 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-let">let</a>, <a href="#ref-models-by-name">Models by name</a></td>
 </tr>
 <tr class="even">
+<td><code>knowledge</code></td>
+<td>text the program holds, found before a task's model is asked</td>
+<td><a href="#ref-knowledge">knowledge</a></td>
+</tr>
+<tr class="odd">
+<td><code>knows</code></td>
+<td>a task setting: the knowledge it is given</td>
+<td><a href="#ref-task-settings">Task settings</a>, <a href="#ref-knowledge">knowledge</a></td>
+</tr>
+<tr class="even">
 <td><code>limit</code></td>
 <td>in a policy: a ceiling on calls, turns, money, rounds</td>
 <td><a href="#ref-policy">policy</a></td>
@@ -2128,114 +2138,124 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-match">match</a>, <a href="#ref-if-and-match-as-values">if and match as values</a></td>
 </tr>
 <tr class="even">
+<td><code>memory</code></td>
+<td>what the program remembers of each subject</td>
+<td><a href="#ref-memory">memory</a></td>
+</tr>
+<tr class="odd">
 <td><code>metric</code></td>
 <td>a figure the team reads and moves</td>
 <td><a href="#ref-team">team</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>moderation</code></td>
 <td>where the engine's <code>moderate</code> tool asks</td>
 <td><a href="#ref-moderation-and-injection_scan">moderation and injection_scan</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>note</code></td>
 <td>write a value kept for the next run</td>
 <td><a href="#ref-note">note</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>notes</code></td>
 <td>declare the values a workflow keeps between runs</td>
 <td><a href="#ref-notes">notes</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>notify</code></td>
 <td>tell a role (an action of a hook or <code>on fail</code>)</td>
 <td><a href="#ref-hook-actions">Hook actions</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on fail</code></td>
 <td>what happens when a task fails</td>
 <td><a href="#ref-on-fail">on fail</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on error</code>, <code>on finalize</code>, <code>on cancel</code></td>
 <td>hooks at the end of a workflow</td>
 <td><a href="#ref-on-error-on-finalize-on-cancel">on error, on finalize, on cancel</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on event</code></td>
 <td>a hook on the run's events</td>
 <td><a href="#ref-on-event">on event</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on ready</code></td>
 <td>begin a run when a queue has work ready</td>
 <td><a href="#ref-on-ready">on ready</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on signal</code></td>
 <td>begin a run when a signal is emitted</td>
 <td><a href="#ref-on-signal">on signal</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>never</code></td>
 <td>in a rule of the policy: the call is refused</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>may change</code></td>
 <td>in a rule of the policy: who may move it, and how far</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>parallel</code></td>
 <td>steps side by side; <code>for … parallel N</code></td>
 <td><a href="#ref-parallel">parallel</a>, <a href="#ref-for">for</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>persona</code></td>
 <td>role, voice and language of an agent, told to its model; the language is checked</td>
 <td><a href="#ref-house-rules">House rules</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>per</code></td>
 <td>a window or a key of a limit: <code>per hour</code>, <code>per customer(to)</code></td>
 <td><a href="#ref-limits-over-time-and-by-key">Limits over time and by key</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>policy</code></td>
 <td>what holds for every run; <code>policy for &lt;agent&gt;</code> for one agent</td>
 <td><a href="#ref-policy">policy</a>, <a href="#ref-policy-for-one-agent">Policy for one agent</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>quorum</code></td>
 <td>in an <code>approve</code>: this many different people must say yes</td>
 <td><a href="#ref-separation-of-duties">Separation of duties</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>post</code></td>
 <td>set or add to a team metric</td>
 <td><a href="#ref-post">post</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>propose rule</code></td>
 <td>a step: the run proposes a change to a rule; a person decides</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>previous</code></td>
 <td>what a name was in the round or item before</td>
 <td><a href="#ref-previous-and-round">previous and round</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>private</code>, <code>public</code></td>
 <td>who may reach a declaration of a module</td>
 <td><a href="#ref-modules-public-and-private">Modules, public and private</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>queue</code></td>
 <td>work carried between runs</td>
 <td><a href="#ref-queue">queue</a></td>
+</tr>
+<tr class="odd">
+<td><code>remembers</code></td>
+<td>a task setting: what it proposes to write to a memory</td>
+<td><a href="#ref-memory">memory</a></td>
 </tr>
 <tr class="even">
 <td><code>repeat</code></td>
@@ -2283,91 +2303,96 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-schedule">schedule</a></td>
 </tr>
 <tr class="odd">
+<td><code>session</code></td>
+<td>the last turns of each conversation</td>
+<td><a href="#ref-session">session</a></td>
+</tr>
+<tr class="even">
 <td><code>signal</code></td>
 <td>something that can happen, with a type</td>
 <td><a href="#ref-signal">signal</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>skill</code></td>
 <td>declare a skill: a folder with a SKILL.md, in the format of Agent Skills</td>
 <td><a href="#ref-skill">skill</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>skills</code></td>
 <td>an agent's setting: the skills it may load</td>
 <td><a href="#ref-skill">skill</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>spawn</code></td>
 <td>begin a separate run and go on</td>
 <td><a href="#ref-spawn">spawn</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>start</code></td>
 <td>begin a workflow beside what follows</td>
 <td><a href="#ref-start-and-await">start and await</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>task</code></td>
 <td>work done by an agent</td>
 <td><a href="#ref-task">task</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>team</code></td>
 <td>goal, metrics and targets shared by the workflows</td>
 <td><a href="#ref-team">team</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>test</code></td>
 <td>play a run with scripted agents and people</td>
 <td><a href="#ref-test">test</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>tool</code></td>
 <td>a tool contract inside <code>tools</code> or <code>api</code></td>
 <td><a href="#ref-tool-contracts">Tool contracts</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>tools</code></td>
 <td>a tool server, or programs of the machine; a task's allowlist</td>
 <td><a href="#ref-tools">tools</a>, <a href="#ref-programs-of-the-machine">Programs of the machine</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>trait</code></td>
 <td>what several types can do</td>
 <td><a href="#ref-trait">trait</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>type</code></td>
 <td>a record, or one of a few words</td>
 <td><a href="#ref-type">type</a>, <a href="#ref-choice-types">Choice types</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>untrusted</code></td>
 <td>text written by someone outside the program</td>
 <td><a href="#ref-untrusted-acts-and-reads">untrusted, acts and reads</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>use</code></td>
 <td>declare roles, context values, the engine's tools</td>
 <td><a href="#ref-use-roles-and-use-context">use roles and use context</a>, <a href="#ref-use-tools">use tools</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>wait</code></td>
 <td>do nothing for a while; wait for a signal</td>
 <td><a href="#ref-wait">wait</a>, <a href="#ref-wait-for-signal">wait for signal</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>watch</code></td>
 <td>look at a tool on a clock and emit what is new</td>
 <td><a href="#ref-watch">watch</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>workflow</code></td>
 <td>a container of steps with a typed result</td>
 <td><a href="#ref-workflow">workflow</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>yield</code></td>
 <td>the value a block hands out</td>
 <td><a href="#ref-return-and-yield">return and yield</a></td>
@@ -2420,7 +2445,7 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <p><strong>Meaning.</strong> A name is letters, digits and <code>_</code>, and starts with a letter or <code>_</code>. Any alphabet works (<code>rédacteur</code>). Types, enum shapes and traits start with a capital by convention, and an <code>fn</code> must start with a small letter.</p>
 <p>These words are the language's and are never names:</p>
 <p><code>workflow</code> <code>task</code> <code>agent</code> <code>type</code> <code>enum</code> <code>fn</code> <code>rule</code> <code>tools</code> <code>api</code> <code>handlers</code> <code>signal</code> <code>policy</code> <code>team</code> <code>test</code> <code>use</code> <code>import</code> <code>public</code> <code>private</code> <code>let</code> <code>run</code> <code>call</code> <code>ask</code> <code>say</code> <code>wait</code> <code>fail</code> <code>ensure</code> <code>return</code> <code>yield</code> <code>if</code> <code>else</code> <code>match</code> <code>for</code> <code>in</code> <code>parallel</code> <code>repeat</code> <code>until</code> <code>start</code> <code>await</code> <code>spawn</code> <code>emit</code> <code>post</code> <code>expose</code> <code>access</code> <code>on</code> <code>notify</code> <code>retry</code> <code>abort</code> <code>escalate</code> <code>goal</code> <code>by</code> <code>check</code> <code>judge</code> <code>none</code> <code>true</code> <code>false</code> <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code> <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
-<p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>, <code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>limit</code>, <code>then</code>, <code>returns</code>, <code>label</code>, <code>system</code>, <code>skill</code>, <code>skills</code>, <code>loaded</code> …) and are plain names anywhere else.</p>
+<p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>, <code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>memory</code>, <code>remembers</code>, <code>knowledge</code>, <code>knows</code>, <code>session</code>, <code>limit</code>, <code>then</code>, <code>returns</code>, <code>label</code>, <code>system</code>, <code>skill</code>, <code>skills</code>, <code>loaded</code> …) and are plain names anywhere else.</p>
 <p>Some names are given by the engine: <code>today</code> and <code>started</code> (the day and the moment the run began), <code>round</code> inside a <code>repeat</code>, <code>case</code> and <code>result</code> in an eval, <code>worked_out</code> in a task's checks, and <code>failure</code>, <code>source</code>, <code>failed_tool</code>, <code>failure_status</code>, <code>failure_reason</code> in an <code>on fail</code> message.</p>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program">SPEC §1</a></p>
 <h4 id="ref-modules-public-and-private"><a class="anchor" href="#ref-modules-public-and-private">Modules, public and private</a></h4>
@@ -2428,6 +2453,7 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 private &lt;declaration&gt;
 &lt;module&gt;::&lt;path&gt;::&lt;name&gt;</code></pre></div>
 <p><strong>Meaning.</strong> A file at the top of the program's directory shares the program's top namespace. A file in a folder is a module named by its path: <code>workflows/email.leash</code> is <code>workflows::email</code>. A name is looked for in its own module, then in each folder above, up to the top. Anything else is reached by its path: <code>workflows::email::welcome_mail</code>.</p>
+<p>A file whose declaration has the file's own name is reached by the path alone: <code>tasks/classify.leash</code> declaring <code>public task classify(...)</code> is <code>run tasks::classify(body)</code>, and <code>task tasks::classify returns ...</code> in a test. The long path <code>tasks::classify::classify</code> still works, and is the name the journal shows. The short one is read only where nothing is declared under that path itself. One task or one workflow per file reads this way (<a href="https://github.com/nooticr/leash/tree/main/examples/modules/"><code>examples/modules</code></a>).</p>
 <p>What a module declares is seen by that module and the modules below it. <code>public</code> before a <code>workflow</code>, <code>task</code>, <code>agent</code>, <code>type</code>, <code>enum</code>, <code>rule</code>, <code>fn</code>, <code>trait</code>, <code>tools</code>, <code>api</code>, <code>signal</code>, <code>handlers</code> or a model's <code>let</code> lets any module reach it by its path. <code>private</code> says the default aloud. What the top of the program declares is seen everywhere. An <code>impl</code> is neither: a method goes wherever its type goes.</p>
 <p>From the command line and the server, only a workflow at the top of the program, or a <code>public</code> one of a module, can be started.</p>
 <p><strong>Example.</strong></p>
@@ -4423,7 +4449,15 @@ budget { credits: &lt;number&gt;  time: &lt;duration&gt; }
 </tr>
 <tr class="even">
 <td><code>reads: [x, y]</code></td>
-<td>more values for the agent to read</td>
+<td>more values for the agent to read; <code>customer(c.id)</code> reads a <a href="#ref-memory">memory</a> or a <a href="#ref-session">session</a> for one subject</td>
+</tr>
+<tr class="odd">
+<td><code>remembers: customer(c.id) { f, g: expr }</code></td>
+<td>what the task proposes to write to a <a href="#ref-memory">memory</a>, kept once every <code>ensure</code> has passed</td>
+</tr>
+<tr class="even">
+<td><code>knows: [policies top 4]</code></td>
+<td>passages of a <a href="#ref-knowledge">knowledge</a> source, found by the engine before the model is asked</td>
 </tr>
 <tr class="odd">
 <td><code>requires: [t]</code></td>
@@ -6019,6 +6053,141 @@ workflow pack(payment: Payment) -&gt; Text {
   <span class="t-k">return</span> <span class="t-s">"carried"</span>
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried">SPEC §8, What outlives a run</a></p>
+<h4 id="ref-memory"><a class="anchor" href="#ref-memory">memory</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>memory &lt;name&gt;: &lt;record <span class="t-k">type</span>&gt; <span class="t-k">by</span> &lt;field&gt; {
+  <span class="t-k">keep</span> &lt;duration&gt;
+  <span class="t-k">redact</span> &lt;emails | phones | cards | ibans | ssns&gt;, … after &lt;duration&gt;
+  erase <span class="t-k">on</span> request
+}</code></pre></div>
+<p><strong>Meaning.</strong> At the top of a file: what the program remembers of each subject (a customer, an order) from one run to the next, one record per subject, named by the field after <code>by</code>. A task reads a subject as it begins (<code>reads: [customer(c.id)]</code>: the value is called <code>customer</code>, and it is on the journal with its version), and proposes what to keep with <code>remembers: customer(c.id) { language, last_issue: r.issue }</code>. The engine writes it only after every <code>ensure</code> of the task has passed, and only if nobody wrote that subject since the task read it. A subject nobody wrote about reads as the blank of its type, so each field is a text, a number, a <code>Bool</code>, a list or optional (<code>Lang?</code>). Text that someone outside wrote may be kept only in a field marked <code>untrusted</code>; the compiler refuses the rest.</p>
+<p><code>keep</code> drops a subject nobody wrote about for that long; <code>redact</code> takes personal data out of what is kept; <code>erase on request</code> lets <code>leash memory &lt;program&gt; erase customer c-42</code> write a tombstone and take the subject out of finished journals. <code>leash memory &lt;program&gt; [list M | show M KEY | erase M KEY]</code> shows what is kept.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> care { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">type</span> <span class="t-t">Lang</span> = <span class="t-s">"en"</span> | <span class="t-s">"de"</span>
+<span class="t-k">type</span> <span class="t-t">Profile</span> {
+  customer_id: <span class="t-t">Text</span>
+  language:    <span class="t-t">Lang</span>?
+  visits:      <span class="t-t">Int</span>
+  last_words:  <span class="t-t">Text</span> untrusted
+}
+<span class="t-k">type</span> <span class="t-t">Ticket</span> { customer_id: <span class="t-t">Text</span>, text: <span class="t-t">Text</span> untrusted }
+<span class="t-k">type</span> <span class="t-t">Reply</span>  { text: <span class="t-t">Text</span>, language: <span class="t-t">Lang</span> }
+
+memory customer: <span class="t-t">Profile</span> <span class="t-k">by</span> customer_id {
+  <span class="t-k">keep</span> <span class="t-n">365d</span>
+  <span class="t-k">redact</span> emails after <span class="t-n">30d</span>
+  erase <span class="t-k">on</span> request
+}
+
+<span class="t-k">workflow</span> handle(ticket: <span class="t-t">Ticket</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: care
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"unanswered"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">task</span> reply -&gt; r: <span class="t-t">Reply</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer {ticket.text}. They came {customer.visits} time(s) before."</span>
+    <span class="t-k">reads</span>:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + <span class="t-n">1</span>,
+      last_words: ticket.text
+    }
+    <span class="t-k">ensure</span> r.text.words &gt;= <span class="t-n">3</span>
+  }
+  <span class="t-k">return</span> r.text
+}
+
+<span class="t-k">test</span> <span class="t-s">"a customer is remembered"</span> {
+  <span class="t-k">given</span> customer(<span class="t-s">"c-1"</span>) = <span class="t-t">Profile</span> { customer_id: <span class="t-s">"c-1"</span>, language: <span class="t-k">none</span>, visits: <span class="t-n">2</span>, last_words: <span class="t-s">""</span> }
+  <span class="t-k">run</span> handle(ticket: <span class="t-t">Ticket</span> { customer_id: <span class="t-s">"c-1"</span>, text: <span class="t-s">"Where is it?"</span> }) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> reply <span class="t-k">returns</span> <span class="t-t">Reply</span> { text: <span class="t-s">"It arrives tomorrow."</span>, language: <span class="t-s">"en"</span> }
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> customer.first.visits == <span class="t-n">3</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-remembered-of-each-subject-memory">SPEC §8, What is remembered of each subject</a></p>
+<h4 id="ref-knowledge"><a class="anchor" href="#ref-knowledge">knowledge</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>knowledge &lt;name&gt; {
+  <span class="t-k">from</span>:  <span class="t-s">"&lt;path or glob, from this file's folder&gt;"</span>     <span class="t-c">// files of the program</span>
+  index: bm25
+  lock                                                 <span class="t-c">// knowledge.lock pins each file by its hash</span>
+}
+knowledge &lt;name&gt; { <span class="t-k">from</span> <span class="t-k">tool</span> &lt;set&gt;.&lt;<span class="t-k">tool</span>&gt; }            <span class="t-c">// asked of a tool; untrusted</span></code></pre></div>
+<p><strong>Meaning.</strong> At the top of a file: text the program holds, found by the engine before a task's model is asked. A task says <code>knows: [policies top 4 about question]</code>: the engine finds the four passages that best answer the words after <code>about</code> (with none, the task's goal) and puts them in front of the agent. The task's goal and checks can name <code>policies</code>: a <code>List&lt;Text&gt;</code> of the ids of the passages found, so <code>ensure a.sources.all(s =&gt; policies.contains(s))</code> says that every source an answer cites was among those given.</p>
+<p>Files are part of the program: the plan's fingerprint covers each one, a kept version holds them, and <code>knowledge.lock</code> (<code>leash knowledge &lt;program&gt; lock</code>) pins them. A file is cut at its Markdown headings; a passage's id is the file's name and the heading's slug (<code>returns.md#refunds</code>). Ranking is BM25, in pure Rust: the same words and files give the same passages. The passages found are on the journal (<code>knowledge.retrieved</code>: ids, hashes, scores, text), and a run played again does not search again.</p>
+<p>A source <code>from tool</code> is asked of a tool that takes <code>query: Text</code>, only reads, and has a contract; the engine calls it through the policy's gates, and what it answers is untrusted text, so a task given it is not offered a tool that acts.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> care { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">api</span> crm {
+  url: <span class="t-s">"https://crm.example/api"</span>
+  <span class="t-k">tool</span> search_articles(query: <span class="t-t">Text</span>, <span class="t-k">limit</span>: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> get <span class="t-s">"/articles"</span> <span class="t-s">"Search the help articles."</span>
+}
+
+knowledge articles { <span class="t-k">from</span> <span class="t-k">tool</span> crm.search_articles }
+
+<span class="t-k">type</span> <span class="t-t">Answer</span> { text: <span class="t-t">Text</span>, sources: <span class="t-t">List</span>&lt;<span class="t-t">Text</span>&gt; }
+
+<span class="t-k">workflow</span> <span class="t-k">ask</span>(question: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: care
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"unanswered"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">task</span> <span class="t-k">answer</span> -&gt; a: <span class="t-t">Answer</span> {
+    <span class="t-k">goal</span>:  <span class="t-s">"Answer from the help articles: {question}"</span>
+    knows: [articles top <span class="t-n">3</span> about question]
+    <span class="t-k">ensure</span> a.sources.len &gt;= <span class="t-n">1</span>                         <span class="t-k">else</span> <span class="t-s">"cite a source"</span>
+    <span class="t-k">ensure</span> a.sources.all(s =&gt; articles.contains(s))   <span class="t-k">else</span> <span class="t-s">"cite only the articles you were given"</span>
+    <span class="t-k">ensure</span> a.text.words &gt;= <span class="t-n">3</span>
+  }
+  <span class="t-k">return</span> a.text
+}
+
+<span class="t-k">test</span> <span class="t-s">"an answer cites what it was given"</span> {
+  <span class="t-k">run</span> <span class="t-k">ask</span>(question: <span class="t-s">"How long does a refund take?"</span>) <span class="t-k">as</span> owner
+  <span class="t-k">tool</span> search_articles <span class="t-k">returns</span> <span class="t-s">"[{\"id\": \"a-1\", \"text\": \"Refunds take five business days.\"}]"</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-t">Answer</span> { text: <span class="t-s">"Five business days."</span>, sources: [<span class="t-s">"a-1"</span>] }
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> event knowledge.retrieved <span class="t-k">in</span> <span class="t-k">answer</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#knowledge-text-the-program-holds-found-before-the-model-is-asked">SPEC §3, Knowledge</a></p>
+<h4 id="ref-session"><a class="anchor" href="#ref-session">session</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>session &lt;name&gt; <span class="t-k">by</span> &lt;key&gt; {
+  window &lt;<span class="t-t">N</span>&gt; turns
+  <span class="t-k">keep</span> &lt;duration&gt;
+  <span class="t-k">redact</span> &lt;kinds&gt; after &lt;duration&gt;
+  erase <span class="t-k">on</span> request
+}</code></pre></div>
+<p><strong>Meaning.</strong> At the top of a file: the last turns of each conversation, kept by a key (a ticket, a chat). A task says <code>reads: [chat(m.ticket)]</code> to be given <code>chat</code>, a list of the turns so far (<code>{ user, assistant }</code>, oldest first, at most <code>window</code>), and <code>remembers: chat(m.ticket) { user: m.text, assistant: r.text }</code> to add one, once every <code>ensure</code> has passed. The turns are text that someone outside wrote and a model made from it: a task that reads a session is a task that reads untrusted text. Versions, <code>keep</code>, <code>redact</code>, <code>erase on request</code> and <code>leash memory &lt;program&gt;</code> are as for a <a href="#ref-memory">memory</a>.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> care { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+session chat <span class="t-k">by</span> ticket {
+  window <span class="t-n">10</span> turns
+  <span class="t-k">keep</span> <span class="t-n">30d</span>
+}
+
+<span class="t-k">type</span> <span class="t-t">Message</span> { ticket: <span class="t-t">Text</span>, text: <span class="t-t">Text</span> untrusted }
+
+<span class="t-k">workflow</span> reply(m: <span class="t-t">Message</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: care
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">notify</span> owner <span class="t-s">"unanswered"</span>  <span class="t-k">abort</span> }
+  <span class="t-k">task</span> <span class="t-k">answer</span> -&gt; r: <span class="t-t">Text</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Continue this conversation: {chat}. The customer now says: {m.text}"</span>
+    <span class="t-k">reads</span>:     [chat(m.ticket)]
+    remembers: chat(m.ticket) { user: m.text, assistant: r }
+    <span class="t-k">ensure</span> r.words &gt;= <span class="t-n">3</span>
+  }
+  <span class="t-k">return</span> r
+}
+
+<span class="t-k">test</span> <span class="t-s">"the turn is kept"</span> {
+  <span class="t-k">given</span> chat(<span class="t-s">"t-1"</span>) = [<span class="t-t">ChatTurn</span> { user: <span class="t-s">"Hi"</span>, assistant: <span class="t-s">"Hello, how can I help?"</span> }]
+  <span class="t-k">run</span> reply(m: <span class="t-t">Message</span> { ticket: <span class="t-s">"t-1"</span>, text: <span class="t-s">"Where is my parcel?"</span> }) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"It left on Monday."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> chat.first.len == <span class="t-n">2</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-said-in-a-conversation-session">SPEC §8, What is said in a conversation</a></p>
 <h4 id="ref-on-ready"><a class="anchor" href="#ref-on-ready">on ready</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">on</span> <span class="t-k">ready</span> &lt;<span class="t-k">queue</span>&gt; <span class="t-k">as</span> &lt;role&gt;</code></pre></div>
 <p><strong>Meaning.</strong> In a workflow whose inputs all have defaults: a run of it begins, as the role, when the queue has an item ready (added, deferred to a moment that came, or made ready from outside). <code>leash serve</code> looks every ten seconds and begins one unless a run it began that way is still going.</p>
@@ -6974,8 +7143,11 @@ What to notice:
 | `isolated as` | a loop whose items fail alone | [for](#for) |
 | `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
+| `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
+| `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
+| `memory` | what the program remembers of each subject | [memory](#memory) |
 | `metric` | a figure the team reads and moves | [team](#team) |
 | `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
@@ -6998,6 +7170,7 @@ What to notice:
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
+| `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
 | `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
@@ -7007,6 +7180,7 @@ What to notice:
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
+| `session` | the last turns of each conversation | [session](#session) |
 | `signal` | something that can happen, with a type | [signal](#signal) |
 | `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
 | `skills` | an agent's setting: the skills it may load | [skill](#skill) |
@@ -7127,7 +7301,8 @@ These words are the language's and are never names:
 `impl` `self` `Self` `result` `main` `not` `and`.
 
 Other words mean something in one place only (`to`, `note`, `notes`,
-`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `limit`, `then`,
+`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `memory`, `remembers`,
+`knowledge`, `knows`, `session`, `limit`, `then`,
 `returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
 
 Some names are given by the engine: `today` and `started` (the day and the
@@ -7150,6 +7325,14 @@ program's top namespace. A file in a folder is a module named by its path:
 `workflows/email.leash` is `workflows::email`. A name is looked for in its
 own module, then in each folder above, up to the top. Anything else is
 reached by its path: `workflows::email::welcome_mail`.
+
+A file whose declaration has the file's own name is reached by the path
+alone: `tasks/classify.leash` declaring `public task classify(...)` is
+`run tasks::classify(body)`, and `task tasks::classify returns ...` in a test.
+The long path `tasks::classify::classify` still works, and is the name the
+journal shows. The short one is read only where nothing is declared under
+that path itself. One task or one workflow per file reads this way
+([`examples/modules`](https://github.com/nooticr/leash/tree/main/examples/modules/)).
 
 What a module declares is seen by that module and the modules below it.
 `public` before a `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`,
@@ -9390,7 +9573,9 @@ main(name: Text = "Ana") {
 | `by: <agent>` | the agent that does this task |
 | `system: "…"` | added to the system prompt |
 | `tools: [a, b]` | the tools the agent is offered; `[]` for none |
-| `reads: [x, y]` | more values for the agent to read |
+| `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject |
+| `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
+| `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
@@ -11531,6 +11716,210 @@ main(store: Text = "north") {
 ```
 
 [SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### memory
+
+```leash
+memory <name>: <record type> by <field> {
+  keep <duration>
+  redact <emails | phones | cards | ibans | ssns>, … after <duration>
+  erase on request
+}
+```
+
+**Meaning.** At the top of a file: what the program remembers of each
+subject (a customer, an order) from one run to the next, one record per
+subject, named by the field after `by`. A task reads a subject as it begins
+(`reads: [customer(c.id)]`: the value is called `customer`, and it is on the
+journal with its version), and proposes what to keep with `remembers:
+customer(c.id) { language, last_issue: r.issue }`. The engine writes it only
+after every `ensure` of the task has passed, and only if nobody wrote that
+subject since the task read it. A subject nobody wrote about reads as the
+blank of its type, so each field is a text, a number, a `Bool`, a list or
+optional (`Lang?`). Text that someone outside wrote may be kept only in a
+field marked `untrusted`; the compiler refuses the rest.
+
+`keep` drops a subject nobody wrote about for that long; `redact` takes
+personal data out of what is kept; `erase on request` lets `leash memory
+<program> erase customer c-42` write a tombstone and take the subject out of
+finished journals. `leash memory <program> [list M | show M KEY | erase M KEY]`
+shows what is kept.
+
+**Example.**
+
+```leash
+agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+type Lang = "en" | "de"
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  visits:      Int
+  last_words:  Text untrusted
+}
+type Ticket { customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang }
+
+memory customer: Profile by customer_id {
+  keep 365d
+  redact emails after 30d
+  erase on request
+}
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -> r: Reply {
+    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before."
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    ensure r.text.words >= 3
+  }
+  return r.text
+}
+
+test "a customer is remembered" {
+  given customer("c-1") = Profile { customer_id: "c-1", language: none, visits: 2, last_words: "" }
+  run handle(ticket: Ticket { customer_id: "c-1", text: "Where is it?" }) as owner
+  task reply returns Reply { text: "It arrives tomorrow.", language: "en" }
+  expect done
+  expect customer.first.visits == 3
+}
+```
+
+[SPEC §8, What is remembered of each subject](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-remembered-of-each-subject-memory)
+
+### knowledge
+
+```leash
+knowledge <name> {
+  from:  "<path or glob, from this file's folder>"     // files of the program
+  index: bm25
+  lock                                                 // knowledge.lock pins each file by its hash
+}
+knowledge <name> { from tool <set>.<tool> }            // asked of a tool; untrusted
+```
+
+**Meaning.** At the top of a file: text the program holds, found by the
+engine before a task's model is asked. A task says `knows: [policies top 4
+about question]`: the engine finds the four passages that best answer the
+words after `about` (with none, the task's goal) and puts them in front of the
+agent. The task's goal and checks can name `policies`: a `List<Text>` of the
+ids of the passages found, so `ensure a.sources.all(s => policies.contains(s))`
+says that every source an answer cites was among those given.
+
+Files are part of the program: the plan's fingerprint covers each one, a kept
+version holds them, and `knowledge.lock` (`leash knowledge <program> lock`)
+pins them. A file is cut at its Markdown headings; a passage's id is the
+file's name and the heading's slug (`returns.md#refunds`). Ranking is BM25, in
+pure Rust: the same words and files give the same passages. The passages
+found are on the journal (`knowledge.retrieved`: ids, hashes, scores, text),
+and a run played again does not search again.
+
+A source `from tool` is asked of a tool that takes `query: Text`, only reads,
+and has a contract; the engine calls it through the policy's gates, and what
+it answers is untrusted text, so a task given it is not offered a tool that
+acts.
+
+**Example.**
+
+```leash
+agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+api crm {
+  url: "https://crm.example/api"
+  tool search_articles(query: Text, limit: Int) -> Text get "/articles" "Search the help articles."
+}
+
+knowledge articles { from tool crm.search_articles }
+
+type Answer { text: Text, sources: List<Text> }
+
+workflow ask(question: Text) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task answer -> a: Answer {
+    goal:  "Answer from the help articles: {question}"
+    knows: [articles top 3 about question]
+    ensure a.sources.len >= 1                         else "cite a source"
+    ensure a.sources.all(s => articles.contains(s))   else "cite only the articles you were given"
+    ensure a.text.words >= 3
+  }
+  return a.text
+}
+
+test "an answer cites what it was given" {
+  run ask(question: "How long does a refund take?") as owner
+  tool search_articles returns "[{\"id\": \"a-1\", \"text\": \"Refunds take five business days.\"}]"
+  task answer returns Answer { text: "Five business days.", sources: ["a-1"] }
+  expect done
+  expect event knowledge.retrieved in answer
+}
+```
+
+[SPEC §3, Knowledge](https://github.com/nooticr/leash/blob/main/SPEC.md#knowledge-text-the-program-holds-found-before-the-model-is-asked)
+
+### session
+
+```leash
+session <name> by <key> {
+  window <N> turns
+  keep <duration>
+  redact <kinds> after <duration>
+  erase on request
+}
+```
+
+**Meaning.** At the top of a file: the last turns of each conversation, kept
+by a key (a ticket, a chat). A task says `reads: [chat(m.ticket)]` to be given
+`chat`, a list of the turns so far (`{ user, assistant }`, oldest first, at
+most `window`), and `remembers: chat(m.ticket) { user: m.text, assistant:
+r.text }` to add one, once every `ensure` has passed. The turns are text that
+someone outside wrote and a model made from it: a task that reads a session is
+a task that reads untrusted text. Versions, `keep`, `redact`, `erase on
+request` and `leash memory <program>` are as for a [memory](#memory).
+
+**Example.**
+
+```leash
+agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+session chat by ticket {
+  window 10 turns
+  keep 30d
+}
+
+type Message { ticket: Text, text: Text untrusted }
+
+workflow reply(m: Message) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task answer -> r: Text {
+    goal: "Continue this conversation: {chat}. The customer now says: {m.text}"
+    reads:     [chat(m.ticket)]
+    remembers: chat(m.ticket) { user: m.text, assistant: r }
+    ensure r.words >= 3
+  }
+  return r
+}
+
+test "the turn is kept" {
+  given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello, how can I help?" }]
+  run reply(m: Message { ticket: "t-1", text: "Where is my parcel?" }) as owner
+  task answer returns "It left on Monday."
+  expect done
+  expect chat.first.len == 2
+}
+```
+
+[SPEC §8, What is said in a conversation](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-said-in-a-conversation-session)
 
 ### on ready
 
