@@ -19,6 +19,34 @@ pub struct Approval {
     pub at: u64,
 }
 
+/// Where the chain of a journal stands: the file read up to `pos`, the hash
+/// of the last line that has one, and the lines before the first that has.
+#[derive(Default)]
+struct Tail {
+    pos: u64,
+    prev: Option<String>,
+    legacy: crate::chain::Legacy,
+}
+
+impl Tail {
+    /// Takes in the complete lines of `text`: each event's hash is what the
+    /// next line follows.
+    fn read(&mut self, text: &str) {
+        for line in text.lines() {
+            let is_event = serde_json::from_str::<Value>(line)
+                .is_ok_and(|e| e.is_object() && e["kind"].is_string());
+            if !is_event {
+                continue;
+            }
+            match crate::chain::hash_of(line) {
+                Some(h) => self.prev = Some(h),
+                None if self.prev.is_none() => self.legacy.add(line),
+                None => {}
+            }
+        }
+    }
+}
+
 /// The mark that one process is playing a run: a file beside the journal,
 /// holding that process's number and its machine's name, taken away when it
 /// stops. Its date is renewed each time the run writes.
@@ -170,6 +198,13 @@ pub struct Journal {
     /// starts on a line of its own.
     ragged: bool,
     out: Option<std::fs::File>,
+    path: Option<String>,
+    /// How far the file has been read, and the hash the next line follows
+    /// (see `chain.rs`).
+    tail: Tail,
+    /// The key that signs each line, and how the journal says it is signed.
+    signer: Option<crate::chain::Signer>,
+    declared: Option<(String, String)>,
     pub plan: String,
     seq: u64,
     /// Keys of events already written. A resumed run walks the same plan from
@@ -211,6 +246,10 @@ impl Journal {
             unread: 0,
             ragged: false,
             out: None,
+            path: path.map(String::from),
+            tail: Tail::default(),
+            signer: None,
+            declared: None,
             plan: plan.to_string(),
             seq: 0,
             seen: HashSet::new(),
@@ -242,6 +281,8 @@ impl Journal {
                 // process is still writing. `play` cuts it, under its mark.
                 let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
                 j.ragged = complete < text.len();
+                j.tail.read(&text[..complete]);
+                j.tail.pos = complete as u64;
                 for line in text[..complete].lines() {
                     if line.trim().is_empty() {
                         continue;
@@ -261,6 +302,14 @@ impl Journal {
                     // event's number is its place in the file.
                     j.seq += 1;
                     ev["seq"] = json!(j.seq);
+                    if j.seq == 1 {
+                        if let Some(s) = ev["data"]["signing"].as_object() {
+                            j.declared = Some((
+                                s.get("key_env").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                                s.get("public").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                            ));
+                        }
+                    }
                     if let Some(k) = ev["k"].as_str() {
                         j.seen.insert(k.to_string());
                         j.by_key.insert(k.to_string(), j.events.len());
@@ -272,7 +321,14 @@ impl Journal {
             j.loaded = j.events.len();
             // A file the engine makes is the owner's alone: a journal holds
             // what customers wrote and what tools answered.
-            let f = crate::private::append(p).map_err(|e| format!("{p}: {e}"))?;
+            // Read as well as appended to: what another process added is read
+            // through the very handle that holds the file's lock.
+            let f = crate::private::options()
+                .read(true)
+                .create(true)
+                .append(true)
+                .open(p)
+                .map_err(|e| format!("{p}: {e}"))?;
             j.out = Some(f);
         }
         Ok(j)
@@ -285,6 +341,19 @@ impl Journal {
     /// Reading a run, or answering one of its questions, takes no mark: an
     /// answer is one line, added while the run walks or waits.
     pub fn play(path: Option<&str>, plan: &str, print: bool) -> Result<Journal, String> {
+        Journal::play_signed(path, plan, print, None)
+    }
+
+    /// As `play`, for a program whose policy says `sign journals with VAR`:
+    /// every line is signed with the key in that variable, and the run is
+    /// refused if there is no such key. A run begun earlier is signed as it
+    /// was begun, whatever is said here.
+    pub fn play_signed(
+        path: Option<&str>,
+        plan: &str,
+        print: bool,
+        sign: Option<&str>,
+    ) -> Result<Journal, String> {
         let Some(p) = path else {
             return Journal::open(None, plan, print);
         };
@@ -384,7 +453,48 @@ impl Journal {
             }
         }
         let mut j = Journal::open(Some(p), plan, print)?;
+        match (j.declared.is_some(), sign) {
+            (true, _) => {
+                j.signer_now()?;
+            }
+            (false, Some(var)) if j.events.is_empty() => {
+                crate::redact::register([var.to_string()]);
+                j.signer = Some(crate::chain::Signer::from_env(var)?);
+            }
+            _ => {}
+        }
         j.held = Some(held);
+        Ok(j)
+    }
+
+    /// The key this journal is signed with, read from its variable: none
+    /// for a journal that is not signed, an error where it should be and
+    /// is not there.
+    fn signer_now(&mut self) -> Result<Option<&crate::chain::Signer>, String> {
+        if self.signer.is_none() {
+            if let Some((var, public)) = &self.declared {
+                crate::redact::register([var.clone()]);
+                let s = crate::chain::Signer::from_env(var).map_err(|e| {
+                    format!("this run's journal is signed: {e}")
+                })?;
+                if &s.public != public {
+                    return Err(format!(
+                        "this run's journal is signed with another key than the one in {var} (it says {public}, the variable holds {})",
+                        s.public
+                    ));
+                }
+                self.signer = Some(s);
+            }
+        }
+        Ok(self.signer.as_ref())
+    }
+
+    /// A run that exists, to add a line to it: refused if the journal is
+    /// signed and this machine does not hold its key, where the line could
+    /// not be signed.
+    pub fn existing_for_writing(path: &str) -> Result<Journal, String> {
+        let mut j = Journal::existing(path)?;
+        j.signer_now()?;
         Ok(j)
     }
 
@@ -493,20 +603,20 @@ impl Journal {
         // echoed it in an error, not a model that was shown it.
         let mut data = data;
         crate::redact::value(&mut data);
+        // How a journal is signed is said on its first line.
+        if self.seq == 1 {
+            if let Some(s) = &self.signer {
+                data["signing"] = s.declared();
+                self.declared = Some((s.var.clone(), s.public.clone()));
+            }
+        }
         let mut ev = json!({
             "ts": ts, "plan": self.plan,
             "addr": addr, "path": path, "kind": kind, "k": key, "data": data,
         });
-        if let Some(f) = &mut self.out {
-            // One line, one write: a reader never sees half an event, and a
-            // line added by another process (an answer) cannot land inside it.
-            let lead = if std::mem::take(&mut self.ragged) {
-                "\n"
-            } else {
-                ""
-            };
-            if let Err(e) = f.write_all(format!("{lead}{ev}\n").as_bytes()) {
-                self.broken = Some(format!("the journal cannot be written: {e}"));
+        if self.out.is_some() {
+            if let Err(e) = self.write_line(&mut ev) {
+                self.broken = Some(e);
             }
             if let Some(h) = &self.held {
                 h.beat();
@@ -524,6 +634,65 @@ impl Journal {
         self.apply(&ev);
         self.events.push(ev.clone());
         Some(ev)
+    }
+
+    /// Appends one event, chained to the line before it. The line before it
+    /// is whatever the file ends on: another process (an answer, a stop)
+    /// may have added lines since this one last wrote, so the file is held
+    /// for the length of this write and read from where this process left
+    /// off.
+    fn write_line(&mut self, ev: &mut Value) -> Result<(), String> {
+        use std::io::{Read, Seek, Write};
+        if self.path.is_none() {
+            return Ok(());
+        }
+        if self.signer.is_none() && self.declared.is_some() {
+            self.signer_now()?;
+        }
+        let Some(f) = self.out.as_ref() else {
+            return Ok(());
+        };
+        // Where a file cannot be locked (some network drives), the write goes
+        // on: the chain then holds as long as writers do not meet.
+        let locked = f.lock().is_ok();
+        let result = (|| -> Result<(), String> {
+            let len = f.metadata().map_err(|e| e.to_string())?.len();
+            let mut lead = "";
+            if len > self.tail.pos {
+                let mut chunk = vec![];
+                let mut r = f;
+                r.seek(std::io::SeekFrom::Start(self.tail.pos))
+                    .map_err(|e| e.to_string())?;
+                r.read_to_end(&mut chunk).map_err(|e| e.to_string())?;
+                let text = String::from_utf8_lossy(&chunk);
+                let complete = text.rfind('\n').map(|i| i + 1).unwrap_or(0);
+                self.tail.read(&text[..complete]);
+                self.tail.pos += complete as u64;
+                if complete < text.len() {
+                    lead = "\n";
+                }
+            }
+            // Half a line left by a crash is what the file ends on beyond
+            // `tail.pos`: it is read above, and this line starts on its own.
+            self.ragged = false;
+            let prev = match &self.tail.prev {
+                Some(p) => p.clone(),
+                None => self.tail.legacy.seed(&self.plan),
+            };
+            let (line, h) = crate::chain::seal(ev, &prev, self.signer.as_ref());
+            // One line, one write: a reader never sees half an event, and a
+            // line added by another process cannot land inside it.
+            let text = format!("{lead}{line}\n");
+            let mut f = f;
+            f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            self.tail.pos = len + text.len() as u64;
+            self.tail.prev = Some(h);
+            Ok(())
+        })();
+        if locked {
+            let _ = self.out.as_ref().map(|f| f.unlock());
+        }
+        result.map_err(|e| format!("the journal cannot be written: {e}"))
     }
 
     pub fn done(&self, addr: &str) -> Option<Value> {

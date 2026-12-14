@@ -517,6 +517,8 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     // then, so a question's `timeout` does what it says without a visitor.
     let sweeper = server.clone();
     let mut sweeps = 0u32;
+    let mut scorer: Option<crate::live::LiveHost> = None;
+    let mut scoring_said: Option<String> = None;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
         // What the policy says of how long journals live (`keep journals`,
@@ -554,6 +556,29 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             }
         }
         sweeps = sweeps.wrapping_add(1);
+        // `eval live`: a judge reads the share of finished runs the program
+        // names. A judge that cannot be reached is said once, not every tick.
+        if !sweeper.program.file.live_evals.is_empty() {
+            let judge = scorer.get_or_insert_with(|| crate::live::LiveHost::new(&sweeper.program.file));
+            match crate::scoring::sweep(
+                &sweeper.program,
+                std::path::Path::new(&sweeper.runs),
+                judge,
+                None,
+            ) {
+                Ok(done) => {
+                    scoring_said = None;
+                    for (eval, run, passed, of) in &done.scored {
+                        eprintln!("leash: eval live \"{eval}\": {run}: {passed} of {of} held");
+                    }
+                }
+                Err(m) if scoring_said.as_deref() != Some(m.as_str()) => {
+                    eprintln!("leash: eval live: {m}");
+                    scoring_said = Some(m);
+                }
+                Err(_) => {}
+            }
+        }
         // Signals no run took are not kept for ever either.
         crate::inbox::FileInbox(std::path::Path::new(&sweeper.runs).join("signals")).forget_old();
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {

@@ -101,12 +101,12 @@ fn ended(text: &str) -> bool {
         .is_some_and(|ev| {
             matches!(
                 ev["kind"].as_str(),
-                Some("run.done" | "run.failed" | "run.cancelled")
+                Some("run.done" | "run.failed" | "run.cancelled" | "score.done")
             )
         })
 }
 
-fn journals(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+pub fn journals(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -250,6 +250,10 @@ fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, Str
     let Some(new) = scrubbed(&text, kinds) else {
         return Ok(false);
     };
+    // A chained journal is chained again, and says it was changed.
+    let words: Vec<String> = kinds.iter().map(|k| format!("{k:?}").to_lowercase()).collect();
+    let new = crate::chain::resealed(&text, &new, "redact", serde_json::json!({"kinds": words}))
+        .map_err(|e| format!("{name}: {e}"))?;
     let tmp = PathBuf::from(format!("{name}.scrubbing"));
     let _ = std::fs::remove_file(&tmp);
     crate::private::write(&tmp, new).map_err(|e| format!("{}: {e}", tmp.display()))?;

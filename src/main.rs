@@ -56,7 +56,27 @@ const USAGE: &str = "leash: a workflow language for agents
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends
-  leash audit  <program> <RUN.jsonl>     was the whole plan played?
+  leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
+                                         was the whole plan played? And is the journal as the run wrote
+                                         it: each line carries the hash of the line before it, and a
+                                         signature where the policy says `sign journals with KEY`.
+                                         --verify: say the first line that was edited, removed or
+                                         added, and exit 1 when the chain or a signature does not hold
+                                         (a journal from before chaining is said to be unchained)
+  leash policy check <program> --against RUNS-DIR|RUN.jsonl[,...] [--format json] [--settings code]
+                                         what the program's policy (approve, gate, limits, rules) would
+                                         have done to the calls of real past runs, read from their
+                                         journals: nothing is played, no model or tool is called. Says
+                                         which calls would now be refused, asked about, notified or let
+                                         through, against what happened. Exits 1 if any would change
+  leash score  <program> [--runs DIR] [--eval NAME]
+                                         the program's `eval live` blocks: score the sample of finished
+                                         runs under DIR that has not been scored yet, with the judge
+                                         the eval names (the only model call; kept in a journal of its own)
+  leash scores <program> [--runs DIR] [--format json]
+                                         what the live scoring found: for each `eval live`, how many
+                                         runs were scored and how often each criterion held. Exits 1
+                                         when one is under its `at least`
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
@@ -177,6 +197,9 @@ fn known_flag(name: &str) -> bool {
     flag_names().iter().any(|f| f == name)
 }
 
+/// Flags that say yes by being there, and never take the word after them.
+const SWITCHES: [&str; 1] = ["verify"];
+
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `leash --version`, `leash -V`: which build this is.
@@ -191,7 +214,10 @@ fn real_main() -> i32 {
         if let Some(name) = args[i].strip_prefix("--") {
             // A flag followed by another flag, or by nothing, is a yes:
             // `--always --when ...`.
-            let next = args.get(i + 1).filter(|n| !n.starts_with("--"));
+            let next = args
+                .get(i + 1)
+                .filter(|n| !n.starts_with("--"))
+                .filter(|_| !SWITCHES.contains(&name));
             flags.insert(
                 name.to_string(),
                 next.cloned().unwrap_or_else(|| "yes".to_string()),
@@ -252,6 +278,8 @@ fn real_main() -> i32 {
                 | "migrate"
                 | "versions"
                 | "audit"
+                | "score"
+                | "scores"
                 | "schedule"
                 | "team"
                 | "emit"
@@ -262,7 +290,7 @@ fn real_main() -> i32 {
                 | "org"
         )
     );
-    let tools_cmd = pos.first().is_some_and(|c| c == "tools");
+    let tools_cmd = pos.first().is_some_and(|c| c == "tools" || c == "policy");
     if let (true, Some(program)) = (
         takes_program || tools_cmd,
         pos.get(if tools_cmd { 2 } else { 1 }),
@@ -343,7 +371,10 @@ fn real_main() -> i32 {
         Some("status") if pos.len() == 2 || pos.len() == 3 => {
             cmd_status(&pos[1], pos.get(2).map(String::as_str), &flags)
         }
-        Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
+        Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2], &flags),
+        Some("policy") if pos.len() == 3 && pos[1] == "check" => cmd_policy_check(&pos[2], &flags),
+        Some("score") if pos.len() == 2 => cmd_score(&pos[1], &flags),
+        Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2], &flags),
         Some("versions") if pos.len() == 2 => cmd_versions(&pos[1], &flags),
@@ -3447,28 +3478,95 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
     Ok(Some(0))
 }
 
-fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
+fn cmd_audit(
+    program: &str,
+    journal: &str,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
     let program = load(program)?;
+    let json = flags.get("format").is_some_and(|f| f == "json");
     // Read against the version the run is on.
     if let Some(old) = leash::versions::on(&program, journal)? {
-        println!("this run is on version {}, not the newest", &old.plan[..12]);
+        if !json {
+            println!("this run is on version {}, not the newest", &old.plan[..12]);
+        }
     }
     let a = program.audit(journal)?;
-    println!("{} of {} planned step(s) played", a.done, a.planned);
-    for r in &a.remaining {
-        println!("  not played yet: {r}");
-    }
-    for p in &a.problems {
-        println!("  PROBLEM: {p}");
-    }
-    for line in leash::audit::actions_said(&program.actions(journal)?) {
-        println!("{line}");
-    }
-    Ok(if a.problems.is_empty() && a.remaining.is_empty() {
-        0
+    // The chain of the journal: told to anyone who audits, checked
+    // strictly under --verify.
+    let strict = flags.contains_key("verify");
+    let text = std::fs::read_to_string(journal).map_err(|e| format!("{journal}: {e}"))?;
+    // Signed where the program the run is on says journals are signed, and
+    // checked against its key, or the one given.
+    let policy_var = leash::versions::on(&program, journal)?
+        .map(|p| p.file.signing_var().map(String::from))
+        .unwrap_or_else(|| program.file.signing_var().map(String::from));
+    let key = trusted_key(
+        &text,
+        flags.get("pubkey").map(String::as_str),
+        policy_var.as_deref(),
+    )?;
+    let chain = leash::chain::verify_as(&text, key.as_deref(), policy_var.is_some());
+    if json {
+        let mut doc = serde_json::json!({
+            "planned": a.planned, "done": a.done, "problems": a.problems, "remaining": a.remaining,
+            "chain": chain.json(),
+        });
+        doc["actions"] = serde_json::json!(program
+            .actions(journal)?
+            .iter()
+            .map(|x| serde_json::json!({"addr": x.addr, "tool": x.tool, "args": x.args,
+                "asked": x.asked.as_ref().map(|(a, b)| serde_json::json!({"answer": a, "by": b}))}))
+            .collect::<Vec<_>>());
+        println!("{}", serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?);
     } else {
-        1
-    })
+        println!("{} of {} planned step(s) played", a.done, a.planned);
+        for r in &a.remaining {
+            println!("  not played yet: {r}");
+        }
+        for p in &a.problems {
+            println!("  PROBLEM: {p}");
+        }
+        for line in leash::audit::actions_said(&program.actions(journal)?) {
+            println!("{line}");
+        }
+        for line in chain.said() {
+            println!("{line}");
+        }
+    }
+    // Under --verify the journal itself is held to the chain: broken, or
+    // never chained, or signed and not checked, is a failure.
+    let unproven = strict
+        && (chain.broken.is_some()
+            || chain.unchained_whole()
+            || chain.chained == 0
+            || (chain.signed_journal() && !chain.signatures_checked()));
+    Ok(
+        if a.problems.is_empty() && a.remaining.is_empty() && !unproven {
+            0
+        } else {
+            1
+        },
+    )
+}
+
+/// The public key signatures are held to: the one given, or the one of the
+/// key in the variable the policy names, or of the one the journal says it is
+/// signed with: if this machine holds that key.
+fn trusted_key(text: &str, given: Option<&str>, policy: Option<&str>) -> Result<Option<Vec<u8>>, String> {
+    if let Some(k) = given {
+        return leash::chain::public_key(k).map(Some);
+    }
+    let declared = text
+        .lines()
+        .next()
+        .and_then(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .and_then(|e| e["data"]["signing"]["key_env"].as_str().map(String::from));
+    Ok(policy
+        .map(String::from)
+        .or(declared)
+        .and_then(|v| leash::chain::Signer::from_env(&v).ok())
+        .and_then(|s| leash::chain::public_key(&s.public).ok()))
 }
 
 /// `leash serve <workspace>`: every member, in this process.
@@ -3520,4 +3618,95 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     leash::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream)?;
     Ok(0)
+}
+
+/// The program's policy put to the journals of runs that already happened.
+fn cmd_policy_check(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let against = flags.get("against").ok_or(
+        "say which runs to put it to: `--against runs/` (a folder of journals), or `--against runs/r1.jsonl,runs/r2.jsonl`",
+    )?;
+    let paths = leash::whatif::journals(against);
+    if paths.is_empty() {
+        return Err(format!("{against}: no journal there"));
+    }
+    // What the owner has set on the rules is read from the board beside the
+    // journals, unless the code alone is asked for.
+    let (stored, settings) = match (flags.get("settings").map(String::as_str), leash::whatif::board_of(against)) {
+        (Some("code"), _) | (None, None) => (
+            leash::whatif::no_settings(),
+            "as the code writes them".to_string(),
+        ),
+        (Some("board") | None, Some(b)) => (
+            leash::whatif::settings_of(&b),
+            format!("as set now on {}", b.display()),
+        ),
+        (Some("board"), None) => {
+            return Err(format!("{against}: no board.json there to read the rules' settings from"))
+        }
+        (Some(other), _) => {
+            return Err(format!("--settings is `code` or `board`, not `{other}`"))
+        }
+    };
+    let report = leash::whatif::check(
+        &program.file,
+        path,
+        &program.plan,
+        &paths,
+        &stored,
+        &settings,
+    );
+    match flags.get("format").map(String::as_str) {
+        None | Some("text") => print!("{}", report.text()),
+        Some("json") => println!(
+            "{}",
+            serde_json::to_string_pretty(&report.json()).map_err(|e| e.to_string())?
+        ),
+        Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
+    }
+    Ok(if report.changed() > 0 || report.stopped() > 0 { 1 } else { 0 })
+}
+/// Scores the share of finished runs each `eval live` reads, with its judge.
+fn cmd_score(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    if program.file.live_evals.is_empty() {
+        println!("no `eval live` in this program");
+        return Ok(0);
+    }
+    if let Some(m) = program.missing_keys() {
+        return Err(m);
+    }
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let mut host = leash::live::LiveHost::new(&program.file);
+    let done = leash::scoring::sweep(
+        &program,
+        std::path::Path::new(runs),
+        &mut host,
+        flags.get("eval").map(String::as_str),
+    )?;
+    for (eval, run, passed, of) in &done.scored {
+        println!("eval live \"{eval}\": {run}: {passed} of {of} held");
+    }
+    println!(
+        "{} run(s) scored now, {} already scored before",
+        done.scored.len(),
+        done.already
+    );
+    Ok(0)
+}
+
+/// What the live scoring has found.
+fn cmd_scores(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let r = leash::scoring::report(&program, std::path::Path::new(runs));
+    match flags.get("format").map(String::as_str) {
+        None | Some("text") => print!("{}", leash::scoring::text(&r)),
+        Some("json") => println!(
+            "{}",
+            serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?
+        ),
+        Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
+    }
+    Ok(if r["met"] == true { 0 } else { 1 })
 }

@@ -566,6 +566,7 @@ dependencies = [
  "flate2",
  "libc",
  "pdf-extract",
+ "ring",
  "serde_json",
  "sha2",
  "tar",

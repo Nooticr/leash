@@ -212,6 +212,11 @@ pub fn fork(
     let plan = kept[0]["plan"].clone();
     let forks = kept.iter().filter(|e| e["kind"] == "run.forked").count();
     let mut data = json!({"from": from, "at": cut, "by": by, "of": total});
+    // The hash of the line it goes on from: the new run's chain starts anew,
+    // and this says which line of the old one it began after.
+    if let Some(h) = kept.last().and_then(|e| e["h"].as_str()) {
+        data["head"] = json!(h);
+    }
     if let (Some((addr, was)), Some((_, now))) = (&changed, &set) {
         data["set"] = json!({"addr": addr, "was": was, "now": now});
     }
@@ -224,6 +229,24 @@ pub fn fork(
         text.push_str(&e.to_string());
         text.push('\n');
     }
+    // The fork is a journal of its own: chained from its first line, and
+    // signed as the run it came from was, or as the program says.
+    let source = std::fs::read_to_string(from).unwrap_or_default();
+    let signer = match crate::chain::signer_of(&source)? {
+        Some(s) => Some(s),
+        None => match file.signing_var() {
+            Some(var) => Some(crate::chain::Signer::from_env(var)?),
+            None => None,
+        },
+    };
+    if let Some(s) = &signer {
+        let mut first: Value = serde_json::from_str(text.lines().next().unwrap_or("{}"))
+            .map_err(|e| e.to_string())?;
+        first["data"]["signing"] = s.declared();
+        let rest: Vec<&str> = text.lines().skip(1).collect();
+        text = format!("{first}\n{}{}", rest.join("\n"), if rest.is_empty() { "" } else { "\n" });
+    }
+    let (text, _) = crate::chain::reseal(&text, signer.as_ref());
     let tmp = format!("{to}.writing");
     crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
     std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;

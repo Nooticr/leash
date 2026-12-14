@@ -1509,6 +1509,22 @@ impl<'s> Parser<'s> {
                                 ))
                             }
                         }
+                    } else if self.is_kw("sign")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
+                    {
+                        // `sign journals with JOURNAL_KEY`
+                        self.bump();
+                        self.bump();
+                        if !self.eat_kw("with") {
+                            return Err(format!(
+                                "line {line}: `sign journals` says the variable that holds the key: `sign journals with JOURNAL_KEY`"
+                            ));
+                        }
+                        let var = self.ident()?;
+                        if f.policy.iter().any(|p| matches!(p, Policy::SignJournals(..))) {
+                            return Err(format!("line {line}: a policy signs journals with one key"));
+                        }
+                        f.policy.push(Policy::SignJournals(var, line));
                     } else if self.is_kw("redact") {
                         // `redact emails, cards after 7d`
                         self.bump();
@@ -1593,7 +1609,7 @@ impl<'s> Parser<'s> {
                         }
                     } else {
                         return Err(format!(
-                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d` and `redact emails, cards after 7d`"
+                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `sign journals with KEY` and `redact emails, cards after 7d`"
                         ));
                     }
                     self.eat_sym(",");
@@ -1684,6 +1700,11 @@ impl<'s> Parser<'s> {
                 f.handler_sets.push(e);
             } else if self.is_kw("test") {
                 f.tests.push(self.test()?);
+            } else if self.is_kw("eval")
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "live")
+                && matches!(self.peek_n(2), Tok::Str(_))
+            {
+                f.live_evals.push(self.live_eval()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Str(_)) {
                 f.evals.push(self.eval_decl()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -2909,6 +2930,92 @@ impl<'s> Parser<'s> {
         }
         let mut ev = self.eval_body(line, &[], true)?;
         ev.name = name;
+        Ok(ev)
+    }
+
+    /// `eval live "tone" sample 10% { workflow support  judge referee
+    /// score "polite": "The reply is polite" at least 90% }`: a share of the
+    /// finished runs, read by a judge.
+    fn live_eval(&mut self) -> PResult<LiveEval> {
+        let line = self.line();
+        self.bump();
+        self.bump();
+        let name = self.string()?;
+        if !self.eat_kw("sample") {
+            return Err(format!(
+                "line {line}: `eval live` says what share of the runs it reads: `eval live \"{name}\" sample 10% {{ ... }}`"
+            ));
+        }
+        let share = |p: &mut Self, l: usize, what: &str| -> PResult<f64> {
+            let n = match p.bump() {
+                Tok::Int(n) => Some(n as f64),
+                Tok::Dec(d) => d.parse::<f64>().ok(),
+                _ => None,
+            };
+            match (n, p.eat_sym("%")) {
+                (Some(n), true) => Ok(n),
+                _ => Err(format!("line {l}: `{what}` takes a share: `{what} 10%`")),
+            }
+        };
+        let sample = share(self, line, "sample")?;
+        if !(sample > 0.0 && sample <= 100.0) {
+            return Err(format!(
+                "line {line}: `sample` is a share above 0% and up to 100%"
+            ));
+        }
+        let mut ev = LiveEval {
+            name,
+            workflow: String::new(),
+            sample,
+            judge: String::new(),
+            criteria: vec![],
+            line,
+        };
+        self.expect_sym("{")?;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.eat_kw("workflow") {
+                ev.workflow = self.ident()?;
+            } else if self.eat_kw("judge") {
+                self.eat_sym(":");
+                ev.judge = self.ident()?;
+            } else if self.eat_kw("score") {
+                let name = self.string()?;
+                self.expect_sym(":")?;
+                let criterion = self.string()?;
+                let at_least = if self.is_kw("at")
+                    && matches!(self.peek_n(1), Tok::Ident(w) if w == "least")
+                {
+                    self.bump();
+                    self.bump();
+                    let n = share(self, l, "at least")?;
+                    if !(0.0..=100.0).contains(&n) {
+                        return Err(format!("line {l}: `at least` takes a share up to 100%"));
+                    }
+                    Some(n)
+                } else {
+                    None
+                };
+                ev.criteria.push(LiveScore {
+                    name,
+                    criterion,
+                    at_least,
+                });
+            } else {
+                return self.err("an `eval live` takes `workflow`, `judge` and `score`");
+            }
+        }
+        self.expect_sym("}")?;
+        if ev.judge.is_empty() {
+            return Err(format!(
+                "line {line}: this `eval live` has no `judge`: the agent that reads the runs"
+            ));
+        }
+        if ev.criteria.is_empty() {
+            return Err(format!(
+                "line {line}: this `eval live` scores nothing: `score \"name\": \"what the judge says yes to\"`"
+            ));
+        }
         Ok(ev)
     }
 

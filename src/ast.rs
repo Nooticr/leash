@@ -1140,6 +1140,10 @@ pub enum Policy {
     /// `redact emails, cards after 7d`: a finished run's journal no longer
     /// holds these kinds of personal data once it is this old.
     Redact(Vec<String>, String, usize),
+    /// `sign journals with JOURNAL_KEY`: every line of a run's journal is
+    /// signed with the Ed25519 key in that variable. The name of the
+    /// variable, never the key, is in the file.
+    SignJournals(String, usize),
 }
 
 /// How far an agent may go alone with one call, strictest last: `auto`
@@ -2172,6 +2176,33 @@ pub struct Against {
     pub agents: Vec<String>,
 }
 
+/// `eval live "tone" sample 10% { ... }`: a share of the runs that finish is
+/// read by a judge, one criterion at a time, from their journals. Where an
+/// `eval` plays the program on cases the owner chose, this scores what the
+/// program really did.
+#[derive(Debug, Clone)]
+pub struct LiveEval {
+    pub name: String,
+    /// Whose runs are read: one workflow, or (empty) every run.
+    pub workflow: String,
+    /// The share of finished runs read, in percent: which ones is settled by
+    /// the run's id and the eval's name alone.
+    pub sample: f64,
+    /// The agent that judges: the only model this eval calls.
+    pub judge: String,
+    pub criteria: Vec<LiveScore>,
+    pub line: usize,
+}
+
+/// One thing a judge says yes or no to, of a run: its name, the words it is
+/// asked, and the share of runs it must hold on, if the eval sets one.
+#[derive(Debug, Clone)]
+pub struct LiveScore {
+    pub name: String,
+    pub criterion: String,
+    pub at_least: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub enum EvalCases {
     /// `cases from "evals/cases.json"`: a JSON list, or one JSON value a line.
@@ -2242,6 +2273,8 @@ pub struct File {
     pub tests: Vec<TestDecl>,
     pub evals: Vec<EvalDecl>,
     pub eval_templates: Vec<EvalTemplate>,
+    /// The `eval live` blocks: scoring of runs after they finish.
+    pub live_evals: Vec<LiveEval>,
     /// `tools.lock`, read from beside the program: for each MCP tool that was
     /// locked, the fingerprint of what its server said of it that day. None:
     /// the program has no lock file.
@@ -2387,6 +2420,14 @@ impl File {
     pub fn run_limit(&self, which: RunLimit) -> Option<Option<i64>> {
         self.policy.iter().rev().find_map(|r| match r {
             Policy::LimitRun(w, n, _) if *w == which => Some(*n),
+            _ => None,
+        })
+    }
+    /// The variable that holds the key journals are signed with, if the
+    /// policy says `sign journals with`.
+    pub fn signing_var(&self) -> Option<&str> {
+        self.policy.iter().find_map(|r| match r {
+            Policy::SignJournals(var, _) => Some(var.as_str()),
             _ => None,
         })
     }

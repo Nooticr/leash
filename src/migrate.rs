@@ -716,7 +716,7 @@ pub fn migrate_by(
     by: &str,
     dry: bool,
 ) -> Result<String, Vec<String>> {
-    let mut j = Journal::existing(journal).map_err(|e| vec![e])?;
+    let mut j = Journal::existing_for_writing(journal).map_err(|e| vec![e])?;
     let old = j.plan_now();
     if j.events.is_empty() {
         return Err(vec![format!("{journal}: no run in this journal")]);

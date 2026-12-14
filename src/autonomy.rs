@@ -585,7 +585,7 @@ pub fn answer_always(
         _ => return Err("`always` goes with `approve` or `reject`".into()),
     };
     let _turn = crate::journal::take_turn(journal)?;
-    let mut j = crate::journal::Journal::existing(journal)?;
+    let mut j = crate::journal::Journal::existing_for_writing(journal)?;
     let ask = j
         .pending()
         .into_iter()

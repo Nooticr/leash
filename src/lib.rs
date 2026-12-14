@@ -14,6 +14,7 @@ pub mod keep;
 pub mod keep_admin;
 pub mod builtin;
 pub mod catalogue;
+pub mod chain;
 pub mod check;
 pub mod code;
 pub mod container;
@@ -51,6 +52,7 @@ pub mod redact;
 pub mod retention;
 pub mod runtime;
 pub mod schedule;
+pub mod scoring;
 pub mod serve;
 pub mod serve_local;
 pub mod skills;
@@ -68,6 +70,7 @@ pub mod unsaid;
 pub mod versions;
 pub mod workspace;
 pub mod org;
+pub mod whatif;
 pub mod view;
 
 pub use host::{Call, Host};
@@ -771,6 +774,7 @@ pub(crate) fn merge_with(
         merged.tests.extend(f.tests);
         merged.evals.extend(f.evals);
         merged.eval_templates.extend(f.eval_templates);
+        merged.live_evals.extend(f.live_evals);
     }
     // Each file may ask for some of the engine's own tools: one set.
     let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
@@ -1519,7 +1523,12 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
+        let journal = Journal::play_signed(
+            self.journal.as_deref(),
+            &self.program.plan,
+            self.print,
+            self.program.file.signing_var(),
+        )?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();
             if old != self.program.plan {
@@ -1663,7 +1672,7 @@ pub fn answer(
     // the second is told the question is no longer open.
     let _turn = journal::take_turn(journal)?;
     let out = (|| {
-        let mut j = Journal::existing(journal)?;
+        let mut j = Journal::existing_for_writing(journal)?;
         if j.events.is_empty() {
             return Err(format!("{journal}: no run in this journal"));
         }
@@ -1800,7 +1809,7 @@ pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
         }
         Err(m) if m.contains("this run is on plan") => {
             let _turn = journal::take_turn(journal)?;
-            let mut j = Journal::existing(journal)?;
+            let mut j = Journal::existing_for_writing(journal)?;
             if j.ended().is_none() {
                 let who = stop_word(journal).unwrap_or(host::Stopped {
                     by: String::new(),
@@ -2236,6 +2245,16 @@ impl Program {
                     });
                 }
             }
+        }
+        // The key that signs journals: a run is refused without it.
+        if let Some(var) = self.file.signing_var() {
+            out.push(Need {
+                what: "the policy's `sign journals`".to_string(),
+                var: var.to_string(),
+                set: has(var),
+                from: from(var),
+                required: true,
+            });
         }
         // What an endpoint's callers present: the server reads it as it
         // begins, and nothing else needs it.

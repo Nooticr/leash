@@ -2576,7 +2576,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             &p,
                             "gate.blocked",
                             0,
-                            json!({"tool": full, "require": src}),
+                            json!({"tool": full, "require": src, "args": args}),
                         );
                         return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
                     }
@@ -2595,7 +2595,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             &p,
                             "gate.blocked",
                             0,
-                            json!({"tool": full, "require": why}),
+                            json!({"tool": full, "require": why, "args": args, "key": key}),
                         );
                         return Err(Stop::Failed(format!("`{full}` blocked: {why}")));
                     }
@@ -5310,7 +5310,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         p,
                         "gate.blocked",
                         attempt,
-                        json!({"tool": full, "require": src}),
+                        json!({"tool": full, "require": src, "args": call.args}),
                     );
                     return Err(Fault::Attempt(
                         format!("`{full}` blocked by gate: {src}"),
@@ -5340,7 +5340,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         p,
                         "gate.blocked",
                         attempt,
-                        json!({"tool": full, "require": why}),
+                        json!({"tool": full, "require": why, "args": call.args, "key": key}),
                     );
                     if !self.answered_here(a, &full) || limit_told {
                         return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
@@ -5436,7 +5436,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             p,
                             "gate.blocked",
                             attempt,
-                            json!({"tool": full, "require": why}),
+                            json!({"tool": full, "require": why, "args": call.args, "key": key}),
                         );
                         if !self.answered_here(a, &full) || limit_told {
                             return Err(Fault::Attempt(format!("`{full}` blocked: {why}"), turns));
@@ -6072,7 +6072,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     p,
                     "gate.blocked",
                     key_of(&[key, "rule.never"]),
-                    json!({"tool": full, "require": why, "rule": rule}),
+                    json!({"tool": full, "require": why, "rule": rule, "args": args, "key": key}),
                 );
                 Err(Held::Shut(format!("`{full}` blocked by gate: {why}")))
             }

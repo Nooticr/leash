@@ -395,6 +395,33 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    /// An `eval live` reads the runs of a workflow that exists, with an agent
+    /// of the program, and says each criterion once.
+    fn live_evals(&mut self) {
+        let mut seen = HashSet::new();
+        for ev in &self.f.live_evals {
+            let what = format!("eval live \"{}\"", ev.name);
+            if !seen.insert(&ev.name) {
+                self.err(ev.line, format!("{what} is declared twice"));
+            }
+            if !ev.workflow.is_empty() && self.f.workflow(&ev.workflow).is_none() {
+                self.err(ev.line, format!("{what}: no workflow `{}`", ev.workflow));
+            }
+            if !self.f.agents.iter().any(|a| a.name == ev.judge) {
+                self.err(ev.line, format!("{what}: no agent `{}` to judge with", ev.judge));
+            }
+            let mut names = HashSet::new();
+            for c in &ev.criteria {
+                if !names.insert(&c.name) {
+                    self.err(ev.line, format!("{what}: score \"{}\" is given twice", c.name));
+                }
+                if c.criterion.trim().is_empty() {
+                    self.err(ev.line, format!("{what}: score \"{}\" asks nothing", c.name));
+                }
+            }
+        }
+    }
+
     /// An eval names a workflow it may start, inputs it has, a role of the
     /// program, questions the program asks, and scores read on `case` and
     /// `result` alone.
@@ -532,7 +559,10 @@ impl<'a> Checker<'a> {
         }
         for rule in &self.f.policy {
             match rule {
-                Policy::VerifiedOnly(_) | Policy::KeepJournals(..) | Policy::KeepState(..) => {}
+                Policy::VerifiedOnly(_)
+                | Policy::KeepJournals(..)
+                | Policy::KeepState(..)
+                | Policy::SignJournals(..) => {}
                 Policy::Redact(kinds, _, line) => {
                     for k in kinds {
                         if crate::redact::Kind::of(k).is_none() {
@@ -2396,6 +2426,7 @@ impl<'a> Checker<'a> {
             names(&w.body.steps, &mut tasks, &mut asks);
         }
         self.evals(&asks);
+        self.live_evals();
         let mut seen = HashSet::new();
         for t in &self.f.tests {
             if !seen.insert(&t.name) {
