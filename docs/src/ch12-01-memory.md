@@ -1,3 +1,503 @@
 # Memory and sessions
 
-*This page is being written.*
+A `memory` is what a program learns about one *subject* (one customer, one
+order, one repository) and needs the next time it meets that subject. A
+`session` is the same idea for one conversation: the last turns of what was
+said. Both are read by the task that needs them, before its model is asked,
+and written by the engine after the task's checks have passed. A model never
+writes them directly.
+
+This section builds a support desk that remembers each customer.
+
+## Declaring a memory
+
+*Listing 12-1: a desk that remembers its customers (main.leash)*
+
+```leash
+use roles { owner }
+
+agent care {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+type Lang = "en" | "de" | "fr"
+
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  visits:      Int
+  last_words:  Text untrusted
+}
+
+memory customer: Profile by customer_id {
+  keep 365d
+  redact emails after 30d
+  erase on request
+}
+
+type Ticket { customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang }
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { ask owner "Answer this ticket yourself" { retry | provide | abort } }
+  task reply -> r: Reply {
+    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before."
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    ensure r.text.words >= 3 else "a sentence, not a word"
+  }
+  return r.text
+}
+```
+
+As in the [chapter on failures](ch10-01-on-fail.md), the agent points at an
+address where nothing listens, and `on fail` asks the owner to write the
+answer. That lets us play real runs with no model: the owner's answer goes
+through the same checks, and the same memory, as a model's would.
+
+### The record
+
+`Profile` is the record kept for each customer. Its fields are chosen so that
+a customer nobody has written about yet still has a value, the *blank* of its
+type: nothing in a text, 0 in a number, false, an empty list, `none` in an
+optional. So each field is a `Text`, an `Int`, a `Bool`, a list, an optional,
+or a record of these. `language` is one of a few texts, so it is written
+`Lang?`: none until someone writes it.
+
+`last_words` holds what the customer wrote. That text came from outside the
+program, and a model that read it may have been told what to say: it is
+*untrusted* ([Untrusted text and acting tools](ch08-02-untrusted.md)). Keeping
+it for a year does not make it the program's own. So the field says
+`untrusted`, and a later task that reads the memory is treated as reading
+untrusted text.
+
+### The declaration
+
+The form:
+
+```leash,fragment
+memory <name>: <record type> by <field> {
+  keep <duration>
+  redact <emails | phones | cards | ibans | ssns>, … after <duration>
+  erase on request
+}
+```
+
+- `customer` is the memory's name; `Profile` its record; `by customer_id`
+  the field that names a subject, a text or a number.
+- `keep 365d` drops a subject nobody has written about for a year.
+- `redact emails after 30d` takes these kinds of personal data out of what is
+  kept, thirty days after the last write.
+- `erase on request` lets a person forget one subject on demand (below).
+
+The three settings are optional; each is a promise the program makes about
+what it keeps, written where everyone who reads the program sees it.
+
+### Reading: `reads`
+
+`reads: [customer(ticket.customer_id)]` gives the task a value named
+`customer`, of type `Profile`: the record of that customer, as it stands when
+the task begins. The goal reads it (`{customer.visits}`), and so may the
+`ensure`s and the `remembers`. The agent is shown it along with the rest of
+what the task reads. The read happens once, before the first attempt, and
+goes on the journal with the version it had.
+
+### Writing: `remembers`
+
+`remembers: customer(ticket.customer_id) { … }` says what the task proposes
+to keep, field by field:
+
+- `language` alone is short for `language: r.language`, the field of the
+  task's result with the same name;
+- `visits: customer.visits + 1` is any expression of the program;
+- `last_words: ticket.text` keeps the ticket.
+
+The proposal is worked out **only when the task's result is in and every
+`ensure` has passed**. A reply that failed its checks, or a task that was
+abandoned, writes nothing. Then the engine writes the record, held to the
+version the task read: if another run wrote this customer in the meantime,
+the write fails, on record, and nothing is overwritten.
+
+## A real run
+
+A first ticket from customer `c-42`:
+
+```bash
+$ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"Where is my parcel?"}}' --journal runs/t1.jsonl
+```
+
+```text
+#1    1             handle           run.started         handle by owner  plan 7ecf17a90e0b…
+#2    1             handle           workflow.started    
+#3    1.1           reply            memory.read         customer c-42: version 0
+#4    1.1           reply            task.started        attempt 1  agent care
+#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+-- waiting for a human
+   1.1  owner: Answer this ticket yourself  [retry | provide | abort]
+```
+
+Line 3: the customer was read before the model was asked, at version 0,
+which means nobody has written about them. The owner answers in the agent's
+place:
+
+```bash
+$ leash answer runs/t1.jsonl 1.1 provide --as owner --value '{"text":"Your parcel left on Monday and arrives tomorrow.","language":"en"}' --program .
+recorded: owner answered `provide` to 1.1. Run again with the same journal to continue.
+$ leash run . handle --journal runs/t1.jsonl
+```
+
+```text
+-- resuming: 7 event(s) already in the journal
+#8    1.1           reply            ensure.passed       r.text.words >= 3
+#9    1.1           reply            task.done           by owner  {"text":"Your parcel left on Monday and arrives tomorrow.","…
+#10   1.1           reply            memory.written      customer c-42: now version 1
+#11   1             handle           workflow.done       
+#12   1             handle           run.done            Your parcel left on Monday and arrives tomorrow.
+-- done
+"Your parcel left on Monday and arrives tomorrow."
+```
+
+The order is the point: the `ensure` passed (line 8), the task was done
+(line 9), and only then was the memory written (line 10). `leash memory`
+shows what is kept:
+
+```bash
+$ leash memory . --runs runs
+customer         memory   1 subject(s), named by `customer_id`, erase on request
+$ leash memory . list customer --runs runs
+c-42                 version 1 2026-12-14 19:51:02Z
+$ leash memory . show customer c-42 --runs runs
+`customer` for `c-42`: version 1, written 2026-12-14 19:51:02Z by 1a2761bbc42-430-0
+{
+  "customer_id": "c-42",
+  "language": "en",
+  "visits": 1,
+  "last_words": "Where is my parcel?"
+}
+```
+
+The same customer writes again, in another run:
+
+```bash
+$ leash run . handle --input '{"ticket":{"customer_id":"c-42","text":"And my refund?"}}' --journal runs/t2.jsonl
+```
+
+```text
+#1    1             handle           run.started         handle by owner  plan 7ecf17a90e0b…
+#2    1             handle           workflow.started    
+#3    1.1           reply            memory.read         customer c-42: version 1
+#4    1.1           reply            task.started        attempt 1  agent care
+#5    1.1           reply            task.attempt_failed unavailable: agent `care`: http://127.0.0.1:9/v1/chat/completions could not be reached (Conne
+#6    1.1           reply            ask.waiting         owner: Answer this ticket yourself  [retry | provide | abort]
+-- waiting for a human
+   1.1  owner: Answer this ticket yourself  [retry | provide | abort]
+```
+
+This time the task read version 1, so its goal said "They came 1 time(s)
+before". Once answered, the record is at version 2, with `visits: 2` and
+`last_words: "And my refund?"`.
+
+Within one run, a subject the run has already read or written is not asked
+of the store again: a second task of the same run sees what the first one
+stored. A run that is resumed, or played again, reads the journal and does
+not reach the store at all.
+
+## Forgetting a customer
+
+A customer asks to be forgotten. Because the memory says `erase on request`,
+a person may do it:
+
+```bash
+$ leash memory . erase customer c-42 --runs runs
+erased `customer` for `c-42`: now version 3; 2 journal(s) of finished runs lost what they held of it
+$ leash memory . show customer c-42 --runs runs
+`customer` for `c-42`: erased (version 3, 2026-12-14 19:51:06Z)
+```
+
+An erasure writes a *tombstone*: a version that holds nothing, read
+afterwards as the blank, and counted as a write, so that a run that had read
+the subject before cannot write over the erasure. It also takes the
+subject's value out of what finished journals under `--runs` hold of it (the
+`memory.read`, the `memory.written`, and what `task.done` proposed), leaving
+the events and their order. The erasure is itself on record, in
+`memory.erasures.journal` beside the runs. What a task *made* of the value (a
+reply that quotes it, or the ticket the run was given as input) is the run's
+own input and result, and is held by the policy's `keep journals` and
+`redact`.
+
+A memory that does not say `erase on request` cannot be erased by hand:
+
+```bash
+$ leash memory . erase customer c-42 --runs runs
+`customer` does not say `erase on request`: a memory that a person may ask to have forgotten declares it, so that the program a run was planned from says so
+```
+
+The program says what may be forgotten, so that the plan the people read is
+what the engine does. On a server, the same commands are `GET /memory`,
+`GET /memory/customer/c-42` and `DELETE /memory/customer/c-42`.
+
+## What the compiler refuses
+
+The rules above are checked before anything runs.
+
+Untrusted text into a field that is not marked so:
+
+*Listing 12-2: keeping a ticket in a trusted field (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+type Profile { customer_id: Text, visits: Int, last_words: Text }
+type Ticket { customer_id: Text, text: Text untrusted }
+memory customer: Profile by customer_id { keep 365d }
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -> r: Text {
+    goal: "Answer {ticket.text}"
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) { visits: customer.visits + 1, last_words: ticket.text }
+    ensure r.words >= 3
+  }
+  return r
+}
+```
+
+```text
+main.leash:12: `remembers: customer` writes untrusted text into `last_words`: the field `text` of `Ticket`, marked untrusted. A memory is read by a later run as the program's own: mark `last_words` `untrusted` in `Profile`, narrow the text to a choice type, or say why it is safe with `.vouch("...")`
+```
+
+A write without a read, which could not be held to a version:
+
+*Listing 12-3: remembering a subject the task did not read (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+type Profile { customer_id: Text, visits: Int, last_words: Text }
+type Ticket { customer_id: Text, text: Text untrusted }
+memory customer: Profile by customer_id { keep 365d }
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -> r: Text {
+    goal: "Answer {ticket.text}"
+    remembers: customer(ticket.customer_id) { visits: customer.visits + 1 }
+    ensure r.words >= 3
+  }
+  return r
+}
+```
+
+```text
+main.leash:11: task `reply` writes `customer` without reading it: a write is held to the version the task read, so add `customer(ticket.customer_id)` to its `reads`
+```
+
+A field the record does not have:
+
+*Listing 12-4: a field that is not there (main.leash)*
+
+```leash,fails
+use roles { owner }
+agent care { provider: local  model: hub::text::qwen_0_5b }
+type Profile { customer_id: Text, visits: Int, last_words: Text }
+type Ticket { customer_id: Text, text: Text untrusted }
+memory customer: Profile by customer_id { keep 365d }
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -> r: Text {
+    goal: "Answer {ticket.text}"
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) { mood: "fine" }
+    ensure r.words >= 3
+  }
+  return r
+}
+```
+
+```text
+main.leash:12: `remembers: customer`: `Profile` has no field `mood`
+```
+
+And a key field the record does not have:
+
+*Listing 12-5: naming subjects by a missing field (main.leash)*
+
+```leash,fails
+use roles { owner }
+type Profile { name: Text, visits: Int }
+memory customer: Profile by customer_id { keep 365d }
+main(x: Text = "a") { return x }
+```
+
+```text
+main.leash:3: memory `customer` names its subjects by `customer_id`, and `Profile` has no such field
+```
+
+A task that is open (`explore`) may not `remembers`: remember what the picked
+candidate says, in a task after it.
+
+## Sessions: what was said in a conversation
+
+A ticket goes back and forth. The customer's second message ("And my
+refund?") makes sense only with the first. A `session` gives a task the last
+turns of the conversation it belongs to, and keeps the turn it is about to
+add, as a memory keeps a record.
+
+*Listing 12-6: a memory and a session, with tests (main.leash)*
+
+```leash
+use roles { owner }
+
+agent care {
+  provider: openai
+  url:      "http://127.0.0.1:9/v1"
+  model:    "qwen2.5:0.5b"
+}
+
+type Lang = "en" | "de" | "fr"
+
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  visits:      Int
+  last_words:  Text untrusted
+}
+
+memory customer: Profile by customer_id {
+  keep 365d
+  redact emails after 30d
+  erase on request
+}
+
+session chat by ticket {
+  window 10 turns
+  keep 30d
+}
+
+type Ticket { id: Text, customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang }
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { ask owner "Answer this ticket yourself" { retry | provide | abort } }
+  task reply -> r: Reply {
+    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before. The conversation so far: {chat}"
+    reads:     [customer(ticket.customer_id), chat(ticket.id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }
+    ensure r.text.words >= 3 else "a sentence, not a word"
+  }
+  return r.text
+}
+
+test "a returning customer, mid-conversation" {
+  given customer("c-42") = Profile { customer_id: "c-42", language: "en", visits: 3, last_words: "" }
+  given chat("t-1") = [ChatTurn { user: "Where is my parcel?", assistant: "It left on Monday." }]
+  run handle(ticket: Ticket { id: "t-1", customer_id: "c-42", text: "And my refund?" }) as owner
+  task reply when customer.visits == 3 && chat.len == 1 returns Reply { text: "Your refund reaches your card within five days.", language: "en" }
+  expect done
+  expect customer.first.visits == 4
+  expect chat.first.len == 2
+  expect chat.first.last.user == "And my refund?"
+}
+
+test "a reply that fails its checks leaves nothing behind" {
+  run handle(ticket: Ticket { id: "t-2", customer_id: "c-7", text: "Hello?" }) as owner
+  task reply returns Reply { text: "Hi.", language: "en" }
+  answer reply with abort
+  expect failed
+  expect customer.len == 0
+  expect chat.len == 0
+}
+```
+
+The form:
+
+```leash,fragment
+session <name> by <key> {
+  window <N> turns
+  keep <duration>
+  redact <kinds> after <duration>
+  erase on request
+}
+```
+
+- `session chat by ticket` declares a session named `chat`, whose
+  conversations are named by a key, a text or a number. The key is given
+  where the task reads it: `chat(ticket.id)`.
+- `window 10 turns` is how many turns a task is given, and how many are
+  kept: a conversation that grows past its window loses its oldest turns.
+- `keep`, `redact` and `erase on request` work as for a memory, and so does
+  `leash memory`.
+
+A session needs no record type. `chat` is a list of turns, oldest first, each
+a `ChatTurn` (the session's name, capitalised, then `Turn`) with two fields,
+`user` and `assistant`. A conversation with no turns yet is the empty list.
+`remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }` adds
+one turn, after every `ensure` has passed, held to the version read, so two
+runs on one conversation do not both add.
+
+Both sides of a turn are untrusted: what a customer wrote, and what a model
+made after reading it. A task that reads a session is a task that reads
+untrusted text, and is not offered a tool that acts without a person's
+approval ([Untrusted text and acting tools](ch08-02-untrusted.md)).
+
+### Testing what is remembered
+
+The tests use three lines that exist for memories and sessions:
+
+- `given customer("c-42") = Profile { … }` sets what the memory held before
+  the run; `given chat("t-1") = [ChatTurn { … }]` the turns of a
+  conversation.
+- `task reply when customer.visits == 3 && chat.len == 1 returns …` answers
+  only if the task was given what we expect: the test fails if the read went
+  wrong.
+- `expect customer.first.visits == 4` reads the memory after the run, as the
+  list of its subjects; `expect chat.first.len == 2` reads the turns of its
+  first conversation.
+
+The second test is the important one: a reply of one word fails its
+`ensure`, the owner aborts, and **nothing is remembered**, neither the
+customer nor the turn.
+
+```bash
+$ leash test . --holes off
+```
+
+```text
+ok    a returning customer, mid-conversation  (12 events)
+ok    a reply that fails its checks leaves nothing behind  (13 events)
+2 test(s), 0 failed
+```
+
+What a session does not do is summarise. A program that must keep what
+matters from a long conversation has a task read the turns about to leave
+the window and write a memory; the engine does not do it for you.
+
+## Summary
+
+- A `memory` keeps one typed record per subject; a `session` keeps the last
+  turns of a conversation.
+- A task `reads` them before its model is asked, and `remembers` what to
+  keep; the engine writes it only after every `ensure` passed, held to the
+  version read.
+- Untrusted text is kept only in fields marked `untrusted`.
+- `keep`, `redact` and `erase on request` say what is kept, and for how
+  long; `leash memory` shows and erases.
+
+The next section, [Knowledge](ch12-02-knowledge.md), gives the same desk the
+shop's policies to answer from.

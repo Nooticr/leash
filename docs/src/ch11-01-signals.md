@@ -1,3 +1,356 @@
 # Signals
 
-*This page is being written.*
+A *signal* says that something happened: sign-ups spiked, an order was paid,
+a customer replied. A workflow *emits* it; every workflow that *listens* for
+it begins a run of its own, with what is known of the event as its first
+input. The workflow that emits does not know who listens, and does not wait
+for them. That is the whole of how the workflows of a team work together.
+
+This section builds a small team of two workflows: `count`, which looks at a
+day's sign-ups, and `celebrate`, which reacts to a good day.
+
+## Declaring and emitting a signal
+
+A signal is declared at the top of a file, with a name and the type of what is
+known when it happens:
+
+*Listing 11-1: a signal, emitted by a workflow (main.leash)*
+
+```leash
+use roles { owner }
+
+type Spike { day: Text, signups: Int }
+
+signal signup_spike: Spike
+
+main(day: Text = "Monday", signups: Int = 120) {
+  if signups > 100 {
+    emit signup_spike(Spike { day: day, signups: signups })
+  }
+  return "{signups} on {day}"
+}
+```
+
+The form of each:
+
+```leash,fragment
+signal <name>: <type>
+emit <signal>(<value>)
+```
+
+- `signal signup_spike: Spike` declares the event and its type. Any type
+  works; a record says the most.
+- `emit signup_spike(…)` is a step. It says the event happened, with this
+  value. The compiler checks the value against the signal's type.
+
+Nobody listens yet. The signal is emitted all the same, and on record:
+
+```bash
+$ leash run .
+```
+
+```text
+#1    1             main             run.started         main by owner  plan be74f208d984…
+#2    1             main             workflow.started    
+#3    1             main             branch.taken        signups > 100  (then branch)
+#4    1.1           signup_spike     signal.emitted      {"day":"Monday","signups":120}  -> nobody listens
+#5    1             main             workflow.done       
+#6    1             main             run.done            120 on Monday
+-- done
+"120 on Monday"
+```
+
+This is the point of a signal: the workflow that knows what happened does not
+have to know who cares. Adding a listener later changes nothing in it.
+
+## Listening: `on signal`
+
+Now add a listener, and rename `main` to `count`, since the program has two
+workflows:
+
+*Listing 11-2: a workflow begun by a signal (main.leash)*
+
+```leash
+use roles { owner, marketing }
+
+type Spike { day: Text, signups: Int }
+
+signal signup_spike: Spike
+
+workflow count(day: Text = "Monday", signups: Int = 120) -> Text {
+  if signups > 100 {
+    emit signup_spike(Spike { day: day, signups: signups })
+  }
+  return "{signups} on {day}"
+}
+
+workflow celebrate(spike: Spike) -> Text {
+  on signal signup_spike as marketing
+  say "{spike.signups} people joined on {spike.day}"
+  return "celebrated {spike.day}"
+}
+
+test "a spike is said" {
+  run count(day: "Monday", signups: 120) as owner
+  expect done
+  expect emitted signup_spike
+  expect begun celebrate
+}
+
+test "a quiet day says nothing" {
+  run count(day: "Tuesday", signups: 40) as owner
+  expect done
+  expect result == "40 on Tuesday"
+}
+```
+
+The form:
+
+```leash,fragment
+on signal <signal> as <role>
+```
+
+`on signal signup_spike as marketing`, written in a workflow, means: each
+time `signup_spike` is emitted, begin a run of this workflow, as the role
+`marketing`, with the signal's value as its first input. The role matters:
+the run is started by nobody in particular, so the program says whose
+authority it runs under, and the role must be one that may run the workflow.
+The first input, `spike`, must have the signal's type. Any other input needs
+a default, since nobody is there to give it.
+
+The tests say what each run should do. `expect emitted signup_spike` holds
+when the run said the signal, whoever listens; `expect begun celebrate` holds
+when a signal (or a `spawn`) began that workflow.
+
+```bash
+$ leash test . --holes off
+```
+
+```text
+ok    a spike is said  (6 events)
+ok    a quiet day says nothing  (5 events)
+2 test(s), 0 failed
+```
+
+Run `count` for real, keeping its journal in a folder:
+
+```bash
+$ leash run . count --as owner --journal runs/count.jsonl
+```
+
+```text
+#1    1             count            run.started         count by owner  plan 37076383561a…
+#2    1             count            workflow.started    
+#3    1             count            branch.taken        signups > 100  (then branch)
+#4    1.1           signup_spike     signal.emitted      {"day":"Monday","signups":120}  -> celebrate
+#5    1             count            workflow.done       
+#6    1             count            run.done            120 on Monday
+-- done
+"120 on Monday"
+```
+
+Line 4 now says who heard the signal. `count` did not wait for `celebrate`:
+its run was done at once. The listener's run is a run of its own, with its
+own journal beside the first, begun in a process of its own:
+
+```bash
+$ ls runs
+1a276189707-7227-0-1_1-celebrate.jsonl
+1a276189707-7227-0-1_1-celebrate.log
+count.jsonl
+signals
+$ leash status runs/1a276189707-7227-0-1_1-celebrate.jsonl .
+```
+
+```text
+plan 37076383561a   run: done   5 event(s)
+version: the newest
+begun by: signal signup_spike, from run 1a276189707-7227-0 at step 1.1
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ✓ celebrate  done
+```
+
+Every run records what began it on its first line, and `leash status` shows
+it: here, the signal, the run that emitted it and the step. The listener's id
+is made from the emitting run, its step and the listener, so a run that is
+played again after a crash begins nobody twice.
+
+## Signals from outside
+
+Many events happen outside the program: a payment, a web hook, a mail. The
+application says so with the same signal, from the command line or over
+HTTP, without naming who should care.
+
+```bash
+$ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' --runs runs
+began celebrate as marketing: runs/sig-signup_spike-7a1d1759cd854e19-celebrate.jsonl
+$ leash status runs/sig-signup_spike-7a1d1759cd854e19-celebrate.jsonl .
+```
+
+```text
+plan 37076383561a   run: done   5 event(s)
+version: the newest
+begun by: signal signup_spike, from outside (said by owner)
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused, 0.0s busy
+1              ✓ celebrate  done
+```
+
+The value is held to the signal's type before anything begins:
+
+```bash
+$ leash emit . signup_spike --as owner --value '{"day":"Friday"}' --runs runs
+signal `signup_spike`: Spike has no `signups`
+```
+
+A sender that may deliver the same event twice (a web hook retried after a
+timeout) gives it an id with `--id`. The second delivery is recognised and
+begins nothing new:
+
+```bash
+$ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' --id order-hook-42 --runs runs
+began celebrate as marketing: runs/sig-signup_spike-c33d37200517df83-celebrate.jsonl
+$ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' --id order-hook-42 --runs runs
+signal signup_spike (order-hook-42): already received
+began celebrate as marketing: runs/sig-signup_spike-c33d37200517df83-celebrate.jsonl
+```
+
+Both lines name the same run: the second delivery found it there and began
+no other.
+
+On a server (`leash serve`, see [Serving](ch15-02-serving.md)), the same is
+`POST /signals` with the signal, its value and the role that says it. The
+answer lists what it began, which waiting runs it woke, and which listeners
+skipped it or gathered it (the next section explains those):
+
+```bash
+$ curl -s -X POST http://127.0.0.1:7731/signals -H 'Content-Type: application/json' \
+    -d '{"signal":"signup_spike","value":{"day":"Sunday","signups":250},"as":"owner"}'
+```
+
+```text
+{"signal":"signup_spike","id":"signup_spike-1a27618af08-p723an0","duplicate":false,"begun":[{"workflow":"celebrate","id":"sig-signup_spike-4b268cc9773aeab6-celebrate"}],"woke":[],"skipped":[],"gathered":[]}
+```
+
+An `Idempotency-Key` header, or an `id` in the body, plays the part of
+`--id`.
+
+## What the compiler refuses
+
+Signals are checked at both ends, so a listener never receives what it cannot
+read.
+
+A value of the wrong type:
+
+*Listing 11-3: emitting the wrong type (main.leash)*
+
+```leash,fails
+use roles { owner, marketing }
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+main(day: Text = "Monday") {
+  emit signup_spike(day)
+  return day
+}
+```
+
+```text
+main.leash:5: what `emit signup_spike` sends is a Text, where a Spike is expected
+```
+
+A listener whose first input is not the signal:
+
+*Listing 11-4: a listener that expects something else (main.leash)*
+
+```leash,fails
+use roles { owner, marketing }
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+workflow celebrate(day: Text) -> Text {
+  on signal signup_spike as marketing
+  return day
+}
+```
+
+```text
+main.leash:5: `celebrate` listens to `signup_spike`: its first input must be the signal, a Spike
+```
+
+A listener with another input that nobody gives:
+
+*Listing 11-5: an input with no default (main.leash)*
+
+```leash,fails
+use roles { owner, marketing }
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+workflow celebrate(spike: Spike, tone: Text) -> Text {
+  on signal signup_spike as marketing
+  return tone
+}
+```
+
+```text
+main.leash:5: `celebrate` is begun by a signal: nobody is there to give `tone`, give it a default
+```
+
+A role that may not run the workflow:
+
+*Listing 11-6: a listener whose role may not run it (main.leash)*
+
+```leash,fails
+use roles { owner, marketing }
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+workflow celebrate(spike: Spike) -> Text {
+  on signal signup_spike as marketing
+  access { run: [owner] }
+  return spike.day
+}
+```
+
+```text
+main.leash:5: `on signal signup_spike`: `marketing` may not run `celebrate` (see its `access`)
+```
+
+And, most important, **a ring of signals**: a workflow that, through its
+listeners, would emit its own signal again. Each run would begin the next,
+without end:
+
+*Listing 11-7: two workflows that begin each other (main.leash)*
+
+```leash,fails
+use roles { owner, marketing }
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+signal post_published: Spike
+workflow celebrate(spike: Spike) -> Text {
+  on signal signup_spike as marketing
+  emit post_published(spike)
+  return spike.day
+}
+workflow share(spike: Spike) -> Text {
+  on signal post_published as marketing
+  emit signup_spike(spike)
+  return spike.day
+}
+```
+
+```text
+main.leash:5: workflow `celebrate` runs itself, directly or through a spawn or a signal: it would never end
+```
+
+`on signal` is also refused in a nested workflow (one that another `run`s),
+since a nested workflow does not begin runs of its own, and a signal that is
+not declared is refused where it is emitted or heard.
+
+## What a team cannot do
+
+No agent sends a message to another, and no workflow reads another's result
+except through a signal's value or a figure (the last section of this
+chapter). Everything that passes between workflows is typed, on record in
+both journals, and in the audit. A signal is not a request: it does not ask
+anyone to do anything, it says what happened, and the listeners decide,
+each under its own role, policy and checks.
+
+The next section, [Waiting](ch11-02-waiting.md), shows the other side of a
+signal: a run that is already under way, waiting for one.
