@@ -1389,6 +1389,8 @@ impl<'s> Parser<'s> {
                 f.tests.push(self.test()?);
             } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Str(_)) {
                 f.evals.push(self.eval_decl()?);
+            } else if self.is_kw("eval") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                f.eval_templates.push(self.eval_template()?);
             } else {
                 return self.err(
                     "expected `import`, `let`, `agent`, `tools`, `handlers`, `use`, `type`, `enum`, `rule`, `fn`, `trait`, `impl`, `task`, `workflow`, `main`, `test` or `eval`",
@@ -1533,10 +1535,18 @@ impl<'s> Parser<'s> {
         if self.eat_sym("(") {
             a.params = self.params()?;
         }
+        // `agent qwen35 from small { model: ... }`: what `small` says, but
+        // for what this one writes.
+        if self.is_kw("from") {
+            self.bump();
+            let line = self.line();
+            a.base = Some((self.ident()?, line));
+        }
         self.expect_sym("{")?;
         while !self.is_sym("}") {
             let line = self.line();
             let key = self.ident()?;
+            a.set.push(key.clone());
             if key == "price" && self.is_sym("{") {
                 if a.price.is_some() {
                     return Err(format!(
@@ -1561,6 +1571,29 @@ impl<'s> Parser<'s> {
                 continue;
             }
             self.expect_sym(":")?;
+            // `thinking: none`: the agent leaves it unsaid, whatever the
+            // agent it starts from says of it.
+            if matches!(self.peek(), Tok::Ident(n) if n == "none")
+                && matches!(
+                    key.as_str(),
+                    "thinking"
+                        | "tool_calls"
+                        | "max_tokens"
+                        | "max_turns"
+                        | "key"
+                        | "system"
+                        | "price"
+                        | "timeout"
+                        | "voice"
+                        | "size"
+                        | "language"
+                        | "serve"
+                )
+            {
+                self.bump();
+                self.eat_sym(",");
+                continue;
+            }
             // A setting written as the name of one of the agent's inputs is
             // given by whoever names the agent.
             let input = match self.peek() {
@@ -1680,8 +1713,17 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `context`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`",
-                        self.line()
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `context`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`{}",
+                        self.line(),
+                        crate::check::near(
+                            &key,
+                            [
+                                "provider", "model", "does", "serve", "url", "key", "system",
+                                "thinking", "tool_calls", "tools", "context", "max_tokens", "max_turns", "timeout",
+                                "price", "voice", "size", "language"
+                            ]
+                            .into_iter()
+                        )
                     ))
                 }
             }
@@ -2191,13 +2233,68 @@ impl<'s> Parser<'s> {
         Ok(t)
     }
 
+    /// `eval "name" { ... }`, or `eval "name" = desk(care)`: an eval made
+    /// of a template.
     fn eval_decl(&mut self) -> PResult<EvalDecl> {
         let line = self.line();
         self.bump();
         let name = self.string()?;
-        self.expect_sym("{")?;
-        let mut ev = EvalDecl {
+        if self.eat_sym("=") {
+            let template = self.ident()?;
+            let (args, names) = if self.is_sym("(") {
+                self.given(&template)?
+            } else {
+                (vec![], vec![])
+            };
+            return Ok(EvalDecl {
+                name,
+                made_of: Some(EvalUse {
+                    template,
+                    args,
+                    names,
+                }),
+                ..self.eval_body(line, &[], false)?
+            });
+        }
+        let mut ev = self.eval_body(line, &[], true)?;
+        ev.name = name;
+        Ok(ev)
+    }
+
+    /// `eval desk(brain: Agent, emails: Text = "evals/threads.json") { ... }`:
+    /// an eval written once, with inputs.
+    fn eval_template(&mut self) -> PResult<EvalTemplate> {
+        let line = self.line();
+        self.bump();
+        let name = self.ident()?;
+        let mut params = vec![];
+        if self.eat_sym("(") {
+            params = self.params()?;
+        }
+        if let Some(p) = params
+            .iter()
+            .find(|p| p.name == "case" || p.name == "result")
+        {
+            return Err(format!(
+                "line {line}: eval `{name}`: `{}` is what an eval reads on its own, and cannot be the name of an input",
+                p.name
+            ));
+        }
+        let body = self.eval_body(line, &params, true)?;
+        Ok(EvalTemplate {
             name,
+            params,
+            body,
+            line,
+        })
+    }
+
+    /// What is between the braces of an eval, or of a template.
+    /// `inputs` are those a template takes; `whole` says the eval is written
+    /// out, and must hold everything an eval needs.
+    fn eval_body(&mut self, line: usize, inputs: &[Param], whole: bool) -> PResult<EvalDecl> {
+        let mut ev = EvalDecl {
+            name: String::new(),
             workflow: String::new(),
             args: vec![],
             against: None,
@@ -2206,7 +2303,18 @@ impl<'s> Parser<'s> {
             times: 1,
             answers: vec![],
             scores: vec![],
+            made_of: None,
+            cases_input: None,
+            times_input: None,
             line,
+        };
+        if !whole {
+            return Ok(ev);
+        }
+        self.expect_sym("{")?;
+        let input = |s: &Self| match s.peek() {
+            Tok::Ident(n) if inputs.iter().any(|p| &p.name == n) => Some(n.clone()),
+            _ => None,
         };
         let mut has_cases = false;
         while !self.is_sym("}") {
@@ -2230,11 +2338,23 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("cases") {
                 has_cases = true;
                 ev.cases = if self.eat_kw("from") {
-                    EvalCases::File(self.string()?)
+                    match input(self) {
+                        Some(n) => {
+                            self.bump();
+                            ev.cases_input = Some(n);
+                            EvalCases::File(String::new())
+                        }
+                        None => EvalCases::File(self.string()?),
+                    }
                 } else {
                     EvalCases::List(self.expr()?)
                 };
             } else if self.eat_kw("times") {
+                if let Some(n) = input(self) {
+                    self.bump();
+                    ev.times_input = Some(n);
+                    continue;
+                }
                 ev.times = match self.bump() {
                     Tok::Int(n) if (1..=10_000).contains(&n) => n as u32,
                     _ => return Err(format!("line {l}: `times` takes a whole number, 1 or more")),
@@ -3553,6 +3673,12 @@ impl<'s> Parser<'s> {
                 p.name,
                 p.name,
                 crate::expr::type_name(&p.ty)
+            ));
+        }
+        if self.is_sym("{") {
+            return Err(format!(
+                "line {}: workflow `{name}` says what it returns, between its inputs and its `{{`: `workflow {name}(...) -> Text {{ ... }}` (a `Text`, an `Int`, a type of the program). `main {{ ... }}` needs no type: it returns what it returns",
+                self.line()
             ));
         }
         self.expect_sym("->")?;
@@ -5148,9 +5274,33 @@ impl<'s> Parser<'s> {
                 self.expect_kw("fail")?;
                 t.on_fail = Some(self.actions_block()?);
             } else {
-                return self.err(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`",
-                );
+                let hint = match self.peek() {
+                    Tok::Ident(k) => crate::check::near(
+                        k,
+                        [
+                            "label",
+                            "by",
+                            "system",
+                            "goal",
+                            "tools",
+                            "requires",
+                            "reads",
+                            "autonomy",
+                            "fix",
+                            "example",
+                            "empty",
+                            "unchecked",
+                            "ensure",
+                            "on",
+                        ]
+                        .into_iter(),
+                    ),
+                    _ => String::new(),
+                };
+                return self.err(&format!(
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`{}",
+                    hint
+                ));
             }
         }
         if open {

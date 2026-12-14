@@ -49,7 +49,7 @@ struct Checker<'a> {
 type Scopes = Vec<HashSet<String>>;
 
 /// " (did you mean `x`?)" when a known name is one or two keystrokes away.
-fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
+pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
     fn distance(a: &str, b: &str) -> usize {
         let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
         let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -2079,8 +2079,12 @@ impl<'a> Checker<'a> {
                 other => self.err(
                     a.line,
                     format!(
-                        "agent `{}`: unknown provider `{other}` (anthropic, openai, local, http or remote)",
-                        a.name
+                        "agent `{}`: unknown provider `{other}`{}",
+                        a.name,
+                        match near(other, ["anthropic", "openai", "local", "http", "remote"].into_iter()) {
+                            h if h.is_empty() => " (anthropic, openai, local, http or remote)".to_string(),
+                            h => h,
+                        }
                     ),
                 ),
             }
@@ -2158,8 +2162,9 @@ impl<'a> Checker<'a> {
                     self.err(
                         a.line,
                         format!(
-                            "agent `{}`: thinking is off, low, medium, high, xhigh or max",
-                            a.name
+                            "agent `{}`: thinking is off, low, medium, high, xhigh or max, not `{t}`{}",
+                            a.name,
+                            near(t, ["off", "low", "medium", "high", "xhigh", "max"].into_iter())
                         ),
                     );
                 }
@@ -4080,14 +4085,15 @@ impl<'a> Checker<'a> {
                         self.err(
                             line,
                             format!(
-                                "`.{method}(...)` does not exist: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists",
+                                "`.{method}(...)` does not exist{}: the program has {}, and the language all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists",
+                                near(method, has.iter().copied().chain(crate::members::all_names().map(|n| n as &str))),
                                 has.join(", ")
                             ),
                         )
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist: there is all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...)"),
+                        format!("`.{method}(...)` does not exist{}: there is all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...)", crate::members::hint(None, method)),
                     ),
                 }
                 self.names(o, scopes, locals, line);

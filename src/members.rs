@@ -147,6 +147,94 @@ pub fn known(name: &str) -> bool {
     MEMBERS.iter().any(|m| m.name == name)
 }
 
+/// Every name a value can be asked.
+pub fn all_names() -> impl Iterator<Item = &'static str> {
+    const OWN: [&str; 15] = [
+        "all",
+        "any",
+        "at",
+        "contains",
+        "count",
+        "starts_with",
+        "ends_with",
+        "filter",
+        "map",
+        "join",
+        "or",
+        "replace",
+        "skip",
+        "split",
+        "take",
+    ];
+    MEMBERS.iter().map(|m| m.name).chain(OWN)
+}
+
+/// The names other languages give what Spina calls something else.
+const ALIASES: [(&str, &str); 16] = [
+    ("length", "len"),
+    ("lenght", "len"),
+    ("size", "len"),
+    ("count", "len"),
+    ("uppercase", "upper"),
+    ("toupper", "upper"),
+    ("touppercase", "upper"),
+    ("lowercase", "lower"),
+    ("tolower", "lower"),
+    ("tolowercase", "lower"),
+    ("strip", "trim"),
+    ("includes", "contains"),
+    ("startswith", "starts_with"),
+    ("endswith", "ends_with"),
+    ("is_none", "exists"),
+    ("empty", "is_empty"),
+];
+
+/// The names a field or a method may have on a value of this type,
+/// besides the members: what the type checker reads by name.
+fn plain_names(t: &Type) -> &'static [&'static str] {
+    match on_of(t) {
+        On::List => &[
+            "len", "exists", "reverse", "unique", "sort", "first", "last", "sum",
+        ],
+        On::Text => &[
+            "len",
+            "exists",
+            "words",
+            "lines",
+            "lower",
+            "upper",
+            "trim",
+            "numbers",
+            "paragraphs",
+            "headings",
+            "int",
+            "host",
+        ],
+        _ => &["exists"],
+    }
+}
+
+/// " (did you mean `len`?)" for a member that is not there: the nearest of
+/// those the type has (or a name another language uses for one), or of all
+/// of them when the type is not known yet.
+pub fn hint(t: Option<&Type>, name: &str) -> String {
+    let mut have: Vec<&str> = match t {
+        Some(t) => of_type(t).iter().map(|m| m.0).collect(),
+        None => all_names().collect(),
+    };
+    if let Some(t) = t {
+        have.extend(plain_names(t));
+    }
+    have.extend(all_names().skip(MEMBERS.len()));
+    let lower = name.to_lowercase();
+    if let Some((_, real)) = ALIASES.iter().find(|(a, _)| *a == lower) {
+        if have.contains(real) {
+            return format!(" (did you mean `{real}`?)");
+        }
+    }
+    crate::check::near(name, have.into_iter())
+}
+
 /// The members a value of a type has, with what each gives and says: for
 /// completion.
 pub fn of_type(t: &Type) -> Vec<(&'static str, String, &'static str, bool)> {

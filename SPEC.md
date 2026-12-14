@@ -35,6 +35,14 @@ spina run              # plays its workflow `main`
 spina run name=Ana     # with an input
 ```
 
+`spina new hello --agent anthropic` (or `--agent local`) writes a first agent
+instead: one task, its checks, and a test that plays them with no model and
+no key. `spina test` passes at once; `spina run` says what is missing for a
+real run (the variable that holds the key, and the `.env` to put it in) and
+the program comes with a `.gitignore` that keeps that file out of version
+control. `--agent local` needs no key: the engine fetches a small model the
+first time it runs.
+
 ```
 workflow main(name: Text = "world") -> Text {
   let greeting = "Hello, {name}!"
@@ -340,6 +348,64 @@ workflow main(company: Text, tone: Text = "warm") -> Text {
   (`writer(effort: "high", company: company)`), or the first ones in order
   and the rest by name. An input passed over keeps its default; one with
   no default must be given. The types are checked as a workflow's are.
+
+### An agent that starts from another
+
+Agents that differ in a setting or two are written once: `from` names the
+agent a new one starts from, and what the new one writes replaces what
+the base says.
+
+```
+agent small {
+  provider:   local
+  model:      hub::text::qwen3_1_7b
+  thinking:   off
+  max_tokens: 1200
+  system:     "You work on the customer support desk of an online shop."
+  on fail { retry 2  notify owner "A support email was not handled"  abort }
+}
+
+agent qwen35 from small { model: hub::text("unsloth/Qwen3.5-2B-GGUF", "Q8_0") }
+
+agent lfm from small {                  // LFM2.5 is not told whether it may think
+  model:    hub::text("LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "Q8_0")
+  thinking: none
+}
+
+agent haiku from small {                // another door, the same desk
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  max_tokens: 3000
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+agent backed from small {               // its own `on fail`: the base's is not played
+  on fail { retry 2  escalate to haiku  notify owner "Not even Haiku could"  abort }
+}
+```
+
+- Every setting an agent does not write is its base's: `provider`, `model`,
+  `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`,
+  `max_tokens`, `max_turns`, `timeout`, `voice`, `size`, `language`, the
+  `price` and the `on fail`.
+- What goes together is replaced together. A `model:` is the model whole (its
+  file, its place on the hub, what it does): the new agent never has the
+  base's file with its own source. `price { ... }` and `on fail { ... }` are
+  blocks, replaced as blocks.
+- `thinking: none` (also `tool_calls`, `max_tokens`, `max_turns`, `key`,
+  `system`, `timeout`, `voice`, `size`, `language`, `serve`) says the agent
+  leaves the setting unsaid, whatever its base says of it.
+- The base's inputs (§2, "What an agent is given") are the new agent's first
+  inputs, and the new agent may take more after them:
+  `agent poet(effort: Text = "high") from writer { thinking: effort }`.
+  Taking an input the base already has is refused.
+- A chain is read from its root: `a from b`, `b from c`, in any order of
+  the file. A base that is not there, or a chain that comes back to
+  itself, is refused with the line and the nearest name.
+- The base is an agent like any other (the first workflow `agent:` names it
+  as usual); what it is not is a template with holes: it has to be a whole
+  agent, with a `provider`.
 
 ### Several agents
 
@@ -3374,6 +3440,46 @@ missed by `small`:
 What a run took in the models, and so how fast they wrote, is also in
 `spina status` (`the models took 2.9 s (41 tokens/s written)`).
 
+#### One eval, played with different values
+
+The same eval is often wanted on several agents, or on several sets of
+cases: the models of a comparison, a held-out file beside the tuning one.
+Written once with inputs, as an agent or a workflow takes them, it is made
+into each of its evals by one line:
+
+```
+eval desk(brain: Agent, emails: Text = "evals/threads.json", rounds: Int = 3) {
+  cases from emails                        // an input, where a file is named
+  run main(only: case.thread, brain: brain) as owner
+  times rounds                             // or where the count is
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread) at least 90%
+}
+
+eval "on Qwen3 1.7B"                = desk(small)
+eval "on Qwen3.5 2B, held-out"      = desk(qwen35, "evals/fresh.json")
+eval "on Haiku, held-out, 5 rounds" = desk(care, "evals/fresh.json", rounds: 5)
+```
+
+- `eval name(inputs) { ... }`, named with a word, is a template: it is not
+  played. `eval "title" = name(values)` is an eval, played, reported and
+  asked for (`--eval "title"`) under its own title, exactly as if the template
+  were written out with the values in it.
+- Values are given in the order of the inputs, or by name, or the first ones
+  in order and the rest by name; an input passed over keeps its default.
+  An input with no default must be given.
+- An input stands wherever a value is read in the template: the inputs of
+  the run, an answer, a score, `cases [ ... ]`. Where a lambda or a pattern
+  names the same word again, the name is the lambda's own. `cases from
+  input` and `times input` take their value written out (a path, a whole
+  number), because the cases are read before anything is played.
+- `case` and `result` cannot be inputs: an eval reads them on its own.
+- A template's name is the program's: two files may not both declare one,
+  and a file may use a template of another.
+- What is wrong with the made eval is said at the line that makes it, as for
+  any eval: a workflow that does not exist, a score that names a stranger. A
+  template nothing makes is not checked.
+
 ### What the checks would let through
 
 A test hands a task a right result. After the tests, `spina test` makes
@@ -4210,6 +4316,7 @@ that holds the certificate.
 
 | Command | What it does |
 |---|---|
+| `spina new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
 | `spina check` | what the compiler refuses, with the line and the closest name |
 | `spina analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `spina lsp` | the analyzer as a language server, for an editor |
@@ -4240,6 +4347,21 @@ come, in order of authority, from:
 2. the machine's environment;
 3. the `.env` file beside the program (lines of `NAME=value`), loaded on its
    own and not to be committed.
+
+A run that starts with a key missing says which variable, which agent needs
+it, and the line to write it at the right place (`echo 'NAME=...' >> .../.env`).
+A model server on this machine that refuses the connection is said so
+at once, with the address once and what to do, and is not asked again for
+twenty seconds. A flag no command reads (`--tims 3`) is a warning with the
+nearest flag (`--times`), never silently ignored; a command that is not one
+says the nearest command, and a command given the wrong arguments prints
+its own usage. `spina help` and `spina --help` print every command.
+
+What the compiler refuses names what it would accept where it can: a key of
+an agent or a task, a provider or a thinking level, a method of a value
+that is a few letters off (or that other languages call something else:
+`.length`, `.size` and `.count` are `.len`), a workflow, role, type or
+agent. A workflow written without its `->` is told how to write the type.
 
 ### The analyzer
 

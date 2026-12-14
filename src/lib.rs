@@ -708,6 +708,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         merged.workflows.extend(f.workflows);
         merged.tests.extend(f.tests);
         merged.evals.extend(f.evals);
+        merged.eval_templates.extend(f.eval_templates);
     }
     // Each file may ask for some of the engine's own tools: one set.
     let own: Vec<ast::Endpoint> = merged.tools.iter().filter(|e| e.builtin).cloned().collect();
@@ -745,10 +746,254 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
     })
 }
 
+/// `agent qwen35 from small { ... }`: each agent that starts from another is
+/// given what the other says, base first, so that a chain of them is read
+/// from its root. Answers what is wrong: a base that is not there, or a
+/// chain that comes back to itself.
+fn inherit_agents(file: &mut ast::File) -> Vec<String> {
+    let mut wrong = vec![];
+    // 0: not yet read, 1: being read, 2: settled.
+    let mut state = vec![0u8; file.agents.len()];
+    fn settle(
+        file: &mut ast::File,
+        state: &mut [u8],
+        i: usize,
+        wrong: &mut Vec<String>,
+        chain: &mut Vec<String>,
+    ) {
+        if state[i] == 2 {
+            return;
+        }
+        let Some((base, at)) = file.agents[i].base.clone() else {
+            state[i] = 2;
+            return;
+        };
+        let name = file.agents[i].name.clone();
+        state[i] = 1;
+        chain.push(name.clone());
+        match file.agents.iter().position(|a| a.name == base) {
+            None => wrong.push(format!(
+                "line {at}: agent `{name}` starts from `{base}`, and there is no agent of that name{}",
+                crate::check::near(&base, file.agents.iter().map(|a| a.name.as_str()))
+            )),
+            Some(b) if state[b] == 1 => wrong.push(format!(
+                "line {at}: agent `{name}` starts from `{base}`, which starts from `{name}` again: {} -> {base}",
+                chain.join(" -> ")
+            )),
+            Some(b) => {
+                settle(file, state, b, wrong, chain);
+                let base = file.agents[b].clone();
+                let child = &mut file.agents[i];
+                let own: Vec<String> = child.params.iter().map(|p| p.name.clone()).collect();
+                if let Some(twice) = own.iter().find(|n| base.params.iter().any(|p| &&p.name == n)) {
+                    wrong.push(format!(
+                        "line {at}: agent `{name}` takes the input `{twice}` again: it already has it from `{}`",
+                        base.name
+                    ));
+                }
+                child.inherit(&base);
+            }
+        }
+        chain.pop();
+        state[i] = 2;
+    }
+    for i in 0..file.agents.len() {
+        settle(file, &mut state, i, &mut wrong, &mut vec![]);
+    }
+    wrong
+}
+
+/// `eval "on Haiku" = desk(care)`: each eval made of a template is written
+/// out, the template's inputs given the values it is played with. Answers
+/// what is wrong: a template that is not there, a value missing or given
+/// twice, a name that is not an input.
+fn expand_evals(file: &mut ast::File) -> Vec<String> {
+    let mut wrong = vec![];
+    let mut seen: Vec<&str> = vec![];
+    for t in &file.eval_templates {
+        if seen.contains(&t.name.as_str()) {
+            wrong.push(format!(
+                "line {}: eval `{}` is declared twice",
+                t.line, t.name
+            ));
+        }
+        seen.push(&t.name);
+    }
+    let templates = file.eval_templates.clone();
+    for ev in &mut file.evals {
+        let Some(used) = ev.made_of.take() else {
+            continue;
+        };
+        let at = ev.line;
+        let Some(t) = templates.iter().find(|t| t.name == used.template) else {
+            wrong.push(format!(
+                "line {at}: eval \"{}\" is made of `{}`, and there is no eval of that name to make it of{}",
+                ev.name,
+                used.template,
+                crate::check::near(&used.template, templates.iter().map(|t| t.name.as_str()))
+            ));
+            continue;
+        };
+        // What each input stands for here: given in order or by name, else
+        // its default.
+        let mut values: Vec<(String, Option<ast::Expr>)> =
+            t.params.iter().map(|p| (p.name.clone(), None)).collect();
+        let mut ok = true;
+        for (i, arg) in used.args.iter().enumerate() {
+            let slot = match used.names.get(i).and_then(|n| n.as_deref()) {
+                Some(n) => match values.iter().position(|(k, _)| k == n) {
+                    Some(k) => k,
+                    None => {
+                        wrong.push(format!(
+                            "line {at}: eval \"{}\": `{}` has no input `{n}`{} (it takes {})",
+                            ev.name,
+                            t.name,
+                            crate::check::near(n, t.params.iter().map(|p| p.name.as_str())),
+                            inputs_of(t)
+                        ));
+                        ok = false;
+                        continue;
+                    }
+                },
+                None if i < values.len() => i,
+                None => {
+                    wrong.push(format!(
+                        "line {at}: eval \"{}\": `{}` takes {}, and is given {} value(s)",
+                        ev.name,
+                        t.name,
+                        inputs_of(t),
+                        used.args.len()
+                    ));
+                    ok = false;
+                    break;
+                }
+            };
+            if values[slot].1.replace(arg.clone()).is_some() {
+                wrong.push(format!(
+                    "line {at}: eval \"{}\" gives `{}` twice",
+                    ev.name, values[slot].0
+                ));
+                ok = false;
+            }
+        }
+        for ((name, value), p) in values.iter_mut().zip(&t.params) {
+            if value.is_none() {
+                match &p.default {
+                    Some(d) => *value = Some(d.clone()),
+                    None if ok => {
+                        wrong.push(format!(
+                            "line {at}: eval \"{}\" is made of `{}`, which needs `{name}` (it takes {})",
+                            ev.name,
+                            t.name,
+                            inputs_of(t)
+                        ));
+                        ok = false;
+                    }
+                    None => {}
+                }
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let with: Vec<(String, ast::Expr)> = values
+            .into_iter()
+            .filter_map(|(k, v)| v.map(|v| (k, v)))
+            .collect();
+        let mut made = t.body.clone();
+        made.name = ev.name.clone();
+        made.line = at;
+        for (_, e) in &mut made.args {
+            e.substitute(&with);
+        }
+        for (_, _, v) in &mut made.answers {
+            if let Some(e) = v {
+                e.substitute(&with);
+            }
+        }
+        for sc in &mut made.scores {
+            sc.cond.substitute(&with);
+        }
+        if let ast::EvalCases::List(e) = &mut made.cases {
+            e.substitute(&with);
+        }
+        let value = |name: &Option<String>| {
+            name.as_ref()
+                .and_then(|n| with.iter().find(|(k, _)| k == n))
+                .map(|(_, v)| v.clone())
+        };
+        if let Some(v) = value(&made.cases_input) {
+            match v {
+                ast::Expr::Lit(serde_json::Value::String(path)) => {
+                    made.cases = ast::EvalCases::File(path);
+                }
+                ast::Expr::Str(parts) if parts.iter().all(|p| matches!(p, ast::Part::Lit(_))) => {
+                    let path: String = parts
+                        .iter()
+                        .map(|p| match p {
+                            ast::Part::Lit(s) => s.as_str(),
+                            ast::Part::Expr(_) => "",
+                        })
+                        .collect();
+                    made.cases = ast::EvalCases::File(path);
+                }
+                _ => {
+                    wrong.push(format!(
+                        "line {at}: eval \"{}\": `cases from {}` takes the path of a file, written out: `\"evals/cases.json\"`",
+                        ev.name,
+                        made.cases_input.clone().unwrap_or_default()
+                    ));
+                    continue;
+                }
+            }
+        }
+        if let Some(v) = value(&made.times_input) {
+            match v {
+                ast::Expr::Lit(serde_json::Value::Number(n))
+                    if n.as_u64().is_some_and(|n| (1..=10_000).contains(&n)) =>
+                {
+                    made.times = n.as_u64().unwrap_or(1) as u32;
+                }
+                _ => {
+                    wrong.push(format!(
+                        "line {at}: eval \"{}\": `times {}` takes a whole number, 1 or more, written out",
+                        ev.name,
+                        made.times_input.clone().unwrap_or_default()
+                    ));
+                    continue;
+                }
+            }
+        }
+        made.made_of = None;
+        *ev = made;
+    }
+    wrong
+}
+
+/// `(brain, emails = ...)`: what a template takes, for an error.
+fn inputs_of(t: &ast::EvalTemplate) -> String {
+    if t.params.is_empty() {
+        return "nothing".into();
+    }
+    let names: Vec<String> = t
+        .params
+        .iter()
+        .map(|p| {
+            if p.default.is_some() {
+                format!("{}?", p.name)
+            } else {
+                p.name.clone()
+            }
+        })
+        .collect();
+    format!("({}; `?` has a default)", names.join(", "))
+}
+
 /// `model: qwen`: each agent that names a model of the top of a file is
 /// given it. Answers what is wrong: a model named twice, or not at all.
 fn name_models(file: &mut ast::File) -> Vec<String> {
-    let mut wrong = vec![];
+    let mut wrong = inherit_agents(file);
+    wrong.extend(expand_evals(file));
     for (i, m) in file.models.iter().enumerate() {
         if file.models[..i].iter().any(|o| o.name == m.name) {
             wrong.push(format!(
@@ -1738,8 +1983,25 @@ impl Program {
             .filter(|n| n.required && !n.set)
             .map(|n| format!("  {} needs the variable {}", n.what, n.var))
             .collect();
+        let first = self
+            .needs()
+            .iter()
+            .find(|n| n.required && !n.set)
+            .map(|n| n.var.clone());
         (!missing.is_empty()).then(|| {
-            format!("this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file.", missing.len(), missing.join("\n"))
+            // Where the line goes: beside the program, which is not always
+            // where the command is typed.
+            let env = if self.root.as_os_str().is_empty() {
+                ".env".to_string()
+            } else {
+                self.root.join(".env").to_string_lossy().to_string()
+            };
+            format!(
+                "this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`spina doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
+                missing.len(),
+                missing.join("\n"),
+                first.unwrap_or_default()
+            )
         })
     }
 }

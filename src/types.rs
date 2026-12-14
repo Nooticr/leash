@@ -1663,7 +1663,14 @@ impl<'a> Typer<'a> {
             }
             (_, Type::Named(_)) => None,
             _ => {
-                self.err(line, format!("{} has no `.{name}`", article(t)));
+                self.err(
+                    line,
+                    format!(
+                        "{} has no `.{name}`{}",
+                        article(t),
+                        crate::members::hint(Some(t), name)
+                    ),
+                );
                 None
             }
         }
@@ -2404,8 +2411,14 @@ impl<'a> Typer<'a> {
                                 let inner = (**inner).clone();
                                 self.fits(&needle, &inner, line, "what `.contains` looks for");
                             }
-                            (Some(other), _) => self
-                                .err(line, format!("{} has no `.{method}(...)`", article(other))),
+                            (Some(other), _) => self.err(
+                                line,
+                                format!(
+                                    "{} has no `.{method}(...)`{}",
+                                    article(other),
+                                    crate::members::hint(Some(other), method)
+                                ),
+                            ),
                             (None, _) => {}
                         }
                     }
@@ -2739,7 +2752,11 @@ impl<'a> Typer<'a> {
                             if crate::members::known(method) {
                                 self.err(
                                     line,
-                                    format!("{} has no `.{method}(...)`", article(recv)),
+                                    format!(
+                                        "{} has no `.{method}(...)`{}",
+                                        article(recv),
+                                        crate::members::hint(Some(recv), method)
+                                    ),
                                 );
                                 return None;
                             }

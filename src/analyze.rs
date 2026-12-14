@@ -867,7 +867,7 @@ fn lints(f: &ast::File, report: &mut Report) {
             &d.name,
             format!("agent `{}`", last(&d.name)),
             &d.params,
-            0,
+            d.inherited,
         );
     }
     for (idx, s) in srcs.iter().enumerate() {

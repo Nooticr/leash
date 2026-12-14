@@ -24,7 +24,7 @@ const USAGE: &str = "spina: a workflow language for agents
                                          each agent is sent, word for word, as the tests play it: its
                                          task as the engine words it, the shape it hands in, and what
                                          it is told after a refusal. `--unsaid yes`: the first part alone
-  spina new    <dir>                     a program to start from
+  spina new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
   spina run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
@@ -119,6 +119,30 @@ fn main() {
     std::process::exit(real_main());
 }
 
+/// Every flag a command reads: those the usage text shows, and the ones a
+/// command takes without showing.
+fn flag_names() -> Vec<String> {
+    let mut names: Vec<String> = USAGE
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter_map(|w| w.strip_prefix("--"))
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect();
+    for extra in [
+        "depth", "origin", "verify", "target", "config", "build", "bind", "force", "name", "task",
+        "test", "unsaid", "check", "locked",
+    ] {
+        names.push(extra.to_string());
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn known_flag(name: &str) -> bool {
+    flag_names().iter().any(|f| f == name)
+}
+
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut pos = vec![];
@@ -134,6 +158,23 @@ fn real_main() -> i32 {
         } else {
             pos.push(args[i].clone());
             i += 1;
+        }
+    }
+    // `spina`, `spina help`, `spina --help`: what there is, and no failure.
+    if flags.contains_key("help") || pos.first().is_some_and(|c| c == "help") {
+        println!("{USAGE}");
+        return 0;
+    }
+    // A flag no command reads would be ignored without a word: `--tims 3`
+    // would play every case once and look as if it had listened.
+    for name in flags.keys() {
+        if !known_flag(name) {
+            let with_dashes: Vec<String> = flag_names().iter().map(|f| format!("--{f}")).collect();
+            let hint =
+                spina::check::near(&format!("--{name}"), with_dashes.iter().map(String::as_str));
+            eprintln!(
+                "spina: warning: `--{name}` is not a flag of any command, and is ignored{hint}"
+            );
         }
     }
     // `spina run` with no program is the program of this directory, as
@@ -204,7 +245,7 @@ fn real_main() -> i32 {
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
         Some("explain") if pos.len() == 2 => cmd_explain(&pos[1], &flags),
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
-        Some("new") if pos.len() == 2 => cmd_new(&pos[1]),
+        Some("new") if pos.len() == 2 => cmd_new(&pos[1], flags.get("agent").map(String::as_str)),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
         Some("status") if pos.len() == 2 || pos.len() == 3 => {
@@ -237,7 +278,7 @@ fn real_main() -> i32 {
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
         Some("lsp") if pos.len() == 1 => spina::lsp::serve().map(|_| 0),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", wrong_command(&pos));
             return 1;
         }
     };
@@ -248,6 +289,38 @@ fn real_main() -> i32 {
             1
         }
     }
+}
+
+/// What to say of a command line no command takes: the usage of the command
+/// when it is one (with the wrong arguments), the nearest command when it
+/// is not, the whole usage when there is none.
+fn wrong_command(pos: &[String]) -> String {
+    let Some(word) = pos.first() else {
+        return USAGE.to_string();
+    };
+    let own: Vec<&str> = USAGE
+        .lines()
+        .filter(|l| {
+            l.trim_start().starts_with(&format!("spina {word} "))
+                || l.trim() == format!("spina {word}")
+        })
+        .collect();
+    if !own.is_empty() {
+        return format!(
+            "spina {word}: not the arguments it takes ({} given). It is:\n{}\n(`spina` alone lists every command)",
+            pos.len() - 1,
+            own.join("\n")
+        );
+    }
+    let commands: Vec<&str> = USAGE
+        .lines()
+        .filter_map(|l| l.strip_prefix("  spina "))
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    format!(
+        "spina: no command `{word}`{}. `spina` alone lists them all",
+        spina::check::near(word, commands.into_iter())
+    )
 }
 
 /// Everything there is to say about a program. 1 when the compiler refuses
@@ -1458,7 +1531,7 @@ fn json_flag(flags: &HashMap<String, String>, name: &str) -> Result<Value, Strin
 }
 
 /// `spina new <dir>`: a program that runs as it is, to start from.
-fn cmd_new(dir: &str) -> Result<i32, String> {
+fn cmd_new(dir: &str, agent: Option<&str>) -> Result<i32, String> {
     let main = std::path::Path::new(dir).join("main.spina");
     if main.exists() {
         return Err(format!(
@@ -1466,14 +1539,94 @@ fn cmd_new(dir: &str) -> Result<i32, String> {
             main.display()
         ));
     }
+    // What happens when a task is out of attempts: nobody is left in silence.
+    let fail = "  on fail {\n    retry 2\n    notify owner \"The note could not be written\"\n    abort\n  }\n";
+    let source = match agent {
+        None => NEW_PROGRAM.to_string(),
+        Some("anthropic") => NEW_AGENT.replace(
+            "{AGENT}",
+            "agent writer {\n  provider: anthropic\n  model:    \"claude-haiku-5-5\"\n  key:      ANTHROPIC_API_KEY      // the NAME of the variable: the key itself never goes in a program\n{FAIL}}",
+        ),
+        Some("local") => NEW_AGENT.replace(
+            "{AGENT}",
+            "agent writer {\n  provider: local\n  model:    hub::text::qwen_0_5b   // fetched once, then run on this machine: no account, no key\n{FAIL}}",
+        ),
+        Some(other) => {
+            return Err(format!(
+                "`--agent {other}`: a first agent is `anthropic` (a hosted model, with a key) or `local` (a small model on this machine, no key){}",
+                spina::check::near(other, ["anthropic", "local"].into_iter())
+            ))
+        }
+    };
+    let source = source.replace("{FAIL}", fail);
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
-    std::fs::write(&main, NEW_PROGRAM).map_err(|e| format!("{}: {e}", main.display()))?;
+    std::fs::write(&main, source).map_err(|e| format!("{}: {e}", main.display()))?;
     println!("created {}", main.display());
-    println!("  spina run {dir}                 runs it");
-    println!("  spina run {dir} name=Ana        with an input");
-    println!("  spina test {dir}                plays its test");
+    if agent.is_some() {
+        // What a program keeps out of version control: its keys, and its runs.
+        let ignore = std::path::Path::new(dir).join(".gitignore");
+        if !ignore.exists() {
+            let _ = std::fs::write(&ignore, ".env\n.spina/\n");
+        }
+    }
+    println!("  spina test {dir}                plays its test: no model, no key, no network");
+    match agent {
+        Some("anthropic") => {
+            println!("  echo 'ANTHROPIC_API_KEY=...' > {dir}/.env     your key, for the real run (kept out of git)");
+            println!("  spina run {dir}                 asks the model");
+        }
+        Some(_) => {
+            println!("  spina prepare {dir}             fetches the model and builds its server now (a few minutes, once)");
+            println!(
+                "  spina run {dir}                 asks the model (the first run does that too)"
+            );
+        }
+        None => {
+            println!("  spina run {dir}                 runs it");
+            println!("  spina run {dir} name=Ana        with an input");
+            println!("  spina new <dir> --agent anthropic|local   a program that asks a model");
+        }
+    }
     Ok(0)
 }
+
+const NEW_AGENT: &str = r#"// A Spina program with one agent.
+//
+//   spina test .    plays the whole loop with scripted answers: no model, no key
+//   spina run .     asks the real model
+//
+// The task says what "done" means. The model cannot declare it: only the
+// checks can, and a note that fails one is refused and asked for again.
+
+{AGENT}
+
+use roles { owner }
+
+task greet(name: Text) -> note: Text {
+  goal: "Write one friendly sentence welcoming {name} to the team"
+  ensure note.contains(name)   else "the note names the person"
+  ensure note.words >= 4       else "a sentence, not a word"
+  ensure note.words <= 30      else "at most thirty words"
+}
+
+main(name: Text = "Ana") {
+  agent: writer
+
+  run greet(name) -> note
+  ensure note.exists
+  return note
+}
+
+test "a note that is too long is refused, then accepted" {
+  run main() as owner
+  task greet
+    returns "Welcome to the team, we are so very glad to have you with us, and we hope that your first weeks here will be the start of something long and good, for everyone."
+    then returns "Welcome to the team, Ana!"
+  expect done
+  expect result == "Welcome to the team, Ana!"
+  expect event ensure.failed in greet
+}
+"#;
 
 const NEW_PROGRAM: &str = r#"// A Spina program. `spina run` plays the workflow named `main`.
 //

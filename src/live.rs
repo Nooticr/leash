@@ -92,6 +92,33 @@ fn strict_shape(schema: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+/// A server on this machine that refuses the connection: it is not coming
+/// back in a few seconds, so waiting for it only hides that it is not there.
+fn nobody_home(url: &str, e: &ureq::Error) -> bool {
+    let here = ["://127.0.0.1", "://localhost", "://[::1]"]
+        .iter()
+        .any(|h| url.contains(h));
+    here && e.to_string().to_lowercase().contains("connection refused")
+}
+
+/// An address that could not be reached, in words that say what to do: the
+/// address once (the transport's own words repeat it), and the usual cause.
+fn unreachable(url: &str, e: &ureq::Error) -> String {
+    let said = e.to_string();
+    let said = said.strip_prefix(&format!("{url}: ")).unwrap_or(&said);
+    let lower = said.to_lowercase();
+    let cause = if lower.contains("connection refused") {
+        ": nothing is listening there. Start the server, or correct the address (`url:` of the agent or the tool set)"
+    } else if lower.contains("dns") || lower.contains("lookup") || lower.contains("not known") {
+        ": the host name is not found. Check the address and the network"
+    } else if lower.contains("timed out") {
+        ": no answer in time. Is the server up, and is the address right?"
+    } else {
+        ""
+    };
+    format!("{url} could not be reached ({said}){cause}")
+}
+
 /// An answer that stopped at the model's limit is not an answer: what is
 /// missing is its end, and nothing in it says so.
 fn cut_short(a: &AgentDecl) -> String {
@@ -328,9 +355,11 @@ impl LiveHost {
                         "HTTP {code} from {method} {shown}: {short}"
                     )));
                 }
-                Err(_) if tries < 3 => std::thread::sleep(Duration::from_secs(tries * 2)),
+                Err(e) if tries < 3 && !nobody_home(&url, &e) => {
+                    std::thread::sleep(Duration::from_secs(tries * 2))
+                }
                 Err(e) => {
-                    return Err(crate::redact::text(&format!("{method} {shown}: {e}")));
+                    return Err(crate::redact::text(&unreachable(&url, &e).replacen(url.as_str(), &shown, 1)));
                 }
             }
         }
@@ -432,11 +461,8 @@ impl LiveHost {
                         )));
                     }
                 }
-                Err(e) if tries < most.saturating_sub(1) => {
-                    let _ = e;
-                    tries * 2
-                }
-                Err(e) => return Err(crate::redact::text(&format!("{shown}: {e}"))),
+                Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => tries * 2,
+                Err(e) => return Err(crate::redact::text(&unreachable(url, &e).replacen(url, &shown, 1))),
             };
             std::thread::sleep(Duration::from_secs(again));
         };

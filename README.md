@@ -109,6 +109,9 @@ spina new hello && cd hello     # a program to start from
 spina run                       # plays its workflow `main`: Hello, world!
 spina run name=Ana              # with an input
 cd ..
+
+spina new note --agent anthropic   # or `--agent local`: a first agent, with a test that needs no key
+spina test note                    # passes at once: scripted answers, no model, no network
 ```
 
 The program at the top of this page is [`examples/start`](examples/start/main.spina).
@@ -403,6 +406,32 @@ workflow main(message: Text, company: Text, tone: Text = "warm",
 
 `spina run examples/agents checker=billing_desk` hands `main` another agent
 by its name.
+
+**The same work on several models** (SPEC §2, §9,
+[`examples/variants`](examples/variants/main.spina)). An agent that is
+another with one setting changed starts from it, and an eval that is
+another played with a different agent is made of a template, so a
+comparison of seven models is seven lines, not seven blocks:
+
+```
+agent qwen from haiku {            // everything else is Haiku's
+  provider: local
+  model:    hub::text::qwen3_1_7b
+  key:      none                   // `none`: say nothing, whatever the base says
+  price:    none
+}
+
+eval desk(brain: Agent, rounds: Int = 3) {
+  cases [ { message: "Charged twice for May", kind: "billing" } ]
+  run sort(message: case.message, brain: brain) as owner
+  times rounds
+  score "the kind": result == case.kind at least 90%
+}
+
+eval "on Haiku"      = desk(haiku)
+eval "on Qwen3 1.7B" = desk(qwen)
+eval "on Opus, once" = desk(opus, rounds: 1)
+```
 
 **Tasks and what "done" means** (SPEC §4, §5). A task gets a goal, the tools it
 may use and its checks. A condition used in several places is named once with
@@ -1135,6 +1164,7 @@ SPEC §14 has the full list.
 | [`examples/triage`](examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
 | [`examples/outline`](examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
 | [`examples/agents`](examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
+| [`examples/variants`](examples/variants/) | the same work on several models: agents that start from one another, and one eval made into three |
 | [`examples/machine`](examples/machine/) | files, programs and a model from the hub |
 | [`examples/studio`](examples/studio/) | a voice memo heard, answered, read aloud and given a picture: four small models, each of a kind |
 | [`examples/sdr`](examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |

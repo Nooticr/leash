@@ -572,6 +572,27 @@ impl Expr {
         }
     }
 
+    /// Writes a value in place of each read of a name, except where an item
+    /// name of a lambda or a pattern covers it.
+    pub fn substitute(&mut self, with: &[(String, Expr)]) {
+        fn go(e: &mut Expr, with: &[(String, Expr)], covered: &[String]) {
+            if let Expr::Var(n) = e {
+                if !covered.contains(n) {
+                    if let Some((_, value)) = with.iter().find(|(k, _)| k == n) {
+                        *e = value.clone();
+                    }
+                }
+                return;
+            }
+            for (inner, bound) in e.inner_mut() {
+                let mut now = covered.to_vec();
+                now.extend(bound);
+                go(inner, with, &now);
+            }
+        }
+        go(self, with, &[]);
+    }
+
     /// The same, to read: each expression written directly inside this
     /// one, with the names it is given that the one around does not have.
     pub fn inner(&self) -> Vec<(&Expr, Vec<String>)> {
@@ -1413,6 +1434,15 @@ pub struct AgentDecl {
     /// For a `remote` agent: how long a task waits for the run it began on
     /// the other side, as written (`10m`). Ten minutes if unset.
     pub timeout: Option<String>,
+    /// `agent qwen35 from small { ... }`: the agent whose settings this one
+    /// starts from, and the line it is named on. Settled when the files of
+    /// a program are put together: afterwards every setting is the agent's own.
+    pub base: Option<(String, usize)>,
+    /// The settings this agent wrote itself, by key (`model`, `price`,
+    /// `on`...): those it does not write are its base's.
+    pub set: Vec<String>,
+    /// How many of its inputs (the first ones) are its base's.
+    pub inherited: usize,
     pub line: usize,
 }
 
@@ -1571,6 +1601,33 @@ pub struct EvalDecl {
     /// Each score: its name, the condition read on `case` and `result`, its
     /// source, and the share of runs it must hold on, if the eval sets one.
     pub scores: Vec<Score>,
+    /// `eval "on Haiku" = desk(care)`: this eval is a template played with
+    /// these values. Settled when the files of a program are put together,
+    /// where it is replaced by the eval it stands for.
+    pub made_of: Option<EvalUse>,
+    /// In a template: `cases from emails` and `times rounds`, where the
+    /// value is one of the template's inputs, given when it is played.
+    pub cases_input: Option<String>,
+    pub times_input: Option<String>,
+    pub line: usize,
+}
+
+/// `desk(care, "evals/fresh.json")`: what an eval template is given, in
+/// order or by name, as an agent is.
+#[derive(Debug, Clone)]
+pub struct EvalUse {
+    pub template: String,
+    pub args: Vec<Expr>,
+    pub names: Vec<Option<String>>,
+}
+
+/// `eval desk(brain: Agent, emails: Text = "evals/threads.json") { ... }`: an
+/// eval written once, with inputs, for the evals that are made of it.
+#[derive(Debug, Clone)]
+pub struct EvalTemplate {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub body: EvalDecl,
     pub line: usize,
 }
 
@@ -1635,6 +1692,7 @@ pub struct File {
     pub workflows: Vec<Workflow>,
     pub tests: Vec<TestDecl>,
     pub evals: Vec<EvalDecl>,
+    pub eval_templates: Vec<EvalTemplate>,
     /// `tools.lock`, read from beside the program: for each MCP tool that was
     /// locked, the fingerprint of what its server said of it that day. None:
     /// the program has no lock file.
@@ -1826,6 +1884,119 @@ impl AgentDecl {
             }
         })
     }
+
+    /// `agent qwen35 from small { model: ... }`: every setting this agent did
+    /// not write is its base's. What a group of keys stands for goes
+    /// together (a model's file, its source, the hub's word for what it
+    /// does), so a new `model:` never keeps half of the old one.
+    pub fn inherit(&mut self, base: &AgentDecl) {
+        let writes = |s: &AgentDecl, k: &str| s.set.iter().any(|w| w == k);
+        let (model, does, url, system) = (
+            writes(self, "model"),
+            writes(self, "does"),
+            writes(self, "url"),
+            writes(self, "system"),
+        );
+        if !writes(self, "provider") {
+            self.provider = base.provider.clone();
+        }
+        if !model {
+            self.model = base.model.clone();
+            self.source = base.source.clone();
+            self.model_ref = base.model_ref.clone();
+            self.with = base.with.clone();
+            self.served = base.served.clone();
+        }
+        if !does && !model {
+            self.does = base.does;
+        }
+        if !writes(self, "serve") {
+            self.serve = base.serve.clone();
+        }
+        if !url {
+            self.url = base.url.clone();
+            self.url_var = base.url_var.clone();
+        }
+        if !writes(self, "key") {
+            self.key = base.key.clone();
+        }
+        if !system {
+            self.system = base.system.clone();
+            self.system_parts = base.system_parts.clone();
+            self.system_ref = base.system_ref.clone();
+        }
+        if !writes(self, "thinking") {
+            self.thinking = base.thinking.clone();
+        }
+        if !writes(self, "tool_calls") {
+            self.tool_calls = base.tool_calls.clone();
+        }
+        if !writes(self, "context") {
+            self.context = base.context;
+        }
+        if !writes(self, "tools") {
+            self.no_tools = base.no_tools;
+        }
+        if !writes(self, "max_tokens") {
+            self.max_tokens = base.max_tokens;
+        }
+        if !writes(self, "max_turns") {
+            self.max_turns = base.max_turns;
+        }
+        if !writes(self, "timeout") {
+            self.timeout = base.timeout.clone();
+        }
+        if !writes(self, "voice") {
+            self.voice = base.voice.clone();
+        }
+        if !writes(self, "size") {
+            self.size = base.size.clone();
+        }
+        if !writes(self, "language") {
+            self.language = base.language.clone();
+        }
+        if !writes(self, "price") {
+            self.price = base.price.clone();
+            self.cached_price = base.cached_price;
+        }
+        if !writes(self, "on") {
+            self.on_fail = base.on_fail.clone();
+        }
+        // A setting given by an input is the base's when this agent wrote
+        // that setting no other way.
+        for (key, input) in &base.given {
+            if !writes(self, key) {
+                self.given.retain(|(k, _)| k != key);
+                self.given.push((key.clone(), input.clone()));
+            }
+        }
+        // The base's inputs come first, then this agent's own.
+        let mut params = base.params.clone();
+        self.inherited = params.len();
+        params.extend(std::mem::take(&mut self.params));
+        self.params = params;
+        // A name written where a model, a text or a thinking level goes is
+        // read as one of the base's inputs when it is one.
+        let input = |name: &Option<String>| {
+            name.clone()
+                .filter(|n| self.params.iter().any(|p| &p.name == n))
+        };
+        if let Some(n) = input(&self.model_ref) {
+            self.model_ref = None;
+            self.given.retain(|(k, _)| k != "model");
+            self.given.push(("model".into(), n));
+        }
+        if let Some(n) = input(&self.thinking) {
+            self.thinking = None;
+            self.given.retain(|(k, _)| k != "thinking");
+            self.given.push(("thinking".into(), n));
+        }
+        if let Some(n) = input(&self.system_ref) {
+            self.system_ref = None;
+            self.system_parts = Some(vec![Part::Expr(Expr::Var(n))]);
+        }
+    }
+
     /// The inputs a reference must give: those with no default.
     pub fn required(&self) -> usize {
         self.params.iter().filter(|p| p.default.is_none()).count()
