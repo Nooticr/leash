@@ -708,7 +708,7 @@ impl LiveHost {
         };
         let wanted = req.wants.solid();
         let (base, key) = match a.provider.as_str() {
-            "local" => (self.servers.start(a, self.file.root.as_deref())?, None),
+            "local" => (self.servers.start(a, self.file.pin_root())?, None),
             "openai" => (
                 a.url
                     .clone()
@@ -1832,7 +1832,7 @@ impl Host for LiveHost {
     fn preflight(&mut self) -> Result<(), String> {
         // The lock as it is on disk now: a person may have locked again
         // since this program was read.
-        if let Some(root) = &self.file.root {
+        if let Some(root) = self.file.pin_root() {
             self.file.lock = crate::tools_lock::read(root)?;
         }
         if self.file.lock.is_none() {
@@ -1852,7 +1852,7 @@ impl Host for LiveHost {
 
     fn prepare(&mut self, agent: &AgentDecl) -> Result<(), String> {
         if agent.provider == "local" {
-            self.servers.start(agent, self.file.root.as_deref())?;
+            self.servers.start(agent, self.file.pin_root())?;
         }
         Ok(())
     }
@@ -1873,7 +1873,7 @@ impl Host for LiveHost {
             // A model on this machine: its server started by the engine, then
             // spoken to as any server of that kind, one JSON object a turn.
             "local" => {
-                let url = self.servers.start(req.agent, self.file.root.as_deref())?;
+                let url = self.servers.start(req.agent, self.file.pin_root())?;
                 let mut agent = req.agent.clone();
                 agent.provider = "openai".into();
                 agent.url = Some(url);
@@ -1949,7 +1949,7 @@ impl Host for LiveHost {
         if self.tools.get(set).is_some_and(|e| e.hub) {
             let repo = args["repo"].as_str().unwrap_or("");
             let file = args["file"].as_str().unwrap_or("gguf");
-            return crate::hub::download_in(repo, file, self.file.root.as_deref()).map(Value::from);
+            return crate::hub::download_in(repo, file, self.file.pin_root()).map(Value::from);
         }
         if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
             let tool = ep

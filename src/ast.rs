@@ -1702,12 +1702,21 @@ pub struct File {
     /// The directory the program was read from, where its lock lives: a
     /// server that has been running for a week reads the lock as it is now.
     pub root: Option<std::path::PathBuf>,
+    /// Where `tools.lock` and `models.lock` are read from when that is not
+    /// `root`: a program read back from the versions the engine keeps holds
+    /// the locks it had, while `root` stays the directory it works in.
+    pub pins: Option<std::path::PathBuf>,
     /// A fingerprint of everything declared outside workflows: agents, tools,
     /// handlers, roles, context, types and imported texts.
     pub decl: u32,
 }
 
 impl File {
+    /// The directory the locks are read from.
+    pub fn pin_root(&self) -> Option<&std::path::Path> {
+        self.pins.as_deref().or(self.root.as_deref())
+    }
+
     pub fn workflow(&self, name: &str) -> Option<&Workflow> {
         self.workflows.iter().find(|w| w.name == name)
     }

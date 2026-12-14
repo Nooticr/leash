@@ -1,0 +1,547 @@
+//! The versions of a program that runs began on, kept by the engine so that a
+//! run finishes on the program it started on.
+//!
+//! A run may wait for days. The program may be edited meanwhile and the server
+//! restarted. The plan of a run is fixed before it begins, so the run has to
+//! go on under the files it began with: the engine keeps them, beside the
+//! journals, in `.versions/<plan>/`:
+//!
+//! ```text
+//! runs/
+//!   r1.jsonl
+//!   .versions/
+//!     3fa9…/            the plan: a hash of the program's words and texts
+//!       version.json    its files with a checksum each, and when it was kept
+//!       tree/           the program's files, laid out as they were
+//!         main.spina
+//!         prompts/brief.md
+//!         tools.lock
+//!         models.lock
+//! ```
+//!
+//! A version is kept the first time a run is played on it. It is read back as
+//! any program is (the same compiler, the same checks), from its own copy of
+//! the files, and held to its checksums: a copy that was touched is refused.
+//! What a version holds is what the program is: its `.spina` files, the texts
+//! they import, and its locks. The data it works on (the files its tools read
+//! and write) stay where they are.
+
+use crate::Program;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The folder, beside the journals, where versions are kept.
+pub const DIR: &str = ".versions";
+const MANIFEST: &str = "version.json";
+const TREE: &str = "tree";
+
+/// The locks: they are part of a version, and are kept as they were last
+/// played with.
+const LOCKS: [&str; 2] = ["tools.lock", crate::hub::LOCK];
+
+/// Where the versions of the runs beside `journal` are kept.
+pub fn store_of(journal: &str) -> PathBuf {
+    let dir = Path::new(journal)
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    dir.join(DIR)
+}
+
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A path inside a program, as it is written inside its folder.
+fn relative(root: &Path, file: &Path) -> Option<String> {
+    let canon = file.canonicalize().ok()?;
+    let rel = canon.strip_prefix(root).ok()?;
+    Some(
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy().to_string())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
+}
+
+/// Every file the program is made of, by its path inside its folder: the
+/// `.spina` files it read, and the texts they import.
+fn members(program: &Program) -> Result<Vec<String>, String> {
+    let root = program
+        .root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", program.root.display()))?;
+    let mut all: Vec<String> = vec![];
+    for shown in &program.files {
+        let path = Path::new(shown);
+        let rel = relative(&root, path)
+            .ok_or_else(|| format!("{shown}: is not inside the program's folder"))?;
+        if !all.contains(&rel) {
+            all.push(rel);
+        }
+        // The texts it imports: `import "prompts/brief.md" as brief`.
+        let text = crate::read_source(path).map_err(|e| format!("{shown}: {e}"))?;
+        let Ok(toks) = crate::lexer::lex(&text) else {
+            continue;
+        };
+        for w in toks.windows(3) {
+            use crate::lexer::Tok;
+            if let (Tok::Ident(i), Tok::Str(p), Tok::Ident(a)) = (&w[0].tok, &w[1].tok, &w[2].tok) {
+                if i != "import" || a != "as" {
+                    continue;
+                }
+                let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
+                if p.ends_with(".spina") {
+                    continue;
+                }
+                let target = path.parent().unwrap_or(Path::new(".")).join(&p);
+                if let Some(rel) = relative(&root, &target) {
+                    if !all.contains(&rel) {
+                        all.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    Ok(all)
+}
+
+fn lock_bytes(root: &Path, name: &str) -> Option<Vec<u8>> {
+    std::fs::read(root.join(name)).ok()
+}
+
+/// What `keep` found and did.
+#[derive(Debug, PartialEq)]
+pub enum Kept {
+    /// There was nothing to keep: the program was not read from files.
+    Nothing,
+    /// Kept before.
+    Already,
+    /// Kept now, for the first time.
+    New,
+}
+
+/// Keeps the version `program` is, beside `journal`, unless it is kept
+/// already. A version kept is not written over; only its locks follow what
+/// the program was last played with (a person may lock the tools again
+/// without the plan changing).
+pub fn keep(program: &Program, journal: &str) -> Result<Kept, String> {
+    if program.files.is_empty() || program.root.as_os_str().is_empty() {
+        return Ok(Kept::Nothing);
+    }
+    let store = store_of(journal);
+    let dir = store.join(&program.plan);
+    let root = program
+        .root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", program.root.display()))?;
+    if dir.join(MANIFEST).is_file() {
+        refresh_locks(&dir, &root);
+        return Ok(Kept::Already);
+    }
+    crate::private::create_dir_all(&store).map_err(|e| format!("{}: {e}", store.display()))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = store.join(format!(".keeping-{}-{stamp}", std::process::id()));
+    let built = build(program, &root, &tmp);
+    let result = match built {
+        Ok(()) => match std::fs::rename(&tmp, &dir) {
+            Ok(()) => Ok(Kept::New),
+            // Another process kept it in the meantime: the same version.
+            Err(_) if dir.join(MANIFEST).is_file() => Ok(Kept::Already),
+            Err(e) => Err(format!("{}: {e}", dir.display())),
+        },
+        Err(e) => Err(e),
+    };
+    if tmp.exists() {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    result
+}
+
+fn build(program: &Program, root: &Path, tmp: &Path) -> Result<(), String> {
+    let tree = tmp.join(TREE);
+    crate::private::create_dir_all(&tree).map_err(|e| format!("{}: {e}", tree.display()))?;
+    let mut sums: BTreeMap<String, String> = BTreeMap::new();
+    let entry = members(program)?;
+    let first = entry
+        .first()
+        .cloned()
+        .ok_or("the program has no file to keep")?;
+    let mut copy = |rel: &str, bytes: &[u8]| -> Result<(), String> {
+        let to = tree.join(rel);
+        if let Some(parent) = to.parent() {
+            crate::private::create_dir_all(parent)
+                .map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        crate::private::write(&to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+        sums.insert(rel.to_string(), sha(bytes));
+        Ok(())
+    };
+    for rel in &entry {
+        let bytes = std::fs::read(root.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        copy(rel, &bytes)?;
+    }
+    for lock in LOCKS {
+        if let Some(bytes) = lock_bytes(root, lock) {
+            copy(lock, &bytes)?;
+        }
+    }
+    // The program changed under the copy: what was read is not what was
+    // kept. Read back, the copy must be the plan it is kept under.
+    let back = Program::load(&tree.join(&first).to_string_lossy()).map_err(|e| {
+        format!(
+            "the copy of the program does not read as it did: {}",
+            e.join("; ")
+        )
+    })?;
+    if back.plan != program.plan {
+        return Err(
+            "the program changed while its version was being kept: begin the run again".into(),
+        );
+    }
+    let kept_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let manifest = json!({
+        "plan": program.plan, "kept_at": kept_at, "entry": first, "files": sums,
+        "workflows": program.file.workflows.iter().map(|w| w.name.clone()).collect::<Vec<_>>(),
+    });
+    crate::private::write(tmp.join(MANIFEST), manifest.to_string())
+        .map_err(|e| format!("{}: {e}", tmp.display()))
+}
+
+/// The locks of a kept version follow the ones the program was last played
+/// with.
+fn refresh_locks(dir: &Path, root: &Path) {
+    let Ok(text) = std::fs::read_to_string(dir.join(MANIFEST)) else {
+        return;
+    };
+    let Ok(mut manifest) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let mut changed = false;
+    for lock in LOCKS {
+        let now = lock_bytes(root, lock);
+        let kept = dir.join(TREE).join(lock);
+        match now {
+            Some(bytes) => {
+                let sum = sha(&bytes);
+                if manifest["files"][lock] != sum {
+                    if crate::private::write(&kept, &bytes).is_ok() {
+                        manifest["files"][lock] = json!(sum);
+                        changed = true;
+                    }
+                }
+            }
+            None if manifest["files"].get(lock).is_some() => {
+                if std::fs::remove_file(&kept).is_ok() {
+                    manifest["files"].as_object_mut().map(|m| m.remove(lock));
+                    changed = true;
+                }
+            }
+            None => {}
+        }
+    }
+    if changed {
+        let _ = crate::private::write(dir.join(MANIFEST), manifest.to_string());
+    }
+}
+
+/// Whether a version is kept beside this journal.
+pub fn is_kept(journal: &str, plan: &str) -> bool {
+    store_of(journal).join(plan).join(MANIFEST).is_file()
+}
+
+/// A kept version, read back as a program. `now` is the program as it stands:
+/// the old one works in the same folder (its files, its data), and keeps its
+/// own locks.
+pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> {
+    if !plan.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("`{plan}` is not a plan"));
+    }
+    let dir = store.join(plan);
+    let text = std::fs::read_to_string(dir.join(MANIFEST))
+        .map_err(|_| format!("version {} is not kept", plan.get(..12).unwrap_or(plan)))?;
+    let manifest: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{}: {e}", dir.join(MANIFEST).display()))?;
+    let tree = dir.join(TREE);
+    for (rel, want) in manifest["files"].as_object().into_iter().flatten() {
+        let bytes = std::fs::read(tree.join(rel))
+            .map_err(|e| format!("kept version {}: {rel}: {e}", &plan[..12.min(plan.len())]))?;
+        if Some(sha(&bytes).as_str()) != want.as_str() {
+            return Err(format!(
+                "kept version {}: `{rel}` is not as it was kept: the copy was changed",
+                &plan[..12.min(plan.len())]
+            ));
+        }
+    }
+    let entry = manifest["entry"].as_str().unwrap_or("main.spina");
+    let mut old = Program::load(&tree.join(entry).to_string_lossy()).map_err(|e| {
+        format!(
+            "kept version {} no longer reads: {}",
+            &plan[..12.min(plan.len())],
+            e.join("; ")
+        )
+    })?;
+    if old.plan != plan {
+        return Err(format!(
+            "kept version {} reads as another plan ({}) with this engine",
+            &plan[..12.min(plan.len())],
+            &old.plan[..12]
+        ));
+    }
+    // It works where the program works, with its own locks.
+    old.file.pins = Some(tree.clone());
+    old.file.root = now.file.root.clone();
+    old.root = now.root.clone();
+    Ok(old)
+}
+
+/// The plan a run is on now: the one it began on, or the one it was carried
+/// over to last. Read from the text of its journal.
+pub fn plan_of(text: &str) -> Option<String> {
+    let first: Value = serde_json::from_str(text.lines().find(|l| !l.trim().is_empty())?).ok()?;
+    let mut plan = first["plan"].as_str()?.to_string();
+    for line in text.lines() {
+        if line.contains("\"kind\":\"run.migrated\"") {
+            if let Some(to) = serde_json::from_str::<Value>(line)
+                .ok()
+                .and_then(|e| e["data"]["to"].as_str().map(String::from))
+            {
+                plan = to;
+            }
+        }
+    }
+    Some(plan)
+}
+
+/// Whether the journal's last line says the run ended.
+fn ended(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<Value>(l).ok())
+        .is_some_and(|ev| {
+            matches!(
+                ev["kind"].as_str(),
+                Some("run.done" | "run.failed" | "run.cancelled")
+            )
+        })
+}
+
+/// The program the run in `journal` is on, when that is not `now`: a kept
+/// version, read back. `None`: it is on `now`, or on nothing yet, or on a
+/// version that is not kept (the engine then says so when it is played).
+pub fn on(now: &Program, journal: &str) -> Result<Option<Program>, String> {
+    let Ok(text) = std::fs::read_to_string(journal) else {
+        return Ok(None);
+    };
+    let Some(plan) = plan_of(&text) else {
+        return Ok(None);
+    };
+    if plan == now.plan || !is_kept(journal, &plan) {
+        return Ok(None);
+    }
+    load(&store_of(journal), &plan, now).map(Some)
+}
+
+/// A kept version, and the runs beside it that are on it.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub plan: String,
+    /// Kept, and when (milliseconds since 1970). `None`: runs are on it
+    /// and the version was never kept (begun by a Spina that kept none).
+    pub kept_at: Option<u64>,
+    pub workflows: Vec<String>,
+    pub newest: bool,
+    /// Ids of the runs not ended.
+    pub live: Vec<String>,
+    /// Ids of the runs that ended.
+    pub ended: Vec<String>,
+}
+
+impl Row {
+    pub fn kept(&self) -> bool {
+        self.kept_at.is_some()
+    }
+    /// Nothing is under way on it, nothing waits on it.
+    pub fn idle(&self) -> bool {
+        self.live.is_empty()
+    }
+    pub fn json(&self) -> Value {
+        json!({
+            "plan": self.plan, "kept": self.kept(), "kept_at": self.kept_at,
+            "newest": self.newest, "workflows": self.workflows,
+            "live": self.live.len(), "ended": self.ended.len(),
+            "live_runs": self.live, "prunable": !self.newest && self.live.is_empty(),
+        })
+    }
+}
+
+/// Where each run in `dir` stands: its id, its plan, whether it ended.
+fn runs_in(dir: &Path) -> Vec<(String, String, bool)> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "jsonl") || !p.is_file() {
+            continue;
+        }
+        let Some(id) = p.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(&p) else {
+            continue;
+        };
+        if let Some(plan) = plan_of(&text) {
+            out.push((id.to_string(), plan, ended(&text)));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The versions kept beside the journals of `dir`, and the versions runs there
+/// are on, each with its runs. `newest` is the plan of the program as it is
+/// now: the one new runs begin on.
+pub fn list(dir: &Path, newest: Option<&str>) -> Vec<Row> {
+    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+    let store = dir.join(DIR);
+    for e in std::fs::read_dir(&store).into_iter().flatten().flatten() {
+        let plan = e.file_name().to_string_lossy().to_string();
+        let Ok(text) = std::fs::read_to_string(e.path().join(MANIFEST)) else {
+            continue;
+        };
+        let m: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        rows.insert(
+            plan.clone(),
+            Row {
+                plan: plan.clone(),
+                kept_at: Some(m["kept_at"].as_u64().unwrap_or(0)),
+                workflows: m["workflows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|w| w.as_str().map(String::from))
+                    .collect(),
+                newest: newest == Some(plan.as_str()),
+                live: vec![],
+                ended: vec![],
+            },
+        );
+    }
+    for (id, plan, ended) in runs_in(dir) {
+        let row = rows.entry(plan.clone()).or_insert_with(|| Row {
+            plan: plan.clone(),
+            kept_at: None,
+            workflows: vec![],
+            newest: newest == Some(plan.as_str()),
+            live: vec![],
+            ended: vec![],
+        });
+        if ended {
+            row.ended.push(id);
+        } else {
+            row.live.push(id);
+        }
+    }
+    // The newest first, then the most recently kept.
+    let mut rows: Vec<Row> = rows.into_values().collect();
+    rows.sort_by(|a, b| {
+        b.newest
+            .cmp(&a.newest)
+            .then(b.kept_at.cmp(&a.kept_at))
+            .then(a.plan.cmp(&b.plan))
+    });
+    rows
+}
+
+/// What `prune` did, or would do.
+#[derive(Debug, Default)]
+pub struct Pruned {
+    pub removed: Vec<String>,
+    /// Versions left, and why.
+    pub kept: Vec<(String, String)>,
+}
+
+/// Removes the versions nothing needs. The newest is never removed. By
+/// default a version is needed while any journal beside it is on it: a run
+/// that ended is still read, audited and replayed on its own version, until
+/// `keep journals` has deleted it. With `ended`, only a run that has not
+/// ended needs its version.
+pub fn prune(dir: &Path, newest: Option<&str>, ended: bool, dry: bool) -> Pruned {
+    let mut out = Pruned::default();
+    for row in list(dir, newest) {
+        if !row.kept() {
+            continue;
+        }
+        let why = if row.newest {
+            Some("it is the newest version: new runs begin on it".to_string())
+        } else if !row.live.is_empty() {
+            Some(format!("{} run(s) not ended are on it", row.live.len()))
+        } else if !ended && !row.ended.is_empty() {
+            Some(format!(
+                "{} run(s) that ended are on it, and are read on their own version",
+                row.ended.len()
+            ))
+        } else {
+            None
+        };
+        match why {
+            Some(w) => out.kept.push((row.plan, w)),
+            None => {
+                if !dry && std::fs::remove_dir_all(dir.join(DIR).join(&row.plan)).is_err() {
+                    out.kept.push((row.plan, "it could not be removed".into()));
+                    continue;
+                }
+                out.removed.push(row.plan);
+            }
+        }
+    }
+    out
+}
+
+/// Brings the version the run in `from` is on along to the journal `to`,
+/// beside which it is to be played (a fork written elsewhere).
+pub fn carry(from: &str, to: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(from).map_err(|e| format!("{from}: {e}"))?;
+    let Some(plan) = plan_of(&text) else {
+        return Ok(());
+    };
+    let (a, b) = (store_of(from).join(&plan), store_of(to).join(&plan));
+    if !a.join(MANIFEST).is_file() || b.join(MANIFEST).is_file() {
+        return Ok(());
+    }
+    fn copy(a: &Path, b: &Path) -> std::io::Result<()> {
+        crate::private::create_dir_all(b)?;
+        for e in std::fs::read_dir(a)? {
+            let e = e?;
+            let to = b.join(e.file_name());
+            if e.file_type()?.is_dir() {
+                copy(&e.path(), &to)?;
+            } else {
+                crate::private::write(&to, std::fs::read(e.path())?)?;
+            }
+        }
+        Ok(())
+    }
+    let tmp = store_of(to).join(format!(
+        ".carrying-{}-{}",
+        std::process::id(),
+        &plan[..12.min(plan.len())]
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    copy(&a, &tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &b).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&tmp);
+        format!("{}: {e}", b.display())
+    })
+}

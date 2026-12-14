@@ -117,12 +117,10 @@ fn play(
     let mut given: Vec<usize> = vec![0; ev.answers.len()];
     let mut outcome = Outcome::Waiting;
     for _ in 0..200 {
-        let r = crate::Engine::live_sharing(p, shared).journal(&path).run(
-            Some(&ev.workflow),
-            &inputs,
-            &json!({}),
-            &ev.role,
-        );
+        let r = crate::Engine::live_sharing(p, shared)
+            .keep_version(false)
+            .journal(&path)
+            .run(Some(&ev.workflow), &inputs, &json!({}), &ev.role);
         outcome = match r {
             Ok(r) => r.outcome,
             Err(m) => Outcome::Failed(m),

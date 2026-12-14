@@ -908,7 +908,8 @@ missing.
 | `spina schedule <program>` | when each schedule fires next |
 | `spina team <program>` | the team's goal and figures |
 | `spina emit <program> <signal> --as <role>` | a signal from outside |
-| `spina migrate <program> <journal>` | carries a run over to a changed program, when that is safe |
+| `spina migrate <program> <journal> [--as ROLE] [--dry-run yes]` | carries a parked run over to the program as it is now, when what it waits for is in it and compatible (a run otherwise finishes on the version it began on, kept beside its journal) |
+| `spina versions <program> [--runs DIR]` | the versions runs are on, how many runs each has; `spina versions prune` removes those no run needs |
 | `spina fmt <program>` | one layout for every program |
 | `spina analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `spina lsp` | the same, as a language server for an editor |

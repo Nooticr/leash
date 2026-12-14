@@ -57,13 +57,20 @@ const USAGE: &str = "spina: a workflow language for agents
   spina fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `spina run --journal NEW.jsonl` plays it on
-  spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
+  spina migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
+                                         carry a waiting run over to the program as it is now,
+                                         if what it waits for is in it; --dry-run: only say
+  spina versions <program> [--runs DIR]  the versions of the program that runs are on, and how many
+  spina versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
+                                         remove the versions no run needs (--ended: those only
+                                         runs that ended are on)
   spina doctor <program>                 the keys and addresses this machine must hold
   spina models                           the models a program can name: hub::text::qwen_0_5b, ...
   spina models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
   spina models check <program>           has a locked model changed on the hub?
   spina prune  <program> [--runs DIR] [--dry-run yes]
-                                         carry out the policy's `keep journals` and `redact` on finished runs
+                                         carry out the policy's `keep journals` and `redact` on finished runs,
+                                         and remove the versions no journal is on
   spina prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
   spina docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
@@ -208,6 +215,7 @@ fn real_main() -> i32 {
                 | "doctor"
                 | "docker"
                 | "migrate"
+                | "versions"
                 | "audit"
                 | "schedule"
                 | "team"
@@ -253,7 +261,11 @@ fn real_main() -> i32 {
         }
         Some("audit") if pos.len() == 3 => cmd_audit(&pos[1], &pos[2]),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
-        Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
+        Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2], &flags),
+        Some("versions") if pos.len() == 2 => cmd_versions(&pos[1], &flags),
+        Some("versions") if pos.len() == 3 && pos[1] == "prune" => {
+            cmd_versions_prune(&pos[2], &flags)
+        }
         Some("history") if pos.len() == 2 => cmd_history(&pos[1]),
         Some("trace") if pos.len() == 2 => cmd_trace(&pos[1], &flags),
         Some("fork") if pos.len() == 3 => cmd_fork(&pos[1], &pos[2], &flags),
@@ -442,16 +454,24 @@ fn cmd_models_lock(path: &str, check: bool) -> Result<i32, String> {
 fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let rules = spina::retention::Rules::of(&program.file);
-    if rules.is_empty() {
-        println!("this program's policy says nothing of how long journals live: `keep journals 90d`, `redact emails after 7d`");
-        return Ok(0);
-    }
     let dry = flags
         .get("dry-run")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
     let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    if rules.is_empty() {
+        println!("this program's policy says nothing of how long journals live: `keep journals 90d`, `redact emails after 7d`");
+        // Versions no journal is on are no one's: they go all the same.
+        for p in spina::versions::prune(&runs, Some(&program.plan), false, dry).removed {
+            println!(
+                "{} version {}",
+                if dry { "would remove" } else { "removed" },
+                &p[..12]
+            );
+        }
+        return Ok(0);
+    }
     let mut seen = 0;
-    for dir in [runs, program.root.join(".spina")] {
+    for dir in [runs.clone(), program.root.join(".spina")] {
         let r = spina::retention::sweep(&dir, &rules, dry);
         for p in &r.deleted {
             println!(
@@ -472,6 +492,16 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         }
         seen += r.deleted.len() + r.redacted.len();
     }
+    // After the journals: a version goes when no journal is on it.
+    let gone = spina::versions::prune(&runs, Some(&program.plan), false, dry);
+    for p in &gone.removed {
+        println!(
+            "{} version {}",
+            if dry { "would remove" } else { "removed" },
+            &p[..12]
+        );
+    }
+    seen += gone.removed.len();
     if seen == 0 {
         println!("nothing is old enough");
     }
@@ -614,14 +644,21 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         None => None,
     };
     let by = flags.get("as").map(String::as_str).unwrap_or("owner");
+    // A run forked is on the version it was on: it is read on it, and the
+    // fork carries it along.
+    let on = spina::versions::on(&program, journal)?;
+    let there = on.as_ref().unwrap_or(&program);
     let f = spina::travel::fork(
-        &program.file,
+        &there.file,
         journal,
         to,
         at,
         set.as_ref().map(|(a, v)| (a.as_str(), v.clone())),
         by,
     )?;
+    if on.is_some() {
+        spina::versions::carry(journal, to)?;
+    }
     println!(
         "{to}: a new run, {} event(s) of {journal} kept, {} to be played again",
         f.kept, f.dropped
@@ -633,18 +670,98 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
     Ok(0)
 }
 
-fn cmd_migrate(program: &str, journal: &str) -> Result<i32, String> {
+fn cmd_migrate(
+    program: &str,
+    journal: &str,
+    flags: &HashMap<String, String>,
+) -> Result<i32, String> {
     let program = load(program)?;
-    match spina::migrate::migrate(&program, journal) {
+    let by = flags.get("as").map(String::as_str).unwrap_or("");
+    let dry = flags
+        .get("dry-run")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    match spina::migrate::migrate_by(&program, journal, by, dry) {
         Ok(summary) => {
             println!("{summary}");
             Ok(0)
         }
         Err(problems) => Err(format!(
-            "this run cannot be carried over:\n  {}\nIt can still finish on the program it started with.",
+            "this run cannot be carried over:\n  {}\nIt finishes on the version it began on.",
             problems.join("\n  ")
         )),
     }
+}
+
+/// `spina versions <program> [--runs DIR]`: the versions of the program that
+/// the journals in DIR (default `runs`) are on, with how many runs each has.
+fn cmd_versions(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    let rows = spina::versions::list(&runs, Some(&program.plan));
+    if rows.is_empty() {
+        println!(
+            "no version of this program has a run in {}: a version is kept when a run is played on it",
+            runs.display()
+        );
+        return Ok(0);
+    }
+    for r in &rows {
+        let kept = match r.kept_at {
+            Some(ms) => chrono::DateTime::from_timestamp_millis(ms as i64)
+                .map(|t| t.format("kept %Y-%m-%d %H:%M UTC").to_string())
+                .unwrap_or_default(),
+            None => "not kept (it began on a Spina that kept none)".to_string(),
+        };
+        let note = if r.newest {
+            "newest: new runs begin here"
+        } else if r.idle() && r.ended.is_empty() {
+            "no run: can be pruned"
+        } else if r.idle() {
+            "no run under way: can be pruned with --ended yes"
+        } else {
+            "runs finish here"
+        };
+        println!(
+            "{}  {} live, {} ended  {kept}  {note}",
+            &r.plan[..12],
+            r.live.len(),
+            r.ended.len()
+        );
+        for id in &r.live {
+            println!("    {id}");
+        }
+    }
+    Ok(0)
+}
+
+/// `spina versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]`.
+fn cmd_versions_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let on = |name: &str| {
+        flags
+            .get(name)
+            .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
+    };
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    let r = spina::versions::prune(&runs, Some(&program.plan), on("ended"), on("dry-run"));
+    for p in &r.removed {
+        println!(
+            "{} version {}",
+            if on("dry-run") {
+                "would remove"
+            } else {
+                "removed"
+            },
+            &p[..12]
+        );
+    }
+    for (p, why) in &r.kept {
+        println!("kept version {}: {why}", &p[..12]);
+    }
+    if r.removed.is_empty() {
+        println!("no version is unneeded");
+    }
+    Ok(0)
 }
 
 /// What began a run, in a line: a signal, a spawn, a schedule.
@@ -1655,6 +1772,24 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         return Err("--unchecked takes `say` (the default) or `fail`".into());
     }
     let program = load(path)?;
+    // A run that began on an earlier version of the program finishes on it:
+    // it is read back from the versions kept beside its journal.
+    let program = match flags.get("journal") {
+        Some(j) => match spina::versions::on(&program, j)? {
+            Some(old) => {
+                if !flags.get("quiet").is_some_and(|v| v != "no") {
+                    println!(
+                        "-- this run is on version {}; the program is now {}. It finishes on its own version",
+                        &old.plan[..12],
+                        &program.plan[..12]
+                    );
+                }
+                old
+            }
+            None => program,
+        },
+        None => program,
+    };
     // After the program: a workflow's name, and inputs written `name=value`.
     let mut named = flags.get("workflow").cloned();
     let mut inputs = json_flag(flags, "input")?;
@@ -2506,6 +2641,26 @@ fn cmd_status(
         s["state"].as_str().unwrap_or(""),
         s["events"]
     );
+    // Which version it is on, when the program is named to compare with.
+    if let (Some(p), Some(plan)) = (program, s["plan"].as_str()) {
+        if let Ok(prog) = load(p) {
+            if prog.plan == plan {
+                println!("version: the newest");
+            } else if s["kept"] == true {
+                println!(
+                    "version: an earlier one (the program is now {}): the run finishes on it; `spina migrate {p} {path}` moves it if what it waits for is in the new one",
+                    &prog.plan[..12]
+                );
+            } else {
+                println!(
+                    "version: an earlier one, not kept (the program is now {}): it began on a Spina that kept none",
+                    &prog.plan[..12]
+                );
+            }
+        }
+    } else if s["kept"] == false && s["events"].as_u64().unwrap_or(0) > 0 {
+        println!("version: not kept beside the journal");
+    }
     if let Some(o) = s["origin"].as_object() {
         println!("begun by: {}", origin_line(o));
     }
@@ -2576,21 +2731,32 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
         .next()
         .and_then(|l| serde_json::from_str::<Value>(l).ok())
         .ok_or(format!("{path}: no run in this journal"))?;
-    let plan = first["plan"].as_str().unwrap_or("").to_string();
+    let plan = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| spina::versions::plan_of(&t))
+        .unwrap_or_else(|| first["plan"].as_str().unwrap_or("").to_string());
+    // The run is drawn on the version it is on, newest or kept.
     let program = match program {
         Some(p) => {
             let prog = load(p)?;
-            if prog.plan != plan {
+            if prog.plan == plan {
+                prog
+            } else if let Some(old) = spina::versions::on(&prog, path)? {
+                old
+            } else {
                 return Err(format!(
                     "{path} is a run of another program (plan {}), not of {p} (plan {})",
                     plan.get(..12).unwrap_or(&plan),
                     &prog.plan[..12]
                 ));
             }
-            prog
         }
         None => match load(".") {
             Ok(prog) if prog.plan == plan => prog,
+            Ok(prog) => match spina::versions::on(&prog, path) {
+                Ok(Some(old)) => old,
+                _ => return Ok(None),
+            },
             _ => return Ok(None),
         },
     };
@@ -2650,6 +2816,10 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
 
 fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
     let program = load(program)?;
+    // Read against the version the run is on.
+    if let Some(old) = spina::versions::on(&program, journal)? {
+        println!("this run is on version {}, not the newest", &old.plan[..12]);
+    }
     let a = program.audit(journal)?;
     println!("{} of {} planned step(s) played", a.done, a.planned);
     for r in &a.remaining {

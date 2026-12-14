@@ -47,6 +47,52 @@ struct Server {
     stream: bool,
     /// The server listens on this machine's own address only.
     loopback: bool,
+    /// The earlier versions of the program that runs are still on, read back
+    /// from the versions kept beside the journals, by plan.
+    old: Mutex<std::collections::HashMap<String, Arc<Program>>>,
+}
+
+/// The program a run is played on: the newest, which the server holds, or
+/// the earlier version the run began on.
+enum On<'a> {
+    Newest(&'a Program),
+    Earlier(Arc<Program>),
+}
+
+impl std::ops::Deref for On<'_> {
+    type Target = Program;
+    fn deref(&self) -> &Program {
+        match self {
+            On::Newest(p) => p,
+            On::Earlier(p) => p,
+        }
+    }
+}
+
+/// The version the run in this journal is on. A run goes on, hooks and all,
+/// on the version it began on; only a run that is on none the server can read
+/// is given the newest (the engine then says why it cannot be played).
+fn on_version<'a>(server: &'a Server, journal: &str) -> Result<On<'a>, String> {
+    let Some(plan) = std::fs::read_to_string(journal)
+        .ok()
+        .and_then(|t| crate::versions::plan_of(&t))
+    else {
+        return Ok(On::Newest(&server.program));
+    };
+    if plan == server.program.plan || !crate::versions::is_kept(journal, &plan) {
+        return Ok(On::Newest(&server.program));
+    }
+    let mut old = server.old.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = old.get(&plan) {
+        return Ok(On::Earlier(p.clone()));
+    }
+    let p = Arc::new(crate::versions::load(
+        &crate::versions::store_of(journal),
+        &plan,
+        &server.program,
+    )?);
+    old.insert(plan, p.clone());
+    Ok(On::Earlier(p))
 }
 
 struct Request {
@@ -137,6 +183,7 @@ pub fn serve_streaming(
         secret: secret(),
         stream,
         loopback,
+        old: Mutex::new(Default::default()),
     });
     for (w, e) in endpoint::all(&server.program.file) {
         println!(
@@ -157,6 +204,21 @@ pub fn serve_streaming(
         );
     }
     resume_unfinished(&server);
+    // Runs that go on under an earlier version of the program: said once.
+    for row in crate::versions::list(
+        std::path::Path::new(&server.runs),
+        Some(&server.program.plan),
+    ) {
+        if !row.newest && !row.live.is_empty() {
+            println!(
+                "spina: {} run(s) are still on the earlier version {}{}: they finish on it; new runs begin on {}",
+                row.live.len(),
+                &row.plan[..12],
+                if row.kept() { "" } else { " (not kept: it began on a Spina that kept none)" },
+                &server.program.plan[..12]
+            );
+        }
+    }
     // Time passes for the runs that wait: each is looked at again now and
     // then, so a question's `timeout` does what it says without a visitor.
     let sweeper = server.clone();
@@ -173,6 +235,19 @@ pub fn serve_streaming(
             }
             for p in &done.redacted {
                 eprintln!("spina: personal data taken out of {}", p.display());
+            }
+            // The versions no journal is on any more go with the journals.
+            let gone = crate::versions::prune(
+                std::path::Path::new(&sweeper.runs),
+                Some(&sweeper.program.plan),
+                false,
+                false,
+            );
+            for plan in &gone.removed {
+                eprintln!(
+                    "spina: no run is on version {} any more: removed",
+                    &plan[..12.min(plan.len())]
+                );
             }
         }
         sweeps = sweeps.wrapping_add(1);
@@ -509,6 +584,7 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
                 }
                 list.push(json!({
                     "id": id, "workflow": s["workflow"], "state": s["state"], "events": s["events"],
+                    "plan": s["plan"], "newest": s["plan"] == server.program.plan,
                     "waiting_on": s["pending"].as_array().map(|p| p.len()).unwrap_or(0), "cost": s["cost"],
                 }));
             }
@@ -603,12 +679,77 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             Ok(path) => match crate::status(&path) {
                 Ok(mut s) => {
                     s["id"] = json!(id);
+                    // On which version it is: the newest, or an earlier one
+                    // it finishes on unless a person moves it.
+                    s["newest"] = json!(s["plan"] == server.program.plan);
+                    s["newest_plan"] = json!(server.program.plan);
                     respond(&stream, 200, &s)
                 }
                 Err(m) => respond(&stream, 404, &json!({"error": m})),
             },
             Err((code, m)) => respond(&stream, code, &json!({"error": m})),
         },
+        ("GET", ["versions"]) => {
+            let rows: Vec<Value> = crate::versions::list(
+                std::path::Path::new(&server.runs),
+                Some(&server.program.plan),
+            )
+            .iter()
+            .map(|r| r.json())
+            .collect();
+            respond(
+                &stream,
+                200,
+                &json!({"newest": server.program.plan, "versions": rows}),
+            )
+        }
+        // A run moved to the newest version, when the compiler can show it
+        // can go on there. `dry_run: true` only says whether it can.
+        ("POST", ["runs", id, "migrate"]) => {
+            let Some(path) = journal_path(server, id) else {
+                return respond(&stream, 404, &json!({"error": "no such run"}));
+            };
+            let by = req.body["as"].as_str().unwrap_or("");
+            if by.is_empty() {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": "say who moves the run: {\"as\": role}"}),
+                );
+            }
+            let dry = req.body["dry_run"] == true;
+            if server.active.lock().unwrap().contains(*id) {
+                return respond(
+                    &stream,
+                    409,
+                    &json!({"error": "the run is being played right now: move it when it waits"}),
+                );
+            }
+            match crate::migrate::migrate_by(&server.program, &path, by, dry) {
+                Ok(summary) => {
+                    if !dry {
+                        spawn_run(server, id.to_string(), None);
+                    }
+                    respond(
+                        &stream,
+                        200,
+                        &json!({"id": id, "moved": !dry, "plan": server.program.plan, "summary": summary}),
+                    )
+                }
+                Err(problems) => {
+                    let code = if problems.iter().any(|p| p.contains("may not")) {
+                        403
+                    } else {
+                        409
+                    };
+                    respond(
+                        &stream,
+                        code,
+                        &json!({"error": "this run cannot be carried over to the newest version", "problems": problems}),
+                    )
+                }
+            }
+        }
         ("GET", ["runs", id, "events"]) => match readable(server, id, &req) {
             Ok(path) => events(&stream, &path),
             Err((code, m)) => respond(&stream, code, &json!({"error": m})),
@@ -786,9 +927,10 @@ fn readable(server: &Server, id: &str, req: &Request) -> Result<String, (u16, St
         Some(n) if first["kind"] == "run.started" => Some(n.to_string()),
         _ => server.starting.lock().unwrap().get(id).cloned(),
     };
-    let wf = name
-        .as_deref()
-        .and_then(|n| server.program.file.workflow(n));
+    // The run's own version says what the workflow is and who may watch it.
+    let own = on_version(server, &path).ok();
+    let program: &Program = own.as_deref().unwrap_or(&server.program);
+    let wf = name.as_deref().and_then(|n| program.file.workflow(n));
     if wf.is_none() {
         return Err((404, "no such run".to_string()));
     }
@@ -894,6 +1036,12 @@ fn begin(
     role: &str,
     origin: Value,
 ) -> Result<(), String> {
+    // A run begins on the newest version only.
+    if server.program.file.workflow(workflow).is_none() {
+        return Err(format!(
+            "the newest version of the program has no workflow `{workflow}`: a run begins on the newest version"
+        ));
+    }
     let path = format!("{}/{id}.jsonl", server.runs);
     // Begun for good once its first line is written; a journal created and
     // still empty is a run that was about to begin, and begins now.
@@ -965,7 +1113,16 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
-                let mut engine = Engine::live(&server.program);
+                // The version it began on: a run is played where it began,
+                // and its hooks with it.
+                let program = match on_version(&server, &path) {
+                    Ok(p) => p,
+                    Err(m) => {
+                        eprintln!("spina: run {id}: {m}");
+                        break;
+                    }
+                };
+                let mut engine = Engine::live(&program);
                 if server.stream {
                     engine = engine.stream(crate::stream_file(&path));
                 }

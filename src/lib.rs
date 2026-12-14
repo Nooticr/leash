@@ -43,10 +43,10 @@ pub mod redact;
 pub mod retention;
 pub mod runtime;
 pub mod schedule;
-pub mod stackless;
 pub mod serve;
 pub mod serve_local;
 pub mod server_build;
+pub mod stackless;
 pub mod taint;
 pub mod testing;
 pub mod tools;
@@ -56,6 +56,7 @@ pub mod travel;
 pub mod types;
 pub mod unchecked;
 pub mod unsaid;
+pub mod versions;
 pub mod view;
 
 pub use host::{Call, Host};
@@ -1156,13 +1157,16 @@ impl Program {
     /// Reads a run's journal back against the plan: what was played, what is
     /// left, and anything that should not be there.
     pub fn audit(&self, journal: &str) -> Result<audit::Audit, String> {
+        // A run is read against the version it is on.
+        let on = versions::on(self, journal)?;
+        let me = on.as_ref().unwrap_or(self);
         let j = Journal::existing(journal)?;
         let name = j
             .events
             .first()
             .and_then(|e| e["data"]["workflow"].as_str());
-        let wf = self.workflow(name)?;
-        Ok(audit::audit(&self.file, wf, &j.events))
+        let wf = me.workflow(name)?;
+        Ok(audit::audit(&me.file, wf, &j.events))
     }
 
     /// Each place the program says untrusted text is safe where it may not
@@ -1176,8 +1180,10 @@ impl Program {
 
     /// Every call the run made to a tool that acts, with who said yes to it.
     pub fn actions(&self, journal: &str) -> Result<Vec<audit::Action>, String> {
+        let on = versions::on(self, journal)?;
+        let me = on.as_ref().unwrap_or(self);
         let j = Journal::existing(journal)?;
-        Ok(audit::actions(&self.file, &j.events))
+        Ok(audit::actions(&me.file, &j.events))
     }
 
     /// Plays every `test` block. Nothing leaves the process.
@@ -1220,6 +1226,7 @@ pub struct Engine<'a> {
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
     origin: Value,
     halt: host::Halt,
+    keep_version: bool,
 }
 
 impl<'a> Engine<'a> {
@@ -1234,7 +1241,16 @@ impl<'a> Engine<'a> {
             board: None,
             origin: Value::Null,
             halt: Default::default(),
+            keep_version: true,
         }
+    }
+
+    /// Whether the version of the program is kept beside the journal when the
+    /// run is played (the default). A run played to its end in one go, whose
+    /// journal is thrown away (an eval's), has no use for it.
+    pub fn keep_version(mut self, on: bool) -> Self {
+        self.keep_version = on;
+        self
     }
 
     /// The run ends `cancelled` at its next step once `stopper.stop(..)` is
@@ -1331,14 +1347,36 @@ impl<'a> Engine<'a> {
         } else {
             self.host.preflight().err()
         };
+        // The version this run plays on is kept beside its journal, so that
+        // it finishes on it however the program changes (`versions.rs`).
+        // Not for a run that is on another version than this program's.
+        if let Some(path) = self.journal.as_deref().filter(|_| self.keep_version) {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let on = versions::plan_of(&text);
+            if on.as_deref().is_none_or(|p| p == self.program.plan) {
+                if let Err(e) = versions::keep(self.program, path) {
+                    // A run that begins unkept could not be promised its
+                    // version; one already begun is not stopped for it.
+                    if on.is_none() {
+                        return Err(format!("this version of the program cannot be kept beside the run, so the run is not begun: {e}"));
+                    }
+                }
+            }
+        }
         let journal = Journal::play(self.journal.as_deref(), &self.program.plan, self.print)?;
         if journal.first_plan().is_some() {
             let old = journal.plan_now();
             if old != self.program.plan {
+                let kept = match self.journal.as_deref() {
+                    Some(path) if versions::is_kept(path, &old) => {
+                        "That version is kept: `spina run`, `spina serve` and the other commands read it back and play the run on it."
+                    }
+                    _ => "That version was not kept (the run began on a Spina that kept none).",
+                };
                 return Err(format!(
                     "this run is on plan {} and the program is now plan {}.\n\
-                     A run finishes on the plan it started with. If the change only touches steps\n\
-                     not played yet, `spina migrate <program> <journal>` carries the run over.",
+                     A run finishes on the plan it started with. {kept}\n\
+                     If the change only touches steps not played yet, `spina migrate <program> <journal>` carries the run over.",
                     old.get(..12).unwrap_or(&old),
                     &self.program.plan[..12]
                 ));
@@ -1484,6 +1522,9 @@ fn stop_word(journal: &str) -> Option<host::Stopped> {
 /// end, and that is an error. Returns the run's status, with `cancelling`
 /// set while the word has not been heard yet.
 pub fn cancel(program: &Program, journal: &str, role: &str, reason: &str) -> Result<Value, String> {
+    // The run's own version says who may stop it.
+    let on = versions::on(program, journal)?;
+    let program = on.as_ref().unwrap_or(program);
     // One at a time with whoever answers a question of this run.
     let _turn = journal::take_turn(journal)?;
     let j = Journal::existing(journal)?;
@@ -1539,10 +1580,15 @@ pub fn cancelling(journal: &str) -> bool {
 /// `run.cancelled` is written. A run another process is playing is left to
 /// it, and waited for a little. Returns the run's status.
 ///
-/// A run begun on an earlier version of the program cannot be walked on
-/// this one: it is marked `cancelled` all the same, and its hooks, which
-/// only that version could play, are not played.
+/// A run begun on an earlier version of the program is walked on that
+/// version, kept beside its journal, and plays its hooks. One whose version
+/// was not kept (it began on a Spina that kept none) is marked `cancelled`
+/// all the same, and its hooks, which only that version could play, are not
+/// played.
 pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
+    // Wound up by the version it began on, so that its hooks play.
+    let on = versions::on(program, journal)?;
+    let program = on.as_ref().unwrap_or(program);
     let now = status(journal)?;
     if now["cancelling"] != true {
         return Ok(now);
@@ -1757,7 +1803,8 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "model_ms": sum("agent.turn", "ms"),
     });
     Ok(json!({
-        "plan": plan, "state": run, "events": j.events.len(), "cost": cost,
+        "plan": plan, "kept": versions::is_kept(journal, &plan),
+        "state": run, "events": j.events.len(), "cost": cost,
         "workflow": j.events[0]["data"]["workflow"], "steps": steps,
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.

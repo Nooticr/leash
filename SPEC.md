@@ -3121,7 +3121,8 @@ imported add their lines to it.
   ever, and a schedule is not held up by one forgotten question.
 - **`keep journals 90d`** and **`redact emails, cards after 7d`**: how long
   what a run held is kept, written once for every run. See *What the engine
-  fetches, sends and keeps* (§3).
+  fetches, sends and keeps* (§3). A kept version of the program (§11) goes
+  when the last journal on it does.
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and the team's figures, as they stand at the
   moment of the call, and nothing else.
@@ -3972,9 +3973,11 @@ nothing.
 - **The runs it began.** A run begun with `spawn` or by a signal is a run
   of its own and goes on, unless it is asked for: `--spawned yes`, or
   `"spawned": true`, stops those the run began, and those they began.
-- **The program changed since.** A run whose program has changed cannot
-  play its hooks; it is still stopped, and its record says the hooks were
-  not played.
+- **The program changed since.** The run is wound up on the version it
+  began on (§11, "A run finishes on its own version"), so its hooks are the
+  ones it was begun with. Only a run whose version was not kept (it began on
+  an engine that kept none) cannot play its hooks; it is still stopped, and
+  its record says the hooks were not played.
 
 An application that embeds the engine gives it a `Stopper` and calls
 `stop(by, reason)`; a host that waits long on something of its own reads
@@ -3986,7 +3989,81 @@ At compile time each step gets a stable address (`1.2.1[3].2`), and each block
 (`for`, `if`, `repeat`, a workflow's own `ensure`) a number within its
 workflow. The address of a step inside a round is the round's: `[3]` is the
 fourth, whether the loop had an `up to` or not. The program has a fingerprint; a run carries it and refuses to resume
-under another: it finishes on the plan it started with.
+under another: it finishes on the plan it started with. The engine keeps
+that program for it (next section).
+
+### A run finishes on its own version
+
+A run may park for ninety days (`wait`), for a question, for a signal. The
+program may be edited, and the server started again, meanwhile. The run goes
+on under the program it began with. The program is not looked up by its name
+or its path: the engine keeps it.
+
+- **What is kept.** When a run is played for the first time on a version of
+  the program, the engine copies that version beside the run's journal, in
+  `.versions/<plan>/`: the `.spina` files, the texts they import, and the
+  `tools.lock` and `models.lock` that were beside them, laid out as they were,
+  with a checksum for each. A version is named by its plan (§11): the hash of
+  its words and imported texts, blind to comments and layout, so two runs of
+  the same program share one copy. Nothing of the data a program works on
+  is kept (the files its tools read and write): those stay where they are.
+  A run that cannot have its version kept is not begun.
+- **Read back.** A kept version is compiled as any program is, by the engine
+  that reads it, and must come out as the plan it is kept under. A copy whose
+  files do not match their checksums, or that this engine no longer reads as
+  it did, is refused, and the run stays as it is.
+- **Which version a run is on.** The one it began on; or the one a person
+  carried it to (below). The journal says: the plan on its first line, and
+  one `run.migrated` for each move.
+- **Playing.** `spina run <program> --journal RUN.jsonl`, `spina serve`,
+  `spina cancel`, `spina audit`, `spina status` and `spina fork` read the
+  version of the run, whatever the program is now. A parked run resumes on
+  it, hooks (`on finalize`, `on error`, `on cancel`) included; a run that is
+  stopped is wound up on it; replay and audit use its plan, its steps and its
+  tools. The proof that every step was played (below) is made against it.
+  Nothing of this calls a model or a tool that the run had not already
+  called: a run goes on from its journal as ever.
+- **New runs.** A new run (from `spina run`, `POST /runs`, an endpoint, a
+  schedule, a signal, a `spawn` or an `emit`) begins on the newest version:
+  the program as it is when the command or the server starts. A `spawn` or
+  an `emit` of a run on an earlier version begins its run on the newest, by
+  the workflow's name; if the newest has no such workflow, the step fails and
+  says so (under `spina serve`; from the command line the new process says so
+  in its log).
+- **Schedules, signals, endpoints.** Only the newest version starts runs:
+  its `schedule`s fire, its `on signal` workflows listen, its `expose`d paths
+  are served. A `schedule` removed from the newest stops, and one changed
+  takes its new time; a run an older version's schedule began goes on to its
+  end on that version, and counts, as ever, as "the last run has not ended"
+  for the schedule's `overlap`. A run begun through an endpoint the newest no
+  longer has goes on, and is answered and watched through the owner's routes
+  (`/runs/{id}`); through its endpoint's own routes while the newest has
+  that endpoint for the same workflow.
+- **Seeing it.** `spina status RUN.jsonl <program>` says whether the run is on
+  the newest version or an earlier one. `GET /runs/{id}` gives `plan`,
+  `newest` (true or false) and `newest_plan`, `GET /runs` the same for each
+  run, and `GET /versions` and `spina versions <program> [--runs DIR]` list
+  the versions kept, newest first, with how many runs not ended and how many
+  that ended are on each, and whether it can be pruned. When the server
+  starts it says how many runs still finish on an earlier version.
+- **Pruning.** A version is removed with `spina versions prune <program>
+  [--runs DIR] [--dry-run yes] [--ended yes]` and by `spina prune` and the
+  server's hourly sweep, after the policy's `keep journals` has deleted what
+  it deletes. The newest is never removed. A version a run not ended is on is
+  never removed. By default a version that runs which ended are on is kept,
+  since those are read, audited and replayed on it; `--ended yes` removes it
+  all the same, and those journals are then read as far as the journal goes,
+  but not audited. With `keep journals 90d`, a version goes with its last
+  journal.
+- **A version that was never kept.** A run begun by an engine that kept no
+  versions, whose program has changed since, is as it was: it is refused
+  with the two plans, and `spina migrate` is what can carry it over.
+- **Locks.** A version holds the locks it was last played with: the lock
+  written beside the program is copied to its version each time a run is
+  played on the newest. A tool that changed on its server holds back a run
+  of an earlier version as it does any run (`held`); it is locked again for
+  that version with `spina tools lock .versions/<plan>/tree`, which is a
+  program like any other.
 
 ### The proof that everything was played
 
@@ -4025,15 +4102,46 @@ the refused attempts and the busy time, and the money spent, per currency, by
 the agents that have a `price`. A `judge` is a model turn like any other: it
 is on record as one and counted in all of these.
 
-**When the program changes while a run waits**, `spina migrate <program>
-<journal>` carries it over to the new version on one condition: what has
-already been played is still in the program, at the same place, written the
-same way, fed the same way and framed the same way: a loop or a `repeat` that
-has begun, the branch an `if` took, a workflow's own `ensure` that passed, the
-type of an output, the settings and hooks of every workflow the run has entered,
-and everything declared outside workflows (agents, tools, handlers, types,
-imported texts). Everything not reached yet is free to change. Otherwise the run
-finishes on the program it started with.
+**Carrying a parked run to the newest version.** A run finishes on its own
+version unless a person moves it. `spina migrate <program> <journal> [--as
+ROLE] [--dry-run yes]` and `POST /runs/{id}/migrate {as, dry_run}` carry it to
+the program as it is now, on conditions the compiler checks and says; it is
+never done by itself, at a restart or otherwise. `--dry-run` says whether it
+can be, and writes nothing.
+
+1. **What was played is the same.** What has already been played is still in
+   the program, at the same place, written the same way, fed the same way and
+   framed the same way: a loop or a `repeat` that has begun, the branch an
+   `if` took, a workflow's own `ensure` that passed, the type of an output, the
+   settings and hooks of every workflow the run has entered, and everything
+   declared outside workflows (agents, tools, handlers, types, imported
+   texts). Everything not reached yet is free to change.
+2. **What it waits for is there, and compatible.** The run is at a waiting
+   point: a question not answered, or answered and not yet read back, or a
+   `wait` begun and not over. The new program must have, at the same address,
+   the same kind of step. For a question, compatible is: the same role
+   asked, the same name for the answer (steps after it read it by that name),
+   the same kind of answer (an `Approval`, or a value) and, for a value, the
+   same type, spelled out down to its fields: a type that only gained a field
+   is another type, and an answer given to the one is not always an answer to
+   the other. For a `wait`: nothing more. Its moment is on record and stays,
+   the time written in the new program being for a `wait` not begun yet. The
+   engine compares with the version the run is on, which it has; with none
+   kept it holds an answer already on record to the new type and the question
+   to what the journal says of it. Where the waiting point is gone, or is
+   another kind of step, or is not compatible, the move is refused with the
+   reason; so too if no step of a loop has the address, or if the waiting
+   point is inside a workflow the new program no longer has.
+3. **Whoever asks may.** With `--as`, and always over HTTP (a call with no `as`
+   is refused), the workflow's `access` rule is the one for stopping a run:
+   whoever began it, a role that may run the workflow or one that decides in
+   it. The move is on record: `run.migrated` says from which plan to which,
+   by whom and when.
+4. **Nobody is playing it.** A run being played is refused (`409`); it is
+   moved when it waits.
+
+A move can be made again, to another version or back; each is its own. A run
+that has ended is not moved. A run refused finishes on its own version.
 
 **Resuming a run.** A run belongs to what it was started with: resuming it with
 other inputs or another role is refused. A run that has ended stays ended:
@@ -4126,12 +4234,16 @@ POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
 POST /runs/{id}/answers         {ask, answer, value, as}
+POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
+GET  /versions                  the versions kept, the runs on each, which can be pruned
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 ```
 
 Runs are the journals in the `--runs` directory. On start the server resumes
-those that were in progress. An invalid launch (unknown workflow, input or
+those that were in progress, each on the version of the program it began on:
+only a run begun after the start is on the program the server holds (§11, "A
+run finishes on its own version"). An invalid launch (unknown workflow, input or
 context, wrong type, a role without the right) is refused at once, before a run
 exists. If `SPINA_TOKEN` is set every call must carry it. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
@@ -4329,7 +4441,8 @@ that holds the certificate.
 | `spina trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
-| `spina migrate` | carries a waiting run over to a changed program |
+| `spina migrate` | carries a parked run over to the newest version, when what it waits for is in it |
+| `spina versions` | lists the versions of the program that runs are on, and prunes those no run needs |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
 | `spina run … --trace URL` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does) |
@@ -4581,6 +4694,14 @@ What the files rest on:
   Programs a `tools … { allow }` set lists must be installed in the image too.
 
 ## 14. What this version does not do yet
+
+- **Versions are kept beside each journal's folder**, one copy of a version
+  for each folder of journals (a program played from several `--journal`
+  folders is copied to each), and a kept version is read by the engine that
+  reads it: an engine that later refuses a program it once accepted leaves
+  the runs on it as they are, with the reason. A run waiting for something
+  other than a question or a `wait` (a task handed to a remote agent) is not
+  at a waiting point: it is moved when it has come to one.
 
 - **The short forms** shorten what is written, not what a model can be
   held to: a task written as a call is held to its type and to having

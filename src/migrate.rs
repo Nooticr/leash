@@ -7,7 +7,7 @@
 use crate::ast::*;
 use crate::journal::{key_of, Journal};
 use crate::Program;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 
 /// A type spelled out down to its fields, so that changing a field of a type
@@ -426,7 +426,236 @@ fn open_loops(addr: &str) -> String {
     out
 }
 
+/// What a run can be waiting at: the places a version of the program may
+/// have, by address with loops left open.
+#[derive(Debug, Clone, PartialEq)]
+enum Point {
+    /// A question to a person: who is asked, what the answer is called, what
+    /// kind of answer (`Approval`, or a value) and, spelled out, its type.
+    Ask {
+        role: String,
+        name: String,
+        approval: bool,
+        ty: String,
+        out_type: Type,
+    },
+    Wait,
+}
+
+fn points(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut HashMap<String, Point>) {
+    for s in steps {
+        match s {
+            Step::Ask(a) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", a.num),
+                    Point::Ask {
+                        role: a.role.clone(),
+                        name: a.out_name.clone(),
+                        approval: a.out_type == Type::Approval,
+                        ty: spelled(&a.out_type, file),
+                        out_type: a.out_type.clone(),
+                    },
+                );
+            }
+            Step::Wait(w) => {
+                out.insert(format!("{addr}.{}{idx}", w.num), Point::Wait);
+            }
+            Step::Workflow(w) => points(
+                file,
+                &w.body.steps,
+                &format!("{addr}.{}{idx}", w.num),
+                "",
+                out,
+            ),
+            Step::Run(r) if r.background => {}
+            Step::Run(r) => {
+                if let Some(target) = file.workflow(&r.target) {
+                    points(
+                        file,
+                        &target.body.steps,
+                        &format!("{addr}.{}{idx}", r.num),
+                        "",
+                        out,
+                    );
+                }
+            }
+            Step::For(f) => points(file, &f.steps, addr, &format!("{idx}[]"), out),
+            Step::Repeat(r) => points(file, &r.steps, addr, &format!("{idx}[]"), out),
+            Step::If(i) => {
+                points(file, &i.then, addr, idx, out);
+                points(file, &i.els, addr, idx, out);
+            }
+            Step::Parallel(list, _) | Step::Seq(list) => points(file, list, addr, idx, out),
+            _ => {}
+        }
+    }
+}
+
+fn points_of(program: &Program, wf: &Workflow) -> HashMap<String, Point> {
+    let mut out = HashMap::new();
+    points(&program.file, &wf.body.steps, "1", "", &mut out);
+    out
+}
+
+/// Where the run waits: each open question and each `wait` begun and not over,
+/// by address (loops open), with what it is called in the journal.
+fn waiting(j: &Journal) -> Vec<(String, String, Value)> {
+    let mut at: Vec<(String, String, Value)> = vec![];
+    // A question asked and not played to its end: open, or answered and
+    // not yet read back by the run. The last time it was asked is the one.
+    for q in j.events.iter().filter(|e| e["kind"] == "ask.waiting") {
+        let a = q["addr"].as_str().unwrap_or("");
+        let over = j
+            .events
+            .iter()
+            .any(|d| d["kind"] == "ask.done" && d["addr"] == q["addr"]);
+        if over {
+            continue;
+        }
+        at.retain(|(x, _, e)| {
+            !(e["kind"] == "ask.waiting" && x == &open_loops(a) && e["addr"] == q["addr"])
+        });
+        at.push((
+            open_loops(a),
+            q["path"].as_str().unwrap_or("").to_string(),
+            q.clone(),
+        ));
+    }
+    for w in j.events.iter().filter(|e| e["kind"] == "wait.started") {
+        let a = w["addr"].as_str().unwrap_or("");
+        if !j
+            .events
+            .iter()
+            .any(|d| d["kind"] == "wait.done" && d["addr"] == w["addr"])
+        {
+            at.push((
+                open_loops(a),
+                w["path"].as_str().unwrap_or("").to_string(),
+                w.clone(),
+            ));
+        }
+    }
+    at
+}
+
+/// Whether the places a run waits at are in the new program, and would take
+/// what the run holds there. `was` is the version the run is on, when it is
+/// at hand: the types are then compared one with the other; without it, an
+/// answer already given is held to the new type, and what the journal says of
+/// the question (who is asked, approve or provide) to the new question.
+///
+/// Compatible means:
+/// - the same kind of step at the same address (a question where there was a
+///   question, a `wait` where there was a `wait`);
+/// - for a question: the same person asked, the same name for the answer
+///   (steps after it read it by that name), the same kind of answer, and,
+///   for a value, the same type, spelled out down to its fields. A type that
+///   only grew a field is another type: an answer given to one is not
+///   always one of the other;
+/// - for a `wait`: nothing more. Its moment is on record and stays; the time
+///   written in the new program is for a `wait` not begun yet.
+fn check_waiting(
+    j: &Journal,
+    program: &Program,
+    now: &HashMap<String, Point>,
+    was: Option<&HashMap<String, Point>>,
+    problems: &mut Vec<String>,
+) {
+    for (addr, path, ev) in waiting(j) {
+        let d = &ev["data"];
+        let here = now.get(&addr);
+        match (ev["kind"].as_str().unwrap_or(""), here) {
+            ("ask.waiting", Some(Point::Ask { role, name, approval, ty, out_type })) => {
+                let roles: Vec<&str> = d["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str())
+                    .collect();
+                if !roles.contains(&role.as_str()) {
+                    problems.push(format!(
+                        "the question `{path}` ({addr}) is open to `{}`, and the program now asks `{role}` there",
+                        roles.join(", ")
+                    ));
+                }
+                let choices: Vec<&str> = d["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str())
+                    .collect();
+                if choices.contains(&"approve") != *approval {
+                    problems.push(format!(
+                        "the question `{path}` ({addr}) is open as {}, and the program now asks {} there",
+                        if *approval { "a value" } else { "an approval" },
+                        if *approval { "for an approval" } else { "for a value" },
+                    ));
+                }
+                match was.and_then(|w| w.get(&addr)) {
+                    Some(Point::Ask { name: n0, ty: t0, .. }) => {
+                        if n0 != name {
+                            problems.push(format!(
+                                "the question `{path}` ({addr}) is open, and its answer was called `{n0}`: it is now called `{name}`, and the steps after it read it by name"
+                            ));
+                        }
+                        if t0 != ty {
+                            problems.push(format!(
+                                "the question `{path}` ({addr}) is open, and its answer was a `{n0}: {t0}`: it is now `{name}: {ty}`. An answer given to one is not always an answer to the other"
+                            ));
+                        }
+                    }
+                    _ => {
+                        // The version it is on is not at hand: an answer
+                        // already recorded must still be a value of the
+                        // new type.
+                        let id = d["id"].as_str().unwrap_or("");
+                        if !approval {
+                            let given = j.answer(id, d["n"].as_u64().unwrap_or(0) as u32);
+                            if let Some(a) = given {
+                                if let Err(m) = crate::expr::conform(&a["value"], out_type, &program.file) {
+                                    problems.push(format!(
+                                        "the question `{path}` ({addr}) has an answer on record, and it is not a `{ty}`: {m}"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ("ask.waiting", Some(other)) => problems.push(format!(
+                "the question `{path}` ({addr}) is open, and the program now has {} at that place",
+                match other {
+                    Point::Wait => "a `wait`",
+                    Point::Ask { .. } => "a question",
+                }
+            )),
+            ("wait.started", Some(Point::Wait)) => {}
+            ("wait.started", Some(_)) => problems.push(format!(
+                "the `wait` ({addr}) is parked, and the program now has a question at that place"
+            )),
+            (kind, None) => problems.push(format!(
+                "the run waits at `{path}` ({addr}, {}), and the program has nothing there any more",
+                if kind == "ask.waiting" { "a question" } else { "a `wait`" }
+            )),
+            _ => {}
+        }
+    }
+}
+
 pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> {
+    migrate_by(program, journal, "", false)
+}
+
+/// Carries the run to `program`, if the compiler can show that it can go on
+/// there. `by` is who asks: with a name, the workflow's access rules say
+/// whether they may (whoever began the run, runs the workflow or decides in
+/// it). With `dry`, nothing is written: the answer says what would happen.
+pub fn migrate_by(
+    program: &Program,
+    journal: &str,
+    by: &str,
+    dry: bool,
+) -> Result<String, Vec<String>> {
     let mut j = Journal::existing(journal).map_err(|e| vec![e])?;
     let old = j.plan_now();
     if j.events.is_empty() {
@@ -439,6 +668,11 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
         return Err(vec![
             "this run has ended: there is nothing to carry over".into()
         ]);
+    }
+    if let Some(who) = crate::journal::playing(journal) {
+        return Err(vec![format!(
+            "this run is being played by another process ({who}): carry it over when it waits"
+        )]);
     }
     let name = j.events[0]["data"]["workflow"]
         .as_str()
@@ -464,6 +698,26 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
     places(&program.file, &wf.body.steps, "1", "", &mut now);
 
     let mut problems: Vec<String> = vec![];
+    // The version the run is on, when it is kept: the types of what waits are
+    // then compared with what they were. Who may move a run is the rule of
+    // the version it is on.
+    let on = crate::versions::on(program, journal).unwrap_or(None);
+    if !by.is_empty() {
+        let began = j.events[0]["data"]["by"].as_str().unwrap_or("");
+        let rules = on
+            .as_ref()
+            .and_then(|p| p.file.workflow(&name))
+            .unwrap_or(wf);
+        if let Err(m) = crate::runtime::may_cancel(rules, by, began) {
+            return Err(vec![m.replacen("may not stop", "may not carry over", 1)]);
+        }
+    }
+    let ahead = points_of(program, wf);
+    let behind = on
+        .as_ref()
+        .and_then(|p| p.file.workflow(&name).map(|w| points_of(p, w)));
+    check_waiting(&j, program, &ahead, behind.as_ref(), &mut problems);
+    problems.dedup();
     let mut kept = 0;
     for ev in &j.events {
         let addr = ev["addr"].as_str().unwrap_or("");
@@ -526,6 +780,11 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
     if !problems.is_empty() {
         return Err(problems);
     }
+    if dry {
+        return Ok(format!(
+            "it can be carried over: {kept} step(s) already played are kept as they are, and everything it waits for is in the new program"
+        ));
+    }
     // Numbered, so going to a version the run has been on before is a new
     // move and not one already made.
     let moves = j
@@ -539,7 +798,8 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
         &name,
         "run.migrated",
         moves,
-        json!({"from": old, "to": program.plan}),
+        json!({"from": old, "to": program.plan, "by": by,
+            "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)}),
     );
     Ok(format!(
         "carried over: {kept} step(s) already played are kept as they are; the rest will be played as the program now says"

@@ -155,6 +155,11 @@ fn held_by_another(path: &std::path::Path) -> Option<String> {
     alive(pid).then_some(who)
 }
 
+/// Who is playing the run in this journal right now, if anyone.
+pub fn playing(journal: &str) -> Option<String> {
+    held_by_another(std::path::Path::new(&format!("{journal}.playing")))
+}
+
 pub struct Journal {
     /// Held while this process plays the run; see `play`.
     held: Option<Held>,
