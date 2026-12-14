@@ -193,7 +193,11 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
-- **Server.** No TLS: put it behind a proxy.
+- **Server.** No TLS: put it behind a proxy. (The NATS transport speaks TLS:
+  "Across machines: NATS".)
+- **NATS.** No cluster discovery (the addresses listed are tried in turn), no
+  TLS-first handshake (`handshake_first`), no certificate revocation checks,
+  and the seed of an NKey is read into memory as a whole, not locked there.
 - **An endpoint** has one token, not one per caller, and its limit is per
   address: behind a proxy that hides addresses, per proxy. Nothing removes
   an exposed run but the owner: a caller stops its run, it does not erase

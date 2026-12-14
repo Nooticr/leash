@@ -6,11 +6,13 @@
 //! held to `cargo deny`: the clients there are asynchronous (a runtime) or
 //! unmaintained.
 //!
-//! Not here: TLS (`tls://` is refused: run it inside a private network, or
-//! behind a proxy that terminates TLS), clusters (the first address of a
-//! comma-separated list that answers is used), JWT and NKey credentials (a
-//! user and password, or a token, in the URL: `nats://user:pass@host`).
+//! TLS (`tls://`, and the upgrade a server asks for), NKey and JWT
+//! credentials and the refusal of a password in clear text across a network
+//! are in `natsauth.rs`; the credentials are named by environment variables,
+//! not by flags (see there). Not here: clusters (the first address of a
+//! comma-separated list that answers is used).
 
+use crate::natsauth::{self, Auth, Options};
 use crate::transport::{self, Consumer, Message, Presence, Transport};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -44,8 +46,44 @@ struct Msg {
     payload: Vec<u8>,
 }
 
+/// One TLS stream, read by the thread that listens and written by whoever
+/// publishes: the socket has a short read timeout, and each side holds the
+/// stream only for the moment it uses it.
+struct Shared(Arc<Mutex<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>>);
+
+impl Read for Shared {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let r = self.0.lock().unwrap_or_else(|e| e.into_inner()).read(buf);
+            match r {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                // A server that closes without a TLS goodbye is a closed
+                // connection all the same.
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(0),
+                other => return other,
+            }
+        }
+    }
+}
+
+impl Write for Shared {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).flush()
+    }
+}
+
 struct Conn {
-    writer: Mutex<TcpStream>,
+    writer: Mutex<Box<dyn Write + Send>>,
     subs: Mutex<HashMap<u64, Sender<Msg>>>,
     next_sid: AtomicU64,
     alive: Mutex<bool>,
@@ -64,7 +102,8 @@ fn token() -> String {
 }
 
 impl Conn {
-    fn connect(addr: &str, auth: &Auth) -> Result<Arc<Conn>, String> {
+    fn connect(addr: &str, cfg: &Config) -> Result<Arc<Conn>, String> {
+        let auth = &cfg.auth;
         let sock = std::net::ToSocketAddrs::to_socket_addrs(addr)
             .map_err(|e| format!("{addr}: {e}"))?
             .next()
@@ -72,10 +111,10 @@ impl Conn {
         let stream = TcpStream::connect_timeout(&sock, Duration::from_secs(5))
             .map_err(|e| format!("{addr}: {e}"))?;
         let _ = stream.set_nodelay(true);
-        let mut reader = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
+        let mut first = BufReader::new(stream.try_clone().map_err(|e| e.to_string())?);
         // The server speaks first.
         let mut line = String::new();
-        reader
+        first
             .read_line(&mut line)
             .map_err(|e| format!("{addr}: {e}"))?;
         let info: Value = line
@@ -87,11 +126,37 @@ impl Conn {
                     line.trim()
                 )
             })?;
-        if info["tls_required"] == true {
-            return Err(format!(
-                "{addr}: the server requires TLS, which this Leash does not speak yet: reach it inside a private network, or through a proxy that ends TLS"
-            ));
-        }
+        let seen = natsauth::parse_info(&info);
+        let tls = natsauth::upgrade(cfg.wants_tls, &seen, addr)?;
+        let host = natsauth::host_of(addr);
+        natsauth::check_cleartext(auth, tls, host, cfg.opts.allow_cleartext_auth, &cfg.shown)?;
+        // Past INFO the server waits for the client: nothing is buffered.
+        drop(first);
+        let (reader, mut writer): (BufReader<Box<dyn Read + Send>>, Box<dyn Write + Send>) =
+            if tls {
+                let name = natsauth::server_name(host)?;
+                let mut c = rustls::ClientConnection::new(cfg.tls()?, name)
+                    .map_err(|e| format!("{addr}: TLS: {e}"))?;
+                let mut sock = stream;
+                while c.is_handshaking() {
+                    c.complete_io(&mut sock)
+                        .map_err(|e| format!("{addr}: TLS handshake: {}", tls_error(&e)))?;
+                }
+                let _ = sock.set_read_timeout(Some(Duration::from_millis(20)));
+                let shared = Arc::new(Mutex::new(rustls::StreamOwned::new(c, sock)));
+                (
+                    BufReader::new(Box::new(Shared(shared.clone()))),
+                    Box::new(Shared(shared)),
+                )
+            } else {
+                (
+                    BufReader::new(Box::new(
+                        stream.try_clone().map_err(|e| e.to_string())?,
+                    )),
+                    Box::new(stream),
+                )
+            };
+        let mut reader = reader;
         if info["headers"] != true || info["jetstream"] != true {
             return Err(format!(
                 "{addr}: the server has no JetStream (start it with `nats-server -js`)"
@@ -102,15 +167,11 @@ impl Conn {
             "lang": "rust", "version": transport::VERSION, "protocol": 1,
             "name": format!("leash-{}", transport::VERSION),
         });
-        match auth {
-            Auth::None => {}
-            Auth::Token(t) => connect["auth_token"] = json!(t),
-            Auth::User(u, p) => {
-                connect["user"] = json!(u);
-                connect["pass"] = json!(p);
-            }
+        if tls {
+            connect["tls_required"] = json!(true);
         }
-        let mut writer = stream;
+        auth.apply(&mut connect, seen.nonce.as_deref())
+            .map_err(|e| format!("{addr}: {e}"))?;
         writer
             .write_all(format!("CONNECT {connect}\r\nPING\r\n").as_bytes())
             .map_err(|e| format!("{addr}: {e}"))?;
@@ -125,7 +186,7 @@ impl Conn {
                 break;
             }
             if l.starts_with("-ERR") {
-                return Err(format!("{addr}: {l}"));
+                return Err(format!("{addr}: {}", natsauth::scrub(l)));
             }
             if l.is_empty() {
                 return Err(format!("{addr}: the server closed the connection"));
@@ -152,7 +213,7 @@ impl Conn {
         *self.alive.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn read_loop(&self, mut r: BufReader<TcpStream>) -> Result<(), String> {
+    fn read_loop(&self, mut r: BufReader<Box<dyn Read + Send>>) -> Result<(), String> {
         let mut line = String::new();
         loop {
             line.clear();
@@ -343,7 +404,7 @@ impl Conn {
     }
 }
 
-fn read_exact(r: &mut BufReader<TcpStream>, n: usize) -> Result<Vec<u8>, String> {
+fn read_exact(r: &mut BufReader<Box<dyn Read + Send>>, n: usize) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; n + 2];
     r.read_exact(&mut buf).map_err(|e| e.to_string())?;
     buf.truncate(n);
@@ -379,17 +440,42 @@ fn api_text(e: &str) -> String {
         .to_string()
 }
 
-#[derive(Clone)]
-enum Auth {
-    None,
-    Token(String),
-    User(String, String),
+/// How to connect, apart from where.
+struct Config {
+    auth: Auth,
+    wants_tls: bool,
+    opts: Options,
+    /// The address as it may be shown: no credentials.
+    shown: String,
+    tls: Mutex<Option<Arc<rustls::ClientConfig>>>,
+}
+
+impl Config {
+    fn tls(&self) -> Result<Arc<rustls::ClientConfig>, String> {
+        let mut held = self.tls.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_none() {
+            *held = Some(self.opts.tls_config()?);
+        }
+        Ok(held.clone().expect("just set"))
+    }
+}
+
+/// What went wrong in a handshake, said so that the cause is the first word.
+fn tls_error(e: &std::io::Error) -> String {
+    let text = e.to_string();
+    if text.contains("UnknownIssuer") {
+        format!("{text} (the server's certificate is not signed by a CA this machine trusts: LEASH_NATS_CA names one)")
+    } else if text.contains("NotValidForName") {
+        format!("{text} (the certificate is not for the host named in the address)")
+    } else {
+        text
+    }
 }
 
 /// NATS JetStream as a `Transport`.
 pub struct Nats {
     addrs: Vec<String>,
-    auth: Auth,
+    cfg: Arc<Config>,
     shown: String,
     conn: Mutex<Option<Arc<Conn>>>,
     ack_wait: Duration,
@@ -403,14 +489,24 @@ impl Nats {
         self
     }
 
-    /// `nats://[user:pass@|token@]host[:port][,host2[:port]]`.
+    /// `nats://` or `tls://` `[user:pass@|token@]host[:port][,host2[:port]]`,
+    /// with the TLS and credential files `LEASH_NATS_*` name.
     pub fn new(url: &str) -> Result<Nats, String> {
-        if url.starts_with("tls://") {
-            return Err("tls:// is not spoken yet: use `nats://` inside a private network, or a proxy that ends TLS".into());
-        }
-        let rest = url
-            .strip_prefix("nats://")
-            .ok_or_else(|| format!("`{url}` is not a nats:// address"))?;
+        Nats::with_options(url, Options::from_env())
+    }
+
+    pub fn with_options(url: &str, opts: Options) -> Result<Nats, String> {
+        let (wants_tls, rest) = match (url.strip_prefix("tls://"), url.strip_prefix("nats://")) {
+            (Some(r), _) => (true, r),
+            (_, Some(r)) => (false, r),
+            _ => {
+                return Err(format!(
+                    "`{}` is not a nats:// or tls:// address",
+                    natsauth::scrub(url)
+                ))
+            }
+        };
+        let had_userinfo = rest.contains('@');
         let (auth, hosts) = match rest.rsplit_once('@') {
             Some((a, h)) => (
                 match a.split_once(':') {
@@ -421,12 +517,29 @@ impl Nats {
             ),
             None => (Auth::None, rest),
         };
+        let file_auth = opts.file_auth()?;
+        let auth = match (auth, file_auth) {
+            (a, Auth::None) => a,
+            (Auth::None, f) => f,
+            _ => {
+                return Err("the address has a user or token, and LEASH_NATS_NKEY/LEASH_NATS_CREDS name credentials too: a connection has one kind".into())
+            }
+        };
+        if had_userinfo {
+            // A journal or a log that would hold the whole spec holds no secret.
+            crate::redact::register(["LEASH_TRANSPORT".to_string()]);
+        }
         let addrs: Vec<String> = hosts
             .trim_end_matches('/')
             .split(',')
             .filter(|h| !h.is_empty())
             .map(|h| {
-                if h.contains(':') {
+                let port = if h.starts_with('[') {
+                    h.contains("]:")
+                } else {
+                    h.contains(':')
+                };
+                if port {
                     h.to_string()
                 } else {
                     format!("{h}:4222")
@@ -436,10 +549,25 @@ impl Nats {
         if addrs.is_empty() {
             return Err(format!("`{url}`: no host"));
         }
+        let shown = format!(
+            "{}://{}",
+            if wants_tls { "tls" } else { "nats" },
+            addrs.join(",")
+        );
+        // A bad file or a half-set pair is said now, not at the first publish.
+        if wants_tls {
+            opts.tls_config()?;
+        }
         Ok(Nats {
-            shown: format!("nats://{}", addrs.join(",")),
+            cfg: Arc::new(Config {
+                auth,
+                wants_tls,
+                opts,
+                shown: shown.clone(),
+                tls: Mutex::new(None),
+            }),
+            shown,
             addrs,
-            auth,
             conn: Mutex::new(None),
             ack_wait: ACK_WAIT,
         })
@@ -453,7 +581,7 @@ impl Nats {
         }
         let mut last = String::new();
         for a in &self.addrs {
-            match Conn::connect(a, &self.auth) {
+            match Conn::connect(a, &self.cfg) {
                 Ok(c) => {
                     *held = Some(c.clone());
                     return Ok(c);
@@ -538,7 +666,7 @@ impl Transport for Nats {
         let mut c = NatsConsumer {
             nats: Nats {
                 addrs: self.addrs.clone(),
-                auth: self.auth.clone(),
+                cfg: self.cfg.clone(),
                 shown: self.shown.clone(),
                 // A connection of its own: a consumer that waits does not hold
                 // up what publishes.
@@ -719,8 +847,63 @@ impl Consumer for NatsConsumer {
     }
 }
 
+/// What `leash doctor` says of a transport that is configured: the address
+/// with no credentials in it, how TLS will go, which credentials are sent and
+/// whether they may be. Nothing is connected: it is what this machine is set
+/// to do, and the first line says so when it is wrong.
+pub fn report(spec: &str) -> Vec<String> {
+    report_with(spec, Options::from_env())
+}
+
+pub fn report_with(spec: &str, opts: Options) -> Vec<String> {
+    if spec.starts_with("memory://") {
+        return vec![format!("transport {spec}: in this process only")];
+    }
+    let n = match Nats::with_options(spec, opts) {
+        Ok(n) => n,
+        Err(e) => {
+            return vec![format!(
+                "transport {}: PROBLEM: {}",
+                natsauth::scrub(spec),
+                natsauth::scrub(&e)
+            )]
+        }
+    };
+    let c = &n.cfg;
+    let mut out = vec![format!("transport {}", n.shown)];
+    let roots = match &c.opts.ca {
+        Some(p) => format!("trusting only the CA in {}", p.display()),
+        None => "trusting this machine's CA roots".to_string(),
+    };
+    let mutual = if c.opts.cert.is_some() {
+        ", with a client certificate (mutual TLS)"
+    } else {
+        ""
+    };
+    out.push(if c.wants_tls {
+        format!("  TLS: required, server certificate verified, {roots}{mutual}")
+    } else {
+        format!("  TLS: not asked for; if the server requires it, the connection is upgraded ({roots}{mutual}); the server's certificate is always verified")
+    });
+    out.push(format!("  credentials: {}", c.auth.kind()));
+    let all_local = n
+        .addrs
+        .iter()
+        .all(|a| natsauth::is_loopback(natsauth::host_of(a)));
+    if c.auth.sends_a_secret() && !c.wants_tls {
+        out.push(if all_local {
+            "  note: a password or token goes without TLS, to this machine only".to_string()
+        } else if c.opts.allow_cleartext_auth {
+            "  WARNING: LEASH_NATS_ALLOW_CLEARTEXT_AUTH is set: a password or token may cross the network unencrypted unless the server requires TLS".to_string()
+        } else {
+            "  a password or token is sent only if the server requires TLS (otherwise it is refused: use tls://, or an NKey)".to_string()
+        });
+    }
+    out
+}
+
 /// Base64, as the server gives a stored message's data.
-fn base64(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64(s: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);
     for c in s.bytes() {
@@ -759,8 +942,12 @@ mod tests {
         assert_eq!(s, Some(503));
         let n = Nats::new("nats://u:p@h1,h2:5000").unwrap();
         assert_eq!(n.addrs, vec!["h1:4222", "h2:5000"]);
-        assert!(matches!(n.auth, Auth::User(..)));
-        assert!(Nats::new("tls://x").is_err());
+        assert!(matches!(n.cfg.auth, Auth::User(..)));
+        assert_eq!(n.shown, "nats://h1:4222,h2:5000");
+        assert_eq!(Nats::new("tls://h").unwrap().shown, "tls://h:4222");
+        assert_eq!(Nats::new("nats://[::1]").unwrap().addrs, vec!["[::1]:4222"]);
+        let e = Nats::new("http://u:p@x").err().unwrap();
+        assert!(!e.contains("u:p"), "{e}");
         assert_eq!(api_code("10058\u{1}in use"), 10058);
     }
 }

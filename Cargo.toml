@@ -14,6 +14,10 @@ sha2 = "0.10"
 ring = "0.17"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 chrono-tz = "0.10"
+# TLS for the NATS transport: the same versions `ureq` already links.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.7"
+webpki-roots = "0.26"
 ureq = { version = "2", features = ["json", "native-certs"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tar = { version = "0.4", default-features = false }

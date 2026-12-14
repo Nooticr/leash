@@ -11,41 +11,71 @@
 #
 # Each member keeps its own folder of runs (a volume): a run lives in the
 # member's folder, which has to survive a restart. Members hold `ANTHROPIC_API_KEY`
-# and the payments address as they would served alone. NATS has no TLS or
-# credentials here: keep it on this private network.
+# and the payments address as they would served alone.
+#
+# The connection is TLS, and each member is a NATS user with an NKey of its own.
+# Make them once, beside this file (`nats-server`'s own tools, or any):
+#
+#   nats/ca.pem  nats/server.pem  nats/server.key   a CA and a certificate for the host `nats`
+#   nats/nats.conf                                  the server's configuration, below
+#   keys/care.seed  keys/finance.seed  keys/shipping.seed
+#                                                   `nk -gen user -pubout` (first line: the seed;
+#                                                   second: the public key, for nats.conf)
+#
+#   nats.conf:
+#     jetstream { store_dir: /data }
+#     tls { cert_file: /nats/server.pem  key_file: /nats/server.key }
+#     authorization { users: [ { nkey: <care public> }, { nkey: <finance public> },
+#                              { nkey: <shipping public> } ] }
+#
+# The members trust that CA alone (LEASH_NATS_CA) and sign with their seed
+# (LEASH_NATS_NKEY); neither is in the command line, the address or the image.
+# For a first try on one machine, the plain `nats://nats:4222` with no `-c` works
+# as it always did: delete the three lines of `LEASH_NATS_*` and the `-c`.
+
+x-env: &env
+  LEASH_TOKEN: ${LEASH_TOKEN:?set a token the server's own routes ask for}
+  LEASH_TRANSPORT: tls://nats:4222
+  LEASH_NATS_CA: /nats/ca.pem
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  PAYMENTS_URL: ${PAYMENTS_URL:-}
 
 x-member: &member
   image: leash
-  environment:
-    LEASH_TOKEN: ${LEASH_TOKEN:?set a token the server's own routes ask for}
-    LEASH_TRANSPORT: nats://nats:4222
-    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-    PAYMENTS_URL: ${PAYMENTS_URL:-}
   depends_on: [nats]
   restart: unless-stopped
 
 services:
   nats:
     image: nats:2-alpine
-    command: ["-js", "-sd", "/data"]        # JetStream, kept on a volume
-    volumes: ["nats:/data"]
+    command: ["-c", "/nats/nats.conf"]      # JetStream, kept on a volume, TLS, NKey users
+    volumes: ["nats:/data", "./nats:/nats:ro"]
 
   care:
     <<: *member
     command: ["serve", "/org/employees/care", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
-    volumes: ["./:/org:ro", "care:/runs"]
+    environment:
+      <<: *env
+      LEASH_NATS_NKEY: /keys/care.seed
+    volumes: ["./:/org:ro", "care:/runs", "./nats/ca.pem:/nats/ca.pem:ro", "./keys/care.seed:/keys/care.seed:ro"]
     ports: ["7701:7700"]
 
   finance:
     <<: *member
     command: ["serve", "/org/employees/finance", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
-    volumes: ["./:/org:ro", "finance:/runs"]
+    environment:
+      <<: *env
+      LEASH_NATS_NKEY: /keys/finance.seed
+    volumes: ["./:/org:ro", "finance:/runs", "./nats/ca.pem:/nats/ca.pem:ro", "./keys/finance.seed:/keys/finance.seed:ro"]
     ports: ["7702:7700"]
 
   shipping:
     <<: *member
     command: ["serve", "/org/employees/shipping", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
-    volumes: ["./:/org:ro", "shipping:/runs"]
+    environment:
+      <<: *env
+      LEASH_NATS_NKEY: /keys/shipping.seed
+    volumes: ["./:/org:ro", "shipping:/runs", "./nats/ca.pem:/nats/ca.pem:ro", "./keys/shipping.seed:/keys/shipping.seed:ro"]
     ports: ["7703:7700"]
 
 volumes:

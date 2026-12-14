@@ -567,10 +567,13 @@ dependencies = [
  "libc",
  "pdf-extract",
  "ring",
+ "rustls",
+ "rustls-native-certs",
  "serde_json",
  "sha2",
  "tar",
  "ureq",
+ "webpki-roots 0.26.11",
  "zip",
 ]
 

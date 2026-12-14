@@ -4946,13 +4946,37 @@ leash org   shop --transport nats://nats:4222          # …and which members ar
   `nats://[user:pass@|token@]host[:4222][,host2]` is NATS JetStream; the first
   address that answers is used and the connection is made again when it goes.
   `memory://name` is a log in memory, shared by the members of one process (for
-  a test, or to try a workspace over the same path as several machines). TLS
-  and JWT credentials are not spoken yet: run the server on a private network,
-  or behind a proxy that ends TLS. A member served alone must be listed by a
+  a test, or to try a workspace over the same path as several machines). A
+  member served alone must be listed by a
   `workspace.leash` above it: that is where it takes its workspace's name, and
   its name in it. `leash serve <workspace> --transport URL` serves every member
   in one process but with signals going through the transport as well, which is
   how to try the way several would talk.
+- **TLS and credentials.** `tls://host:4222` speaks TLS: the server says in its
+  first `INFO` that it requires or offers TLS, and the client upgrades the
+  connection (rustls) before it sends `CONNECT`. The server's certificate is
+  always verified, against the CA roots of the machine, or, when
+  `LEASH_NATS_CA` names a PEM file, against that CA alone (a CA of one's own).
+  There is no switch that turns verification off: for a development server,
+  make a CA and name it. `LEASH_NATS_CERT` and `LEASH_NATS_KEY` (PEM) give a
+  client certificate, for a server that verifies clients (mutual TLS). A
+  `tls://` address that reaches a server offering no TLS is refused, never
+  served in clear text; a `nats://` address that reaches a server requiring TLS
+  is upgraded, and verified all the same. Credentials are one of: a user and
+  password or a token in the address (`nats://user:pass@host`); an **NKey**,
+  `LEASH_NATS_NKEY` naming a file with its seed (`SU…`), whose ed25519 key signs
+  the nonce the server sends, so that the seed never leaves the machine; or a
+  **JWT user**, `LEASH_NATS_CREDS` naming a `.creds` file (the JWT and its
+  seed). The files, not their contents, are named by variables, so that no
+  secret is in a process list, an environment dump, a journal or a message: an
+  address in any message of Leash is printed without its `user:pass@`, and a
+  server's `-ERR` is too. A password or token goes over the wire as it is, and
+  so is **never sent without TLS to a host that is not this machine**
+  (`localhost`, `127.0.0.0/8`, `::1`): the connection is refused, saying so.
+  `LEASH_NATS_ALLOW_CLEARTEXT_AUTH=yes` lifts that for a network one trusts
+  (the one escape; an NKey or a JWT sends a signature, not a secret, and is not
+  held to it). `leash doctor <program>` with a transport configured says how
+  TLS and credentials will go.
 - **Subjects.** A signal travels on `leash.<workspace>.signal.<name>`, in one
   stream, `LEASH_<workspace>`, that keeps messages 7 days (as long as an inbox
   does). What a member refuses goes to `leash.<workspace>.dead.<name>`. The
@@ -7428,7 +7452,11 @@ What the files rest on:
   its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
-- **Server.** No TLS: put it behind a proxy.
+- **Server.** No TLS: put it behind a proxy. (The NATS transport speaks TLS:
+  "Across machines: NATS".)
+- **NATS.** No cluster discovery (the addresses listed are tried in turn), no
+  TLS-first handshake (`handshake_first`), no certificate revocation checks,
+  and the seed of an NKey is read into memory as a whole, not locked there.
 - **An endpoint** has one token, not one per caller, and its limit is per
   address: behind a proxy that hides addresses, per proxy. Nothing removes
   an exposed run but the owner: a caller stops its run, it does not erase

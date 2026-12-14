@@ -75,6 +75,7 @@ pub mod tools_lock;
 pub mod trace;
 pub mod transport;
 pub mod nats;
+pub mod natsauth;
 pub mod travel;
 pub mod types;
 pub mod unchecked;

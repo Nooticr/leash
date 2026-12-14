@@ -95,7 +95,9 @@ const USAGE: &str = "leash: a workflow language for agents
                                          a member of a workspace served alone, on a machine of its own:
                                          the signals it says are published from its journals to NATS
                                          JetStream and the ones it hears are taken from there, each
-                                         once in effect (`LEASH_TRANSPORT` says the same)
+                                         once in effect (`LEASH_TRANSPORT` says the same);
+                                         `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
+                                         _CREDS name the CA, client certificate, NKey seed, .creds file
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -111,7 +113,8 @@ const USAGE: &str = "leash: a workflow language for agents
   leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
                                          remove the versions no run needs (--ended: those only
                                          runs that ended are on)
-  leash doctor <program>                 the keys and addresses this machine must hold
+  leash doctor <program> [--transport URL]  the keys and addresses this machine must hold (and how
+                                         the transport's TLS and credentials will go)
   leash models                           the models a program can name: hub::text::qwen_0_5b, ...
   leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
   leash models check <program>           has a locked model changed on the hub?
@@ -430,7 +433,7 @@ fn real_main() -> i32 {
         Some("history") if pos.len() == 2 => cmd_history(&pos[1]),
         Some("trace") if pos.len() == 2 => cmd_trace(&pos[1], &flags),
         Some("fork") if pos.len() == 3 => cmd_fork(&pos[1], &pos[2], &flags),
-        Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
+        Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1], &flags),
         Some("prepare") if pos.len() == 2 => {
             cmd_prepare(&pos[1], flags.get("rebuild").is_some_and(|v| v == "yes"))
         }
@@ -1639,7 +1642,7 @@ fn cmd_prepare(path: &str, rebuild: bool) -> Result<i32, String> {
     Ok(i32::from(failed > 0))
 }
 
-fn cmd_doctor(path: &str) -> Result<i32, String> {
+fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let needs = program.needs();
     if needs.is_empty() {
@@ -1725,6 +1728,17 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     // Where the program speaks to, and what its `egress` policy says of each.
     for l in leash::egress::report(&program.file) {
         println!("{l}");
+    }
+    // The transport between members, if one is configured (`--transport` or
+    // `LEASH_TRANSPORT`): how TLS and credentials will go, with no secret in it.
+    let spec = flags
+        .get("transport")
+        .cloned()
+        .or_else(|| std::env::var("LEASH_TRANSPORT").ok().filter(|v| !v.is_empty()));
+    if let Some(spec) = spec {
+        for l in leash::nats::report(&spec) {
+            println!("{l}");
+        }
     }
     Ok(if program.missing_keys().is_some() {
         1

@@ -110,7 +110,9 @@ leash: a workflow language for agents
                                          a member of a workspace served alone, on a machine of its own:
                                          the signals it says are published from its journals to NATS
                                          JetStream and the ones it hears are taken from there, each
-                                         once in effect (`LEASH_TRANSPORT` says the same)
+                                         once in effect (`LEASH_TRANSPORT` says the same);
+                                         `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
+                                         _CREDS name the CA, client certificate, NKey seed, .creds file
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -126,7 +128,8 @@ leash: a workflow language for agents
   leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
                                          remove the versions no run needs (--ended: those only
                                          runs that ended are on)
-  leash doctor <program>                 the keys and addresses this machine must hold
+  leash doctor <program> [--transport URL]  the keys and addresses this machine must hold (and how
+                                         the transport's TLS and credentials will go)
   leash models                           the models a program can name: hub::text::qwen_0_5b, ...
   leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
   leash models check <program>           has a locked model changed on the hub?
@@ -179,6 +182,8 @@ over both.
 `serve` and `emit` also take a workspace: a directory holding a workspace.leash, whose
 members are programs; `serve` runs them all in one process, each with its own folder of runs.
 `serve <member> --transport nats://host:4222` runs one member alone, its signals going through NATS.
+
+The NATS transport speaks TLS with `tls://host:4222`, and the server's certificate is always verified: `LEASH_NATS_CA` names a PEM file with the CA to trust (otherwise the machine's roots), `LEASH_NATS_CERT` and `LEASH_NATS_KEY` a client certificate for mutual TLS. Credentials: `user:pass@` or a token in the address, an NKey (`LEASH_NATS_NKEY`, a file with the seed) or a `.creds` file (`LEASH_NATS_CREDS`); a password or token is refused over a connection without TLS to a host other than this machine (`LEASH_NATS_ALLOW_CLEARTEXT_AUTH=yes` for a network you trust). The files are named, never the secrets, and `leash doctor <program>` says how it will go. See SPEC.md, "Across machines: NATS".
 Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 ```
 
