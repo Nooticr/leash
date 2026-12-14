@@ -5,6 +5,7 @@
 
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
+use crate::failure::{self, FailKind, Failure};
 use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
@@ -175,6 +176,9 @@ enum Fault {
     Waiting,
     /// The run was told to stop.
     Cancelled,
+    /// An attempt that failed in a way with a kind (SPEC §7, failure kinds):
+    /// what it said, and the model turns it cost.
+    Kinded(Failure, i64),
 }
 
 /// The host as an `ensure` sees it: tools only, behind the gates, on record.
@@ -368,6 +372,56 @@ impl Bound {
     }
 }
 
+/// One level of the policies a task can fail under: what is written, and
+/// whether it is an agent's own (what it tells people reads that agent).
+#[derive(Clone, Copy)]
+struct Level<'a> {
+    acts: &'a [Action],
+    agent_owned: bool,
+}
+
+/// The plain part of a level's `on fail`, if the level has one: a level
+/// that holds only sections for kinds of failure says nothing of the rest.
+fn plain_level(l: Option<&[Action]>) -> Option<&[Action]> {
+    l.filter(|l| {
+        !failure::plain(l).is_empty() || !l.iter().any(|a| matches!(a, Action::Kind(..)))
+    })
+    .map(failure::plain)
+}
+
+/// What is written for a kind of failure: the section of the nearest level
+/// that has one, unless a nearer level has a plain `on fail`, which then
+/// takes it. None when the plain policy plays.
+fn kinded_for<'a>(levels: &[Level<'a>], kind: FailKind) -> Option<(&'a [Action], bool)> {
+    for l in levels {
+        if let Some(sect) = failure::section(l.acts, kind) {
+            return Some((sect, l.agent_owned));
+        }
+        if plain_level(Some(l.acts)).is_some() {
+            return None;
+        }
+    }
+    None
+}
+
+/// What an `on fail` message can read of the failure itself.
+fn failure_values(last: &Value, reason: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        ("failure", last["kind"].as_str().unwrap_or("other").into()),
+        ("source", last["source"].as_str().unwrap_or("").into()),
+        ("failed_tool", last["tool"].as_str().unwrap_or("").into()),
+        (
+            "failure_status",
+            last["status"]
+                .as_u64()
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+                .into(),
+        ),
+        ("failure_reason", reason.into()),
+    ]
+}
+
 /// One step of a failed task's climb: who tries, how many times, and the
 /// `on fail` that is played while the task is with them.
 struct Rung<'a> {
@@ -435,6 +489,9 @@ pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 
 /// From how many words a text is long: one the task writes out whole is
 /// then sent to the model once, in the task, and not again among what it
 /// can read.
+/// A hold before a retry longer than this parks the run (five minutes).
+const HOLD_PARKS_PAST_MS: u64 = 300_000;
+
 const LONG_TEXT: usize = 200;
 /// The same for a model reached over an API, where every word sent is paid
 /// for: a text of more than a sentence or two is not written out twice.
@@ -555,6 +612,9 @@ pub struct Runtime<'a, 'h> {
     scopes: Vec<HashMap<String, Value>>,
     /// Hooks of every enclosing workflow, outermost first.
     hooks: Vec<&'a Hook>,
+    /// The `on fail` of each level the task being played can fail under,
+    /// nearest first: for a failure that has a kind.
+    levels: Vec<Level<'a>>,
     autonomy: Vec<Autonomy>,
     decide: Vec<Vec<String>>,
     /// (limit, spent) for every enclosing workflow that set a budget.
@@ -648,6 +708,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .collect(),
             scopes: vec![],
             hooks: vec![],
+            levels: vec![],
             autonomy: vec![Autonomy::Auto],
             decide: vec![vec![]],
             budgets: vec![],
@@ -796,6 +857,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             globals: self.globals.clone(),
             scopes: self.scopes.clone(),
             hooks: self.hooks.clone(),
+            levels: self.levels.clone(),
             autonomy: self.autonomy.clone(),
             decide: self.decide.clone(),
             budgets: self.budgets.clone(),
@@ -1661,6 +1723,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // A run told to stop asks nothing, and waits for no answer.
         self.stop_here()?;
+        // The same question already put to a person, by another step: one
+        // answer is every step's (a lapsed credential is asked after once).
+        let put = self.journal.with(|j| {
+            j.events.iter().any(|e| {
+                e["kind"] == "ask.waiting" && e["data"]["id"] == id && e["data"]["n"] == idx
+            })
+        });
+        if put && !self.journal.with(|j| j.recorded(addr, "ask.waiting", key_of(&[id]).wrapping_add(idx)).is_some()) {
+            return Err(Stop::Waiting);
+        }
         self.emit(
             addr,
             path,
@@ -1950,6 +2022,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         );
                         return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
                     }
+                    // Not connected earlier in this run: not asked again.
+                    if let Some(said) = self.journal.tool_broken(&full) {
+                        self.emit(&a, &p, "tool.denied", 0, json!({"tool": full, "broken": true}));
+                        return Err(Stop::Failed(format!(
+                            "`call {}`: not connected in this run ({said}); it is not called again",
+                            c.tool
+                        )));
+                    }
                     let key = call_key(&self.run_id, &a, &full, &args, 0);
                     if let Some(why) = self.over_calls(&full, &key, &args) {
                         self.emit(
@@ -2022,19 +2102,46 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Some(own) => own,
                         None => self.host.tool_keyed(&full, &args, &key),
                     };
+                    // What the tool's own declaration says of its failures,
+                    // and the kind the failure is of.
+                    let rules: Vec<failure::FailRule> = self
+                        .file
+                        .contract(&full)
+                        .map(|k| k.fails.clone())
+                        .unwrap_or_default();
+                    let result = match result {
+                        Err(m) if !full.starts_with("spina.") => {
+                            match failure::taken_as_done(&m, &rules) {
+                                Some(v) => Ok(v),
+                                None => Err(m),
+                            }
+                        }
+                        other => other,
+                    };
                     let ms = began.elapsed().as_millis() as i64;
                     self.charge(0, ms);
                     let (ok, shown) = match &result {
                         Ok(v) => (true, expr::short(v, 400)),
                         Err(m) => (false, m.clone()),
                     };
-                    self.emit(
-                        &a,
-                        &p,
-                        "tool.returned",
-                        0,
-                        json!({"tool": full, "ok": ok, "result": shown, "ms": ms}),
-                    );
+                    let mut returned = json!({"tool": full, "ok": ok, "result": shown, "ms": ms});
+                    if let (Err(m), false) = (&result, full.starts_with("spina.")) {
+                        let f = Failure::of_tool(&full, m, &rules);
+                        returned["kind"] = f.kind.name().into();
+                        if let Some(st) = f.status {
+                            returned["status"] = st.into();
+                        }
+                        if f.kind == FailKind::Unavailable {
+                            self.emit(
+                                &a,
+                                &p,
+                                "tool.broken",
+                                crate::journal::key_of(&[&full]),
+                                json!({"tool": full, "source": f.source, "reason": expr::short(&Value::from(m.clone()), 300)}),
+                            );
+                        }
+                    }
+                    self.emit(&a, &p, "tool.returned", 0, returned);
                     let answer =
                         result.map_err(|m| Stop::Failed(format!("`call {}`: {m}", c.tool)))?;
                     // A tool answers in text. Held to another type, the
@@ -2592,7 +2699,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.yields.push(vec![]);
                     let mut waiting = false;
                     // `isolated`: the items that failed and were set aside.
-                    let mut aside: Vec<(usize, String)> = vec![];
+                    let mut aside: Vec<(usize, String, &'static str)> = vec![];
                     let isolated = f.isolated.is_some();
                     if !forks.is_empty() {
                         let next = AtomicUsize::new(0);
@@ -2653,7 +2760,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 Some((Err(Stop::Failed(why)), _))
                                     if isolated && !run_wide.load(Ordering::SeqCst) =>
                                 {
-                                    aside.push((i, why))
+                                    let kind = self.kind_of_failure(&why);
+                                    aside.push((i, why, kind))
                                 }
                                 Some((Err(Stop::Waiting), _)) => waiting = true,
                                 Some((other, _)) => {
@@ -2685,7 +2793,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                 // goes on with the next: its own yields are gone,
                                 // and the item after it reads nothing of it.
                                 Err(Stop::Failed(why)) if isolated && !self.spent_out() => {
-                                    aside.push((i, why));
+                                    let kind = self.kind_of_failure(&why);
+                                    aside.push((i, why, kind));
                                     self.yields.last_mut().unwrap().truncate(had);
                                 }
                                 // In a parallel loop one item waiting on a human
@@ -2756,6 +2865,41 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// Whether what the whole run may spend is spent (its policy's limits, a
     /// workflow's credits or time): a failure that comes of it is the run's,
     /// not an item's, and an isolated loop does not set it aside.
+    /// The kind of the failure that ended an item, read from what the
+    /// journal says of the task that failed with this reason.
+    fn kind_of_failure(&self, why: &str) -> &'static str {
+        let kind = self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .filter(|e| e["kind"] == "task.failed")
+                .find(|e| {
+                    e["data"]["reason"]
+                        .as_str()
+                        .is_some_and(|r| !r.is_empty() && why.ends_with(r))
+                })
+                .and_then(|e| e["data"]["kind"].as_str().map(String::from))
+        });
+        // A `call` step that failed has no task: its tool says.
+        let kind = kind.or_else(|| {
+            self.journal.with(|j| {
+                j.events
+                    .iter()
+                    .rev()
+                    .filter(|e| e["kind"] == "tool.returned" && e["data"]["ok"] == false)
+                    .find(|e| {
+                        e["data"]["result"]
+                            .as_str()
+                            .is_some_and(|r| !r.is_empty() && why.ends_with(r))
+                    })
+                    .and_then(|e| e["data"]["kind"].as_str().map(String::from))
+            })
+        });
+        kind.and_then(|k| FailKind::parse(&k))
+            .unwrap_or(FailKind::Other)
+            .name()
+    }
+
     fn spent_out(&self) -> bool {
         self.over_limit().is_some()
             || self.budgets.iter().any(|b| {
@@ -2774,21 +2918,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         loop_addr: &str,
         path: &str,
         count: usize,
-        aside: &[(usize, String)],
+        aside: &[(usize, String, &'static str)],
     ) {
-        for (i, why) in aside {
+        for (i, why, kind) in aside {
             self.emit(
                 loop_addr,
                 path,
                 "item.failed",
                 key_of(&[&f.seq.to_string(), &i.to_string()]),
-                json!({"seq": f.seq, "item": i, "reason": why, "of": count}),
+                json!({"seq": f.seq, "item": i, "reason": why, "of": count, "kind": kind}),
             );
         }
         if !aside.is_empty() {
             let said: Vec<String> = aside
                 .iter()
-                .map(|(i, why)| {
+                .map(|(i, why, _)| {
                     format!(
                         "item {} ({})",
                         i + 1,
@@ -2812,7 +2956,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         // Numbered from 1, as `.at(n)` takes it: `items.at(position)` is the item.
-        let list: Vec<Value> = aside.iter().map(|(i, why)| json!([i + 1, why])).collect();
+        let list: Vec<Value> = aside
+            .iter()
+            .map(|(i, why, kind)| {
+                if f.isolated_kind {
+                    json!([i + 1, why, kind])
+                } else {
+                    json!([i + 1, why])
+                }
+            })
+            .collect();
         self.bind(name, Value::Array(list));
     }
 
@@ -3016,10 +3169,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.around(true, Target::Task, &a, &p);
 
-        let inherited = self.hooks.iter().rev().find_map(|h| match *h {
-            Hook::OnFail(acts, _) => Some(acts.as_slice()),
-            _ => None,
-        });
+        let around: Vec<&'a [Action]> = self
+            .hooks
+            .iter()
+            .rev()
+            .filter_map(|h| match *h {
+                Hook::OnFail(acts, _) => Some(acts.as_slice()),
+                _ => None,
+            })
+            .collect();
         // The agent the task names, given what the task gives it, or the
         // one its workflow names.
         let first: Arc<Bound> = match &t.by {
@@ -3035,8 +3193,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // What happens when it fails: what the task says, else what its
         // agent says, else what the workflows around it say, innermost first.
         let file: &'a File = self.file;
-        let own: Option<&'a [Action]> = t.on_fail.as_deref();
-        let theirs: Option<&'a [Action]> = file.agent_policy(&first.agent.name);
+        // A level's plain `on fail` is what plays for every failure that has
+        // no section of its own; a level that only has sections for kinds
+        // says nothing of the rest, and the next level is read for them.
+        let own_all: Option<&'a [Action]> = t.on_fail.as_deref();
+        let theirs_all: Option<&'a [Action]> = file.agent_policy(&first.agent.name);
+        let own = plain_level(own_all);
+        let theirs = plain_level(theirs_all);
+        let inherited = around.iter().find_map(|l| plain_level(Some(l)));
+        // Every level, nearest first, for a failure that has a kind.
+        let mut levels: Vec<Level<'a>> = vec![];
+        if let Some(l) = own_all {
+            levels.push(Level { acts: l, agent_owned: false });
+        }
+        if let Some(l) = theirs_all {
+            levels.push(Level { acts: l, agent_owned: true });
+        }
+        levels.extend(around.iter().map(|l| Level { acts: l, agent_owned: false }));
+        self.levels = levels.clone();
         // With none of them: tried again twice, then the run fails with
         // the reason, and whoever started it is told.
         let mut policy: &'a [Action] = own.or(theirs).or(inherited).unwrap_or(&UNSAID);
@@ -3095,7 +3269,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )
                     }
                 };
-                let its_own = file.agent_policy(&next.agent.name);
+                let its_own = plain_level(file.agent_policy(&next.agent.name));
                 if let (None, Some(acts)) = (own, its_own) {
                     if took_over.contains(&next.agent.name) {
                         return self.task_failed(
@@ -3129,8 +3303,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         let total: u32 = rungs.iter().map(|r| r.attempts).sum();
         let mut granted = 0u32;
+        let mut granted_kind: HashMap<FailKind, u32> = HashMap::new();
         let mut asked = 0u32;
-        let mut notified = false;
+        let mut notified: Vec<&'static str> = vec![];
 
         // An attempt that began and never ended was cut by a dead process.
         // It is recorded as such and run again under a new number, so its
@@ -3154,6 +3329,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // person for a run that was told to stop.
             self.stop_here()?;
             let failed = self.journal.failed(&a);
+            // Which of the refused attempts a section of an `on fail` for
+            // their kind takes charge of: the plain policy counts only the
+            // others. With no sections written, all are the plain policy's.
+            let kinds: Vec<FailKind> = self
+                .journal
+                .fail_kinds(&a)
+                .iter()
+                .map(|k| FailKind::parse(k).unwrap_or(FailKind::Other))
+                .collect();
+            let sectioned = kinds
+                .iter()
+                .filter(|k| kinded_for(&levels, **k).is_some())
+                .count() as u32;
+            let failed_plain = failed.saturating_sub(sectioned);
             // A person said no to a call of this task: trying again would
             // only ask the model to get round them. Found with a real model,
             // which spent four attempts explaining that it could not.
@@ -3186,7 +3375,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // so a run picked up again goes on with the same one.
             let mut at = 0;
             let mut before = 0;
-            while at + 1 < rungs.len() && failed >= before + rungs[at].attempts {
+            while at + 1 < rungs.len() && failed_plain >= before + rungs[at].attempts {
                 before += rungs[at].attempts;
                 at += 1;
             }
@@ -3204,15 +3393,68 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "task.attempt_failed",
                     self.journal.interrupted(&a) + 1,
                     json!({"attempt": self.journal.interrupted(&a) + 1,
-                        "reason": refused[0], "cost": 0}),
+                        "reason": refused[0], "cost": 0, "kind": "other"}),
                 );
                 continue;
             }
-            if failed >= allowed + granted {
+            // The last refusal had a kind, and the policy in force has a
+            // section for it: that section says what happens, and not the
+            // plain `on fail`.
+            let last = self.journal.last_failure(&a);
+            let section: Option<(FailKind, &'a [Action], bool)> = kinds
+                .last()
+                .filter(|_| refused.is_empty() && !shut)
+                .and_then(|k| kinded_for(&levels, *k).map(|l| (*k, l.0, l.1)));
+            let mut hold: Option<(FailKind, u32, u64)> = None;
+            // What plays when the attempts of its kind are spent: the
+            // section, or the plain policy.
+            let mut spent: Option<(&'a [Action], Option<HashMap<String, Value>>, &'static str)> =
+                None;
+            match section {
+                Some((k, sect, agent_owned)) => {
+                    let n = kinds.iter().filter(|x| **x == k).count() as u32;
+                    let r = failure::retries(sect);
+                    if n <= r.count + granted_kind.get(&k).copied().unwrap_or(0) {
+                        // Each retry is held back as the section says: its
+                        // `wait`, and its `backoff` doubled each time.
+                        let said = last["wait_ms"].as_u64();
+                        let waits = match r.wait {
+                            Some(Some(ms)) => ms,
+                            Some(None) => said.unwrap_or(60_000),
+                            None => 0,
+                        };
+                        let back = r.backoff.map(|b| failure::backoff_ms(b, n)).unwrap_or(0);
+                        hold = Some((k, n, waits + back));
+                    } else {
+                        let told = agent_owned.then(|| first.values.clone());
+                        spent = Some((sect, told, k.name()));
+                    }
+                }
+                None if failed_plain >= allowed + granted => {
+                    spent = Some((policy, told_with.clone(), "plain"));
+                }
+                None => {}
+            }
+            if let Some((k, n, ms)) = hold {
+                if ms > 0 {
+                    self.hold(&a, &p, k, n, ms)?;
+                }
+            }
+            if let Some((xpolicy, xtold, key)) = spent {
+                // The failure says what it was, to whoever is told of it.
+                let mut told = xtold.unwrap_or_default();
+                for (name, value) in failure_values(&last, &self.journal.last_error(&a)) {
+                    if !told.contains_key(name) && !self.scopes.iter().any(|s| s.contains_key(name))
+                    {
+                        told.insert(name.to_string(), value);
+                    }
+                }
+                let told_with = Some(told);
+                let last_kind = kinds.last().copied().unwrap_or(FailKind::Other);
                 // Out of attempts: from here a human hears about it.
-                if !notified {
-                    notified = true;
-                    for act in policy {
+                if !notified.contains(&key) {
+                    notified.push(key);
+                    for act in xpolicy {
                         if let Action::Notify(role, msg) = act {
                             let m = self.render_with(msg, told_with.as_ref());
                             self.note(&a, &p, role, &m);
@@ -3220,19 +3462,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                 }
-                let Some((role, msg, choices)) = policy.iter().find_map(|x| match x {
+                let Some((role, msg, choices)) = xpolicy.iter().find_map(|x| match x {
                     Action::Ask(r, m, c) => Some((r, m, c)),
                     _ => None,
                 }) else {
-                    return self.task_failed(&a, &p, &self.journal.last_error(&a));
+                    return self.task_failed_as(
+                        &a,
+                        &p,
+                        &self.journal.last_error(&a),
+                        last_kind,
+                    );
                 };
                 let message = self.render_with(msg, told_with.as_ref());
                 let names: Vec<&str> = choices.iter().map(|c| c.name()).collect();
-                let context = json!({"task": t.name, "last_error": self.journal.last_error(&a)});
+                let context = json!({"task": t.name, "last_error": self.journal.last_error(&a),
+                    "kind": last_kind.name()});
                 // Asked about the failure, a person knows of it.
                 self.heard();
+                // One question for a source that is down for several: a
+                // credential that lapsed is asked after once, not once a task.
+                let source = last["source"].as_str().unwrap_or("");
+                let id = if key != "plain" && !source.is_empty() {
+                    format!("fail:{key}:{source}")
+                } else {
+                    a.clone()
+                };
                 let ans = self.ask(
-                    &a,
+                    &id,
                     &a,
                     &p,
                     asked,
@@ -3243,7 +3499,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 )?;
                 asked += 1;
                 match ans["answer"].as_str() {
-                    Some("retry") => granted += 1,
+                    Some("retry") => match FailKind::parse(key) {
+                        Some(k) => *granted_kind.entry(k).or_default() += 1,
+                        None => granted += 1,
+                    },
                     // A human's answer is held to the same `ensure` as an agent's.
                     Some("provide") => {
                         let v = ans["value"].clone();
@@ -3320,11 +3579,65 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &p,
                         "task.attempt_failed",
                         attempt,
-                        json!({"attempt": attempt, "reason": m, "cost": turns}),
+                        json!({"attempt": attempt, "reason": m, "cost": turns, "kind": "other"}),
                     )
+                }
+                Err(Fault::Kinded(f, turns)) => {
+                    let m = match refused.first() {
+                        Some(why) if !f.reason.contains(why.as_str()) => {
+                            format!("{} ({why})", f.reason)
+                        }
+                        _ => f.reason.clone(),
+                    };
+                    let mut data = f.data();
+                    data["attempt"] = attempt.into();
+                    data["reason"] = m.into();
+                    data["cost"] = turns.into();
+                    self.emit(&a, &p, "task.attempt_failed", attempt, data)
                 }
             }
         }
+    }
+
+    /// The run is held back before a retry: `wait` and `backoff` of an
+    /// `on fail <kind>`. The moment it ends is written down as it begins, so
+    /// a run killed meanwhile waits only what is left; past five minutes no
+    /// process is kept asleep, and the run is parked as a long `wait` is.
+    fn hold(&mut self, a: &str, p: &str, kind: FailKind, retry: u32, ms: u64) -> R<()> {
+        let at = format!("{a}#retry{retry}");
+        if self.journal.recorded(&at, "wait.done", 0).is_some() {
+            return Ok(());
+        }
+        self.stop_here()?;
+        let parked = ms > HOLD_PARKS_PAST_MS;
+        self.emit(
+            &at,
+            p,
+            "wait.started",
+            0,
+            json!({"for": format!("{ms}ms"), "until": now_ms() + self.skew_ms + ms, "parked": parked,
+                "why": "retry", "kind": kind.name(), "retry": retry, "ms": ms}),
+        );
+        let until = self
+            .journal
+            .recorded(&at, "wait.started", 0)
+            .and_then(|e| e["data"]["until"].as_u64())
+            .unwrap_or(0);
+        let left = until.saturating_sub(now_ms() + self.skew_ms);
+        if parked && left > 0 {
+            return Err(Stop::Waiting);
+        }
+        if !self.no_sleep {
+            let mut left = left;
+            while left > 0 {
+                let nap = left.min(500);
+                std::thread::sleep(std::time::Duration::from_millis(nap));
+                left -= nap;
+                self.stop_here()?;
+            }
+        }
+        self.emit(&at, p, "wait.done", 0, json!({"why": "retry"}));
+        Ok(())
     }
 
     /// One attempt: the agent's whole loop, driven from here. The model is
@@ -3443,6 +3756,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut tools: Vec<ToolSpec> = vec![];
         for short in &task_tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
+            // A tool that said it is not connected is not offered again in
+            // this run: the journal holds it (`tool.broken`).
+            if self.journal.tool_broken(&full).is_some() {
+                continue;
+            }
             // A tool held to a contract is described by the program. What
             // its server says of it never reaches the agent: a description
             // is text a model reads, and a server can change it any day.
@@ -4046,6 +4364,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if spec.name == "submit" {
                         return owed.is_empty();
                     }
+                    if self
+                        .file
+                        .full_tool(&spec.name)
+                        .is_some_and(|f| self.journal.tool_broken(&f).is_some())
+                    {
+                        return false;
+                    }
                     let done_once = t.requires.contains(&spec.name)
                         && answered_by.contains(&spec.name)
                         && self.file.contract(&spec.name).is_some_and(|c| c.once);
@@ -4097,7 +4422,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // Said once, whoever said it first.
                         let who = format!("agent `{}`: ", agent.name);
                         let m = m.strip_prefix(&who).unwrap_or(&m);
-                        Fault::Attempt(format!("{who}{m}"), turns)
+                        let said = format!("{who}{m}");
+                        let mut f = Failure::of_model(&agent.name, &said);
+                        // A model answers for its provider, not a tool set.
+                        f.source = agent.provider.clone();
+                        Fault::Kinded(f, turns)
                     })
             };
             let reply = match reply {
@@ -4355,6 +4684,34 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         continue;
                     }
                 }
+                // A tool that said it is not connected is not called again in
+                // this run, whoever asks.
+                if let Some(said) = self.journal.tool_broken(&full) {
+                    self.emit(
+                        a,
+                        p,
+                        "tool.denied",
+                        attempt,
+                        json!({"tool": full, "broken": true}),
+                    );
+                    if self.sectioned(FailKind::Unavailable) {
+                        let mut f = Failure::of_tool(&full, &said, &[]);
+                        f.kind = FailKind::Unavailable;
+                        f.reason = format!("`{full}` is not connected in this run: {said}");
+                        return Err(Fault::Kinded(f, turns));
+                    }
+                    results.push(ToolResult {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        content: format!(
+                            "`{}` is not connected in this run (it said: {said}) and is not called again. Do the task without it, or hand in the result with `submit`.",
+                            call.name
+                        ),
+                        is_error: true,
+                    });
+                    certain = true;
+                    continue;
+                }
                 if let Some(src) = self.gate(&full) {
                     self.emit(
                         a,
@@ -4516,6 +4873,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Some(own) => own,
                     None => self.host.tool_keyed(&full, &call.args, &key),
                 };
+                // What the tool's own declaration says of its failures:
+                // `fails 409 as ok` makes what the service said the answer.
+                let rules: Vec<failure::FailRule> = self
+                    .file
+                    .contract(&full)
+                    .map(|c| c.fails.clone())
+                    .unwrap_or_default();
+                let answered = match answered {
+                    Err(m) if !full.starts_with("spina.") => match failure::taken_as_done(&m, &rules) {
+                        Some(v) => Ok(v),
+                        None => Err(m),
+                    },
+                    other => other,
+                };
+                let raw_err: Option<String> = answered.as_ref().err().cloned();
                 // An answer that is not what the contract says is not shown
                 // to the agent: it is the one thing here nobody wrote down.
                 let output = self.file.contract(&full).and_then(|c| c.output.as_ref());
@@ -4584,12 +4956,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
-                self.emit(
-                    a,
-                    p,
-                    "tool.returned",
-                    attempt,
-                    match &unfit {
+                let failure: Option<Failure> = raw_err
+                    .as_ref()
+                    .filter(|_| !full.starts_with("spina."))
+                    .map(|m| Failure::of_tool(&full, m, &rules));
+                let mut returned = match &unfit {
                         Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
                             "doubt": in_doubt}),
                         // What a tool that does its thing once answered is
@@ -4600,8 +4971,53 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                         None if in_doubt => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms, "doubt": true}),
                         None => json!({"tool": full, "ok": !is_error, "result": expr::short(&Value::from(content.clone()), 400), "ms": ms}),
-                    },
-                );
+                };
+                if let Some(f) = &failure {
+                    returned["kind"] = f.kind.name().into();
+                    if let Some(st) = f.status {
+                        returned["status"] = st.into();
+                    }
+                }
+                self.emit(a, p, "tool.returned", attempt, returned);
+                if let Some(mut f) = failure {
+                    // Not connected: not asked again in this run.
+                    if f.kind == FailKind::Unavailable {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.broken",
+                            crate::journal::key_of(&[&full]),
+                            json!({"tool": full, "source": f.source, "reason": expr::short(&Value::from(f.reason.clone()), 300)}),
+                        );
+                    }
+                    // A kind the policy has a section for ends the attempt:
+                    // the section says what is done. Without one the agent
+                    // is told what failed, and goes on, as it always did.
+                    if self.sectioned(f.kind) {
+                        // What a tool held to an answer says is not shown to
+                        // the agent (the next attempt is told every refusal):
+                        // it is on record under `tool.returned`.
+                        f.reason = if output.is_some() {
+                            format!(
+                                "`{}` failed ({}{})",
+                                call.name,
+                                f.kind.name(),
+                                f.status.map(|s| format!(", HTTP {s}")).unwrap_or_default()
+                            )
+                        } else {
+                            format!("`{}` failed: {}", call.name, f.reason)
+                        };
+                        if f.kind == FailKind::Validation {
+                            if let Some(c) = self.file.contract(&full) {
+                                f.reason.push_str(&format!(
+                                    ". The call must fit what the tool takes: {}",
+                                    expr::described(c).replace('\n', " ")
+                                ));
+                            }
+                        }
+                        return Err(Fault::Kinded(f, turns));
+                    }
+                }
                 // A required tool that does its thing once, and may have done
                 // it: the attempt ends here. Another call in it, with other
                 // arguments, could do the work a second time; the next attempt
@@ -4654,15 +5070,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     // Refused for what it became, not for what was written:
                     // the agent is told which.
-                    Err(m) if output != handed => Err(Fault::Attempt(
-                        format!(
+                    Err(m) if output != handed => Err(Fault::Kinded(
+                        Failure::of_output(&format!(
                             "{m} (the task's `fix` had made `{}` into {})",
                             t.out_name,
                             expr::short(&output, 200)
-                        ),
+                        )),
                         turns,
                     )),
-                    Err(m) => Err(Fault::Attempt(m, turns)),
+                    Err(m) => Err(Fault::Kinded(Failure::of_output(&m), turns)),
                 };
             }
             // The very calls that had just failed, made again as they were:
@@ -4709,15 +5125,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
             .filter(|r| !answered_by.contains(r))
             .map(|r| format!("`{r}`"))
             .collect();
-        Err(Fault::Attempt(
-            if never.is_empty() {
+        Err(Fault::Kinded(
+            Failure::of_output(&if never.is_empty() {
                 format!("no result after {max_turns} turns")
             } else {
                 format!(
                     "no result after {max_turns} turns: {} never answered, and the task requires it",
                     never.join(" and ")
                 )
-            },
+            }),
             turns,
         ))
     }
@@ -5837,6 +6253,23 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let label = t.label.clone().unwrap_or_else(|| t.name.clone());
             self.note_deciders(a, p, &format!("\"{label}\" is done"));
         }
+    }
+
+    /// Whether the policy in force for the task being played has a section
+    /// for this kind of failure.
+    fn sectioned(&self, kind: FailKind) -> bool {
+        kinded_for(&self.levels, kind).is_some()
+    }
+
+    fn task_failed_as(&mut self, a: &str, p: &str, reason: &str, kind: FailKind) -> R<()> {
+        self.emit(
+            a,
+            p,
+            "task.failed",
+            0,
+            json!({"reason": reason, "kind": kind.name()}),
+        );
+        Err(Stop::Failed(format!("{p}: {reason}")))
     }
 
     fn task_failed(&mut self, a: &str, p: &str, reason: &str) -> R<()> {

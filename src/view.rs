@@ -201,6 +201,14 @@ enum Status {
     Cancelled,
 }
 
+/// A reason with the kind of failure it was, when the journal says one.
+fn with_kind(kind: &Value, reason: String) -> String {
+    match kind.as_str() {
+        Some(k) if k != "other" => format!("[{k}] {reason}"),
+        _ => reason,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct St {
     status: Status,
@@ -343,7 +351,7 @@ impl View {
                 let st = self.steps.entry(addr).or_default();
                 st.status = Status::Failed;
                 st.ended = Some(ts);
-                st.failed = Some(s(&d["reason"]));
+                st.failed = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
             "workflow.cancelled" => {
                 let st = self.steps.entry(addr).or_default();
@@ -373,7 +381,7 @@ impl View {
             }
             "task.attempt_failed" => {
                 let st = self.steps.entry(addr).or_default();
-                st.refused = Some(s(&d["reason"]));
+                st.refused = Some(with_kind(&d["kind"], s(&d["reason"])));
             }
             "task.attempt_interrupted" => {}
             "task.done" => {

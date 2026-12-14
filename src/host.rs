@@ -229,6 +229,12 @@ pub trait Host: Send {
     fn prepare(&mut self, _agent: &AgentDecl) -> Result<(), String> {
         Ok(())
     }
+    /// A test says time instead of spending it: the engine's own waits
+    /// between two tries of a busy service return at once.
+    fn no_sleep(&mut self) {}
+    /// Whether the program handles `quota` itself: a service that asks for a
+    /// long wait is not waited for by the engine, the failure goes to the program.
+    fn hold_long_waits(&mut self, _on: bool) {}
     /// One turn of an agent's model.
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String>;
     /// Ask the models for their answers as they come, and hand each piece to

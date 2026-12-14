@@ -3406,6 +3406,17 @@ impl<'a> Typer<'a> {
     }
 
     fn actions(&mut self, acts: &[Action], scopes: &Scopes, line: usize) {
+        // What a failure says of itself reads as text, under a name the
+        // program has not taken.
+        let mut scopes = scopes.clone();
+        scopes.insert(
+            0,
+            crate::failure::NAMES
+                .iter()
+                .map(|n| (n.to_string(), Some(Type::Text)))
+                .collect(),
+        );
+        let scopes = &scopes;
         for a in acts {
             if let Action::Notify(_, msg) | Action::Ask(_, msg, _) = a {
                 self.parts(msg, scopes, line);
@@ -3807,7 +3818,11 @@ impl<'a> Typer<'a> {
                     }
                     // The items set aside: where each was, and why.
                     if let Some(b) = &f.isolated {
-                        let aside = Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Text])));
+                        let mut parts = vec![Type::Int, Type::Text];
+                        if f.isolated_kind {
+                            parts.push(Type::Text);
+                        }
+                        let aside = Type::List(Box::new(Type::Tuple(parts)));
                         bind(scopes, b, Some(aside), None);
                     }
                 }

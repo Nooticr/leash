@@ -34,7 +34,17 @@ pub struct LiveHost {
     cards: std::sync::Arc<std::sync::Mutex<HashMap<String, Value>>>,
     /// Where the pieces of an answer go as they come, when they are asked for.
     stream: Option<crate::host::Sink>,
+    /// In a test: time is said, not spent. The engine's own waits between
+    /// tries of a busy service return at once.
+    quick: bool,
+    /// The program has an `on fail quota`: a service that asks for a long
+    /// wait (`Retry-After` past the engine's own limit) is not waited for
+    /// here, the failure is the program's to handle.
+    hold_waits: bool,
 }
+
+/// The longest the engine itself waits between two tries of a busy service.
+const OWN_WAIT_SECS: u64 = 20;
 
 struct Reply {
     ctype: String,
@@ -243,6 +253,15 @@ impl LiveHost {
             shapes: Default::default(),
             cards: Default::default(),
             stream: None,
+            quick: false,
+            hold_waits: false,
+        }
+    }
+
+    /// The engine's own wait between two tries (a test spends none).
+    fn nap(&self, secs: u64) {
+        if !self.quick {
+            std::thread::sleep(Duration::from_secs(secs));
         }
     }
 
@@ -334,10 +353,15 @@ impl LiveHost {
                 }
                 // Busy or briefly down: asked again, under the same key.
                 Err(ureq::Error::Status(code, r))
-                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 6 =>
+                    if matches!(code, 429 | 500 | 502 | 503 | 529)
+                        && tries < 6
+                        && !(self.hold_waits
+                            && r.header("retry-after")
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .is_some_and(|w| w > OWN_WAIT_SECS)) =>
                 {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
-                    std::thread::sleep(Duration::from_secs(wait.unwrap_or(tries * 2).min(20)));
+                    self.nap(wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS));
                 }
                 // A tool that may give nothing (`-> Company?`): "there is no
                 // such thing" is its answer, not a failure of the run.
@@ -347,17 +371,20 @@ impl LiveHost {
                     return Ok(Value::Null);
                 }
                 Err(ureq::Error::Status(code, r)) => {
+                    let after = r
+                        .header("retry-after")
+                        .and_then(|v| v.parse::<u64>().ok())
+                        .map(|w| format!(" (retry after {w}s)"))
+                        .unwrap_or_default();
                     let text = r.into_string().unwrap_or_default();
                     let short: String = text.chars().take(300).collect();
                     // Services echo the key they were given, and the address
                     // with it.
                     return Err(crate::redact::text(&format!(
-                        "HTTP {code} from {method} {shown}: {short}"
+                        "HTTP {code} from {method} {shown}: {short}{after}"
                     )));
                 }
-                Err(e) if tries < 3 && !nobody_home(&url, &e) => {
-                    std::thread::sleep(Duration::from_secs(tries * 2))
-                }
+                Err(e) if tries < 3 && !nobody_home(&url, &e) => self.nap(tries * 2),
                 Err(e) => {
                     return Err(crate::redact::text(&unreachable(&url, &e).replacen(url.as_str(), &shown, 1)));
                 }
@@ -451,20 +478,24 @@ impl LiveHost {
                 },
                 Err(ureq::Error::Status(code, r)) => {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
-                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < most {
-                        wait.unwrap_or(tries * 2).min(20)
+                    let long = self.hold_waits && wait.is_some_and(|w| w > OWN_WAIT_SECS);
+                    if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < most && !long {
+                        wait.unwrap_or(tries * 2).min(OWN_WAIT_SECS)
                     } else {
+                        let after = wait
+                            .map(|w| format!(" (retry after {w}s)"))
+                            .unwrap_or_default();
                         let text = r.into_string().unwrap_or_default();
                         let short: String = text.chars().take(300).collect();
                         return Err(crate::redact::text(&format!(
-                            "HTTP {code} from {shown}: {short}"
+                            "HTTP {code} from {shown}: {short}{after}"
                         )));
                     }
                 }
                 Err(e) if tries < most.saturating_sub(1) && !nobody_home(url, &e) => tries * 2,
                 Err(e) => return Err(crate::redact::text(&unreachable(url, &e).replacen(url, &shown, 1))),
             };
-            std::thread::sleep(Duration::from_secs(again));
+            self.nap(again);
         };
         Ok(resp)
     }
@@ -1822,6 +1853,12 @@ impl LiveHost {
 }
 
 impl Host for LiveHost {
+    fn no_sleep(&mut self) {
+        self.quick = true;
+    }
+    fn hold_long_waits(&mut self, on: bool) {
+        self.hold_waits = on;
+    }
     fn fork(&self) -> Option<Box<dyn Host + '_>> {
         // Its own connections and its own tool sessions; nothing is shared.
         Some(Box::new(self.clone()))

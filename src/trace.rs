@@ -303,6 +303,9 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
             "task.attempt_failed" | "task.attempt_interrupted" => {
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);
+                    t.attr(at, "spina.failure.kind", d["kind"].clone());
+                    t.attr(at, "spina.failure.source", d["source"].clone());
+                    t.attr(at, "spina.failure.status", d["status"].clone());
                     t.spans[at].error = Some(match kind {
                         "task.attempt_interrupted" => "the process died during this attempt".into(),
                         _ => d["reason"].as_str().unwrap_or("failed").to_string(),
@@ -400,6 +403,8 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     let s = open.remove(0);
                     t.close(s, ts);
                     if d["ok"] == false {
+                        t.attr(s, "spina.failure.kind", d["kind"].clone());
+                        t.attr(s, "spina.failure.status", d["status"].clone());
                         t.spans[s].error = Some(d["result"].as_str().unwrap_or("failed").into());
                     }
                 }
