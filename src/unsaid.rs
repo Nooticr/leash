@@ -134,9 +134,15 @@ fn steps(
             }
             Step::Repeat(r) => {
                 flush(depth, notes, out);
-                out.push(format!("{pad}repeat up to {} until {}", r.max, r.src));
-                out.push(format!("{pad}    the condition is read at the end of each round; when it does not hold after"));
-                out.push(format!("{pad}    round {}, the workflow fails", r.max));
+                if r.unbounded {
+                    out.push(format!("{pad}repeat until {}", r.src));
+                    out.push(format!("{pad}    the condition is read at the end of each round; with no `up to`, the policy's"));
+                    out.push(format!("{pad}    `limit rounds` (or its default) is the last round, and the workflow fails after it"));
+                } else {
+                    out.push(format!("{pad}repeat up to {} until {}", r.max, r.src));
+                    out.push(format!("{pad}    the condition is read at the end of each round; when it does not hold after"));
+                    out.push(format!("{pad}    round {}, the workflow fails", r.max));
+                }
                 let mut aims = vec![];
                 expr::reads(&r.until, &mut vec![], &mut aims);
                 let mut yielded = vec![];

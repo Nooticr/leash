@@ -220,7 +220,11 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                     out,
                     &format!("{addr}{idx}"),
                     depth,
-                    &format!("repeat up to {} until {}", r.max, r.src),
+                    &if r.unbounded {
+                        format!("repeat until {}", r.src)
+                    } else {
+                        format!("repeat up to {} until {}", r.max, r.src)
+                    },
                     "",
                     "",
                 );

@@ -984,6 +984,15 @@ pub fn fmt_event(ev: &Value) -> String {
             format!("attempt {} was cut short: it is run again", d["attempt"])
         }
         "branch.taken" => format!("{}  ({} branch)", s(&d["condition"]), s(&d["taken"])),
+        "repeat.round" if d["of"].is_null() => format!(
+            "round {}: {}",
+            d["round"],
+            if d["met"] == true {
+                "condition met"
+            } else {
+                "not yet"
+            }
+        ),
         "repeat.round" => format!(
             "round {} of {}: {}",
             d["round"],

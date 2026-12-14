@@ -1179,6 +1179,12 @@ impl<'s> Parser<'s> {
                                 "line {line}: a number of turns is a whole number"
                             ))?;
                             f.policy.push(Policy::LimitTurns(n, line));
+                        } else if let Some(which) = self.run_limit_word() {
+                            let n = whole.ok_or(format!(
+                                "line {line}: a number of {} is a whole number",
+                                which.word()
+                            ))?;
+                            f.policy.push(Policy::LimitRun(which, Some(n), line));
                         } else {
                             let micros = decimal_micros(&amount).ok_or(format!(
                                 "line {line}: `{amount}` is not an amount: write 2.00"
@@ -1259,6 +1265,14 @@ impl<'s> Parser<'s> {
                             f.policy.push(Self::total(&path, most, line)?);
                         } else if self.eat_kw("turns") {
                             f.policy.push(Policy::LimitTurns(self.int()?, line));
+                        } else if let Some(which) = self.run_limit_word() {
+                            // `limit steps 50000000`, `limit rounds unlimited`.
+                            let n = if self.eat_kw("unlimited") {
+                                None
+                            } else {
+                                Some(self.int()?)
+                            };
+                            f.policy.push(Policy::LimitRun(which, n, line));
                         } else if self.eat_kw("money") {
                             let text = self.string()?;
                             let micros = decimal_micros(&text).ok_or(format!(
@@ -1283,7 +1297,7 @@ impl<'s> Parser<'s> {
                                 .push(Policy::LimitMoney(micros, currency, text, daily, line));
                         } else {
                             return Err(format!(
-                                "line {line}: a limit is on `tool_call set.tool to N`, `turns N` or `money \"2.00\" USD`"
+                                "line {line}: a limit is on `tool_call set.tool to N`, `turns N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`"
                             ));
                         }
                     } else {
@@ -4790,14 +4804,33 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// `steps`, `depth` or `rounds`, as a policy names what it limits.
+    fn run_limit_word(&mut self) -> Option<RunLimit> {
+        let which = match self.peek() {
+            Tok::Ident(w) if w == "steps" => RunLimit::Steps,
+            Tok::Ident(w) if w == "depth" => RunLimit::Depth,
+            Tok::Ident(w) if w == "rounds" => RunLimit::Rounds,
+            _ => return None,
+        };
+        self.bump();
+        Some(which)
+    }
+
     fn repeat(&mut self, bind: Option<String>, n: &mut usize) -> PResult<Repeat> {
         let line = self.line();
         let start = self.pos - if bind.is_some() { 2 } else { 0 };
         let seq = self.next_block();
         self.expect_kw("repeat")?;
-        self.expect_kw("up")?;
-        self.expect_kw("to")?;
-        let max = self.int()?;
+        // `repeat until cond { … }` says no ceiling: the loop ends when the
+        // condition holds, and the policy's `limit rounds` stands over it.
+        let unbounded = !self.is_kw("up");
+        let max = if unbounded {
+            0
+        } else {
+            self.expect_kw("up")?;
+            self.expect_kw("to")?;
+            self.int()?
+        };
         self.expect_kw("until")?;
         let (until, src) = self.expr_src()?;
         let steps = self.block(n)?;
@@ -4806,6 +4839,7 @@ impl<'s> Parser<'s> {
         Ok(Repeat {
             bind,
             max,
+            unbounded,
             until,
             src,
             steps,

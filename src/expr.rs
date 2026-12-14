@@ -17,10 +17,10 @@ pub struct Env<'e> {
     pub agents: &'e [(String, Value)],
 }
 
-type Locals = Vec<(String, Value)>;
+pub(crate) type Locals = Vec<(String, Value)>;
 
 impl Env<'_> {
-    fn get(&self, name: &str, locals: &Locals) -> Option<Value> {
+    pub(crate) fn get(&self, name: &str, locals: &Locals) -> Option<Value> {
         if let Some((_, v)) = locals.iter().rev().find(|(n, _)| n == name) {
             return Some(v.clone());
         }
@@ -106,7 +106,7 @@ fn agent_made(
     Ok(serde_json::json!({"agent": decl.name, "given": given}))
 }
 
-fn field(v: &Value, name: &str) -> Value {
+pub(crate) fn field(v: &Value, name: &str) -> Value {
     if let Value::Object(m) = v {
         if let Some(x) = m.get(name) {
             return x.clone();
@@ -266,7 +266,7 @@ fn lambda_member(method: &str, keyed: Vec<(Value, Value)>) -> Result<Value, Stri
     }
 }
 
-fn boolean(v: Value, what: &str) -> Result<bool, String> {
+pub(crate) fn boolean(v: Value, what: &str) -> Result<bool, String> {
     v.as_bool()
         .ok_or_else(|| format!("{what} is {v}, not true or false"))
 }
@@ -376,39 +376,6 @@ pub fn has_check(e: &Expr) -> bool {
     }
 }
 
-/// How deep one `fn` may go into another before the engine says it will
-/// not end. Each level is a few frames of the engine's own stack, and a run
-/// may be played on a small one.
-pub const FN_DEPTH: usize = 48;
-
-/// The depth at which the calls move to a stack of their own, and its size:
-/// room for every level the cap allows, in a build that spares nothing.
-const FN_SPILL: usize = 6;
-const FN_STACK: usize = 64 << 20;
-
-thread_local! {
-    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The value a block gives: its names, each from those before, then its
-/// last line.
-fn block(b: &Block, env: &Env, locals: &mut Locals, host: &mut dyn Host) -> Result<Value, String> {
-    let before = locals.len();
-    for (name, e) in &b.lets {
-        let v = match eval(e, env, locals, host) {
-            Ok(v) => v,
-            Err(e) => {
-                locals.truncate(before);
-                return Err(e);
-            }
-        };
-        locals.push((name.clone(), v));
-    }
-    let out = eval(&b.value, env, locals, host);
-    locals.truncate(before);
-    out
-}
-
 /// Whether a pattern takes a value, and the names it gives its parts.
 pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
     match p {
@@ -452,22 +419,19 @@ pub fn takes(p: &Pattern, v: &Value, f: &File, out: &mut Locals) -> bool {
 
 /// The values a call gives, each to the input it is for: in order, then by
 /// name, then the default the declaration writes, read from the inputs
-/// before it.
-#[allow(clippy::too_many_arguments)]
-fn bind_inputs(
-    what: &str,
+/// before it. `values` are the arguments as written, already worked out.
+pub(crate) fn bind_values(
+    what: &dyn Fn() -> String,
     params: &[Param],
-    args: &[Expr],
+    values: Vec<Value>,
     names: &[Option<String>],
     fields: bool,
     env: &Env,
-    locals: &mut Locals,
     host: &mut dyn Host,
 ) -> Result<Locals, String> {
     let mut in_order = vec![];
     let mut by_name: Vec<(String, Value)> = vec![];
-    for (i, a) in args.iter().enumerate() {
-        let v = eval(a, env, locals, host)?;
+    for (i, v) in values.into_iter().enumerate() {
         match names.get(i).cloned().flatten() {
             Some(n) => by_name.push((n, v)),
             None => in_order.push(v),
@@ -475,7 +439,8 @@ fn bind_inputs(
     }
     if in_order.len() > params.len() {
         return Err(format!(
-            "{what} takes {} value(s), got {}",
+            "{} takes {} value(s), got {}",
+            what(),
             params.len(),
             in_order.len()
         ));
@@ -484,7 +449,7 @@ fn bind_inputs(
         .iter()
         .find(|(n, _)| !params.iter().any(|p| &p.name == n))
     {
-        return Err(format!("{what} takes no `{n}`"));
+        return Err(format!("{} takes no `{n}`", what()));
     }
     let inner = Env {
         file: env.file,
@@ -492,7 +457,7 @@ fn bind_inputs(
         scopes: &[],
         agents: &[],
     };
-    let mut given: Locals = vec![];
+    let mut given: Locals = Vec::with_capacity(params.len() + 2);
     for (i, p) in params.iter().enumerate() {
         let v = if let Some(v) = in_order.get(i) {
             v.clone()
@@ -504,69 +469,35 @@ fn bind_inputs(
             // What a shape may carry and does not is none.
             Value::Null
         } else {
-            return Err(format!("{what} is not given `{}`", p.name));
+            return Err(format!("{} is not given `{}`", what(), p.name));
         };
         given.push((p.name.clone(), v));
     }
     Ok(given)
 }
 
-/// `total(3, price: 9)`: the value an `fn` works out from what it is given.
-fn call_fn(
-    decl: &FnDecl,
+/// The same, from the arguments as written: each is worked out here, in the
+/// values the caller has.
+#[allow(clippy::too_many_arguments)]
+fn bind_inputs(
+    what: &str,
+    params: &[Param],
     args: &[Expr],
     names: &[Option<String>],
+    fields: bool,
     env: &Env,
     locals: &mut Locals,
     host: &mut dyn Host,
-) -> Result<Value, String> {
-    let what = format!("`{}`", decl.name);
-    let mut given = bind_inputs(&what, &decl.params, args, names, false, env, locals, host)?;
-    for (p, (_, v)) in decl.params.iter().zip(&given) {
-        conform(v, &p.ty, env.file).map_err(|m| format!("{what}, `{}`: {m}", p.name))?;
+) -> Result<Locals, String> {
+    let mut values = vec![];
+    for a in args {
+        values.push(eval(a, env, locals, host)?);
     }
-    let depth = DEPTH.with(|d| d.get());
-    if depth >= FN_DEPTH {
-        return Err(format!(
-            "{what} went {FN_DEPTH} calls deep without giving a value: an `fn` that calls itself must get nearer its end each time"
-        ));
-    }
-    let inner = Env {
-        file: env.file,
-        globals: env.globals,
-        scopes: &[],
-        agents: &[],
-    };
-    let out = if depth + 1 == FN_SPILL {
-        // From here down the calls are played on a stack made for them: a
-        // run is often on a small one (a server's thread, a test's), and
-        // how deep an `fn` may go must not depend on where it is played.
-        let given = &mut given;
-        std::thread::scope(|s| {
-            std::thread::Builder::new()
-                .stack_size(FN_STACK)
-                .spawn_scoped(s, move || {
-                    DEPTH.with(|d| d.set(depth + 1));
-                    block(&decl.body, &inner, given, host)
-                })
-                .map_err(|e| format!("{what}: no room to go deeper ({e})"))?
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        })
-    } else {
-        DEPTH.with(|d| d.set(depth + 1));
-        let out = block(&decl.body, &inner, &mut given, host);
-        DEPTH.with(|d| d.set(depth));
-        out
-    };
-    let out = out?;
-    conform(&out, &decl.out, env.file)
-        .map_err(|m| format!("{what} gives {}: {m}", type_name(&decl.out)))?;
-    Ok(out)
+    bind_values(&|| what.to_string(), params, values, names, fields, env, host)
 }
 
 /// `Sent(to: "ana", at: 3)`: a value of an `enum`, of that shape.
-fn shape_made(
+pub(crate) fn shape_made(
     shape: &Variant,
     args: &[Expr],
     names: &[Option<String>],
@@ -577,6 +508,17 @@ fn shape_made(
     let what = format!("`{}`", shape.tag());
     let params = shape.params();
     let given = bind_inputs(&what, &params, args, names, true, env, locals, host)?;
+    shape_finish(shape, &params, given, env)
+}
+
+/// The value of a shape, once what it carries is worked out and bound.
+pub(crate) fn shape_finish(
+    shape: &Variant,
+    params: &[Param],
+    given: Locals,
+    env: &Env,
+) -> Result<Value, String> {
+    let what = format!("`{}`", shape.tag());
     let mut m = Map::new();
     m.insert("is".into(), Value::String(shape.tag().to_string()));
     for (p, (name, v)) in params.iter().zip(given) {
@@ -588,140 +530,205 @@ fn shape_made(
     Ok(Value::Object(m))
 }
 
+/// What a call to one of the language's own functions gives, its arguments
+/// worked out: `range`, `min`, `max`, reading a file, a table, a JSON text.
+pub(crate) fn built_in(name: &str, given: Vec<Value>, env: &Env) -> Result<Value, String> {
+    Ok(match crate::math::reads_files(name) {
+        // `read("data/policy.md")`: kept to the program's directory,
+        // as the engine's file tools are.
+        Some(tool) => {
+            let key = if tool == "find_files" {
+                "pattern"
+            } else {
+                "path"
+            };
+            let args = serde_json::json!({ key: given[0].clone() });
+            crate::files::call(tool, &args, env.file.root.as_deref(), false)
+                .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
+                .map_err(|e| format!("`{name}`: {e}"))?
+        }
+        None if matches!(name, "from_csv" | "from_json") => from_text(name, &given, env.file)?,
+        None => crate::math::call(name, &given)?,
+    })
+}
+
+/// `Lead { name: n, ..other }`, the values of its items worked out: the
+/// record, held to its type's fields.
+pub(crate) fn record_made(
+    name: &str,
+    items: &[StructItem],
+    values: Vec<Value>,
+    env: &Env,
+) -> Result<Value, String> {
+    let mut m = Map::new();
+    for (it, v) in items.iter().zip(values) {
+        match it {
+            StructItem::Spread(_) => {
+                if let Value::Object(o) = v {
+                    m.extend(o);
+                }
+            }
+            StructItem::Field(f, _) => {
+                m.insert(f.clone(), v);
+            }
+        }
+    }
+    // A field that is one of a few texts is one of them here too: a
+    // record built in the program is held to that like one an agent
+    // hands in.
+    if let Some(decl) = env.file.type_decl(name) {
+        for (field, ty) in &decl.fields {
+            let chosen = matches!(ty, Type::Named(n)
+                if env.file.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
+            if let (true, Some(v)) = (chosen, m.get(field)) {
+                conform(v, ty, env.file).map_err(|why| format!("{name}.{field}: {why}"))?;
+            }
+        }
+    }
+    // A spread may carry fields the type does not have: keep the type's.
+    Ok(match env.file.type_decl(name) {
+        Some(decl) => Value::Object(
+            decl.fields
+                .iter()
+                .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
+                .collect(),
+        ),
+        None => Value::Object(m),
+    })
+}
+
+/// `a + b`, `a == b`, `a < b`: two values worked out and put together by an
+/// operator that is not `&&`, `||` or `??` (those read their right side
+/// only when they must). `l` and `r` are the expressions they came from:
+/// `note == none` asks outright whether there is a value.
+pub(crate) fn binary(
+    op: &str,
+    a: Value,
+    b: Value,
+    l: &Expr,
+    r: &Expr,
+    env: &Env,
+    locals: &Locals,
+) -> Result<Value, String> {
+    // Asked outright whether there is a value: `note == none`.
+    let asks_none = |x: &Expr| match x {
+        Expr::Lit(Value::Null) => true,
+        Expr::Var(n) => n == "none" && env.get(n, locals).is_none(),
+        _ => false,
+    };
+    if (op == "==" || op == "!=") && (asks_none(l) || asks_none(r)) {
+        let none = a.is_null() && b.is_null();
+        return Ok(Value::Bool(if op == "==" { none } else { !none }));
+    }
+    Ok(match op {
+        // Two values that do not exist are not "equal": a misspelt
+        // field on both sides must not make a check pass.
+        "==" | "!=" if a.is_null() || b.is_null() => {
+            return Err(
+                "one side of the comparison has no value (a field that does not exist?)".into(),
+            )
+        }
+        "==" => Value::Bool(same(&a, &b, env.file)),
+        "!=" => Value::Bool(!same(&a, &b, env.file)),
+        // Two lists put end to end.
+        "+" if a.is_array() && b.is_array() => {
+            let mut all = a.as_array().cloned().unwrap_or_default();
+            all.extend(b.as_array().cloned().unwrap_or_default());
+            Value::Array(all)
+        }
+        "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
+        // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
+        "/" | "%" => {
+            let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) else {
+                return Err(format!("`{op}` takes whole numbers, not {a} and {b}"));
+            };
+            if y == 0 {
+                return Err(format!("{x} {op} 0: nothing can be divided by zero"));
+            }
+            Value::from(
+                if op == "/" {
+                    x.checked_div(y)
+                } else {
+                    x.checked_rem(y)
+                }
+                .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
+            )
+        }
+        "+" | "-" | "*" => {
+            if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
+                Value::from(
+                    match op {
+                        "+" => x.checked_add(y),
+                        "-" => x.checked_sub(y),
+                        _ => x.checked_mul(y),
+                    }
+                    .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
+                )
+            } else {
+                let (x, y) = (number(&a)?, number(&b)?);
+                Value::from(match op {
+                    "+" => x + y,
+                    "-" => x - y,
+                    _ => x * y,
+                })
+            }
+        }
+        _ => {
+            let (x, y) = (
+                number(&a).map_err(|m| format!("cannot compare: {m}"))?,
+                number(&b).map_err(|m| format!("cannot compare: {m}"))?,
+            );
+            Value::Bool(match op {
+                ">=" => x >= y,
+                "<=" => x <= y,
+                ">" => x > y,
+                _ => x < y,
+            })
+        }
+    })
+}
+
+/// `-x`.
+pub(crate) fn negated(v: Value) -> Result<Value, String> {
+    Ok(match v.as_i64() {
+        Some(i) => Value::from(-i),
+        None => Value::from(-number(&v)?),
+    })
+}
+
+/// The value of an expression. It is played by an explicit stack of its
+/// own (`stackless`), not by the engine's: an `fn` that calls itself a
+/// hundred thousand times deep is a hundred thousand entries on a list,
+/// and the engine's stack does not grow with it.
 pub fn eval(
     e: &Expr,
     env: &Env,
     locals: &mut Locals,
     host: &mut dyn Host,
 ) -> Result<Value, String> {
+    crate::stackless::run(e, env, locals, host)
+}
+
+/// What the stack plays by calling back here: the forms that are not
+/// sequences of smaller values (a method called on a value, a `check`, an
+/// agent, a rule). Whatever they hold is worked out by `eval` again.
+pub(crate) fn eval_native(
+    e: &Expr,
+    env: &Env,
+    locals: &mut Locals,
+    host: &mut dyn Host,
+) -> Result<Value, String> {
     Ok(match e {
-        Expr::Lit(v) => v.clone(),
-        Expr::Str(parts) => {
-            let mut s = String::new();
-            for p in parts {
-                match p {
-                    Part::Lit(t) => s.push_str(t),
-                    Part::Expr(x) => s.push_str(&text(&eval(x, env, locals, host)?)),
-                }
-            }
-            Value::String(s)
-        }
-        Expr::Var(n) => match env.get(n, locals) {
-            Some(v) => v,
-            // `none`, where the program gave that name to nothing.
-            None if n == "none" => Value::Null,
-            None => match env.file.variant(n) {
-                Some((_, shape)) => shape_made(shape, &[], &[], env, locals, host)?,
-                None => return Err(format!("`{n}` is not defined here")),
-            },
+        Expr::Rule(name, args) if name == PREVIOUS => match args.as_slice() {
+            [Expr::Var(n)] => env.get(&previous_key(n), locals).unwrap_or(Value::Null),
+            _ => return Err("`previous` takes one name".into()),
         },
-        Expr::If(cond, then, els) => {
-            if boolean(eval(cond, env, locals, host)?, "the condition of the `if`")? {
-                block(then, env, locals, host)?
-            } else {
-                block(els, env, locals, host)?
-            }
-        }
-        Expr::Match(of, arms, ruled) => {
-            let v = eval(of, env, locals, host)?;
-            for arm in arms.iter().skip(ruled.unwrap_or(0)) {
-                for pat in &arm.pats {
-                    let before = locals.len();
-                    let mut names = vec![];
-                    if !takes(pat, &v, env.file, &mut names) {
-                        continue;
-                    }
-                    locals.extend(names);
-                    let goes = match &arm.guard {
-                        Some(g) => eval(g, env, locals, host)
-                            .and_then(|x| boolean(x, "the `if` of the arm")),
-                        None => Ok(true),
-                    };
-                    let out = match goes {
-                        Ok(true) => Some(block(&arm.body, env, locals, host)),
-                        Ok(false) => None,
-                        Err(e) => Some(Err(e)),
-                    };
-                    locals.truncate(before);
-                    if let Some(out) = out {
-                        return out;
-                    }
-                }
-            }
-            return Err(format!("no arm of the `match` takes {}", short(&v, 60)));
-        }
-        Expr::Field(o, name) => field(&eval(o, env, locals, host)?, name),
-        Expr::Not(x) => Value::Bool(!boolean(
-            eval(x, env, locals, host)?,
-            "the value after `!`",
-        )?),
-        Expr::Neg(x) => {
-            let v = eval(x, env, locals, host)?;
-            match v.as_i64() {
-                Some(i) => Value::from(-i),
-                None => Value::from(-number(&v)?),
-            }
-        }
-        Expr::List(items) | Expr::Tuple(items) => {
-            let mut out = vec![];
-            for i in items {
-                out.push(eval(i, env, locals, host)?);
-            }
-            Value::Array(out)
-        }
-        // What the language itself answers: a run of numbers, the smaller
-        // and the larger of two.
-        Expr::Agent(r) if env.file.func(&r.name).is_some() => {
-            let decl = env.file.func(&r.name).expect("just found");
-            call_fn(decl, &r.args, &r.names, env, locals, host)?
-        }
-        Expr::Agent(r) if env.file.variant(&r.name).is_some() => {
-            let (_, shape) = env.file.variant(&r.name).expect("just found");
-            shape_made(shape, &r.args, &r.names, env, locals, host)?
-        }
         Expr::Agent(r) => {
             let decl = env
                 .file
                 .agent(&r.name)
                 .ok_or_else(|| format!("no agent `{}`", r.name))?;
             agent_made(decl, &r.args, &r.names, env, locals, host)?
-        }
-        Expr::Rule(name, args) if env.file.func(name).is_some() => {
-            let decl = env.file.func(name).expect("just found");
-            call_fn(decl, args, &[], env, locals, host)?
-        }
-        Expr::Rule(name, args) if env.file.variant(name).is_some() => {
-            let (_, shape) = env.file.variant(name).expect("just found");
-            shape_made(shape, args, &[], env, locals, host)?
-        }
-        Expr::Rule(name, args) if name == PREVIOUS => match args.as_slice() {
-            [Expr::Var(n)] => env.get(&previous_key(n), locals).unwrap_or(Value::Null),
-            _ => return Err("`previous` takes one name".into()),
-        },
-        Expr::Rule(name, args) if is_built_in(name) => {
-            let mut given = vec![];
-            for a in args {
-                given.push(eval(a, env, locals, host)?);
-            }
-            match crate::math::reads_files(name) {
-                // `read("data/policy.md")`: kept to the program's directory,
-                // as the engine's file tools are.
-                Some(tool) => {
-                    let key = if tool == "find_files" {
-                        "pattern"
-                    } else {
-                        "path"
-                    };
-                    let args = serde_json::json!({ key: given[0].clone() });
-                    crate::files::call(tool, &args, env.file.root.as_deref(), false)
-                        .unwrap_or_else(|| Err(format!("no file tool `{tool}`")))
-                        .map_err(|e| format!("`{name}`: {e}"))?
-                }
-                None if matches!(name.as_str(), "from_csv" | "from_json") => {
-                    from_text(name, &given, env.file)?
-                }
-                None => crate::math::call(name, &given)?,
-            }
         }
         // `senior(company)`: an agent, given its inputs in order. `senior()`
         // is the agent as a workflow around gave it its inputs, or else
@@ -778,144 +785,6 @@ pub fn eval(
                     )
                 })?,
                 None => answer,
-            }
-        }
-        Expr::Struct(name, items) => {
-            let mut m = Map::new();
-            for it in items {
-                match it {
-                    StructItem::Spread(x) => {
-                        if let Value::Object(o) = eval(x, env, locals, host)? {
-                            m.extend(o);
-                        }
-                    }
-                    StructItem::Field(f, x) => {
-                        m.insert(f.clone(), eval(x, env, locals, host)?);
-                    }
-                }
-            }
-            // A field that is one of a few texts is one of them here too: a
-            // record built in the program is held to that like one an agent
-            // hands in.
-            if let Some(decl) = env.file.type_decl(name) {
-                for (field, ty) in &decl.fields {
-                    let chosen = matches!(ty, Type::Named(n)
-                        if env.file.type_decl(n).is_some_and(|d| !d.choices.is_empty()));
-                    if let (true, Some(v)) = (chosen, m.get(field)) {
-                        conform(v, ty, env.file).map_err(|why| format!("{name}.{field}: {why}"))?;
-                    }
-                }
-            }
-            // A spread may carry fields the type does not have: keep the type's.
-            match env.file.type_decl(name) {
-                Some(decl) => Value::Object(
-                    decl.fields
-                        .iter()
-                        .filter_map(|(f, _)| m.get(f).map(|v| (f.clone(), v.clone())))
-                        .collect(),
-                ),
-                None => Value::Object(m),
-            }
-        }
-        Expr::Binary(l, op, r) => {
-            if *op == "&&" || *op == "||" {
-                let a = boolean(eval(l, env, locals, host)?, "the left side")?;
-                if (*op == "&&" && !a) || (*op == "||" && a) {
-                    return Ok(Value::Bool(a));
-                }
-                return Ok(Value::Bool(boolean(
-                    eval(r, env, locals, host)?,
-                    "the right side",
-                )?));
-            }
-            // What stands for a value when there is none is worked out
-            // only then.
-            if *op == "??" {
-                let a = eval(l, env, locals, host)?;
-                return if a.is_null() {
-                    eval(r, env, locals, host)
-                } else {
-                    Ok(a)
-                };
-            }
-            let a = eval(l, env, locals, host)?;
-            let b = eval(r, env, locals, host)?;
-            // Asked outright whether there is a value: `note == none`.
-            let asks_none = |x: &Expr| match x {
-                Expr::Lit(Value::Null) => true,
-                Expr::Var(n) => n == "none" && env.get(n, locals).is_none(),
-                _ => false,
-            };
-            if (*op == "==" || *op == "!=") && (asks_none(l) || asks_none(r)) {
-                let none = a.is_null() && b.is_null();
-                return Ok(Value::Bool(if *op == "==" { none } else { !none }));
-            }
-            match *op {
-                // Two values that do not exist are not "equal": a misspelt
-                // field on both sides must not make a check pass.
-                "==" | "!=" if a.is_null() || b.is_null() => {
-                    return Err(
-                        "one side of the comparison has no value (a field that does not exist?)"
-                            .into(),
-                    )
-                }
-                "==" => Value::Bool(same(&a, &b, env.file)),
-                "!=" => Value::Bool(!same(&a, &b, env.file)),
-                // Two lists put end to end.
-                "+" if a.is_array() && b.is_array() => {
-                    let mut all = a.as_array().cloned().unwrap_or_default();
-                    all.extend(b.as_array().cloned().unwrap_or_default());
-                    Value::Array(all)
-                }
-                "+" if a.is_string() || b.is_string() => Value::String(text(&a) + &text(&b)),
-                // Whole numbers: `7 / 2` is 3, and `7 % 2` is what is left, 1.
-                "/" | "%" => {
-                    let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) else {
-                        return Err(format!("`{op}` takes whole numbers, not {a} and {b}"));
-                    };
-                    if y == 0 {
-                        return Err(format!("{x} {op} 0: nothing can be divided by zero"));
-                    }
-                    Value::from(
-                        if *op == "/" {
-                            x.checked_div(y)
-                        } else {
-                            x.checked_rem(y)
-                        }
-                        .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
-                    )
-                }
-                "+" | "-" | "*" => {
-                    if let (Some(x), Some(y)) = (a.as_i64(), b.as_i64()) {
-                        Value::from(
-                            match *op {
-                                "+" => x.checked_add(y),
-                                "-" => x.checked_sub(y),
-                                _ => x.checked_mul(y),
-                            }
-                            .ok_or_else(|| format!("{x} {op} {y} is too large a number"))?,
-                        )
-                    } else {
-                        let (x, y) = (number(&a)?, number(&b)?);
-                        Value::from(match *op {
-                            "+" => x + y,
-                            "-" => x - y,
-                            _ => x * y,
-                        })
-                    }
-                }
-                _ => {
-                    let (x, y) = (
-                        number(&a).map_err(|m| format!("cannot compare: {m}"))?,
-                        number(&b).map_err(|m| format!("cannot compare: {m}"))?,
-                    );
-                    Value::Bool(match *op {
-                        ">=" => x >= y,
-                        "<=" => x <= y,
-                        ">" => x > y,
-                        _ => x < y,
-                    })
-                }
             }
         }
         Expr::Call(o, method, args) => {
@@ -1242,6 +1111,8 @@ pub fn eval(
                 }
             }
         }
+        // What the stack plays itself.
+        other => return crate::stackless::run(other, env, locals, host),
     })
 }
 

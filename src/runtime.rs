@@ -563,6 +563,8 @@ pub struct Runtime<'a, 'h> {
     /// Model turns begun and not yet on record, across everything running
     /// side by side: with them the policy's count of turns is exact.
     flying: Arc<AtomicI64>,
+    /// The default count of model turns holds: see `TURNS_DEFAULT`.
+    default_turns: bool,
     /// What names this run in the keys of its tool calls.
     /// Where the team's figures live, and what they were when the run began.
     board: Option<Arc<dyn crate::board::Board + 'a>>,
@@ -653,6 +655,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_turns: vec![],
             till: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
+            default_turns: !file
+                .policy
+                .iter()
+                .any(|p| matches!(p, Policy::LimitTurns(..)))
+                && endless_spending(file),
             board: None,
             board_at_start: Default::default(),
             run_id: String::new(),
@@ -794,6 +801,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             budgets: self.budgets.clone(),
             till: self.till.clone(),
             flying: self.flying.clone(),
+            default_turns: self.default_turns,
             board: self.board.clone(),
             board_at_start: self.board_at_start.clone(),
             run_id: self.run_id.clone(),
@@ -1168,7 +1176,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             scopes: &self.scopes,
             agents: &self.bound_values,
         };
-        expr::eval(e, &env, &mut Vec::new(), self.host)
+        if self.winding {
+            return expr::eval(e, &env, &mut Vec::new(), self.host);
+        }
+        // A computation that goes on for long looks for the word to stop.
+        crate::stackless::halting(&self.halt, || {
+            expr::eval(e, &env, &mut Vec::new(), self.host)
+        })
     }
 
     /// Evaluates an `ensure`. A `check tool(...)` in it is a tool call like
@@ -1218,7 +1232,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     fn ev(&mut self, e: &Expr) -> R<Value> {
-        self.eval(e).map_err(Stop::Failed)
+        self.eval(e).map_err(|m| {
+            if crate::stackless::was_halted(&m) {
+                Stop::Cancelled
+            } else {
+                Stop::Failed(m)
+            }
+        })
     }
 
     /// Whether the task's goal says itself where its checks are told
@@ -2425,7 +2445,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     };
                     // What the round before left, read with `previous(name)`.
                     let mut left = HashMap::new();
-                    for round in 0..r.max.max(0) as usize {
+                    // The rounds it may take: what `up to` says, or, for a
+                    // loop with no ceiling of its own, the policy's.
+                    let (ceiling, of) = self.round_ceiling(r);
+                    // A loop with no ceiling is told the last rounds only: a
+                    // thousandth round is not shown the first nine hundred.
+                    let mut dropped = 0usize;
+                    for round in 0..ceiling {
+                        self.stop_here()?;
                         let mut scope = carry(&left);
                         scope.insert("round".to_string(), json!(round + 1));
                         self.scopes.push(scope);
@@ -2433,23 +2460,24 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         // An agent cannot aim at a condition it was never shown.
                         let mut note = if measures.is_empty() {
                             format!(
-                                "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {} of {}.",
+                                "Your result must make this hold: {}. This step is repeated until this holds: {}. This is round {}{of}.",
                                 r.src,
                                 r.src,
                                 round + 1,
-                                r.max
                             )
                         } else {
                             format!(
-                                "What you hand in is then measured ({}), and this step is repeated until this holds: {}. This is round {} of {}.",
+                                "What you hand in is then measured ({}), and this step is repeated until this holds: {}. This is round {}{of}.",
                                 measures.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", "),
                                 r.src,
                                 round + 1,
-                                r.max
                             )
                         };
                         if !tried.is_empty() {
                             note.push_str(" No round so far met it. They produced:");
+                            if dropped > 0 {
+                                note.push_str(&format!("\n- (the {dropped} rounds before these are not shown)"));
+                            }
                             for t in &tried {
                                 note.push_str(&format!("\n- {}", expr::one_line(t)));
                             }
@@ -2504,7 +2532,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             path,
                             "repeat.round",
                             key,
-                            json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": r.max, "met": met}),
+                            json!({"seq": r.seq, "def": r.def, "round": round + 1, "of": if r.unbounded { Value::Null } else { json!(r.max) }, "met": met}),
                         );
                         if let Some(v) = out.into_iter().last() {
                             last = v;
@@ -2514,15 +2542,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             round + 1,
                             expr::short(&last, 300)
                         ));
+                        if r.unbounded && tried.len() > 8 {
+                            tried.remove(0);
+                            dropped += 1;
+                        }
                         if met {
                             break;
                         }
                     }
                     if !met {
-                        return Err(Stop::Failed(format!(
-                            "after {} round(s), still not: {}",
-                            r.max, r.src
-                        )));
+                        return Err(Stop::Failed(if r.unbounded {
+                            self.rounds_spent(r, ceiling)
+                        } else {
+                            format!("after {} round(s), still not: {}", r.max, r.src)
+                        }));
                     }
                     if let Some(b) = &r.bind {
                         self.bind(b, last);
@@ -4769,9 +4802,56 @@ impl<'a, 'h> Runtime<'a, 'h> {
         })
     }
 
+    /// How many rounds a `repeat` may take, and what to say of them in
+    /// " of N": what its `up to` says; with none, the policy's `limit
+    /// rounds`; with none of that, a ceiling for what the loop does. A loop
+    /// that reaches a model, a tool or a person spends something each round:
+    /// it gets a thousand. One that only computes gets a million.
+    fn round_ceiling(&self, r: &Repeat) -> (usize, String) {
+        if !r.unbounded {
+            return (r.max.max(0) as usize, format!(" of {}", r.max));
+        }
+        let n = match self.file.run_limit(RunLimit::Rounds) {
+            Some(Some(n)) => n.max(1) as usize,
+            Some(None) => usize::MAX,
+            None if spends(&r.steps) => ROUNDS_SPENDING,
+            None => ROUNDS_COMPUTING,
+        };
+        (n, String::new())
+    }
+
+    /// Why a loop with no ceiling of its own stopped: which limit it hit,
+    /// and how to say another.
+    fn rounds_spent(&self, r: &Repeat, ceiling: usize) -> String {
+        let (default, what) = if spends(&r.steps) {
+            (ROUNDS_SPENDING, "calls a model, a tool or a person")
+        } else {
+            (ROUNDS_COMPUTING, "only computes")
+        };
+        let said = if self.file.run_limit(RunLimit::Rounds).is_some() {
+            "the policy's `limit rounds`".to_string()
+        } else {
+            format!("the default `limit rounds` for a loop that {what}")
+        };
+        format!(
+            "`repeat until {}` went {ceiling} rounds and still did not hold: that is {said} (the default is {default}; `limit rounds N` in the policy raises it, `limit rounds unlimited` lifts it)",
+            r.src
+        )
+    }
+
     /// The policy's limits on a whole run, looked at before each model turn.
     /// A turn already begun is not cut: the run stops before the next one.
     fn over_limit(&self) -> Option<String> {
+        // A program with a loop that has no ceiling and spends on each round
+        // is held to a count of model turns where the policy sets none:
+        // what it may spend is bounded by something, always.
+        if self.default_turns
+            && self.journal.spent("").0 + self.flying.load(Ordering::SeqCst) >= TURNS_DEFAULT
+        {
+            return Some(format!(
+                "the program has a `repeat until` with no `up to` that calls a model, and its policy sets no `limit turns`: the default is {TURNS_DEFAULT} model turns per run (`limit turns N` raises it)"
+            ));
+        }
         for rule in &self.file.policy {
             match rule {
                 Policy::LimitTurns(most, _)
@@ -6049,6 +6129,39 @@ fn too_long(
 
 /// The scope a round or an item begins with: what the one before left, each
 /// under the name `previous(name)` reads.
+/// The model turns a run may take when its program has a `repeat until` with
+/// no `up to` that spends, and its policy has no `limit turns` of its own.
+const TURNS_DEFAULT: i64 = 1_000;
+
+/// Whether a program holds a loop with no ceiling that spends each round.
+fn endless_spending(file: &File) -> bool {
+    fn within(steps: &[Step]) -> bool {
+        steps.iter().any(|s| match s {
+            Step::Repeat(r) if r.unbounded && spends(&r.steps) => true,
+            Step::Workflow(w) => within(&w.body.steps),
+            other => other.blocks().iter().any(|b| within(b)),
+        })
+    }
+    file.workflows.iter().any(|w| within(&w.body.steps))
+}
+
+/// The rounds a `repeat until` with no `up to` may take when the policy does
+/// not say: a loop that reaches a model, a tool or a person, and a loop that
+/// only computes.
+const ROUNDS_SPENDING: usize = 1_000;
+const ROUNDS_COMPUTING: usize = 1_000_000;
+
+/// Whether a loop's steps spend something outside the run each time round:
+/// a task (a model), a workflow run, a tool call, a question to a person,
+/// a signal.
+fn spends(steps: &[Step]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Task(_) | Step::Workflow(_) | Step::Run(_) | Step::Ask(_) | Step::Call(_) => true,
+        Step::Emit(_) => true,
+        other => other.blocks().iter().any(|b| spends(b)),
+    })
+}
+
 fn carry(left: &HashMap<String, Value>) -> HashMap<String, Value> {
     left.iter()
         .filter(|(k, _)| !k.starts_with('\u{0}'))

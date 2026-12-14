@@ -2121,10 +2121,17 @@ of a body that is one line.
 - **It is typed at both ends.** What it takes and what it gives are checked
   where it is declared and where it is called. Inputs are given in order or
   by name (`price(kind, count: 3)`), and one with a default may be left out.
-- **It may call itself**, and two may call each other. A call that goes 48
-  deep without giving a value fails the run there and says which `fn`: one
-  that calls itself must get nearer its end each time. The depth is the same
-  wherever the run is played.
+- **It may call itself**, and two may call each other, to any depth the
+  program allows (§6, *Computing without a bound*). A call that is the last
+  thing an `fn` does (`else { count(n - 1, acc + 1) }`) replaces the call it
+  is in and costs no depth, so a loop written so runs as long as it must
+  in no room at all. A call something is done with afterwards (`1 + fact(n -
+  1)`) stays open until it gives its value, and the open ones are counted:
+  `limit depth` (250 000 unless the policy says more) stops the run at the
+  call that goes past it and says which `fn`. The calls are played on a stack
+  the engine keeps in memory, not on the thread's, so the depth a run reaches
+  is the same on every machine and in every thread, and never ends the
+  process.
 - **It may give an agent** (`-> Agent`): the compiler follows every agent it
   could give, through the `fn`s it calls, and asks of each what it asks of an
   agent named in the open (§2). Where an agent works (`by:`, `agent:`), give
@@ -2439,8 +2446,8 @@ long as a value of it can end somewhere: through another shape of the enum
 (`Leaf`), a part that may be none, or a list, which may be empty. `type A {
 a: A }` is refused: every value of it would hold another.
 
-It is walked by an `fn` or a method that calls itself, which stops 48 calls
-deep (above). What an agent hands in and what comes from outside is held to
+It is walked by an `fn` or a method that calls itself, as deep as `limit
+depth` allows (above). What an agent hands in and what comes from outside is held to
 the type however deep it goes. The description given to a model and by an
 endpoint writes the type out two levels down and then says in words that the
 same form goes on: a model is told the shape, and its answer is checked
@@ -2577,6 +2584,27 @@ parallel {
   }
   ```
 
+- **`repeat until …`**: the same, with no `up to`. The condition is read at
+  the end of each round, and the loop ends the first time it holds: after
+  one round, after a thousand, after as many as the data asks for.
+
+  ```
+  reached = repeat until n == 1 {
+    let n = collatz(previous(n) ?? start)     // `previous(n)` is none the first time
+    yield n
+  }
+  ```
+
+  What carries a value from one round to the next is `previous(name)`, and
+  what a round leaves behind is what it `yield`s. A loop with no `up to` is
+  still held, by the policy and not by the loop: `limit rounds` (§8) says how
+  many rounds it may take, and when it still has not ended after them the
+  workflow fails and says which limit it reached. The default is 1 000 rounds
+  for a loop that calls a model, a tool or a person, and 1 000 000 for one
+  that only computes; a program that means to go on says `limit rounds N` or
+  `limit rounds unlimited`. A task in such a loop is told the last eight
+  rounds, and how many came before them, not all of them.
+
 - **A loop inside a loop.** A `repeat` may hold a `repeat`, and a `for` a
   `for`, either way round. Inside the inner `repeat`, `round` counts its own
   rounds; `let pass = round` before it keeps the outer one. A value of the
@@ -2613,8 +2641,87 @@ parallel {
   return made.last ?? text
   ```
 
-There is no `while`, and a workflow does not run itself: the plan stays
-finite. An `fn` may call itself, since it adds nothing to the plan (§5).
+There is no `while`: a loop has no variable to change, so the only thing a
+`while` could read is what never changes. `repeat until` over a value carried
+with `previous` is a `while` that can end, and an `fn` that calls itself is a
+loop in pure code. A workflow does not run itself, directly or through
+another: its plan, with an address for every step, is made when the program
+is compiled, and a run is the walk along it. What a recursive workflow would
+do, a `repeat until` or an `fn` does, in the plan as it is.
+
+### Computing without a bound
+
+Spina is Turing complete. It has what is needed and nothing more: a value
+that can grow without end (a list, a text, an `enum` that holds itself), a
+choice (`if`, `match`), and a step that may be repeated as often as the data
+says, written as an `fn` that calls itself or as a `repeat until` with no
+`up to`. `examples/universal` is a Brainfuck interpreter and a machine of
+counters written in the language and played on programs given as input, and
+`tests/turing.rs` plays them, an Ackermann function, a recursion a hundred
+thousand calls deep on a thread with a stack of 512 KB, and loops that end on
+a condition no one could read from the program. Like every language that is
+run on a machine, it is Turing complete up to what the machine has: a whole
+number is 64 bits and a result too large for it is an error, not a wrap (a
+tape of unbounded cells is a chain of `Cell`s, not a counter), and memory
+is what the process is given.
+
+What a run may do is still limited, for the reasons the old bounds
+stood for, and each limit says so when it is reached:
+
+| Limit | What it counts | Default | Raised or lifted by |
+|---|---|---|---|
+| `limit steps` | the expressions one evaluation works out (a `let`, a condition, a goal's text, an `ensure`) | 200 000 000 | `limit steps N`, `limit steps unlimited` |
+| `limit depth` | the calls of `fn`s open at once, a call in tail position not counted | 250 000 | `limit depth N`, `limit depth unlimited` |
+| nesting | an `fn` that calls itself through a method's own argument (`xs.map(x => f(x))`) is played by the engine's recursion | 200, fixed | write the recursion outside the method's arguments |
+| `limit rounds` | the rounds of one `repeat until` with no `up to` | 1 000 if its steps call a model, a tool or a person; 1 000 000 if they only compute | `limit rounds N`, `limit rounds unlimited` |
+| `up to N` | the rounds of one `repeat up to N until` | what it says | its own number |
+| `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
+| `limit money` | what a run spends | none | `limit money "2.00" USD` |
+| `budget` | credits and time of one workflow | none | the workflow's own `budget` |
+| a stop | the owner telling the run to stop | | `spina cancel` (§11) |
+
+All of them but the money and the clock are counts of what the *program* does,
+not of what the machine has: the same program given the same inputs reaches
+the same limit at the same call on a laptop, a server and a thread with a small
+stack, and a run played again from its journal is held to the same ones. A
+limit is not a failure of the language but of the program: it is written in
+the policy, which says what a run is allowed, and a policy that says `limit
+steps unlimited` and `limit depth unlimited` allows everything a machine can
+do. The two reasons they are on by default are that a program that was meant
+to end and does not must not hold a server or a bill for ever, and that what
+cannot be told in advance (whether a program ends is not decidable) can still
+be bounded in what it costs.
+
+*Pure code.* `fn`s, `rule`s and every expression write nothing to the
+journal: a computation of a hundred million steps leaves the same single line
+that one of ten does, and a run played again computes it again, to the same
+value, since it reads nothing but its inputs. A computation that goes on is
+stopped from outside like any step (the word is looked for every 65 536
+steps), and the run ends `cancelled`.
+
+*Loops in a workflow.* Every round of a `repeat until` is on the journal: one
+`repeat.round` event with its number and whether the condition held (and no
+`of`, since no ceiling was written), then what the round's own steps write.
+A round that only computes writes that one line, some 150 bytes; a loop of a
+million rounds is a journal of a hundred and fifty megabytes, which is
+what the default ceiling allows and no more. A run resumed (after a wait for a
+person, a crash, a stop) walks the loop again from its first round: each round
+already on record gives its verdict back instead of working it out, and the
+first that is not on record is played. The time to resume grows with the
+rounds there were, not with the work they did. The journal is not compacted,
+on purpose: it is the proof that every step of the plan was played, and a
+journal with rounds folded together could not be audited round by round. What
+a program does when a loop is long and wants no record of each round is
+to put the work in an `fn` (one value out, nothing written) and loop outside
+it, or to `spawn` a run for each batch.
+
+*What the compiler says.* It accepts every program that can be read. It
+warns of `until false` on a loop with no `up to` (`constant`: only a
+`return`, a `fail` or the limit ends it), and hints (`unbounded`) at a loop
+with no `up to` that calls a model, a tool or a person in a program whose
+policy says nothing of `limit rounds`, `limit turns` or `limit money` and
+whose workflow has no `budget`: the engine holds it to a thousand rounds and a
+thousand turns, and the hint says where to say another number.
 
 ### Large texts
 
@@ -2898,6 +3005,9 @@ policy {
   limit turns 300                                        // model turns per run
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
+  limit rounds 5000                                      // a `repeat until` with no `up to`
+  limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
+  limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
 }
 ```
@@ -2913,6 +3023,7 @@ policy {
   at most 300 turns
   at most 2.00 USD
   at most 20.00 USD per day
+  at most 5000 rounds
   only verified tools
 }
 ```
@@ -2966,6 +3077,15 @@ imported add their lines to it.
   then under way.
   The run fails, says why, and tells those who decide. Money can only be
   limited if it is counted: every agent needs a `price` in that currency.
+
+- **`limit rounds`**, **`limit steps`**, **`limit depth`** are what makes
+  computing without a bound safe to leave running: the rounds of a `repeat
+  until` with no `up to`, the expressions one evaluation works out, the calls
+  of an `fn` open at once. Each takes a number or `unlimited`, and the run
+  that reaches one fails there and says which (§6, *Computing without a
+  bound*, has the defaults and the reasons). A program with a `repeat until`
+  with no `up to` that calls a model, and no `limit turns` of its own, is held
+  to 1 000 turns per run.
 
 What is spent is read from the journal, so a limit holds across resumes. A
 spawned or scheduled run is a run of its own, with its own count. `limit
@@ -3758,7 +3878,8 @@ An application that embeds the engine gives it a `Stopper` and calls
 
 At compile time each step gets a stable address (`1.2.1[3].2`), and each block
 (`for`, `if`, `repeat`, a workflow's own `ensure`) a number within its
-workflow. The program has a fingerprint; a run carries it and refuses to resume
+workflow. The address of a step inside a round is the round's: `[3]` is the
+fourth, whether the loop had an `up to` or not. The program has a fingerprint; a run carries it and refuses to resume
 under another: it finishes on the plan it started with.
 
 ### The proof that everything was played
@@ -4161,6 +4282,7 @@ characters of the line it is about.
 | hint | `undescribed` | an endpoint with no `describe` |
 | hint | `untested` | a workflow no test plays, alone or through another; a program with no test |
 | hint | `unsaid-rounds` | a task in a `repeat` that is told the rounds by the engine, where its goal could say so with `{rounds}` (§11) |
+| hint | `unbounded` | a `repeat until` with no `up to` that calls a model, a tool or a person, where the program says no `limit rounds`, `limit turns` or `limit money` (§6) |
 
 A name that begins with `_` is never said to be unused. An error's code is
 the pass that spoke; when one pass refuses a program, the later ones are
@@ -4531,11 +4653,24 @@ What the files rest on:
   types 24 deep at most. A value at the level of the file is an `fn` that
   takes nothing. An `fn` is not named directly where an agent works; give
   what it gives a name first.
+- **Computing without a bound** (§6) is Turing complete with these costs. A
+  name read is a copy of its value, so an `fn` that hands a long list to
+  itself pays its length at each call: a walk down a list of ten thousand
+  items is a hundred million item-copies, and a chain (`enum Cells`) or a
+  counter is the better shape for a loop that goes long. An `fn` that calls
+  itself *through a method's own argument* (`.map(x => f(x))`, `.at(f(n))`)
+  is played by the engine's recursion and stops at 200 deep, whatever the
+  policy says; one that calls itself in a plain call, an operator, an `if`,
+  a `match`, a list, a record, a shape or a text with a value in it is not
+  held to that. The journal of a loop with many rounds is not compacted
+  (one line a round, kept for the audit), and a run resumed walks it again
+  from the first round. `repeat until` has no `while` beside it, and no
+  workflow may run itself.
 - **A tuple** holds two values or more, and no agent. In an arm, a part that
   may be none is not known to be there because an arm above took `none`:
   read it with `?.` or name the rest with a `match` of its own.
 - **A type that holds itself** is described to a model two levels down, then
-  in words; an `fn` that walks it stops 48 calls deep.
+  in words.
 - **What may be none** is known to be there by the way the question was
   written: `pick(leads, 1 + 1)` is not known from a question asked of
   `pick(leads, 2)`. Two values that may both be none are not

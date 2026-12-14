@@ -557,8 +557,13 @@ told what: `(false, false)`.
 
 **Steps that need no model** (SPEC §6). `call` uses a tool directly, with no
 model turn spent. `let`, `if`/`else if`, `for`, `repeat up to N until`,
-`parallel { }`, `say`, `wait` and `fail` are ordinary control flow, and
-workflows nest: `run` plays another workflow as one step.
+`repeat until` (no ceiling of its own: the policy's `limit rounds` stands
+over it), `parallel { }`, `say`, `wait` and `fail` are ordinary control
+flow, and workflows nest: `run` plays another workflow as one step. An `fn`
+may call itself as deep as the policy allows (a call that comes last costs
+no depth): the language is Turing complete, and `examples/universal` runs a
+Brainfuck interpreter written in it. What a run may still spend is in the
+policy (SPEC §6, *Computing without a bound*).
 
 ```
 call find_contact(email: email) -> who: Contact

@@ -54,6 +54,7 @@ pub const CODES: &[(&str, &str)] = &[
     ("internal", "the analyzer itself failed on this program"),
     ("unused", "something is declared or named and never used"),
     ("constant", "a condition that is always the same"),
+    ("unbounded", "a loop with no `up to` that spends, and no limit said"),
     ("secret", "what looks like a key, written in the program"),
     ("open-door", "an endpoint anyone may call, with no limit"),
     ("clear-text", "a key sent over plain http"),
@@ -953,6 +954,12 @@ fn lints(f: &ast::File, report: &mut Report) {
                         ),
                     ));
                 }
+                Step::Repeat(r) if r.unbounded && r.src.trim() == "false" => {
+                    found.push((
+                        r.line,
+                        "`until false` never holds: only a `return`, a `fail` or the policy's `limit rounds` ends this loop".to_string(),
+                    ));
+                }
                 Step::Repeat(r) if constant(&r.until) => {
                     found.push((
                         r.line,
@@ -1059,6 +1066,63 @@ fn lints(f: &ast::File, report: &mut Report) {
                         t.name
                     ),
                 ));
+            }
+        }
+    }
+
+    // A loop with no `up to` that calls a model, a tool or a person is held
+    // by the engine to a thousand rounds and a thousand model turns, unless
+    // the program says more. Said once, where the program says nothing of it.
+    let said_limit = f.policy.iter().any(|p| {
+        matches!(
+            p,
+            ast::Policy::LimitTurns(..)
+                | ast::Policy::LimitMoney(..)
+                | ast::Policy::LimitRun(ast::RunLimit::Rounds, ..)
+        )
+    });
+    if !said_limit {
+        fn open<'a>(steps: &'a [ast::Step], out: &mut Vec<&'a ast::Repeat>) {
+            for s in steps {
+                match s {
+                    ast::Step::Repeat(r) => {
+                        if r.unbounded {
+                            out.push(r);
+                        }
+                        open(&r.steps, out);
+                    }
+                    ast::Step::Workflow(w) => open(&w.body.steps, out),
+                    other => {
+                        for b in other.blocks() {
+                            open(b, out);
+                        }
+                    }
+                }
+            }
+        }
+        fn spends(steps: &[ast::Step]) -> bool {
+            steps.iter().any(|s| match s {
+                ast::Step::Task(_)
+                | ast::Step::Workflow(_)
+                | ast::Step::Run(_)
+                | ast::Step::Ask(_)
+                | ast::Step::Call(_) => true,
+                other => other.blocks().iter().any(|b| spends(b)),
+            })
+        }
+        for w in f.workflows.iter().filter(|w| !w.from_task) {
+            let mut all = vec![];
+            open(&w.body.steps, &mut all);
+            for r in all {
+                if spends(&r.steps) && w.body.budget.is_none() {
+                    out.push((
+                        r.line,
+                        None,
+                        Severity::Hint,
+                        "unbounded",
+                        "this `repeat until` has no `up to` and calls a model, a tool or a person: the engine stops it at 1000 rounds and 1000 model turns; say what you want with `limit rounds`, `limit turns` or `limit money` in the policy, or `up to` here".to_string(),
+                    ));
+                }
             }
         }
     }

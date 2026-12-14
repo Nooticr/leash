@@ -578,6 +578,14 @@ impl<'a> Checker<'a> {
                         self.err(*line, "policy: a run needs at least one turn".into());
                     }
                 }
+                Policy::LimitRun(which, n, line) => {
+                    if n.is_some_and(|n| n < 1) {
+                        self.err(
+                            *line,
+                            format!("policy: `limit {}` is at least 1, or `unlimited`", which.word()),
+                        );
+                    }
+                }
                 Policy::LimitMoney(_, currency, _, _, line) => {
                     let priced: Vec<&str> = self
                         .f
@@ -3038,7 +3046,7 @@ impl<'a> Checker<'a> {
                     }
                 }
                 Step::Repeat(r) => {
-                    if r.max < 1 {
+                    if !r.unbounded && r.max < 1 {
                         self.err(r.line, "`repeat up to` needs at least 1 round".into());
                     }
                     // `round` is the loop's own counter: a value of that name

@@ -825,6 +825,10 @@ pub enum Policy {
     /// `limit money "2.00" USD`: millionths of the currency, per run; or,
     /// with `per day`, for every run of the program together, each day.
     LimitMoney(i64, String, String, bool, usize),
+    /// `limit steps 50000000`, `limit depth 200000`, `limit rounds 5000`
+    /// (or `unlimited`): how far a computation may go before the run says
+    /// it will not end. `None` lifts the limit.
+    LimitRun(RunLimit, Option<i64>, usize),
     /// `tools verified only`: every tool the program lets in has a contract,
     /// a test that calls it and, on an MCP server, an entry in `tools.lock`.
     VerifiedOnly(usize),
@@ -834,6 +838,26 @@ pub enum Policy {
     /// `redact emails, cards after 7d`: a finished run's journal no longer
     /// holds these kinds of personal data once it is this old.
     Redact(Vec<String>, String, usize),
+}
+
+/// What a program may raise, or lift, to let a computation go on: the steps
+/// of one evaluation, the calls of an `fn` open at once, the rounds of a
+/// loop with no `up to`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunLimit {
+    Steps,
+    Depth,
+    Rounds,
+}
+
+impl RunLimit {
+    pub fn word(self) -> &'static str {
+        match self {
+            RunLimit::Steps => "steps",
+            RunLimit::Depth => "depth",
+            RunLimit::Rounds => "rounds",
+        }
+    }
 }
 
 /// Whether a tool's full name (`set.tool`) is one a pattern speaks of.
@@ -1070,12 +1094,15 @@ pub struct IfStep {
     pub def_else: u32,
 }
 
-/// `repeat up to N until condition { ... }`: a loop with a ceiling, so the
-/// plan stays finite.
+/// `repeat up to N until condition { ... }`: a loop with a ceiling written
+/// in it; `repeat until condition { ... }` has none of its own, and the
+/// policy's `limit rounds` stands over it.
 #[derive(Debug, Clone)]
 pub struct Repeat {
     pub bind: Option<String>,
+    /// The rounds `up to` allows: 0 when the loop says none (`unbounded`).
     pub max: i64,
+    pub unbounded: bool,
     pub until: Expr,
     pub src: String,
     pub steps: Vec<Step>,
@@ -1726,6 +1753,15 @@ impl File {
             .or_else(|| {
                 (name == "calc" || name == "spina.calc").then(crate::builtin::calc_contract)
             })
+    }
+    /// What the policy says of a limit on computing: `Some(Some(n))` a
+    /// limit of its own, `Some(None)` no limit, `None` it says nothing and
+    /// the engine's default stands.
+    pub fn run_limit(&self, which: RunLimit) -> Option<Option<i64>> {
+        self.policy.iter().rev().find_map(|r| match r {
+            Policy::LimitRun(w, n, _) if *w == which => Some(*n),
+            _ => None,
+        })
     }
     pub fn verified_only(&self) -> bool {
         self.policy

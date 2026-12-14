@@ -500,6 +500,9 @@ type Kind = "billing" | "bug"
 enum Outcome { Sent(to: Text, at: Int)  Bounced(reason: Text, retry: Bool?)  Skipped }
 type Report { outcome: Outcome, note: Text?, kinds: List<Kind> }
 
+// Two `fn`s that call each other at the end of each: a loop with no way out,
+// stopped by the policy's step limit (the default would take a minute).
+policy { limit steps 200000 }
 fn loop_a(n: Int) -> Int = loop_b(n)
 fn loop_b(n: Int) -> Int = loop_a(n)
 fn down(n: Int) -> Int = if n <= 0 { 0 } else { 1 + down(n - 1) }
