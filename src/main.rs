@@ -90,6 +90,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
   leash fmt    <file-or-dir> [--check yes]   one layout for every program
+  leash --version                        the version, and the commit and date it was built from
 
 Keys and addresses kept in variables come from the environment, from a `.env`
 beside the program (lines of NAME=value), or from --env-file FILE, which wins
@@ -160,6 +161,11 @@ fn known_flag(name: &str) -> bool {
 
 fn real_main() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `leash --version`, `leash -V`: which build this is.
+    if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {
+        println!("{}", env!("LEASH_VERSION_LINE"));
+        return 0;
+    }
     let mut pos = vec![];
     let mut flags = HashMap::new();
     let mut i = 0;
