@@ -223,9 +223,11 @@ pub fn serve_workspace(
         );
         start_member(server, addr);
     }
+    let exposes = built.iter().any(|(_, s)| !endpoint::all(&s.program.file).is_empty());
     let front = Arc::new(Front {
         members: built,
         org,
+        exposes,
     });
     for stream in listener.incoming().flatten() {
         let front = front.clone();
@@ -240,6 +242,9 @@ pub fn serve_workspace(
 struct Front {
     members: Vec<(String, Arc<Server>)>,
     org: Value,
+    /// Some member has a door to the outside: with no token, the organization's
+    /// own routes then answer only on this machine.
+    exposes: bool,
 }
 
 impl Front {
@@ -301,7 +306,15 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
             &json!({"contract": endpoint::CONTRACT, "endpoints": list}),
         );
     }
-    if !own_ok(first, &req) {
+    let own = match &first.token {
+        Some(t) => req
+            .token
+            .as_deref()
+            .is_some_and(|x| endpoint::same_token(x, t)),
+        None if !front.exposes => open_route_ok(first, &req),
+        None => from_here(&req),
+    };
+    if !own {
         let why = if first.token.is_some() {
             "missing or wrong bearer token"
         } else {
