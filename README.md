@@ -41,7 +41,7 @@ The script downloads the binary of your system from the
 [latest release](https://github.com/nooticr/leash/releases/latest), checks its
 SHA-256, puts it in `~/.leash/bin` and adds that folder to your `PATH`
 (`--no-modify-path` to skip). From source: `cargo install --path .`. See
-[Install](https://nooticr.github.io/leash/docs/install.html) for the options.
+[Install](https://nooticr.github.io/leash/book/ch01-01-installation.html) for the options.
 
 ```bash
 leash --version
@@ -79,7 +79,7 @@ After two more refusals the owner is told. Nothing ends in silence.
 
 `leash check` shows what the compiler refuses, `leash plan` the fixed plan, and
 `leash test` plays the program's tests with scripted answers in place of the model.
-A [first workflow](https://nooticr.github.io/leash/docs/first-workflow.html) walks
+A [first workflow](https://nooticr.github.io/leash/book/ch02-00-support-desk.html) walks
 through all of it with real output.
 
 ## Key ideas
