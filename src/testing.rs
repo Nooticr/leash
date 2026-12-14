@@ -358,7 +358,6 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
     Value::Object(scope)
 }
 
-/// `prospection/prepare/one_contact[3]/write` -> `write`
 /// A step's address as numbers, so `1.2[2].3` comes after `1.2[1].3` and
 /// `1.10` after `1.9`.
 fn plan_order(addr: &str) -> Vec<u64> {
@@ -411,6 +410,7 @@ fn set_rule(
     .map_err(|m| format!("{said}: {m}"))
 }
 
+/// `prospection/prepare/one_contact[3]/write` -> `write`
 pub(crate) fn step_name(path: &str) -> &str {
     let last = path.rsplit('/').next().unwrap_or(path);
     last.split('[').next().unwrap_or(last)
