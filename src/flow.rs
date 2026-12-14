@@ -316,6 +316,7 @@ impl<'f> Walk<'f> {
                 | Step::Say(_)
                 | Step::Wait(_)
                 | Step::Fail(..)
+                | Step::Keep(_)
                 | Step::Post(_) => {}
             }
         }

@@ -438,7 +438,15 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 .iter()
                 .map(|m| (m.name.clone(), Some(m.ty.clone())))
         }));
+        for n in &w.body.notes {
+            globals.insert(n.name.clone(), Some(n.ty.clone()));
+        }
         let mut scopes: Scopes = vec![globals, HashMap::new()];
+        for n in &w.body.notes {
+            t.member(&n.default, &Some(n.ty.clone()), n.line);
+            let got = t.expr(&n.default, &scopes, &mut vec![], n.line);
+            t.fits(&got, &n.ty, n.line, &format!("what note `{}` is before it is written", n.name));
+        }
         // What a schedule gives the run it begins is of the inputs' types.
         for s in &w.body.schedules {
             for (name, value) in &s.inputs {
@@ -4029,6 +4037,98 @@ impl<'a> Typer<'a> {
                         );
                     }
                 }
+                Step::Keep(k) => {
+                    use crate::ast::{KeepOp, Until};
+                    let text = Some(Type::Text);
+                    match &k.op {
+                        KeepOp::Note {
+                            name, value, add, ..
+                        } => {
+                            let decl = self
+                                .f
+                                .workflow(wf)
+                                .and_then(|w| w.body.notes.iter().find(|n| &n.name == name));
+                            if let Some(d) = decl {
+                                self.member(value, &Some(d.ty.clone()), k.line);
+                                let got = self.expr(value, scopes, &mut vec![], k.line);
+                                let want = match (&d.ty, add) {
+                                    // `+=` on a list adds an item or a list.
+                                    (Type::List(inner), true)
+                                        if got
+                                            .as_ref()
+                                            .is_some_and(|g| !matches!(g, Type::List(_))) =>
+                                    {
+                                        (**inner).clone()
+                                    }
+                                    (t, _) => t.clone(),
+                                };
+                                self.fits(
+                                    &got,
+                                    &want,
+                                    k.line,
+                                    &format!("what is written to note `{name}`"),
+                                );
+                            }
+                        }
+                        KeepOp::Put {
+                            queue,
+                            item,
+                            reason,
+                            ..
+                        }
+                        | KeepOp::Close {
+                            queue,
+                            item,
+                            reason,
+                            ..
+                        } => {
+                            if let Some(q) = self.f.queue(queue) {
+                                self.member(item, &Some(q.ty.clone()), k.line);
+                                let got = self.expr(item, scopes, &mut vec![], k.line);
+                                // An item taken from the queue is an item.
+                                if got != Some(Type::Named(q.item_type())) {
+                                    self.fits(
+                                        &got,
+                                        &q.ty,
+                                        k.line,
+                                        &format!("what `{}` is given", k.label()),
+                                    );
+                                }
+                            }
+                            if let Some(r) = reason {
+                                let got = self.expr(r, scopes, &mut vec![], k.line);
+                                self.fits(&got, &Type::Text, k.line, "a reason");
+                            }
+                            match until_of(&k.op) {
+                                Some(Until::At(e)) => {
+                                    let got = self.expr(e, scopes, &mut vec![], k.line);
+                                    self.fits(&got, &Type::Text, k.line, "`until`, a date or a moment written as a text,");
+                                }
+                                Some(Until::Rule(rule, args)) => {
+                                    if let Some(r) = self.f.rule(rule) {
+                                        for (p, a) in r.params.iter().zip(args) {
+                                            self.member(a, &Some(p.ty.clone()), k.line);
+                                            let got = self.expr(a, scopes, &mut vec![], k.line);
+                                            self.fits(&got, &p.ty, k.line, &format!("`{}` of rule `{rule}`", p.name));
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                            let _ = &text;
+                        }
+                        KeepOp::Take { queue, bind: name, .. } => {
+                            if let Some(q) = self.f.queue(queue) {
+                                bind(
+                                    scopes,
+                                    name,
+                                    Some(Type::List(Box::new(Type::Named(q.item_type())))),
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
                 Step::Post(po) => {
                     let got = self.expr(&po.value, scopes, &mut vec![], po.line);
                     if let Some(m) = self.f.metric(&po.metric) {
@@ -4135,5 +4235,12 @@ fn bind(scopes: &mut Scopes, name: &str, ty: Ty, mixed: Option<String>) {
         scope.insert(mixed_key(name), Some(Type::Named(why)));
     } else {
         scope.remove(&mixed_key(name));
+    }
+}
+
+fn until_of(op: &crate::ast::KeepOp) -> Option<&crate::ast::Until> {
+    match op {
+        crate::ast::KeepOp::Put { until, .. } => until.as_ref(),
+        _ => None,
     }
 }

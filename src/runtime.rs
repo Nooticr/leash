@@ -569,6 +569,10 @@ pub struct Runtime<'a, 'h> {
     /// Where the team's figures live, and what they were when the run began.
     board: Option<Arc<dyn crate::board::Board + 'a>>,
     board_at_start: serde_json::Map<String, Value>,
+    /// The workflow this run began as, and the version of each of its notes
+    /// that the run last read or wrote (shared by what runs side by side).
+    kept_wf: String,
+    note_versions: Arc<Mutex<HashMap<String, u64>>>,
     run_id: String,
     /// What began this run, when it was not a person: see `Spawn::origin`.
     pub origin: Value,
@@ -662,6 +666,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 && endless_spending(file),
             board: None,
             board_at_start: Default::default(),
+            kept_wf: String::new(),
+            note_versions: Default::default(),
             run_id: String::new(),
             origin: Value::Null,
             refused: None,
@@ -804,6 +810,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             default_turns: self.default_turns,
             board: self.board.clone(),
             board_at_start: self.board_at_start.clone(),
+            kept_wf: self.kept_wf.clone(),
+            note_versions: self.note_versions.clone(),
             run_id: self.run_id.clone(),
             origin: self.origin.clone(),
             refused: None,
@@ -837,6 +845,40 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     pub fn launch(
+        &mut self,
+        wf: &'a Workflow,
+        inputs: &Value,
+        context: &Value,
+        role: &str,
+    ) -> Outcome {
+        let out = self.launch_run(wf, inputs, context, role);
+        // A run that is over lets go of the work it took and did not close:
+        // the next run finds it ready, one attempt older. A run played again
+        // from a journal that has ended holds nothing, and writes nothing.
+        let why = match &out {
+            Outcome::Done(_) => Some("the run ended without closing it"),
+            Outcome::Failed(_) => Some("the run failed with it open"),
+            Outcome::Cancelled(_) => Some("the run was cancelled with it open"),
+            Outcome::Waiting => None,
+        };
+        if let (Some(why), Some(board), false) = (why, &self.board, self.run_id.is_empty()) {
+            if !self.file.queues.is_empty() {
+                let op = crate::keep::Op::Release {
+                    run: self.run_id.clone(),
+                    why: why.to_string(),
+                };
+                let _ = crate::board::kept(&**board, "", &op, self.clock());
+            }
+        }
+        out
+    }
+
+    /// The moment, in milliseconds, as the run sees it.
+    fn clock(&self) -> u64 {
+        now_ms() + self.skew_ms
+    }
+
+    fn launch_run(
         &mut self,
         wf: &'a Workflow,
         inputs: &Value,
@@ -881,7 +923,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // The team's figures as they stand when the run begins. They go on
         // its first line: a run played again reads them from there.
         let mut figures = serde_json::Map::new();
-        if self.board.is_none() && (self.file.team.is_some() || self.daily_limits()) {
+        if self.board.is_none()
+            && (self.file.team.is_some() || self.daily_limits() || self.file.keeps())
+        {
             self.board = Some(Arc::new(crate::board::MemoryBoard::default()));
         }
         if let Some(team) = &self.file.team {
@@ -902,14 +946,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         self.fresh = self.journal.with(|j| j.events.is_empty());
+        // What the workflow kept for this run, as it stands when the run
+        // begins. It goes on the run's first line with the version of each
+        // note: a run played again reads it from there, and a run that
+        // writes is told if another wrote first.
+        let mut notes = serde_json::Map::new();
+        if self.fresh && !wf.body.notes.is_empty() {
+            match self.read_notes(wf) {
+                Ok(n) => notes = n,
+                Err(m) => return Outcome::Failed(m),
+            }
+        }
         self.emit(
             "1",
             &wf.name,
             "run.started",
             0,
             json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
-                "id": new_run_id(), "board": figures, "origin": self.origin}),
+                "id": new_run_id(), "board": figures, "notes": notes, "origin": self.origin}),
         );
+        self.kept_wf = wf.name.clone();
+        if let Some(kept) = self.journal.with(|j| {
+            j.events
+                .first()
+                .and_then(|e| e["data"]["notes"].as_object().cloned())
+        }) {
+            let mut seen = self.note_versions.lock().unwrap();
+            for (name, n) in kept {
+                self.globals.insert(name.clone(), n["value"].clone());
+                seen.insert(name, n["version"].as_u64().unwrap_or(0));
+            }
+        }
         if let Some(kept) = self.journal.with(|j| {
             j.events
                 .first()
@@ -1229,6 +1296,338 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         self.check_ms += ms;
         out
+    }
+
+    /// What each note of the workflow holds as the run begins: what is
+    /// kept if it fits what the note is now declared to be, else what the
+    /// note says it is before it is written. A kept value that no longer
+    /// fits stops the run before it does anything: the program changed, and
+    /// someone decides what becomes of the old value.
+    fn read_notes(&mut self, wf: &Workflow) -> Result<serde_json::Map<String, Value>, String> {
+        let board = self.board.clone().expect("set when the run began");
+        let held = crate::board::kept(
+            &*board,
+            "",
+            &crate::keep::Op::Notes {
+                workflow: wf.name.clone(),
+            },
+            self.clock(),
+        )
+        .map_err(|m| format!("the notes of `{}`: {m}", wf.name))?;
+        let mut out = serde_json::Map::new();
+        for n in &wf.body.notes {
+            let n_held = held.get(&n.name).filter(|h| !h["value"].is_null() || h.is_object());
+            let (value, version) = match n_held {
+                Some(h) => {
+                    let v = h["value"].clone();
+                    if let Err(why) = conform(&v, &n.ty, self.file) {
+                        return Err(format!(
+                            "note `{}` of `{}` holds {}, which is not a {} as the program now declares it ({why}): `spina notes <program> {} set {} '<value>'` writes one that is, `spina notes <program> {} clear {}` lets the note start again",
+                            n.name,
+                            wf.name,
+                            crate::expr::short(&v, 80),
+                            crate::expr::type_name(&n.ty),
+                            wf.name,
+                            n.name,
+                            wf.name,
+                            n.name
+                        ));
+                    }
+                    (v, h["version"].as_u64().unwrap_or(0))
+                }
+                None => {
+                    let v = self
+                        .eval(&n.default)
+                        .map_err(|m| format!("note `{}`: its start: {m}", n.name))?;
+                    conform(&v, &n.ty, self.file)
+                        .map_err(|m| format!("note `{}`: its start is not a {}: {m}", n.name, crate::expr::type_name(&n.ty)))?;
+                    (v, 0)
+                }
+            };
+            out.insert(n.name.clone(), json!({"value": value, "version": version}));
+        }
+        Ok(out)
+    }
+
+    /// A step that writes a note, or carries, takes or closes an item.
+    fn keep_step(&mut self, k: &'a Keep, addr: &str, path: &str, idx: &str) -> R<()> {
+        use crate::ast::{KeepOp, Until};
+        use crate::keep::Op;
+        let a = format!("{addr}.{}{idx}", k.num);
+        let p = format!("{path}/{}{idx}", k.label().replace(' ', "_"));
+        let event = k.event();
+        // Played already: what it answered is read back, and nothing is
+        // written to the store again.
+        if let Some(ev) = self.journal.recorded(&a, event, 0) {
+            match &k.op {
+                KeepOp::Note { name, .. } => {
+                    self.globals.insert(name.clone(), ev["data"]["now"].clone());
+                    self.note_versions
+                        .lock()
+                        .unwrap()
+                        .insert(name.clone(), ev["data"]["version"].as_u64().unwrap_or(0));
+                }
+                KeepOp::Take { bind, .. } => {
+                    let items: Vec<Value> = ev["data"]["items"]
+                        .as_array()
+                        .map(|l| l.iter().map(|i| i["value"].clone()).collect())
+                        .unwrap_or_default();
+                    self.bind(bind, Value::Array(items));
+                }
+                _ => {}
+            }
+            return Ok(());
+        }
+        self.stop_here()?;
+        let board = self
+            .board
+            .clone()
+            .ok_or_else(|| Stop::Failed(format!("`{}`: this run has nowhere to keep it", k.label())))?;
+        let key = format!("{}:{a}", self.run_id);
+        let fail = |m: String| Stop::Failed(format!("`{}`: {m}", k.label()));
+        match &k.op {
+            KeepOp::Note {
+                name,
+                add,
+                anyway,
+                value,
+            } => {
+                let decl = self
+                    .file
+                    .workflow(&self.kept_wf)
+                    .and_then(|w| w.body.notes.iter().find(|n| &n.name == name))
+                    .expect("checked at compile time");
+                let v = self.ev(value)?;
+                let held = match (&decl.ty, add, &v) {
+                    (crate::ast::Type::List(inner), true, one) if !one.is_array() => (**inner).clone(),
+                    (t, _, _) => t.clone(),
+                };
+                conform(&v, &held, self.file).map_err(|m| {
+                    fail(format!("it is not a {}: {m}", expr::type_name(&held)))
+                })?;
+                let start = self.eval(&decl.default).map_err(|m| fail(m))?;
+                let expect = if *anyway {
+                    None
+                } else {
+                    Some(
+                        self.note_versions
+                            .lock()
+                            .unwrap()
+                            .get(name)
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                };
+                let op = Op::Write {
+                    workflow: self.kept_wf.clone(),
+                    name: name.clone(),
+                    value: v.clone(),
+                    add: *add,
+                    expect,
+                    start,
+                    run: self.run_id.clone(),
+                };
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                // What the note holds is held to its type once added to.
+                conform(&res["value"], &decl.ty, self.file).map_err(|m| fail(m))?;
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"note": name, "add": add, "value": v, "now": res["value"], "version": res["version"], "def": k.def}),
+                );
+                self.globals.insert(name.clone(), res["value"].clone());
+                self.note_versions
+                    .lock()
+                    .unwrap()
+                    .insert(name.clone(), res["version"].as_u64().unwrap_or(0));
+            }
+            KeepOp::Put {
+                queue,
+                item,
+                until,
+                reason,
+            } => {
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let (id, value) = self.item(q, item).map_err(&fail)?;
+                let until_v = match until {
+                    None => Value::Null,
+                    Some(Until::After(d)) => {
+                        let ms = expr::duration_ms(d).unwrap_or(0).max(0) as u64;
+                        json!({"at": self.clock() + ms})
+                    }
+                    Some(Until::At(e)) => {
+                        let t = self.ev(e)?;
+                        let text = t.as_str().unwrap_or("").to_string();
+                        match crate::keep::moment(&text) {
+                            Some(at) => json!({"at": at}),
+                            None => {
+                                return Err(fail(format!(
+                                    "`until` wants a date (2027-01-04) or a moment (2027-01-04T09:00:00Z), and got {text:?}"
+                                )))
+                            }
+                        }
+                    }
+                    Some(Until::Rule(rule, args)) => {
+                        let mut vals = vec![];
+                        for a in args {
+                            vals.push(self.ev(a)?);
+                        }
+                        json!({"rule": rule, "args": vals})
+                    }
+                };
+                let why = self.reason_of(reason.as_ref())?;
+                let op = Op::Put {
+                    queue: queue.clone(),
+                    id: id.clone(),
+                    value: value.clone(),
+                    until: until_v.clone(),
+                    reason: why.clone(),
+                    run: self.run_id.clone(),
+                };
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "id": id, "state": res["state"], "created": res["created"],
+                        "changed": res["changed"], "until": until_v, "reason": why, "value": value, "def": k.def}),
+                );
+            }
+            KeepOp::Close {
+                queue,
+                item,
+                done,
+                reason,
+            } => {
+                let q = self.file.queue(queue).expect("checked at compile time");
+                let (id, _) = self.item(q, item).map_err(&fail)?;
+                let why = self.reason_of(reason.as_ref())?;
+                let op = Op::Close {
+                    queue: queue.clone(),
+                    id: id.clone(),
+                    done: *done,
+                    reason: why.clone(),
+                    run: self.run_id.clone(),
+                };
+                let res = crate::board::kept(&*board, &key, &op, self.clock()).map_err(|m| fail(m))?;
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "id": id, "state": res["state"], "reason": why, "def": k.def}),
+                );
+            }
+            KeepOp::Take {
+                queue,
+                bind,
+                limit,
+            } => {
+                let now = self.clock();
+                let all = crate::board::kept(
+                    &*board,
+                    "",
+                    &Op::Items {
+                        queue: queue.clone(),
+                    },
+                    now,
+                )
+                .map_err(|m| fail(m))?;
+                let mut ready = vec![];
+                let mut later = 0;
+                let mut unsure = vec![];
+                for it in all.as_array().into_iter().flatten() {
+                    let until = it["until"].clone();
+                    let go = match it["state"].as_str() {
+                        Some("ready") => true,
+                        Some("deferred") => match crate::keep::due(&until, now) {
+                            Some(d) => d,
+                            None => {
+                                // A rule says: asked of the item, with what it was
+                                // given when it was deferred.
+                                let name = until["rule"].as_str().unwrap_or("");
+                                let args: Vec<Expr> = until["args"]
+                                    .as_array()
+                                    .map(|l| l.iter().cloned().map(Expr::Lit).collect())
+                                    .unwrap_or_default();
+                                match self.eval(&Expr::Rule(name.to_string(), args)) {
+                                    Ok(Value::Bool(b)) => b,
+                                    Ok(other) => {
+                                        unsure.push(json!({"id": it["id"], "why": format!("the rule `{name}` answered {other}, not true or false")}));
+                                        false
+                                    }
+                                    Err(m) => {
+                                        if crate::stackless::was_halted(&m) {
+                                            return Err(Stop::Cancelled);
+                                        }
+                                        unsure.push(json!({"id": it["id"], "why": m}));
+                                        false
+                                    }
+                                }
+                            }
+                        },
+                        _ => false,
+                    };
+                    if go {
+                        ready.push((it["id"].as_str().unwrap_or("").to_string(), until));
+                    } else if it["state"] == "deferred" {
+                        later += 1;
+                    }
+                }
+                let op = Op::Take {
+                    queue: queue.clone(),
+                    ids: ready,
+                    limit: limit.map(|l| l.max(0) as usize),
+                    run: self.run_id.clone(),
+                };
+                let taken = crate::board::kept(&*board, &key, &op, now).map_err(|m| fail(m))?;
+                self.emit(
+                    &a,
+                    &p,
+                    event,
+                    0,
+                    json!({"queue": queue, "items": taken, "waiting": later, "unsure": unsure, "def": k.def}),
+                );
+                let list: Vec<Value> = taken
+                    .as_array()
+                    .map(|l| l.iter().map(|i| i["value"].clone()).collect())
+                    .unwrap_or_default();
+                self.bind(bind, Value::Array(list));
+            }
+        }
+        Ok(())
+    }
+
+    /// The identity of an item written in a step, and what is carried: the
+    /// fields of its type, whatever the queue added to it when it was handed
+    /// out.
+    fn item(&mut self, q: &crate::ast::QueueDecl, e: &Expr) -> Result<(String, Value), String> {
+        let v = self.eval(e)?;
+        let Value::Object(mut o) = v else {
+            return Err("an item is a record".into());
+        };
+        if let crate::ast::Type::Named(base) = &q.ty {
+            let own = self.file.types.iter().find(|t| &t.name == base);
+            for engine in ["attempts", "reason"] {
+                if !own.is_some_and(|t| t.fields.iter().any(|(n, _)| n == engine)) {
+                    o.remove(engine);
+                }
+            }
+        }
+        let value = Value::Object(o);
+        conform(&value, &q.ty, self.file)?;
+        let id = crate::keep::identity(&value, &q.by)?;
+        Ok((id, value))
+    }
+
+    fn reason_of(&mut self, e: Option<&Expr>) -> R<String> {
+        match e {
+            None => Ok(String::new()),
+            Some(e) => Ok(expr::text(&self.ev(e)?)),
+        }
     }
 
     fn ev(&mut self, e: &Expr) -> R<Value> {
@@ -1865,6 +2264,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // What ran beside this branch may have posted since.
             self.refresh_figures();
             match s {
+                Step::Keep(k) => self.keep_step(k, addr, path, idx)?,
                 Step::Post(po) => {
                     let metric = self
                         .file

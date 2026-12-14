@@ -252,6 +252,7 @@ let plan = task """
 `by` `check` `judge` `none` `true` `false` `Text` `Int` `Bool` `Url`
 `Audio` `Image` `List` `Approval` `trait` `impl` `self` `Self` `result`
 `main` `not` `and`. Other words say something in one place only (`to`,
+`note` `notes` `queue` `add` `defer` `close` `ready` `anyway` `limit`,
 `then`, `returns`, `label`, `system`...) and are names anywhere else.
 
 By convention `main.spina` holds what everyone shares (models, agents, roles)
@@ -3122,6 +3123,8 @@ imported add their lines to it.
 - **`keep journals 90d`** and **`redact emails, cards after 7d`**: how long
   what a run held is kept, written once for every run. See *What the engine
   fetches, sends and keeps* (§3).
+  `keep notes 180d` and `keep carried 30d` say the same of what workflows
+  keep between runs (§8, *What outlives a run*).
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and the team's figures, as they stand at the
   moment of the call, and nothing else.
@@ -3241,6 +3244,195 @@ no workflow reads another's results except through a signal's value or a
 figure. Everything that passes between them is typed, on record, and in the
 audit. A ring of signals (one that would, through its listeners, be emitted
 again) does not compile: it would begin runs without end.
+
+### What outlives a run: notes, and work carried
+
+The application's own data (settings, goals, customers) stays in the
+application's database, and a program reads it through tools. What a program
+keeps itself, from one run to the next, is of two kinds: what the workflow
+knows about its own past (when it last ran, what it has noticed), and work
+that was not finished and must not be forgotten or found a second time. Both
+live on the board, beside the team's figures, and both are on the journal.
+
+```
+queue fixes: Fix by store                // work carried between runs; `store` names an item
+rule connected(store: Text) = check store_status(store: store) == "connected"
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  on ready fixes as ops                  // a run also begins when work is ready (below)
+  notes {
+    last_run: Text = ""                  // kept for this workflow: its type, and what it is
+    themes:   List<Text> = []            // before any run has written it
+    runs:     Int = 0
+  }
+  say "run {runs + 1}; the last was {last_run}"
+
+  for f in scan {
+    defer fixes f until connected(f.store) "waiting for the store"
+  }
+  for f in fixes.ready limit 20 {
+    if f.attempts > 3 {
+      close fixes f blocked "tried {f.attempts - 1} times; last: {f.reason}"
+    } else {
+      call repair(store: f.store, problem: f.problem) -> out: Text
+      close fixes f done "repaired: {out}"
+    }
+  }
+  note last_run = today
+  note runs += 1
+}
+```
+
+**Notes.** A workflow that begins a run (not one nested in another, and not
+one another `run`s: that one is `spawn`ed, scheduled or started by a signal)
+may declare `notes { name: Type = start }`. Each is a value of any type, read
+by its name like an input and written with `note name = value`, or, for a
+number or a list, `note name += value` (a number is added; an item or a list
+is appended). A note is typed: what is written is held to it, and what is
+kept is held to it again when it is read.
+
+- *Read at the start, and recorded.* As a run begins, it reads the notes of
+  its workflow, and they go on its first line with the version of each. That
+  is what the run sees of them, from its first step to its last, but for what
+  it writes itself (it reads that back). A run played again, or resumed, reads
+  the first line, not the store: it cannot read a value a later run wrote.
+- *Written once.* Each `note` step is one transaction on the store, named by
+  the run and the step, and then a line of the journal (`note.written`, with
+  the value, what the note became, and its version). A step played again
+  after a crash finds its answer in the store, or its line in the journal,
+  and changes nothing; a run played again from a finished journal does not
+  reach the store at all. `spina audit` counts a `note` like any step.
+- *Two runs at once.* Every note has a version, counted by writes. `note x =
+  v` writes only if the note is still at the version this run last read or
+  wrote; if another run wrote it since, the step fails, on record, saying who
+  wrote it and when, and writes nothing: the run is begun again and reads
+  what the other wrote. `note x = v anyway` writes over whatever is there
+  (last writer wins). `note x += v` is applied to what is there at that
+  moment, so that additions made side by side all count, and never fails for
+  that. A note is not live: another run's later write is not seen by this
+  run before it ends.
+- *When the program changes.* A kept value that no longer fits the type the
+  note is declared with stops the run before it does anything, and says which
+  note, what it holds and how to put it right (`spina notes <program>
+  <workflow> set NAME JSON`, or `clear NAME`, to start again from the start
+  value). A value that still fits is read as it is. A note the program no
+  longer declares stays on the board, listed as such, until it is cleared or
+  the retention rules take it.
+- *Untrusted text.* What was written by someone outside does not become the
+  program's own by waiting a day. A note written a value that untrusted text
+  reached is refused by the compiler unless the note is declared `Text
+  untrusted` (it is then untrusted when read), the text is narrowed to a
+  choice type, or `.vouch("why")` says it is safe (§3).
+- A note is at most 64 KB as JSON: a note is what the next run must know, and
+  the journal is the record of what happened.
+
+**Carried work.** `queue fixes: Fix by store` declares a durable queue of
+items, each a `Fix` (a record), named by the field after `by` (a text or a
+number): the same store is the same item, whichever run finds it.
+
+| Step | What it does |
+|---|---|
+| `add fixes item` | carries the item, ready at once |
+| `defer fixes item until 2027-01-04` | carries it, ready on that date (or a moment, `"2027-01-04T09:00:00Z"`, or any text that is one) |
+| `defer fixes item for 1d` | carries it, ready this long after the step |
+| `defer fixes item until connected(item.store)` | carries it, ready when the rule holds; asked of the item each time a run looks for what is ready |
+| `for f in fixes.ready { … }` | takes what is ready, oldest first (`limit N`: at most N), and loops over it |
+| `close fixes f done` / `close fixes f blocked "why"` | ends the item; a blocked item says why |
+
+Any of the first four takes a reason after it, a text: `defer fixes f for 1d
+"the store is asleep"`.
+
+- *Identity.* An item found again while it is still open (ready, deferred or
+  held by a run) is the same item: nothing is added, and what it has been
+  through is not lost. Found again after it was closed, it is opened again:
+  its attempts start from none, its history stays.
+- *What an item is, in a loop.* `f` has the fields of its type, and what the
+  queue knows of it: `f.attempts` (how many times a run has taken it,
+  counting this one) and `f.reason` (the last reason given by whoever carried,
+  deferred, closed or let go of it, `""` if none). Each item keeps its last 40
+  lines of history (`added`, `deferred`, `taken`, `released`, `done`,
+  `blocked`, `reopened`: when, which run, why), which `spina carried` shows.
+  `f` can be given back to `defer`, `add` and `close` as it is.
+- *Taken, not shared.* Taking an item is one transaction: two runs side by
+  side never take the same one, each takes what the other left. A taken item
+  is held by the run; one the run does not close is let go as the run ends
+  (done, failed or cancelled), ready again with the reason on its history, its
+  attempts one more. A run parked on a `wait` or a question keeps what it
+  took. A run that died without ending holds it until it is resumed, or until
+  a person says `spina carried <program> fixes release ID`.
+- *Ready.* An item is ready if it was added, if its moment has come on the
+  clock of the run (`spina test` can move it), or if its rule holds when the
+  run asks. A rule that fails, or answers something other than true or false,
+  leaves the item deferred and says so on the journal line of the step
+  (`unsure`). A rule named by an `until` may `check` a tool, which is how an
+  application's own data decides: the rule is the only place a `check` is
+  allowed outside an `ensure`.
+- *On record.* Each `add` and `defer` is a line `queue.put`, each `for … in
+  q.ready` a line `queue.taken` (with the items, how many are still
+  waiting, and why a rule could not say), each `close` a line `queue.closed`.
+  Like a note, each is one transaction named by its run and step: played
+  again, it changes nothing, and a run played again from its journal takes
+  the items its journal says it took, without asking the queue.
+- *Untrusted text* is held as for notes: untrusted text carried into a field
+  of an item that is not declared `untrusted` is refused by the compiler, and
+  a field that is, is untrusted when taken.
+
+**Same-day continuation.** `on ready fixes as ops` in a workflow (every input
+needs a default) begins a run of it, as `ops`, when `fixes` has an item that
+is ready by `add`, by a `defer` whose moment has come, or by a person or the
+application saying so. `spina serve` looks every ten seconds, and begins one
+unless a run it began that way is still going; an item that has been taken
+three times without being closed no longer begins runs (a failing run does
+not begin itself without end: the item waits for the next scheduled or hand-made
+run). An item waiting on a rule does not begin one by itself, since a rule is
+asked by a run; the application, which knows when a store is connected, says
+so with `POST /carried/fixes/ID/ready`. The run's first line says what began
+it (`work ready in fixes`, in `spina team`).
+
+**Showing, editing, clearing.** Whoever may reach the server's own routes (the
+`SPINA_TOKEN`, or the machine itself) may use them; on the command line the
+board is `--runs DIR`'s `board.json`.
+
+| | Command line | Server |
+|---|---|---|
+| notes of every workflow, or one | `spina notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
+| write one, held to its type | `spina notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
+| clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
+| queues, and what is in each state | `spina carried <program>` | `GET /carried` |
+| the items of a queue, with history | `spina carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
+| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
+
+**What is kept, for how long.** The `policy` says it, as for journals:
+
+```
+policy {
+  keep notes 180d        // a note nobody has written for this long is cleared
+  keep carried 30d       // an item is dropped this long after it was closed
+  redact emails after 7d // and, as for journals, a note nobody has written
+}                        // and a closed item lose these kinds of data
+```
+
+`spina prune` (and `spina serve`, hourly) carries these out beside the
+journals'. What is still open (ready, deferred or taken) is the work itself
+and is never dropped or scrubbed by `redact`. Because a run reads its notes
+from its own journal, the journal's `keep journals` and `redact` hold what a
+run saw of them, and what a note held is not recoverable from a finished run
+once the journal is old. The first line holds only the notes of the
+workflow, and `redact` scrubs it like the rest of the journal.
+
+**In a test.** `given last_run = "2026-12-13"` sets a note as an earlier run
+left it; an `expect` reads each note as the run left it, and each queue as a
+list of its items (their fields, with `id`, `state`, `attempts`, `reason`):
+`expect fixes.first.state == "done"`. A test plays one run, on a board of its
+own; a second run of the same workflow is tested by a Rust test over
+`Engine::board`, with a `FileBoard` (`tests/carried.rs`). `Engine::clock_skew`
+moves the clock a run reads, for a deferral of days.
+
+What cannot be done, on purpose: no step reads a queue except by taking what
+is ready, so that no run decides on a list another run is changing; no
+workflow reads another's notes (what they share goes through a figure, a
+signal or a queue); and an item cannot be taken without being counted.
 
 ## 9. Tests: checking the whole loop inside the language
 

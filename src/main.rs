@@ -73,6 +73,11 @@ const USAGE: &str = "spina: a workflow language for agents
   spina schedule <program>               when each scheduled workflow begins next
   spina team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   spina emit   <program> <signal> --as ROLE [--value JSON] [--runs DIR]
+  spina notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
+                                         what workflows keep between runs: show, edit, clear
+  spina carried <program> [queue [state]] [--runs DIR]
+                                         work carried to later runs; `queue add JSON [until DATE]`,
+                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
                                          say from outside that something happened
   spina fmt    <file-or-dir> [--check yes]   one layout for every program
 
@@ -212,6 +217,8 @@ fn real_main() -> i32 {
                 | "schedule"
                 | "team"
                 | "emit"
+                | "notes"
+                | "carried"
         )
     );
     let tools_cmd = pos.first().is_some_and(|c| c == "tools");
@@ -274,6 +281,17 @@ fn real_main() -> i32 {
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
+        Some(c @ ("notes" | "carried")) if pos.len() >= 2 => {
+            load(&pos[1]).and_then(|program| {
+                let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+                let board = spina::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+                if c == "notes" {
+                    spina::keep_admin::notes_command(&program.file, &board, &pos[2..])
+                } else {
+                    spina::keep_admin::carried_command(&program.file, &board, &pos[2..])
+                }
+            })
+        }
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
         Some("lsp") if pos.len() == 1 => spina::lsp::serve().map(|_| 0),
@@ -472,6 +490,26 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         }
         seen += r.deleted.len() + r.redacted.len();
     }
+    // What workflows keep between runs: `keep notes`, `keep carried`, `redact`.
+    let board = spina::board::FileBoard(
+        std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"))
+            .join("board.json"),
+    );
+    if board.0.exists() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let r = spina::keep::sweep(&board, &rules, now, dry)?;
+        let (dropped, scrubbed) = (r["dropped"].as_u64().unwrap_or(0), r["scrubbed"].as_u64().unwrap_or(0));
+        if dropped + scrubbed > 0 {
+            println!(
+                "{} {dropped} note(s) or item(s) kept long enough, and personal data taken out of {scrubbed}",
+                if dry { "would drop" } else { "dropped" }
+            );
+            seen += (dropped + scrubbed) as usize;
+        }
+    }
     if seen == 0 {
         println!("nothing is old enough");
     }
@@ -652,6 +690,9 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     let text = |k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("");
     if o.contains_key("schedule") {
         return format!("schedule {} ({})", text("schedule"), text("at"));
+    }
+    if o.contains_key("ready") {
+        return format!("work ready in {}", text("ready"));
     }
     let what = if o.contains_key("signal") {
         format!("signal {}", text("signal"))

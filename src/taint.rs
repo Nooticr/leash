@@ -226,6 +226,23 @@ impl<'f> Taint<'f> {
                     },
                 );
             }
+            // What a run kept for the next one: untrusted when it says so,
+            // since a value that was written by someone outside does not
+            // become the program's by waiting a day.
+            for n in &w.body.notes {
+                let t = if n.untrusted && !self.closed(&n.ty, 0) {
+                    T::of(format!("note `{}`, marked untrusted", n.name))
+                } else {
+                    T::default()
+                };
+                self.vars.insert(
+                    n.name.clone(),
+                    V {
+                        t,
+                        ty: Some(n.ty.clone()),
+                    },
+                );
+            }
             let mut ret = T::default();
             self.body(&w.body, &mut ret, &mut None);
             if let Some(out) = &w.out_name {
@@ -759,6 +776,7 @@ impl<'f> Taint<'f> {
                         }
                     }
                 }
+                Step::Keep(k) => self.keep_step(k),
                 Step::Emit(em) => {
                     self.line = em.line;
                     let v = self.ev(&em.value, &mut vec![]);
@@ -1017,6 +1035,82 @@ impl<'f> Taint<'f> {
                 ty: Some(t.out_type.clone()),
             },
         );
+    }
+
+    /// What is kept for a later run comes back as the program's own, unless
+    /// it says otherwise: so untrusted text may not be written to a note
+    /// that is not marked `untrusted`, nor to a field of an item that is not.
+    fn keep_step(&mut self, k: &Keep) {
+        self.line = k.line;
+        match &k.op {
+            KeepOp::Note { name, value, .. } => {
+                let v = self.ev(value, &mut vec![]);
+                let decl = self
+                    .f
+                    .workflow(&self.wf)
+                    .and_then(|w| w.body.notes.iter().find(|n| &n.name == name));
+                if let (Some(o), Some(d)) = (self.whole(&v).origin(), decl) {
+                    if !d.untrusted && !self.closed(&d.ty, 0) {
+                        self.err(
+                            k.line,
+                            format!(
+                                "`note {name}` is written untrusted text: {o}. A note is read by the next run as the program's own: mark it `{name}: ... untrusted` where it is declared, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`"
+                            ),
+                        );
+                    }
+                }
+            }
+            KeepOp::Put { queue, item, .. } => {
+                let v = self.ev(item, &mut vec![]);
+                let Some(q) = self.f.queue(queue) else { return };
+                let Type::Named(base) = &q.ty else { return };
+                let untrusted: Vec<String> = self
+                    .f
+                    .types
+                    .iter()
+                    .find(|t| &t.name == base)
+                    .map(|t| t.untrusted.clone())
+                    .unwrap_or_default();
+                let bad = match (&v.t.whole, v.t.fields.iter().find(|(f, t)| !untrusted.contains(f) && !t.is_clean())) {
+                    (Some(w), _) if untrusted.is_empty() => Some(w.to_string()),
+                    (_, Some((f, t))) => Some(format!("field `{f}`: {}", t.origin().unwrap_or_default())),
+                    _ => None,
+                };
+                if let Some(o) = bad {
+                    self.err(
+                        k.line,
+                        format!(
+                            "`{}` carries untrusted text into `{queue}` ({o}), and a later run reads an item as the program's own: mark that field `untrusted` in `{base}`, narrow the text, or say why it is safe with `.vouch(\"...\")`",
+                            k.label()
+                        ),
+                    );
+                }
+            }
+            KeepOp::Take { queue, bind, .. } => {
+                // An item taken is as untrusted as the fields its type marks.
+                let t = match self.f.queue(queue).map(|q| &q.ty) {
+                    Some(Type::Named(base)) => {
+                        let marked = self
+                            .f
+                            .types
+                            .iter()
+                            .find(|t| &t.name == base)
+                            .is_some_and(|t| !t.untrusted.is_empty());
+                        if marked {
+                            T::of(format!("an item of `{queue}`, which has untrusted fields"))
+                        } else {
+                            T::default()
+                        }
+                    }
+                    _ => T::default(),
+                };
+                let ty = Type::List(Box::new(Type::Named(
+                    self.f.queue(queue).map(|q| q.item_type()).unwrap_or_default(),
+                )));
+                self.bind(bind, V { t, ty: Some(ty) });
+            }
+            KeepOp::Close { .. } => {}
+        }
     }
 
     fn call_step(&mut self, c: &CallStep) {

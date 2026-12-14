@@ -1,0 +1,111 @@
+// State that outlives one run: notes a workflow keeps for its next run, and
+// work carried from one run to a later one.
+//
+// A desk looks after online stores. Each run finds stores with something
+// wrong (here they are handed in; in a real desk a task or a tool finds
+// them). A repair needs the store's account to be connected, and that may
+// not be so today. So the run does not wait and does not forget: it defers
+// the fix until the store is connected. Whichever later run finds it ready
+// takes it, tries it, and closes it done or blocked. The fix keeps its
+// identity (the store) and its history (attempts, the last reason) across
+// every run, and a fix that was found again is the same fix, not a second.
+//
+// What the desk itself remembers (when it last ran, how many runs, what it
+// could not do) is kept in notes: read as the run begins, written by name,
+// and on the journal like every other step.
+//
+//   spina test  examples/carried
+//   spina run   examples/carried scan='[{"store":"north","problem":"feed empty"}]' --runs runs
+//   spina notes examples/carried desk --runs runs        # what the desk remembers
+//   spina carried examples/carried --runs runs           # work waiting, and why
+
+agent desk {
+  provider:   openai
+  url:        "http://127.0.0.1:11434/v1"
+  model:      "qwen2.5:0.5b"
+  tool_calls: json
+  max_turns:  4
+}
+
+use roles { owner, ops }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool store_status(store: Text) -> Text  get "/stores/{store}/status"  "Whether a store's account is connected."
+  tool repair(store: Text, problem: Text) -> Text  once post "/stores/{store}/repair"  "Repair what is wrong in a store."
+}
+
+type Fix { store: Text, problem: Text }
+
+// Work that outlives a run. `store` names an item: the same store is the same
+// fix, whichever run finds it.
+queue fixes: Fix by store
+
+// Asked of a deferred fix each time a run looks for what is ready.
+rule connected(store: Text) = check store_status(store: store) == "connected"
+
+// The desk's runs can also begin because a fix became ready.
+workflow desk(scan: List<Fix> = []) -> Text {
+  agent: desk
+  on ready fixes as ops
+  on fail {
+    notify owner "The desk stopped"
+    abort
+  }
+
+  notes {
+    last_run: Text = ""              // the day of the last run
+    runs:     Int = 0
+    gaps:     List<Text> = []        // stores that could not be repaired
+  }
+
+  say "run {runs + 1}; the last was {last_run}; {gaps.len} gap(s) so far"
+
+  // Found now. A store that is connected is repaired in this very run; one
+  // that is not waits, and a fix already carried is left as it is.
+  for f in scan {
+    defer fixes f until connected(f.store) "waiting for the store to connect"
+  }
+
+  // What is ready, whichever run carried it here. Taken: no other run takes
+  // it meanwhile. One that is not closed is let go when the run ends.
+  for f in fixes.ready limit 20 isolated as failed {
+    if f.attempts > 3 {
+      close fixes f blocked "tried {f.attempts - 1} times; the last time: {f.reason}"
+      note gaps += f.store
+    } else {
+      call repair(store: f.store, problem: f.problem) -> outcome: Text
+      close fixes f done "repaired: {outcome}"
+    }
+  }
+
+  note last_run = today
+  note runs += 1
+  return "{runs} run(s); {failed.len} fix(es) failed this time"
+}
+
+test "a store that is connected is repaired in the run that finds it" {
+  run desk(scan: [Fix { store: "north", problem: "feed empty" }]) as ops
+  given last_run = "2026-12-13"
+  given runs = 4
+  tool store_status returns "connected"
+  tool repair returns "done"
+  expect done
+  expect event tool.called
+  expect result == "5 run(s); 0 fix(es) failed this time"
+  expect runs == 5
+  expect last_run != "2026-12-13"
+  expect fixes.len == 1
+  expect fixes.first.state == "done"
+  expect fixes.first.reason == "repaired: done"
+}
+
+test "a store that is not connected waits: nothing is repaired, the fix stays" {
+  run desk(scan: [Fix { store: "south", problem: "no prices" }]) as ops
+  tool store_status returns "pending"
+  expect done
+  expect fixes.len == 1
+  expect fixes.first.state == "deferred"
+  expect runs == 1
+}

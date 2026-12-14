@@ -24,6 +24,11 @@ pub struct Rules {
     pub keep: Option<Duration>,
     /// Finished runs lose these kinds of data when this old.
     pub redact: Vec<(Vec<Kind>, Duration)>,
+    /// A note nobody has written for this long is cleared (`keep notes`).
+    pub keep_notes: Option<Duration>,
+    /// A closed item of a queue is dropped this long after it was closed
+    /// (`keep carried`).
+    pub keep_carried: Option<Duration>,
 }
 
 impl Rules {
@@ -38,6 +43,15 @@ impl Rules {
                     let d = span(d);
                     rules.keep = Some(rules.keep.map_or(d, |k| k.min(d)));
                 }
+                Policy::KeepState(what, d, _) => {
+                    let d = span(d);
+                    let slot = if what == "notes" {
+                        &mut rules.keep_notes
+                    } else {
+                        &mut rules.keep_carried
+                    };
+                    *slot = Some(slot.map_or(d, |k| k.min(d)));
+                }
                 Policy::Redact(kinds, d, _) => {
                     let kinds = kinds.iter().filter_map(|k| Kind::of(k)).collect();
                     rules.redact.push((kinds, span(d)));
@@ -49,7 +63,23 @@ impl Rules {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.keep.is_none() && self.redact.is_empty()
+        self.keep.is_none()
+            && self.redact.is_empty()
+            && self.keep_notes.is_none()
+            && self.keep_carried.is_none()
+    }
+
+    /// What the rules say of what workflows keep between runs, as one
+    /// operation on the board: notes and closed items that are old enough
+    /// go, and the personal data `redact` names is taken out of those that
+    /// are not.
+    pub fn kept_op(&self) -> crate::keep::Op {
+        let ms = |d: Duration| d.as_millis() as u64;
+        crate::keep::Op::Sweep {
+            notes_after: self.keep_notes.map(ms),
+            carried_after: self.keep_carried.map(ms),
+            redact: self.redact.iter().map(|(k, d)| (k.clone(), ms(*d))).collect(),
+        }
     }
 }
 
@@ -266,6 +296,7 @@ mod tests {
         let rules = Rules {
             keep: None,
             redact: vec![(vec![Kind::Emails], Duration::from_secs(7 * 86400))],
+            ..Default::default()
         };
         // Not old enough: nothing changes.
         assert!(sweep(&dir, &rules, false).redacted.is_empty());
@@ -310,6 +341,7 @@ mod tests {
         let rules = Rules {
             keep: Some(Duration::from_secs(3600)),
             redact: vec![],
+            ..Default::default()
         };
         let later = SystemTime::now() + Duration::from_secs(7200);
         let r = sweep_at(&dir, &rules, false, later);

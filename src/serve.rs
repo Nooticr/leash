@@ -174,6 +174,15 @@ pub fn serve_streaming(
             for p in &done.redacted {
                 eprintln!("spina: personal data taken out of {}", p.display());
             }
+            let board = crate::board::FileBoard(
+                std::path::Path::new(&sweeper.runs).join("board.json"),
+            );
+            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+            if let Ok(r) = crate::keep::sweep(&board, &rules, now, false) {
+                if r["dropped"].as_u64().unwrap_or(0) + r["scrubbed"].as_u64().unwrap_or(0) > 0 {
+                    eprintln!("spina: kept notes and carried work swept: {r}");
+                }
+            }
         }
         sweeps = sweeps.wrapping_add(1);
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
@@ -285,6 +294,21 @@ pub fn serve_streaming(
             }
         }
     });
+    // Work carried to a later run that has become ready begins a run of the
+    // workflow that says `on ready`, unless one of its runs is still going.
+    if server
+        .program
+        .file
+        .workflows
+        .iter()
+        .any(|w| !w.body.ready_listens.is_empty())
+    {
+        let ready = server.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(10));
+            begin_ready(&ready);
+        });
+    }
     for stream in listener.incoming().flatten() {
         let server = server.clone();
         std::thread::spawn(move || {
@@ -292,6 +316,39 @@ pub fn serve_streaming(
         });
     }
     Ok(())
+}
+
+/// One look at the queues: each workflow with ready work and no run of its
+/// own under way begins one, as the role it says, with the inputs it has by
+/// default.
+fn begin_ready(server: &Arc<Server>) {
+    let board = crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    for (wf, role, queue) in crate::keep::ready_listeners(&server.program.file, &board, now) {
+        let name: String = wf
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let prefix = format!("ready-{name}-");
+        let busy = std::fs::read_dir(&server.runs).is_ok_and(|dir| {
+            dir.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.starts_with(&prefix)
+                    && n.ends_with(".jsonl")
+                    && crate::status(&e.path().to_string_lossy())
+                        .is_ok_and(|st| st["state"] != "done" && st["state"] != "failed" && st["state"] != "cancelled")
+            })
+        });
+        if busy {
+            continue;
+        }
+        let id = format!("{prefix}{now}");
+        let origin = json!({"ready": queue});
+        match begin(server, &id, &wf, json!({}), json!({}), &role, origin) {
+            Ok(()) => eprintln!("spina: work ready in `{queue}` began `{wf}` as run {id}"),
+            Err(m) => eprintln!("spina: work ready in `{queue}`: {m}"),
+        }
+    }
 }
 
 /// Bytes nobody else could have: what run ids are made from.
@@ -423,7 +480,7 @@ fn respond_with(
     write!(stream, "{head}\r\n{text}")
 }
 
-fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
+pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
     query
         .split('&')
         .filter_map(|kv| kv.split_once('='))
@@ -513,6 +570,19 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
                 }));
             }
             respond(&stream, 200, &json!({"runs": list}))
+        }
+        (_, ["notes", ..] | ["carried", ..]) => {
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let (status, body) = crate::keep_admin::route(
+                &server.program.file,
+                &board,
+                &req.method,
+                &segments,
+                &req.query,
+                &req.body,
+            );
+            respond(&stream, status, &body)
         }
         ("GET", ["team"]) => {
             let board = format!("{}/board.json", server.runs);
