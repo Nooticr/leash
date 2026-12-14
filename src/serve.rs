@@ -5,7 +5,9 @@
 //!   POST /runs                 {workflow?, inputs, context?, as}  -> {id}
 //!   GET  /runs/{id}?as=role    where the run stands
 //!   GET  /runs/{id}/events     the live feed (server-sent events)
-//!   POST /runs/{id}/answers    {ask, answer, value?, as}
+//!   POST /runs/{id}/answers    {ask, answer, value?, as, always?, when?}
+//!   GET  /rules                the rules the owner can adjust, as set now
+//!   POST /rules/{name}         {level, when?, as, reason?} or {reset: true, as}
 //!   GET  /runs?as=role&state=  the runs this role may watch
 //!   GET  /workflows            what this program can run
 //!
@@ -689,6 +691,18 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             );
             respond(&stream, status, &body)
         }
+        (_, ["rules", ..]) => {
+            let board =
+                crate::board::FileBoard(std::path::Path::new(&server.runs).join("board.json"));
+            let (status, body) = crate::autonomy::route(
+                &server.program.file,
+                &board,
+                &req.method,
+                &segments,
+                &req.body,
+            );
+            respond(&stream, status, &body)
+        }
         ("GET", ["team"]) => {
             let board = format!("{}/board.json", server.runs);
             match crate::team_status(&server.program, Some(&board), Some(&server.runs)) {
@@ -926,7 +940,24 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             } else {
                 Some(b["value"].clone())
             };
-            match crate::answer(&path, ask, answer, value, role) {
+            let done = if b["always"] == true {
+                let board = crate::board::FileBoard(
+                    std::path::Path::new(&server.runs).join("board.json"),
+                );
+                crate::autonomy::answer_always(
+                    &server.program.file,
+                    &board,
+                    &path,
+                    ask,
+                    answer,
+                    b["when"].as_str(),
+                    role,
+                )
+                .map(|_| ())
+            } else {
+                crate::answer(&path, ask, answer, value, role)
+            };
+            match done {
                 Ok(()) => {
                     spawn_run(server, id.to_string(), None);
                     respond(&stream, 200, &json!({"recorded": true}))

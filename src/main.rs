@@ -40,6 +40,9 @@ const USAGE: &str = "leash: a workflow language for agents
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
+                [--always] [--when COND] [--program DIR]
+                                         `approve --always`: yes, and from now on calls like it go
+                                         alone (`reject --always`: never), as far as the rule lets
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
@@ -89,6 +92,10 @@ const USAGE: &str = "leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
+  leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
+  leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
+                                         change one while the program runs, within the bounds in the code
   leash fmt    <file-or-dir> [--check yes]   one layout for every program
   leash --version                        the version, and the commit and date it was built from
 
@@ -171,11 +178,14 @@ fn real_main() -> i32 {
     let mut i = 0;
     while i < args.len() {
         if let Some(name) = args[i].strip_prefix("--") {
+            // A flag followed by another flag, or by nothing, is a yes:
+            // `--always --when ...`.
+            let next = args.get(i + 1).filter(|n| !n.starts_with("--"));
             flags.insert(
                 name.to_string(),
-                args.get(i + 1).cloned().unwrap_or_default(),
+                next.cloned().unwrap_or_else(|| "yes".to_string()),
             );
-            i += 2;
+            i += if next.is_some() { 2 } else { 1 };
         } else {
             pos.push(args[i].clone());
             i += 1;
@@ -235,6 +245,7 @@ fn real_main() -> i32 {
                 | "team"
                 | "emit"
                 | "notes"
+                | "rules"
                 | "carried"
                 | "tick"
         )
@@ -314,6 +325,21 @@ fn real_main() -> i32 {
                 }
             })
         }
+        Some("rules") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
+            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            if pos.len() > 2 {
+                // The first change made makes the folder the runs read it from.
+                std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+            }
+            let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+            leash::autonomy::command(
+                &program.file,
+                &board,
+                &pos[2..],
+                flags.get("as").map(String::as_str),
+                flags.get("reason").map(String::as_str).unwrap_or(""),
+            )
+        }),
         Some("tick") if pos.len() == 2 => cmd_tick(&pos[1], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
@@ -2746,6 +2772,31 @@ fn cmd_answer(
         Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?),
         None => None,
     };
+    if flags.contains_key("always") {
+        // The program the rule is read from: named, or this directory's.
+        let program = load(flags.get("program").map(String::as_str).unwrap_or("."))?;
+        // The board beside the journal, where the runs beside it read rules.
+        let beside = std::path::Path::new(path)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(std::path::Path::new("."));
+        let board = leash::board::FileBoard(beside.join("board.json"));
+        let done = leash::autonomy::answer_always(
+            &program.file,
+            &board,
+            path,
+            id,
+            answer,
+            flags.get("when").map(String::as_str),
+            role,
+        )?;
+        println!(
+            "recorded: {role} answered `{answer}` to {id}, and from now on: {} (version {}). Run again with the same journal to continue.",
+            done["to"].as_str().unwrap_or(""),
+            done["version"]
+        );
+        return Ok(0);
+    }
     leash::answer(path, id, answer, value, role)?;
     println!("recorded: {role} answered `{answer}` to {id}. Run again with the same journal to continue.");
     Ok(0)
