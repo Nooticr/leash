@@ -26,6 +26,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh 
 | `LEASH_VERSION` | a version instead of the latest, for example `0.1.0` |
 | `LEASH_DOWNLOAD_URL` | a base URL holding the archives and `SHA256SUMS`, in place of the GitHub release |
 
+The first release holds the Linux x86_64 binary only; macOS, Windows and Linux ARM
+follow. On those, build from the repository for now.
+
 The Linux binaries are static (musl) and run on any distribution. The script
 needs `curl` or `wget`, `tar`, and one of `sha256sum`, `shasum` or `openssl`.
 It stops, and installs nothing, if the checksum does not match.

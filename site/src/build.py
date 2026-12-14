@@ -110,9 +110,9 @@ def page():
   </div>
   <div class="scene">{hero.hero_svg()}
     <aside class="trailhead" aria-labelledby="th-h">
-      <div class="th-top"><span class="th-k" id="th-h">Start the trail</span><span class="badge">planned</span></div>
-      <div class="mini"><span class="th-p" aria-hidden="true">$</span><code id="hero-cmd"><span class="l1">curl --proto '=https' --tlsv1.2 -sSf</span> <span class="l2">https://nooticr.github.io/<wbr>leash/<wbr>install.sh | sh</span></code><button class="cp" type="button" data-copy="hero-cmd" aria-label="Copy the planned install command"><span class="t">Copy</span></button></div>
-      <div class="th-foot"><span>Not published yet: <a href="#install">build from source today</a></span><a class="th-gh" href="https://github.com/nooticr/leash">GitHub <span aria-hidden="true">&#8599;</span></a></div>
+      <div class="th-top"><span class="th-k" id="th-h">Start the trail</span><span class="badge">Linux x86_64</span></div>
+      <div class="mini"><span class="th-p" aria-hidden="true">$</span><code id="hero-cmd"><span class="l1">curl --proto '=https' --tlsv1.2 -sSf</span> <span class="l2">https://nooticr.github.io/<wbr>leash/<wbr>install.sh | sh</span></code><button class="cp" type="button" data-copy="hero-cmd" aria-label="Copy the install command"><span class="t">Copy</span></button></div>
+      <div class="th-foot"><span>macOS and Windows soon: <a href="#from-source">build from source</a></span><a class="th-gh" href="https://github.com/nooticr/leash">GitHub <span aria-hidden="true">&#8599;</span></a></div>
     </aside>
   </div>
   {hero.legend()}

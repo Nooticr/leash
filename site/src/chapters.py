@@ -7,11 +7,12 @@ def chapter(id_, title, short, lede, body):
     CH.append(dict(id=id_, title=title, short=short, lede=lede, body="".join(body), md=md))
 
 # ------------------------------------------------------------------ 1 install
-chapter("install", "Install", "Install", "Get the `leash` command on your PATH. The one-line installer is planned. Today you build from the repository.", [
- h3("installer", "The installer <span class=\"badge\">planned</span>"),
- p("This is the install line the project plans to publish. It does not work yet: the address is not live."),
- code("planned · not published yet", "bash", "curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh"),
- h3("from-source", "From the repository, today"),
+chapter("install", "Install", "Install", "Get the `leash` command on your PATH: one line on Linux, or a build from the repository.", [
+ h3("installer", "The installer"),
+ p("The script finds your system, downloads the matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`. With `-y` it also adds that folder to your `PATH`."),
+ code("shell", "bash", "curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh"),
+ p("The release holds Linux x86_64 today (a static binary that runs on any distribution). macOS, Windows and Linux ARM follow; until then, build from the repository."),
+ h3("from-source", "From the repository"),
  p("Leash is written in Rust and builds with `cargo`. From a checkout of the repository:"),
  code("shell", "bash", "cargo install --path .          # puts `leash` on your PATH\nleash help                      # every command"),
  h3("first-run", "What the first run fetches"),

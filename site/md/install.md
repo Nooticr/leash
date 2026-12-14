@@ -1,18 +1,18 @@
 ## Install
 
-Get the `leash` command on your PATH. The one-line installer is planned. Today you build from the repository.
+Get the `leash` command on your PATH: one line on Linux, or a build from the repository.
 
-### The installer (planned)
+### The installer
 
-This is the install line the project plans to publish. It does not work yet: the address is not live.
-
-_planned · not published yet_
+The script finds your system, downloads the matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`. With `-y` it also adds that folder to your `PATH`.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh
 ```
 
-### From the repository, today
+The release holds Linux x86_64 today (a static binary that runs on any distribution). macOS, Windows and Linux ARM follow; until then, build from the repository.
+
+### From the repository
 
 Leash is written in Rust and builds with `cargo`. From a checkout of the repository:
 

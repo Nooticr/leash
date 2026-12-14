@@ -6,7 +6,7 @@ Everything an agent needs to write correct Leash programs is in [llms-full.txt](
 
 ## Guide
 
-- [Install](https://nooticr.github.io/leash/md/install.md): Get the leash command on your PATH. The one-line installer is planned. Today you build from the repository.
+- [Install](https://nooticr.github.io/leash/md/install.md): Get the leash command on your PATH: one line on Linux, or a build from the repository.
 - [Quick start](https://nooticr.github.io/leash/md/quick-start.md): Make a program, test it, run it, answer a question it asks, and check that every step was played.
 - [Agents and models](https://nooticr.github.io/leash/md/agents.md): An agent is a model behind a provider. It does the work inside a step. It cannot choose the next step or declare itself done.
 - [Tasks and ensure](https://nooticr.github.io/leash/md/tasks.md): A task is done when its checks pass. The agent's word does not count.
