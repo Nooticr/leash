@@ -1,0 +1,186 @@
+# CLI reference
+
+`leash help` prints this. Exit codes: 0 done, 2 waiting for a human, 3 cancelled,
+1 failed or refused. `leash --version` (or `-V`) prints the version.
+
+```
+leash: a workflow language for agents
+
+  leash check  <program>                 what the compiler refuses
+  leash analyze <program> [--json yes] [--deny warnings]
+                                         every error at once, and what is legal but
+                                         probably not meant: each with a code and a place
+  leash lsp                              a language server on stdin and stdout, for an editor
+  leash test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
+  leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
+                                         play the program's `eval` blocks on the real models: each case,
+                                         as many times as asked, scored; how often each score held, what
+                                         it cost, how long it took. Exits 1 when a score is under its
+                                         `at least`. `--model`: every agent on this model instead;
+                                         `--against`: the agents an eval's `against` sets side by
+                                         side, in place of the ones it names
+  leash plan   <program> [--workflow NAME]
+  leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]
+                                         what the program leaves to the engine (who does a task, what
+                                         its result is held to, what happens when it fails), then what
+                                         each agent is sent, word for word, as the tests play it: its
+                                         task as the engine words it, the shape it hands in, and what
+                                         it is told after a refusal. `--unsaid yes`: the first part alone
+  leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
+  leash run    [program] [workflow] [name=value ...]
+                [--as ROLE] [--input JSON] [--context JSON]
+                [--journal RUN.jsonl]  keep the run, to resume or answer it
+                [--quiet yes]          print only what the program says
+                [--stream yes|thinking] the models' answers as they come, on the error output
+                [--view tree|lines]    the plan as a live tree (in a terminal, the
+                                       default: the run is then kept under .leash/runs
+                                       and its questions are answered right there), or
+                                       one line an event
+                [--unchecked fail]     end in failure (4) when the run took a text no check read
+                [--background yes]     start it and return at once
+               With no program, the one in this directory; with no workflow,
+               `main`; with no role, the first that may run it.
+  leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
+                --as ROLE [--value JSON]
+  leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
+                                         stop a run: nothing more is done in it, and each
+                                         workflow under way plays its `on cancel`
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines]
+                                         the run; in a terminal, as the tree `leash run`
+                                         draws (its program named, or this directory's);
+                                         --watch: kept up to date until the run ends
+  leash audit  <program> <RUN.jsonl>     was the whole plan played?
+  leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
+  leash history <RUN.jsonl>              the points of a run one can go back to
+  leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
+                                         the run as OpenTelemetry spans (OTLP/JSON): printed, written,
+                                         or sent to a collector. `leash run --trace URL` sends it
+                                         when the run ends
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
+                                         a new run: this one as it stood after an event, or with a
+                                         step's result changed; `leash run --journal NEW.jsonl` plays it on
+  leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
+                                         carry a waiting run over to the program as it is now,
+                                         if what it waits for is in it; --dry-run: only say
+  leash versions <program> [--runs DIR]  the versions of the program that runs are on, and how many
+  leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
+                                         remove the versions no run needs (--ended: those only
+                                         runs that ended are on)
+  leash doctor <program>                 the keys and addresses this machine must hold
+  leash models                           the models a program can name: hub::text::qwen_0_5b, ...
+  leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
+  leash models check <program>           has a locked model changed on the hub?
+  leash prune  <program> [--runs DIR] [--dry-run yes]
+                                         carry out the policy's `keep journals` and `redact` on finished runs,
+                                         and remove the versions no journal is on
+  leash prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
+  leash docker <program> [--name NAME] [--port 7700] [--force yes]
+                                         write a Dockerfile, a .dockerignore and a compose.yaml
+                                         beside the program: its image, served in a container
+  leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
+  leash tools check <program>            has a locked tool changed on its server?
+  leash schedule <program>               when each scheduled workflow begins next
+  leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
+  leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
+                                         say from outside that something happened: it begins what
+                                         listens and wakes the runs waiting for it
+  leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
+                                         (`leash serve` does it by itself)
+  leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
+                                         what workflows keep between runs: show, edit, clear
+  leash carried <program> [queue [state]] [--runs DIR]
+                                         work carried to later runs; `queue add JSON [until DATE]`,
+                                         `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash fmt    <file-or-dir> [--check yes]   one layout for every program
+  leash --version                        the version, and the commit and date it was built from
+
+Keys and addresses kept in variables come from the environment, from a `.env`
+beside the program (lines of NAME=value), or from --env-file FILE, which wins
+over both.
+
+<program> is a .leash file, or a directory holding a main.leash.
+Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
+```
+
+## The same, as a table
+
+| Command | What it does |
+|---|---|
+| `leash new <name>` | a program to start from |
+| `leash check <program>` | what the compiler refuses, with the reason |
+| `leash test <program> [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
+| `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
+| `leash plan <program>` | the plan, its addresses and its fingerprint |
+| `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
+| `leash answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
+| `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
+| `leash status <journal>` | where a run stands, who is awaited, what it cost |
+| `leash audit <program> <journal>` | whether the whole plan was played |
+| `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
+| `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
+| `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
+| `leash serve <program>` | the HTTP server, which also fires schedules; `--stream yes` sends the models' answers on the owner's feed as they come |
+| `leash schedule <program>` | when each schedule fires next |
+| `leash team <program>` | the team's goal and figures |
+| `leash emit <program> <signal> --as <role>` | a signal from outside |
+| `leash migrate <program> <journal> [--as ROLE] [--dry-run yes]` | carries a parked run over to the program as it is now, when what it waits for is in it and compatible (a run otherwise finishes on the version it began on, kept beside its journal) |
+| `leash versions <program> [--runs DIR]` | the versions runs are on, how many runs each has; `leash versions prune` removes those no run needs |
+| `leash fmt <program>` | one layout for every program |
+| `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
+| `leash lsp` | the same, as a language server for an editor |
+| `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers it needs |
+| `leash models` | the models a program can name: `hub::text::qwen_0_5b`, … |
+| `leash prepare <program>` | builds the servers of its models and fetches the models, ahead of the first run |
+| `leash tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
+| `leash tools check <program>` | whether a locked tool has changed on its server |
+| `leash docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
+
+## Around the language
+
+**From Rust.** Leash is also a crate: `Program::load`, `Program::test`,
+`Engine`, `leash::answer`, `leash::status`. In a `build.rs`,
+`leash::build_check("flows")` makes `cargo build` fail when a program is
+refused or one of its tests fails.
+
+### The analyzer
+
+*SPEC [§13](https://github.com/nooticr/leash/blob/main/SPEC.md#13-the-tools-around-the-language).* `leash check` is the compiler's verdict and stops
+at its first pass that objects. `leash analyze` is for writing: every error
+the passes can still find, each with a code, the line and the characters it
+is about; then, on a program that compiles, what is probably a slip.
+
+```
+warning[unused]: `extra`, an input of fn `twice`, is never read
+  --> main.leash:16:18
+    16 | fn twice(n: Int, extra: Int = 0) -> Int = n * 2
+       |                  ^^^^^
+
+warning[open-door]: `/desk` is open to anyone and has no `limit`: nothing bounds what a caller may have workflow `main` begin
+  --> main.leash:20:11
+    20 |   expose "/desk" as visitor { open: yes }
+       |           ^^^^^
+```
+
+It finds what is declared and never used, inputs and `let`s nothing reads,
+conditions that are always the same, a key pasted into the program or sent
+over plain http, an open endpoint with no limit, and workflows no test
+plays. `--json yes` gives the same to a tool, and `--deny warnings` fails a
+build on them.
+
+**In the editor.** `leash lsp` is the analyzer as a language server: the
+remarks appear as the text is typed, with hover, go to definition, find
+references, rename, an outline, formatting and completion. A name is found
+the way the compiler finds it, so renaming the field `title` leaves the
+`let` and the word of the same letters alone, and follows the field into
+the other files, the `{...}` of a prompt and the values a test hands in. A
+step is renamed with what tests say of it, a metric where it is posted and
+read, a set of tools in `tools.lock` too. A rename is tried first: the
+program is read again under the new name, and one the compiler would refuse
+is not offered. What is offered while typing fits the place: after
+`lead.`, the fields and methods of a `Lead`; after `agent:`, the agents;
+at the beginning of a line of a test, the words a test begins with.
+[`editors/vscode`](https://github.com/nooticr/leash/tree/main/editors/vscode/)
+colours `.leash` files, gives them their icon and starts the server; its
+README says how to do the same in Neovim and Helix.
+
+The full text is [§13 of the specification](https://github.com/nooticr/leash/blob/main/SPEC.md#13-the-tools-around-the-language).

@@ -1,0 +1,39 @@
+# Examples
+
+The programs in [`examples/`](https://github.com/nooticr/leash/tree/main/examples). Each is a directory with a
+`main.leash`; `cargo test` keeps all of them compiling, and `leash test examples/<name>`
+plays the tests each one carries, with no model and no network.
+
+| Path | What is there |
+|---|---|
+| [`examples/start`](https://github.com/nooticr/leash/tree/main/examples/start/) | a first agent: a model from Hugging Face, run on this machine |
+| [`examples/hello`](https://github.com/nooticr/leash/tree/main/examples/hello/) | computing and printing, no agent |
+| [`examples/welcome`](https://github.com/nooticr/leash/tree/main/examples/welcome/) | the same note with a hosted model and a person's yes |
+| [`examples/chain`](https://github.com/nooticr/leash/tree/main/examples/chain/) | three calls in a row, in three lines: the short way to ask an agent |
+| [`examples/report`](https://github.com/nooticr/leash/tree/main/examples/report/) | large texts: a document read in pieces, a prompt kept in a file, a report held to its plan |
+| [`examples/brief`](https://github.com/nooticr/leash/tree/main/examples/brief/) | a brief from a page of notes: facts read, a plan, sections written side by side, a lead and a title. Eight model calls, the program played and killed for real in `compare/` |
+| [`examples/tour`](https://github.com/nooticr/leash/tree/main/examples/tour/) | every construct on this page, in one program |
+| [`examples/verified`](https://github.com/nooticr/leash/tree/main/examples/verified/) | tools under contract, with their lock |
+| [`examples/inbox`](https://github.com/nooticr/leash/tree/main/examples/inbox/) | a mailbox whose mail cannot reach a tool that acts: untrusted text, `acts`, `require`, `limit total` |
+| [`examples/small`](https://github.com/nooticr/leash/tree/main/examples/small/) | a workflow written for the smallest models |
+| [`examples/triage`](https://github.com/nooticr/leash/tree/main/examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
+| [`examples/outline`](https://github.com/nooticr/leash/tree/main/examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
+| [`examples/agents`](https://github.com/nooticr/leash/tree/main/examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
+| [`examples/variants`](https://github.com/nooticr/leash/tree/main/examples/variants/) | the same work on several models: agents that start from one another, and one eval made into three |
+| [`examples/machine`](https://github.com/nooticr/leash/tree/main/examples/machine/) | files, programs and a model from the hub |
+| [`examples/studio`](https://github.com/nooticr/leash/tree/main/examples/studio/) | a voice memo heard, answered, read aloud and given a picture: four small models, each of a kind |
+| [`examples/sdr`](https://github.com/nooticr/leash/tree/main/examples/sdr/) | an agent exposed to the outside at `/sdr`, over REST and a socket |
+| [`examples/handoff`](https://github.com/nooticr/leash/tree/main/examples/handoff/) | a task handed to a remote agent, with a local one behind it |
+| [`examples/project`](https://github.com/nooticr/leash/tree/main/examples/project/) | a program over folders: workflows, tasks and tools as modules |
+| [`examples/outreach`](https://github.com/nooticr/leash/tree/main/examples/outreach/) | a complete program in several files |
+| [`examples/company`](https://github.com/nooticr/leash/tree/main/examples/company/) | a team: signals, shared figures, a goal |
+
+## Beyond the examples
+
+| Path | What is there |
+|---|---|
+| [`stress/`](https://github.com/nooticr/leash/blob/main/stress/README.md) | the test bench for real models, and its results |
+| [`compare/`](https://github.com/nooticr/leash/blob/main/compare/README.md) | five published agent workflows in four versions (the published Python, Leash's short forms, Python with checks, Leash with checks), each played for real on two models and marked the same way: what was right, what it cost, and what readers new to the language could and could not read in it |
+| [`compare/complex/`](https://github.com/nooticr/leash/blob/main/compare/complex/README.md) | one workflow of real size (eight quotes, a policy, a review loop, a manager asked twice) in Leash, Python and LangGraph, played sixty times and killed thirty: what each got right, what it cost, how much code the requirements took, and what went wrong while writing it |
+| [`compare/race/`](https://github.com/nooticr/leash/blob/main/compare/race/README.md) | the same workflow written by three agents from one spec, each alone, in Leash, Python and LangGraph: who handed in first, how each program did when played forty times by a harness it never saw, and what each agent found while writing; then the Leash program tuned with `run_python` and `worked_out`, right in 20 runs of 20 with thinking on and with it off |
+| [`editors/vscode`](https://github.com/nooticr/leash/tree/main/editors/vscode/) | syntax colouring and the file icon |

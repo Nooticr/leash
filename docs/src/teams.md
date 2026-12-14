@@ -1,0 +1,535 @@
+# Teams and signals
+
+### Time and background work
+
+*SPEC [§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches).* A workflow can start on a schedule,
+beside another step, or as a run of its own.
+
+```
+schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+schedule every 1d as owner with (topic: "yesterday")   // what the run is given
+
+start note_for(email) -> job      // goes on beside what follows
+post signups += count
+await job -> note
+spawn celebrate(Spike { day: day, signups: count }) -> child   // a run of its own
+run welcome(name, company: "Atelier Nord") -> note             // values in order, or by name
+```
+
+### A run every morning on a mailbox
+
+*SPEC [§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs),
+[`examples/desk`](https://github.com/nooticr/leash/blob/main/examples/desk/main.leash).* Three things a production
+workflow asks that are not about the model: items that fail alone, timers of
+days, and a trace.
+
+```
+let handled = for t in open parallel 4 isolated as lost { ... }   // one email's failure does not stop the others
+let report  = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, reason), told to those who decide
+wait 3d                                                           // the run is parked on its journal, not a process asleep
+```
+
+```
+leash trace run.jsonl --to http://localhost:4318 --service support-desk   # the run as OpenTelemetry spans
+```
+
+### Teams
+
+*SPEC [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), [`examples/company`](https://github.com/nooticr/leash/blob/main/examples/company/main.leash).* Several
+workflows work towards one goal. One says what happened, others begin because
+of it, and all read and move the same figures. Agents never talk to each other.
+
+```
+signal signup_spike: Spike
+
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups >= 500
+}
+
+post signups += count                                   // in one workflow
+if count > 100 { emit signup_spike(Spike { day: day, signups: count }) }
+
+on signal signup_spike as marketing                     // in another
+```
+
+## The specification: time, signals and watchers
+
+<!-- spec:begin "Waiting for days" level=3 -->
+
+### Waiting for days: `wait 3d`
+
+```
+task write_to_customer -> note: Text { … }
+wait 3d                                // a reply has three days
+task follow_up -> reminder: Text { goal: "Follow up on: {note}" … }
+```
+
+A `wait` of an hour or less is slept through by the process that plays the
+run. A longer one (up to 90 days) is **parked**: the moment it ends is written
+to the journal (`wait.started`, with `until`), the run says `waiting`, nothing
+is held in memory and no process sleeps. When the moment has passed, whoever
+plays the run again goes on from there: `leash serve` looks at its waiting
+runs every thirty seconds, `leash run <program> --journal run.jsonl` does it
+by hand, and a restart changes nothing. Played before its moment, the run
+parks again, asking no one and calling no model. What came before the `wait`
+is read back from the journal, not done again; `on finalize` and `on error`
+do not play, since the run has not ended; a run told to stop while parked is
+wound up as when it waits on a person ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)).
+
+`leash status` and `GET /runs/{id}` give `"state": "waiting"` with an empty
+`pending` and `"wakes_at"` (milliseconds since 1970) for the earliest parked
+moment. In a test, `later 3d` brings the moment on, as it does a question's
+`timeout` ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)). For something that recurs, a `schedule` (below) begins a run
+of its own; a parked `wait` is for the run that is already there, with the
+customer, the order or the draft it holds.
+
+<!-- spec:end -->
+
+<!-- spec:begin "Starting on its own" level=3 -->
+
+### Starting on its own: `schedule`
+
+```
+workflow digest(topic: Text = "the week") -> Text {
+  schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner   // weekdays at nine
+  schedule every 6h as owner                                 // 00:00, 06:00, 12:00, 18:00
+  schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner // once
+  schedule every 1d as owner with (topic: "yesterday")       // what the run is given
+  …
+}
+```
+
+- `cron` takes the five usual fields (minute, hour, day of month, month, day
+  of week), with lists, ranges, steps and names (`mon`, `jan`). `every` is
+  counted from the round hour in UTC, not from when the server woke. `at`
+  happens once. `zone` is an IANA time zone, UTC if unset; an hour the clocks
+  skip does not happen, one they repeat happens once.
+- A schedule belongs to a workflow of the file and starts a whole run as the
+  role it names. Nobody is there to give it anything: `with (name: value)`
+  says what the run is given, in values written out, and the compiler wants
+  every input either given there or with a default, a role that may run the
+  workflow, and a program that reads no context. Two schedules of one
+  workflow can give it different things.
+- `leash serve` is what begins them, from the moment it starts: what was due
+  while it was down is not made up for. The run's id is made from the workflow
+  and the moment, so a server started again begins that moment once.
+- While the last run a schedule began has not ended (it may be waiting on a
+  person), the next moment is skipped and the server says so. Add
+  `overlap allow` to begin it anyway.
+- `leash schedule <program>` and `GET /schedules` give the next moments.
+
+<!-- spec:end -->
+
+<!-- spec:begin "Waiting for a signal" level=3 -->
+
+### Waiting for a signal: `wait for signal`
+
+```
+signal customer_replied: Reply
+
+task write_to_customer -> note: Text { … }
+wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
+// `reply` is a Reply, or none when the three days went by
+```
+
+The run is parked on its journal, as for `wait 3d`: no process holds it. A
+signal that arrives by `emit`, `leash emit` or `POST /signals` wakes **that**
+run, and `on signal` workflows begin new runs as they always did: one signal
+can do both.
+
+- **Matching.** Inside `where`, the name the step gives its result (`reply`)
+  is the signal's value; everything else is what the run has. The step needs
+  a `timeout` (1 second to 90 days) and the condition must be true or false.
+  A signal is the run's own when its `where` holds, read when the run is
+  played. So that the server does not play every waiting run for every
+  signal, the engine also writes on the journal, when the wait begins, a hint
+  made of the `==` between a field of the signal and a value the run has
+  (`reply.thread == tid` becomes `thread = t1`), joined by `&&`; a signal
+  that does not fit the hint wakes nobody. The hint only decides who is
+  played, never who takes: a wait with a `where` of any other shape still
+  works, it is played for every signal of that name.
+- **Exactly once.** Signals are kept in the inbox, the folder `signals/`
+  beside the journals (7 days), one file for each id; the sender's own id
+  (`--id`, the `id` of the body, or `Idempotency-Key`) makes a retried
+  delivery one signal. A run takes a signal by writing `signal.received` on
+  its own journal, with the signal whole: that line is the commit. A run
+  killed before it takes the signal when it is played again; one killed after
+  it reads the signal from its journal and never asks the inbox again, so the
+  same signal reaches a run once, however often it is played, and a second
+  wait of the same run does not take it again. The same signal is taken
+  separately by each run whose wait it fits.
+- **A signal just before the wait** is kept: a run takes the signals that
+  arrived from the moment it began, up to the end of its wait. One that came
+  before the run began is not its own.
+- **Time.** `timeout` is written to the journal as a moment
+  (`signal.waiting`, with `until`); played before it with nothing to take,
+  the run parks again, calling no model and no tool. At the moment it writes
+  `signal.timeout` and `reply` is none. A signal that arrives after is not
+  taken.
+- **Seen from outside.** `leash status` and `GET /runs/{id}` give
+  `waits_for` (the signal, the hint, `until`) and `wakes_at`; the state is
+  `waiting`. `leash serve` plays a run when a signal fits it (and looks at the
+  waiting runs every thirty seconds, which also covers a signal that came while
+  the server was down); `leash emit` plays it in a process of its own.
+- **Stopped while waiting**: wound up as a run that waits on a person ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)).
+- **Tests**: `signal customer_replied(Reply { … })` sends the signal while
+  the run waits, `later 3d` brings the timeout on.
+
+<!-- spec:end -->
+
+<!-- spec:begin "Events that do not flood" level=3 -->
+
+### Events that do not flood: `gather`, `at most`, `skip`
+
+```
+workflow triage(batch: List<Review>) -> Text {
+  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4
+  …
+}
+```
+
+- **`skip r when …`** is read for each signal, with the signal as `r` and the
+  program's own values, before anything else: no model, tool or person is
+  asked. A signal it holds for begins no run for this workflow (the journal of
+  an `emit` says `skipped`).
+- **`gather 2m`**: the signals of this name that arrive are kept, and once
+  the first of them has waited two minutes one run begins, given the **list**
+  (the first input is `List<Signal>`). `at most 6 per hour` counts the runs
+  begun in the last hour; what arrives over it waits and rides on the next run,
+  which is given it all. `at most` needs `gather`.
+- **A batch is a file**, written whole and once (`signals/batches/<run>.json`)
+  before its run begins, and the run's id is made from it. A process that dies
+  between the two leaves a batch that the next look begins; no signal is in two
+  batches. A signal waits at most a day to be gathered.
+- **Who looks**: `leash serve` every five seconds, `leash tick <program>`
+  when asked, and `leash emit` after it kept the signal. `GET /follows` lists
+  what each gathering workflow holds.
+
+<!-- spec:end -->
+
+<!-- spec:begin "Watchers that cost no model" level=3 -->
+
+### Watchers that cost no model: `watch`
+
+```
+watch r: Review in list_reviews() every 10m as owner by r.id from now emit review_received(r)
+watch r: Review in list_reviews() every 1h  as owner by r.id changed from start emit review_received(r)
+```
+
+A `watch` is a workflow of its own, named `watch_<signal>`, with a `schedule
+every …` as the role, so it is on the plan, begins as schedules do ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)) and
+each look is a run with a journal. It calls the tool (which answers a
+`List<Review>`), reads each item's key with `by`, and compares the keys with
+those the engine has seen (`watch/` beside the journals, only ever added to).
+A new item is told with `emit`, with the value written after it. `changed`
+also tells an item seen again with other content. **`from now`** (the
+default): the first look only notes what is there; **`from start`**: it tells
+everything. Before anything is emitted or kept, what is to be told is written to
+the journal (`watch.looked`), so a look that dies half way tells each item
+once and keeps what it saw; played again it calls no tool. `every` is 1 minute
+to 1 day.
+
+<!-- spec:end -->
+
+<!-- spec:begin "Following" level=3 -->
+
+### Following: `follow`
+
+```
+follow get_pr(id: pr.id) -> now: Pr every 30m for 2d until now.checks == "green"
+       wake on pr_updated as u where u.id == pr.id {
+  say "still {now.checks}"
+}
+```
+
+The tool is called at once, then after each interval, until the condition
+holds or the two days are over; `now` is the last look. It is a `call` for
+each look (recorded and played back like one). After a look that did not
+end it, the steps between the braces (optional) are played, and the run is
+parked, as for a wait for a signal: with `wake on`, a signal that fits brings
+the next look forward. The journal says `follow.looked` for each look and
+`follow.done` with `until` or `deadline`; after it, the run goes on either
+way (it can test the value again). `leash status` and `GET /follows` list each
+run's open follows: the tool, the look it is at, the next look and the deadline.
+
+<!-- spec:end -->
+
+## The specification: teams and what outlives a run
+
+<!-- spec:begin "A team: several workflows, one goal" level=3 -->
+
+### A team: several workflows, one goal
+
+```
+signal signup_spike: Spike              // something that can happen, and what is known of it
+
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups_this_week: Int = 0     // a figure everyone reads and moves
+  metric open_incidents:    Int = 0
+  target signups_this_week >= 500       // what "the goal is met" means
+  target open_incidents == 0
+}
+
+workflow watch() -> Text {
+  schedule every 1h as owner
+  task measure -> stats: Stats { … }
+  post signups_this_week += stats.signups          // moves the figure
+  emit signup_spike(Spike { day: stats.day, signups: stats.signups })
+  …
+}
+
+workflow celebrate(spike: Spike) -> Text {
+  on signal signup_spike as marketing              // begins because of the signal
+  …
+}
+```
+
+A team is the workflows of one program: each has its own job, its own agent,
+its own plan, and each run of each is guaranteed as any run is. What makes
+them a team is three things, and none of them is agents talking to each other.
+
+- **Signals.** `emit name(value)` says that something happened. Every workflow
+  that carries `on signal name as role` then begins a run of its own, as that
+  role, with the value as its first input. The one that emits does not know
+  who listens, and does not wait. A signal has a type; the compiler checks
+  what is emitted and what each listener expects. A signal nobody listens to
+  is emitted all the same, and on record. The runs are begun the way `spawn`
+  begins one, under an id made from the emitting run, its step and the
+  listener: a run played again begins nobody twice.
+- **Figures.** The `team` block declares `metric`s: an `Int`, a `Text` or a
+  `Bool`, with what it is before anyone moves it. Any workflow reads one by
+  its name, in a goal, an `ensure`, an `if`, a gate. `post name = value` sets
+  it and `post name += value` adds to it. They live on a board outside the
+  runs (a file beside the journals for `leash run` and `leash serve`, whatever
+  `Engine::board` is given in a Rust program). A run reads them as they stand
+  at each step, at the start of each attempt and at each gate: what another
+  run posted a moment ago counts for this one. What a run has decided from
+  them (a branch taken, a check passed, a result handed in) is on record and
+  is not decided again; what it has yet to decide, it decides on the figures
+  of that moment. A post is applied once, whatever is retried, and posts made
+  side by side add up exactly.
+- **The goal.** Every agent of every workflow is told the team's `goal`, the
+  `target`s that say when it is met, and where the figures stand. `leash team
+  <program> --runs DIR` and `GET /team` say the same to people.
+
+The `policy` already stands over every run of every workflow: it is the
+team's as it is each member's. A gate of the policy may read the figures:
+`gate tool_call social.* { require open_incidents == 0 }` stops every post
+while an incident is open, including one from a run that began before it.
+
+A signal can also come from outside the program: `leash emit <program>
+<signal> --as role --value '{…}'`, or `POST /signals {signal, value, as}` on
+the server. The value is held to the signal's type, and every workflow that
+listens begins a run, as it would for a signal emitted by a workflow. This is
+how the application says that something happened (a webhook, a mail, a
+payment) without naming who should care.
+
+Every run records what began it on its first line: the run and the step that
+spawned it or emitted the signal, the schedule and its moment, or who said it
+from outside. `leash status` shows it, and `leash team <program> --runs DIR`
+(or `GET /team`) lists every run of the team with its state and what began
+it, beside the figures, the targets and the day's spending.
+
+What a team cannot do, on purpose: no agent sends a message to another, and
+no workflow reads another's results except through a signal's value or a
+figure. Everything that passes between them is typed, on record, and in the
+audit. A ring of signals (one that would, through its listeners, be emitted
+again) does not compile: it would begin runs without end.
+
+<!-- spec:end -->
+
+<!-- spec:begin "What outlives a run: notes, and work carried" level=3 -->
+
+### What outlives a run: notes, and work carried
+
+The application's own data (settings, goals, customers) stays in the
+application's database, and a program reads it through tools. What a program
+keeps itself, from one run to the next, is of two kinds: what the workflow
+knows about its own past (when it last ran, what it has noticed), and work
+that was not finished and must not be forgotten or found a second time. Both
+live on the board, beside the team's figures, and both are on the journal.
+
+```
+queue fixes: Fix by store                // work carried between runs; `store` names an item
+rule connected(store: Text) = check store_status(store: store) == "connected"
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  on ready fixes as ops                  // a run also begins when work is ready (below)
+  notes {
+    last_run: Text = ""                  // kept for this workflow: its type, and what it is
+    themes:   List<Text> = []            // before any run has written it
+    runs:     Int = 0
+  }
+  say "run {runs + 1}; the last was {last_run}"
+
+  for f in scan {
+    defer fixes f until connected(f.store) "waiting for the store"
+  }
+  for f in fixes.ready limit 20 {
+    if f.attempts > 3 {
+      close fixes f blocked "tried {f.attempts - 1} times; last: {f.reason}"
+    } else {
+      call repair(store: f.store, problem: f.problem) -> out: Text
+      close fixes f done "repaired: {out}"
+    }
+  }
+  note last_run = today
+  note runs += 1
+}
+```
+
+**Notes.** A workflow that begins a run (not one nested in another, and not
+one another `run`s: that one is `spawn`ed, scheduled or started by a signal)
+may declare `notes { name: Type = start }`. Each is a value of any type, read
+by its name like an input and written with `note name = value`, or, for a
+number or a list, `note name += value` (a number is added; an item or a list
+is appended). A note is typed: what is written is held to it, and what is
+kept is held to it again when it is read.
+
+- *Read at the start, and recorded.* As a run begins, it reads the notes of
+  its workflow, and they go on its first line with the version of each. That
+  is what the run sees of them, from its first step to its last, but for what
+  it writes itself (it reads that back). A run played again, or resumed, reads
+  the first line, not the store: it cannot read a value a later run wrote.
+- *Written once.* Each `note` step is one transaction on the store, named by
+  the run and the step, and then a line of the journal (`note.written`, with
+  the value, what the note became, and its version). A step played again
+  after a crash finds its answer in the store, or its line in the journal,
+  and changes nothing; a run played again from a finished journal does not
+  reach the store at all. `leash audit` counts a `note` like any step.
+- *Two runs at once.* Every note has a version, counted by writes. `note x =
+  v` writes only if the note is still at the version this run last read or
+  wrote; if another run wrote it since, the step fails, on record, saying who
+  wrote it and when, and writes nothing: the run is begun again and reads
+  what the other wrote. `note x = v anyway` writes over whatever is there
+  (last writer wins). `note x += v` is applied to what is there at that
+  moment, so that additions made side by side all count, and never fails for
+  that. A note is not live: another run's later write is not seen by this
+  run before it ends.
+- *When the program changes.* A kept value that no longer fits the type the
+  note is declared with stops the run before it does anything, and says which
+  note, what it holds and how to put it right (`leash notes <program>
+  <workflow> set NAME JSON`, or `clear NAME`, to start again from the start
+  value). A value that still fits is read as it is. A note the program no
+  longer declares stays on the board, listed as such, until it is cleared or
+  the retention rules take it.
+- *Untrusted text.* What was written by someone outside does not become the
+  program's own by waiting a day. A note written a value that untrusted text
+  reached is refused by the compiler unless the note is declared `Text
+  untrusted` (it is then untrusted when read), the text is narrowed to a
+  choice type, or `.vouch("why")` says it is safe ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)).
+- A note is at most 64 KB as JSON: a note is what the next run must know, and
+  the journal is the record of what happened.
+
+**Carried work.** `queue fixes: Fix by store` declares a durable queue of
+items, each a `Fix` (a record), named by the field after `by` (a text or a
+number): the same store is the same item, whichever run finds it.
+
+| Step | What it does |
+|---|---|
+| `add fixes item` | carries the item, ready at once |
+| `defer fixes item until 2027-01-04` | carries it, ready on that date (or a moment, `"2027-01-04T09:00:00Z"`, or any text that is one) |
+| `defer fixes item for 1d` | carries it, ready this long after the step |
+| `defer fixes item until connected(item.store)` | carries it, ready when the rule holds; asked of the item each time a run looks for what is ready |
+| `for f in fixes.ready { … }` | takes what is ready, oldest first (`limit N`: at most N), and loops over it |
+| `close fixes f done` / `close fixes f blocked "why"` | ends the item; a blocked item says why |
+
+Any of the first four takes a reason after it, a text: `defer fixes f for 1d
+"the store is asleep"`.
+
+- *Identity.* An item found again while it is still open (ready, deferred or
+  held by a run) is the same item: nothing is added, and what it has been
+  through is not lost. Found again after it was closed, it is opened again:
+  its attempts start from none, its history stays.
+- *What an item is, in a loop.* `f` has the fields of its type, and what the
+  queue knows of it: `f.attempts` (how many times a run has taken it,
+  counting this one) and `f.reason` (the last reason given by whoever carried,
+  deferred, closed or let go of it, `""` if none). Each item keeps its last 40
+  lines of history (`added`, `deferred`, `taken`, `released`, `done`,
+  `blocked`, `reopened`: when, which run, why), which `leash carried` shows.
+  `f` can be given back to `defer`, `add` and `close` as it is.
+- *Taken, not shared.* Taking an item is one transaction: two runs side by
+  side never take the same one, each takes what the other left. A taken item
+  is held by the run; one the run does not close is let go as the run ends
+  (done, failed or cancelled), ready again with the reason on its history, its
+  attempts one more. A run parked on a `wait` or a question keeps what it
+  took. A run that died without ending holds it until it is resumed, or until
+  a person says `leash carried <program> fixes release ID`.
+- *Ready.* An item is ready if it was added, if its moment has come on the
+  clock of the run (`leash test` can move it), or if its rule holds when the
+  run asks. A rule that fails, or answers something other than true or false,
+  leaves the item deferred and says so on the journal line of the step
+  (`unsure`). A rule named by an `until` may `check` a tool, which is how an
+  application's own data decides: the rule is the only place a `check` is
+  allowed outside an `ensure`.
+- *On record.* Each `add` and `defer` is a line `queue.put`, each `for … in
+  q.ready` a line `queue.taken` (with the items, how many are still
+  waiting, and why a rule could not say), each `close` a line `queue.closed`.
+  Like a note, each is one transaction named by its run and step: played
+  again, it changes nothing, and a run played again from its journal takes
+  the items its journal says it took, without asking the queue.
+- *Untrusted text* is held as for notes: untrusted text carried into a field
+  of an item that is not declared `untrusted` is refused by the compiler, and
+  a field that is, is untrusted when taken.
+
+**Same-day continuation.** `on ready fixes as ops` in a workflow (every input
+needs a default) begins a run of it, as `ops`, when `fixes` has an item that
+is ready by `add`, by a `defer` whose moment has come, or by a person or the
+application saying so. `leash serve` looks every ten seconds, and begins one
+unless a run it began that way is still going; an item that has been taken
+three times without being closed no longer begins runs (a failing run does
+not begin itself without end: the item waits for the next scheduled or hand-made
+run). An item waiting on a rule does not begin one by itself, since a rule is
+asked by a run; the application, which knows when a store is connected, says
+so with `POST /carried/fixes/ID/ready`. The run's first line says what began
+it (`work ready in fixes`, in `leash team`).
+
+**Showing, editing, clearing.** Whoever may reach the server's own routes (the
+`LEASH_TOKEN`, or the machine itself) may use them; on the command line the
+board is `--runs DIR`'s `board.json`.
+
+| | Command line | Server |
+|---|---|---|
+| notes of every workflow, or one | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
+| write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
+| clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
+| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
+| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
+| let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
+
+**What is kept, for how long.** The `policy` says it, as for journals:
+
+```
+policy {
+  keep notes 180d        // a note nobody has written for this long is cleared
+  keep carried 30d       // an item is dropped this long after it was closed
+  redact emails after 7d // and, as for journals, a note nobody has written
+}                        // and a closed item lose these kinds of data
+```
+
+`leash prune` (and `leash serve`, hourly) carries these out beside the
+journals'. What is still open (ready, deferred or taken) is the work itself
+and is never dropped or scrubbed by `redact`. Because a run reads its notes
+from its own journal, the journal's `keep journals` and `redact` hold what a
+run saw of them, and what a note held is not recoverable from a finished run
+once the journal is old. The first line holds only the notes of the
+workflow, and `redact` scrubs it like the rest of the journal.
+
+**In a test.** `given last_run = "2026-12-13"` sets a note as an earlier run
+left it; an `expect` reads each note as the run left it, and each queue as a
+list of its items (their fields, with `id`, `state`, `attempts`, `reason`):
+`expect fixes.first.state == "done"`. A test plays one run, on a board of its
+own; a second run of the same workflow is tested by a Rust test over
+`Engine::board`, with a `FileBoard` (`tests/carried.rs`). `Engine::clock_skew`
+moves the clock a run reads, for a deferral of days.
+
+What cannot be done, on purpose: no step reads a queue except by taking what
+is ready, so that no run decides on a list another run is changing; no
+workflow reads another's notes (what they share goes through a figure, a
+signal or a queue); and an item cannot be taken without being counted.
+
+<!-- spec:end -->

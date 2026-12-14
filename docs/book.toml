@@ -1,0 +1,19 @@
+[book]
+title = "Leash"
+description = "Leash: a programming language for agent workflows"
+authors = ["The Leash contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "/leash/docs/"
+git-repository-url = "https://github.com/nooticr/leash"
+edit-url-template = "https://github.com/nooticr/leash/edit/main/docs/{path}"
+default-theme = "light"
+preferred-dark-theme = "navy"
+
+[output.html.search]
+limit-results = 20
