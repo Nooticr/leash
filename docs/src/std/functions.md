@@ -609,6 +609,6 @@ files the file tools will not write.
 
 ## See also
 
-- [Text](text.md), [Int and Float](numbers.md) and [List](list.md) for the
+- [Text](text.md), [Int](numbers.md) and [List](list.md) for the
   methods these functions mirror.
 - [Reference: Built-in functions](../appendix-01-reference.md#built-in-functions).

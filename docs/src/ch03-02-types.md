@@ -122,7 +122,7 @@ true
 A model asked for an `Int` must hand in a whole number, and is told so. If
 you need a model to read a price, ask it for the cents (`total_cents: Int`),
 or for the text as printed and read it with `.to_cents`. The other methods
-and functions of numbers are in [Int and Float](std/numbers.md) and
+and functions of numbers are in [Int](std/numbers.md) and
 [Built-in functions](std/functions.md).
 
 An arithmetic result too large for 64 bits is not wrapped round to a

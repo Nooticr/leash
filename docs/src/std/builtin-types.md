@@ -10,7 +10,7 @@ language's types is:
 | Type | Holds | Page |
 |---|---|---|
 | `Text` | a text | [Text](text.md) |
-| `Int` | a whole number, 64 bits | [Int and Float](numbers.md) |
+| `Int` | a whole number, 64 bits | [Int](numbers.md) |
 | `Bool` | `true` or `false` | [Bool](bool.md) |
 | `List<T>` | values of one type, in order | [List](list.md) |
 | `T?` | a `T`, or `none` | [Optional values](optional.md) |
@@ -23,7 +23,7 @@ language's types is:
 Every other type is declared by the program: a record (`type Lead { … }`), a
 choice of a few texts (`type Kind = "bug" | "billing"`), an `enum`. See
 [Custom types](../ch07-00-custom-types.md). There is no `Float`, no `Map`
-and no date or duration type: see [Int and Float](numbers.md),
+and no date or duration type: see [Int](numbers.md),
 [Map](map.md) and [Time and durations](time.md) for why, and what to use.
 
 The names of the built-in types are taken: a program's own type cannot be

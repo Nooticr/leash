@@ -108,7 +108,7 @@ zero (`-7 / 2` is −3); `%` is what is left, with the sign of the left side.
 Dividing by zero stops the run, and so does a result too large for an `Int`:
 nothing wraps around. Rounded division is
 [`div_round`](std/numbers.md#div_roundself-b-int---int). See
-[Int and Float](std/numbers.md#operators).
+[Int](std/numbers.md#operators).
 
 **`!` and `-`** in front apply to what follows them, after its methods:
 `-5.abs` is `-(5.abs)`, which is −5, and `!t.is_empty` is

@@ -22,7 +22,7 @@ checked by `leash check` and played by `leash test`.
 | Page | What it covers |
 |---|---|
 | [Text](text.md) | texts: size, case, searching, cutting, reading numbers, amounts and dates out of them, languages, IBANs, large texts; `Url`, `Audio` and `Image` share its methods |
-| [Int and Float](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
+| [Int](numbers.md) | whole numbers, why there is no `Float`, and how money is computed without one |
 | [Bool](bool.md) | `true` and `false`, `!`, `&&`, `\|\|` |
 | [List](list.md) | lists and every method on them: `map`, `filter`, `sort_by`, `group_by` and the rest |
 | [Map](map.md) | why there is no `Map`, and what to write instead |
