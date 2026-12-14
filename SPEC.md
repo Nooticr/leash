@@ -5526,6 +5526,48 @@ eval live "tone" sample 10% {
 An `eval live` scores runs after the fact; it changes none of them, and
 no run waits for it.
 
+### Which steps the small model holds
+
+`leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--json yes]`
+reads the journals of finished runs and says, for each task (a *step*), whether
+the agent it is written for holds it alone, or whether a judge, a retry or an
+`escalate to` is what gets it through. It only reads: no model is called, and
+a journal that is hash-chained or signed (§11) reads as any other.
+
+- *What counts.* The runs of the program's workflows under `--runs` (`runs` by
+  default), optionally those begun within `--since` (`90m`, `12h`, `7d`) and of
+  `--workflow`. A task in a loop is one step, whatever the item. A task that
+  has neither finished nor failed (its run is waiting) is counted as open and
+  left out of the rates.
+- *Versions.* A journal belongs to the version of the program it ran on
+  (§11), its latest one if it was migrated. Runs of another version are never
+  mixed into a table: by default only the program's own version is counted and
+  the others are said to be left out; `--all-versions yes` gives each version a
+  table of its own.
+- *Per step.* Runs and executions; attempts per execution (mean, p50, p90,
+  nearest rank); the first-try pass rate (the first attempt passed, with no
+  agent change); the `ensure`s that refused, most first, named by their `else`
+  words and their text; judge turns, how many said no and the commonest
+  reasons; how many executions went up to another agent and from which agent the
+  kept result came (`by` of `task.done`); tokens, money (per currency) and turns
+  for each agent in each role (`producer`: the task's own agent, `escalation`:
+  an agent it was handed up to, `judge`); and time (wall, and in models and
+  tools).
+- *Judges.* A judge's turn is an `agent.turn` with `judge: true` and its
+  `verdict`, and counts as the agent named in its `agent` when it has one, else
+  the agent that took the attempt. Its reason for a no is the turn's `reason`
+  when it has one, else the `why` of the `ensure.failed` that follows it.
+  Several judge turns before one `ensure` event (a quorum) are each counted.
+- *The verdict.* `small model holds` when the first-try pass rate is at least
+  `--holds-first-try` (80) percent and the escalation rate at most
+  `--holds-escalation` (10); `hand to the big model` when the escalation rate
+  is at least `--hand-over-escalation` (50) or the first-try pass rate is under
+  `--hand-over-first-try` (30); `needs the judge` between the two (it gets
+  there by its retries, its judges or the odd escalation); and `too few runs`
+  under `--min-runs` (5) executions. The thresholds are percentages.
+- *`--json yes`* prints the same as one JSON document: `versions`, each with
+  its `steps`, and `skipped_versions`.
+
 ### What the checks would let through
 
 A test hands a task a right result. After the tests, `leash test` makes
@@ -6607,6 +6649,7 @@ that holds the certificate.
 | `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11) |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
 | `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
+| `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and a verdict on whether the small model holds it (§9) |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |
 | `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |

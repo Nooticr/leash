@@ -77,6 +77,19 @@ const USAGE: &str = "leash: a workflow language for agents
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
+  leash steps  <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]
+               [--holds-first-try 80] [--holds-escalation 10] [--hand-over-escalation 50]
+               [--hand-over-first-try 30] [--min-runs 5]
+                                         per task, across the finished runs under DIR (journals are
+                                         only read, no model is called): runs, attempts (mean, p50,
+                                         p90), first-try pass rate, the `ensure` that refused most,
+                                         judge turns and refusals, `escalate to` rate and who
+                                         produced the kept result, tokens, money and time per agent
+                                         and role, and a verdict: `small model holds` (first try
+                                         passes >= 80% and escalations <= 10%), `needs the judge`,
+                                         or `hand to the big model` (escalations >= 50% or first try
+                                         < 30%); `too few runs` under --min-runs. Only runs of this
+                                         version of the program count unless --all-versions yes
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222]
                                          a member of a workspace served alone, on a machine of its own:
@@ -294,6 +307,7 @@ fn real_main() -> i32 {
                 | "audit"
                 | "score"
                 | "scores"
+                | "steps"
                 | "schedule"
                 | "team"
                 | "emit"
@@ -402,6 +416,7 @@ fn real_main() -> i32 {
         Some("policy") if pos.len() == 3 && pos[1] == "check" => cmd_policy_check(&pos[2], &flags),
         Some("score") if pos.len() == 2 => cmd_score(&pos[1], &flags),
         Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
+        Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2], &flags),
         Some("versions") if pos.len() == 2 => cmd_versions(&pos[1], &flags),
@@ -3958,4 +3973,55 @@ fn cmd_scores(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
     }
     Ok(if r["met"] == true { 0 } else { 1 })
+}
+
+/// Per task, across the finished runs: whether the agent holds it alone.
+fn cmd_steps(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let num = |name: &str, default: f64| -> Result<f64, String> {
+        match flags.get(name) {
+            None => Ok(default),
+            Some(v) => v
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .ok()
+                .filter(|n| (0.0..=100.0).contains(n))
+                .ok_or(format!("--{name} is a percentage, 0 to 100, not `{v}`")),
+        }
+    };
+    let d = leash::steps::Thresholds::default();
+    let thresholds = leash::steps::Thresholds {
+        holds_first_try: num("holds-first-try", d.holds_first_try)?,
+        holds_escalation: num("holds-escalation", d.holds_escalation)?,
+        hand_over_escalation: num("hand-over-escalation", d.hand_over_escalation)?,
+        hand_over_first_try: num("hand-over-first-try", d.hand_over_first_try)?,
+        min_runs: match flags.get("min-runs") {
+            None => d.min_runs,
+            Some(v) => v.parse().map_err(|_| format!("--min-runs is a number, not `{v}`"))?,
+        },
+    };
+    let since_ms = match flags.get("since") {
+        None => None,
+        Some(v) => Some(
+            leash::expr::duration_ms(v)
+                .filter(|m| *m >= 0)
+                .ok_or(format!("--since is a duration like `90m`, `12h` or `7d`, not `{v}`"))?
+                as u64,
+        ),
+    };
+    let on = |name: &str| matches!(flags.get(name).map(String::as_str), Some("yes" | "true"));
+    let o = leash::steps::Options {
+        runs: flags.get("runs").map(String::as_str).unwrap_or("runs").into(),
+        since_ms,
+        workflow: flags.get("workflow").cloned(),
+        all_versions: on("all-versions"),
+        thresholds,
+    };
+    let r = leash::steps::report(&program, &o);
+    if on("json") || flags.get("format").is_some_and(|f| f == "json") {
+        println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?);
+    } else {
+        print!("{}", leash::steps::text(&r));
+    }
+    Ok(0)
 }

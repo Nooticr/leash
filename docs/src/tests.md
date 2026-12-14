@@ -410,6 +410,52 @@ no run waits for it.
 
 <!-- spec:end -->
 
+<!-- spec:begin "Which steps the small model holds" level=3 -->
+
+### Which steps the small model holds
+
+`leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--json yes]`
+reads the journals of finished runs and says, for each task (a *step*), whether
+the agent it is written for holds it alone, or whether a judge, a retry or an
+`escalate to` is what gets it through. It only reads: no model is called, and
+a journal that is hash-chained or signed ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)) reads as any other.
+
+- *What counts.* The runs of the program's workflows under `--runs` (`runs` by
+  default), optionally those begun within `--since` (`90m`, `12h`, `7d`) and of
+  `--workflow`. A task in a loop is one step, whatever the item. A task that
+  has neither finished nor failed (its run is waiting) is counted as open and
+  left out of the rates.
+- *Versions.* A journal belongs to the version of the program it ran on
+  ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)), its latest one if it was migrated. Runs of another version are never
+  mixed into a table: by default only the program's own version is counted and
+  the others are said to be left out; `--all-versions yes` gives each version a
+  table of its own.
+- *Per step.* Runs and executions; attempts per execution (mean, p50, p90,
+  nearest rank); the first-try pass rate (the first attempt passed, with no
+  agent change); the `ensure`s that refused, most first, named by their `else`
+  words and their text; judge turns, how many said no and the commonest
+  reasons; how many executions went up to another agent and from which agent the
+  kept result came (`by` of `task.done`); tokens, money (per currency) and turns
+  for each agent in each role (`producer`: the task's own agent, `escalation`:
+  an agent it was handed up to, `judge`); and time (wall, and in models and
+  tools).
+- *Judges.* A judge's turn is an `agent.turn` with `judge: true` and its
+  `verdict`, and counts as the agent named in its `agent` when it has one, else
+  the agent that took the attempt. Its reason for a no is the turn's `reason`
+  when it has one, else the `why` of the `ensure.failed` that follows it.
+  Several judge turns before one `ensure` event (a quorum) are each counted.
+- *The verdict.* `small model holds` when the first-try pass rate is at least
+  `--holds-first-try` (80) percent and the escalation rate at most
+  `--holds-escalation` (10); `hand to the big model` when the escalation rate
+  is at least `--hand-over-escalation` (50) or the first-try pass rate is under
+  `--hand-over-first-try` (30); `needs the judge` between the two (it gets
+  there by its retries, its judges or the odd escalation); and `too few runs`
+  under `--min-runs` (5) executions. The thresholds are percentages.
+- *`--json yes`* prints the same as one JSON document: `versions`, each with
+  its `steps`, and `skipped_versions`.
+
+<!-- spec:end -->
+
 <!-- spec:begin "What the checks would let through" level=3 -->
 
 ### What the checks would let through
