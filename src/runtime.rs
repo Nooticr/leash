@@ -3,6 +3,8 @@
 //! "Done" is the runtime's own verdict, after the output's type and every
 //! `ensure` have passed.
 
+mod scope;
+
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
 use crate::failure::{self, FailKind, Failure};
@@ -680,6 +682,14 @@ pub struct Runtime<'a, 'h> {
     fresh: bool,
     /// Who started the run: a spawned run is started by the same role.
     role: String,
+    /// The person who started it, when the run was started with a name
+    /// (`--who`): what `approve ... not starter` tells people apart by.
+    pub who: Option<String>,
+    /// The moment the gates weigh the call in hand at, from the journal.
+    call_at: Option<u64>,
+    /// Whether the program has any policy of an agent's own: then each
+    /// call and turn says which agent made it.
+    scoped: bool,
     spawner: Option<Spawner<'a>>,
     /// Where signals are kept for the runs that wait for them, what is told
     /// when this run leaves one there, and what a `watch` has seen.
@@ -700,6 +710,9 @@ pub struct Runtime<'a, 'h> {
     round_measures: Vec<Vec<String>>,
     /// Added to the clock: a test moves time forward with it.
     pub skew_ms: u64,
+    /// In a test: the moment the clock stands at when the run begins, in
+    /// place of the machine's (`clock "2026-03-02T10:00:00Z"`).
+    pub frozen: Option<u64>,
     /// In a test, time is said, not spent: a `wait` returns at once.
     pub no_sleep: bool,
     /// In a test: the wrong results each task's checks would let through,
@@ -779,6 +792,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             refused: None,
             fresh: false,
             role: String::new(),
+            who: None,
+            call_at: None,
+            scoped: crate::policy_scope::scoped(file),
             spawner: None,
             inbox: None,
             on_signal: None,
@@ -787,6 +803,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             rounds: vec![],
             round_measures: vec![],
             skew_ms: 0,
+            frozen: None,
             no_sleep: false,
             holes: None,
             yields: vec![],
@@ -875,17 +892,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for ap in self.journal.approvals(a) {
             // The same rule that named who is asked: the first that speaks
             // of this tool, with a time limit or without one.
-            let limit = self
-                .file
-                .policy
-                .iter()
-                .find_map(|rule| match rule {
-                    Policy::Approve(pattern, _, d, _) if tool_matches(pattern, &ap.tool) => {
-                        Some(d.as_deref().and_then(expr::duration_ms))
-                    }
-                    _ => None,
-                })
-                .flatten();
+            let limit = match ap.limit {
+                // What the line that asked said, as the journal holds it.
+                Some(said) => said.map(|ms| ms as i64),
+                None => self
+                    .file
+                    .policy
+                    .iter()
+                    .find_map(|rule| match rule {
+                        Policy::Approve(pattern, _, d, _) if tool_matches(pattern, &ap.tool) => {
+                            Some(d.as_deref().and_then(expr::duration_ms))
+                        }
+                        _ => None,
+                    })
+                    .flatten(),
+            };
             let waited = (now_ms() + self.skew_ms).saturating_sub(ap.at);
             if ap.answer.is_none() && limit.is_some_and(|l| waited >= l as u64) {
                 self.journal.time_out(&ap.id);
@@ -949,6 +970,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
             refused: None,
             fresh: false,
             role: self.role.clone(),
+            who: self.who.clone(),
+            call_at: None,
+            scoped: self.scoped,
             spawner: self.spawner.clone(),
             inbox: self.inbox.clone(),
             on_signal: self.on_signal.clone(),
@@ -959,6 +983,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
             skew_ms: self.skew_ms,
+            frozen: self.frozen,
             no_sleep: self.no_sleep,
             holes: self.holes.clone(),
             yields: vec![],
@@ -1011,7 +1036,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
 
     /// The moment, in milliseconds, as the run sees it.
     fn clock(&self) -> u64 {
-        now_ms() + self.skew_ms
+        self.frozen.unwrap_or_else(now_ms) + self.skew_ms
     }
 
     fn launch_run(
@@ -1101,8 +1126,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             &wf.name,
             "run.started",
             0,
-            json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
-                "id": new_run_id(), "board": figures, "notes": notes, "origin": self.origin}),
+            {
+                let mut data = json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
+                    "id": new_run_id(), "board": figures, "notes": notes, "origin": self.origin});
+                if let Some(who) = &self.who {
+                    data["who"] = json!(who);
+                }
+                data
+            },
         );
         self.kept_wf = wf.name.clone();
         if let Some(kept) = self.journal.with(|j| {
@@ -1407,7 +1438,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for set in &self.file.tools {
             for name in &set.names {
                 let full = format!("{}.{name}", set.name);
-                if let Some(src) = self.gate(&full) {
+                if let Some(src) = self.gate(&full, None) {
                     blocked.insert(full, src);
                 }
             }
@@ -2570,7 +2601,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // Under the same gates, limits and approvals as a call
                     // an agent makes: the policy speaks of tools, not of
                     // who calls them.
-                    if let Some(src) = self.gate(&full) {
+                    let moment = call_key(&self.run_id, &a, &full, &args, 0);
+                    self.stamp(&a, &p, &moment, &full, None);
+                    if let Some(src) = self.gate(&full, None) {
                         self.emit(
                             &a,
                             &p,
@@ -2589,7 +2622,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         )));
                     }
                     let key = call_key(&self.run_id, &a, &full, &args, 0);
-                    if let Some(why) = self.over_calls(&full, &key, &args) {
+                    if let Some(why) = self.limits_say(&a, &p, &key, &full, &args, None) {
                         self.emit(
                             &a,
                             &p,
@@ -2599,47 +2632,35 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         );
                         return Err(Stop::Failed(format!("`{full}` blocked: {why}")));
                     }
-                    let approver = self.file.policy.iter().find_map(|rule| match rule {
-                        Policy::Approve(pattern, role, _, _) if tool_matches(pattern, &full) => {
-                            Some(role.clone())
-                        }
-                        _ => None,
-                    });
-                    let asked = approver.clone();
-                    if let Some(role) = approver {
+                    let needs = crate::policy_scope::needs(self.file, None, &full);
+                    let asked: Option<String> = needs
+                        .first()
+                        .filter(|n| n.people == 1 && !n.not_starter)
+                        .map(|n| n.roles[0].clone());
+                    if !needs.is_empty() {
                         self.expire_approvals(&a);
-                        let id = format!("{a}!{}", &key[..8]);
-                        let message =
-                            format!("Allow this call to {full}? {}", expr::short(&args, 300));
-                        let context = json!({"tool": full, "args": args, "step": c.out_name});
-                        let ans = self.ask(
-                            &id,
-                            &a,
-                            &p,
-                            0,
-                            &[role],
-                            &message,
-                            &["approve", "reject"],
-                            context,
-                        )?;
-                        if ans["answer"] != "approve" {
-                            // Whoever said no knows; a time limit told nobody.
-                            if ans["by"] != "timeout" {
-                                self.heard();
+                    }
+                    for need in &needs {
+                        let context = json!({"step": c.out_name});
+                        match self.need_yes(&a, &p, &key, &full, &args, &context, "", need) {
+                            Ok(()) => {}
+                            Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
+                            Err(Held::Refused(m)) => {
+                                return Err(Stop::Failed(format!(
+                                    "`call {}`: {}",
+                                    c.tool,
+                                    if m.contains("nobody answered") {
+                                        "nobody answered in time"
+                                    } else {
+                                        "a person refused it"
+                                    }
+                                )))
                             }
-                            return Err(Stop::Failed(format!(
-                                "`call {}`: {}",
-                                c.tool,
-                                if ans["by"] == "timeout" {
-                                    "nobody answered in time"
-                                } else {
-                                    "a person refused it"
-                                }
-                            )));
+                            Err(Held::Stop(stop)) => return Err(stop),
                         }
                     }
                     let context = json!({"step": c.out_name});
-                    match self.rule_check(&a, &p, &key, &full, &args, context, asked.as_deref()) {
+                    match self.rule_check(&a, &p, &key, &full, &args, context, asked.as_deref(), None) {
                         Ok(()) => {}
                         Err(Held::Shut(m)) => return Err(Stop::Failed(m)),
                         Err(Held::Refused(_)) => {
@@ -4255,7 +4276,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             system.push(crate::skills::section(&skills));
         }
         let system = system.join("\n\n");
-        let task_tools = offered_tools(t, agent);
+        let mut task_tools = offered_tools(t, agent);
+        // The engine's own `calc` is offered to every task that has not named
+        // it: not to an agent whose policy does not let it use it.
+        if !t.tools.iter().any(|n| n == "calc")
+            && crate::policy_scope::denied(self.file, &agent.name, "leash.calc").is_some()
+        {
+            task_tools.retain(|n| n != "calc");
+        }
         self.emit(
             a,
             p,
@@ -4728,7 +4756,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut done = answer;
             if let (None, Some((sent, Value::String(key)))) = (&done, &doubt) {
                 // Under the same gate as when it was first made.
-                if let Some(src) = self.gate(&full) {
+                self.stamp(a, p, key, &full, Some(&agent.name));
+                if let Some(src) = self.gate(&full, Some(&agent.name)) {
                     self.emit(
                         a,
                         p,
@@ -4903,8 +4932,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if replayed.is_none() {
                 // Looking and taking are one gesture: two tasks side by side
                 // cannot both take the last turn the policy allows.
-                let _till = self.till.lock().unwrap_or_else(|e| e.into_inner());
+                let _till = self.till.clone();
+                let _till = _till.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(why) = self.over_limit() {
+                    return Err(Fault::Policy(why));
+                }
+                // The limits that are an agent's own, or over a window.
+                if let Some(why) = self.agent_turn_over(a, p, &agent.name, &key) {
                     return Err(Fault::Policy(why));
                 }
                 self.flying.fetch_add(1, Ordering::SeqCst);
@@ -5025,15 +5059,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let whole = json!({"text": reply.text, "calls": calls, "raw": reply.raw});
             if replayed.is_some() {
                 // Already counted, timed and paid for when it was first had.
-                self.emit(
-                    a,
-                    p,
-                    "agent.turn",
-                    attempt,
-                    json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
-                        "ms": 0, "input_tokens": 0, "output_tokens": 0, "money": money(agent, 0, 0),
-                        "replayed": true, "key": key, "print": print}),
-                );
+                let mut again = json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
+                    "ms": 0, "input_tokens": 0, "output_tokens": 0, "money": money(agent, 0, 0),
+                    "replayed": true, "key": key, "print": print});
+                if self.scoped {
+                    again["agent"] = json!(agent.name);
+                }
+                self.emit(a, p, "agent.turn", attempt, again);
             } else {
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
@@ -5045,17 +5077,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     self.flying.fetch_sub(1, Ordering::SeqCst);
                     return Err(Fault::Policy(why));
                 }
-                self.emit(
-                    a,
-                    p,
-                    "agent.turn",
-                    attempt,
-                    json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
-                        "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
-                        "cache_read": reply.cache_read, "cache_write": reply.cache_write,
-                        "money": turn_money(agent, &reply),
-                        "key": key, "print": print, "reply": whole}),
+                self.account_windows(
+                    &agent.name,
+                    &format!("{a}:{attempt}:{turn}"),
+                    &turn_money(agent, &reply),
                 );
+                let mut taken = json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
+                    "ms": ms, "input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
+                    "cache_read": reply.cache_read, "cache_write": reply.cache_write,
+                    "money": turn_money(agent, &reply),
+                    "key": key, "print": print, "reply": whole});
+                if self.scoped {
+                    taken["agent"] = json!(agent.name);
+                }
+                self.emit(a, p, "agent.turn", attempt, taken);
                 self.flying.fetch_sub(1, Ordering::SeqCst);
             }
             messages.push(Msg::Assistant {
@@ -5304,7 +5339,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     certain = true;
                     continue;
                 }
-                if let Some(src) = self.gate(&full) {
+                // The key names this call for good: this run, this step, this
+                // tool, these arguments. Replayed after a crash or tried
+                // again, it is the same key, so a tool that writes can do
+                // the thing once.
+                let same = format!("{full} {}", canonical(&call.args));
+                // Counted among the calls that came back: one that failed, or
+                // whose answer was lost on the way, may have done its work, so
+                // asking again is the same call and carries the same key.
+                let nth = asked.get(&same).copied().unwrap_or(0);
+                let key = call_key(&self.run_id, a, &full, &call.args, nth);
+                // The policy for this agent: a tool it may not use is not
+                // asked about, weighed or called.
+                if let Err(why) = self.agent_weigh(a, p, &key, &full, &agent.name) {
+                    return Err(Fault::Attempt(
+                        format!("`{full}` blocked by gate: {why}"),
+                        turns,
+                    ));
+                }
+                self.stamp(a, p, &key, &full, Some(&agent.name));
+                if let Some(src) = self.gate(&full, Some(&agent.name)) {
                     self.emit(
                         a,
                         p,
@@ -5317,16 +5371,6 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         turns,
                     ));
                 }
-                // The key names this call for good: this run, this step, this
-                // tool, these arguments. Replayed after a crash or tried
-                // again, it is the same key, so a tool that writes can do
-                // the thing once.
-                let same = format!("{full} {}", canonical(&call.args));
-                // Counted among the calls that came back: one that failed, or
-                // whose answer was lost on the way, may have done its work, so
-                // asking again is the same call and carries the same key.
-                let nth = asked.get(&same).copied().unwrap_or(0);
-                let key = call_key(&self.run_id, a, &full, &call.args, nth);
                 // The policy: so many calls per run, and for some tools a
                 // person's yes to this very call.
                 // A limit reached after this task's own call to the tool came
@@ -5334,7 +5378,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // the work, and a small model asking once more must not lose
                 // it. It is told once; asked again, or with no call of its own
                 // to stand on, the attempt fails as a shut gate does.
-                if let Some(why) = self.over_calls(&full, &key, &call.args) {
+                if let Some(why) = self.limits_say(a, p, &key, &full, &call.args, Some(&agent.name)) {
                     self.emit(
                         a,
                         p,
@@ -5357,61 +5401,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     });
                     continue;
                 }
-                // The first rule that speaks of this tool: its role, its limit.
-                let approver = self.file.policy.iter().find_map(|rule| match rule {
-                    Policy::Approve(pattern, role, _, _) if tool_matches(pattern, &full) => {
-                        Some(role.clone())
-                    }
-                    _ => None,
-                });
-                let policy_asked = approver.clone();
-                if let Some(role) = approver {
-                    let id = format!("{a}!{}", &key[..8]);
+                // The first rule that speaks of this tool: its role, its limit;
+                // and those of the policy for this agent. Each asks its own
+                // question, and the call goes out only when every one is
+                // answered yes.
+                let needs = crate::policy_scope::needs(self.file, Some(&agent.name), &full);
+                let policy_asked: Option<String> = needs
+                    .first()
+                    .filter(|n| n.tag.is_empty() && n.people == 1 && !n.not_starter)
+                    .map(|n| n.roles[0].clone());
+                for need in &needs {
                     // The person sees what they are saying yes to.
                     // And whether it is the very call they already allowed:
                     // a model that has lost its place asks again, and a
                     // second yes is a second write.
-                    let message = format!(
-                        "Allow this call to {full}? {}{}",
-                        expr::short(&call.args, 300),
-                        if nth > 0 {
-                            format!(
-                                " (The same call has already been made {nth} time(s) in this task, and was answered. This would make it again.)"
-                            )
-                        } else {
-                            String::new()
-                        }
-                    );
-                    let context = json!({"tool": full, "args": call.args, "task": t.name});
-                    match self.ask(
-                        &id,
-                        a,
-                        p,
-                        0,
-                        &[role],
-                        &message,
-                        &["approve", "reject"],
-                        context,
-                    ) {
-                        Ok(ans) if ans["answer"] == "approve" => {}
+                    let note = if nth > 0 {
+                        format!(
+                            " (The same call has already been made {nth} time(s) in this task, and was answered. This would make it again.)"
+                        )
+                    } else {
+                        String::new()
+                    };
+                    let context = json!({"task": t.name});
+                    match self.need_yes(a, p, &key, &full, &call.args, &context, &note, need) {
+                        Ok(()) => {}
                         // A no ends the attempt: the model is not left to
                         // argue with it, turn after turn.
-                        Ok(ans) => {
-                            let why = if ans["by"] == "timeout" {
-                                format!("nobody answered in time about its call to {full}")
-                            } else {
-                                format!("a person refused its call to {full}")
-                            };
-                            return Err(Fault::Attempt(why, turns));
+                        Err(Held::Shut(m)) | Err(Held::Refused(m)) => {
+                            return Err(Fault::Attempt(m, turns))
                         }
-                        Err(Stop::Cancelled) => return Err(Fault::Cancelled),
-                        Err(_) => return Err(Fault::Waiting),
+                        Err(Held::Stop(Stop::Cancelled)) => return Err(Fault::Cancelled),
+                        Err(Held::Stop(_)) => return Err(Fault::Waiting),
                     }
                 }
                 // The rules of the policy: the strictest of them and of the
                 // lines above holds.
                 let context = json!({"task": t.name});
-                match self.rule_check(a, p, &key, &full, &call.args, context, policy_asked.as_deref()) {
+                match self.rule_check(a, p, &key, &full, &call.args, context, policy_asked.as_deref(), Some(&agent.name)) {
                     Ok(()) => {}
                     Err(Held::Shut(m)) | Err(Held::Refused(m)) => {
                         return Err(Fault::Attempt(m, turns))
@@ -5430,7 +5456,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let _till = till.lock().unwrap_or_else(|e| e.into_inner());
                     // Checked again under the lock, told the same way: a task
                     // beside this one may have made the last call meanwhile.
-                    if let Some(why) = self.over_calls(&full, &key, &call.args) {
+                    if let Some(why) = self.over_calls(&full, &key, &call.args).or_else(|| {
+                        self.counted_over_run(&full, &key, &call.args, Some(&agent.name))
+                    }) {
                         self.emit(
                             a,
                             p,
@@ -5453,13 +5481,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         });
                         continue;
                     }
-                    self.emit(
-                        a,
-                        p,
-                        "tool.called",
-                        attempt,
-                        json!({"tool": full, "args": call.args, "key": key}),
-                    );
+                    let mut called = json!({"tool": full, "args": call.args, "key": key});
+                    if self.scoped {
+                        called["agent"] = json!(agent.name);
+                    }
+                    self.emit(a, p, "tool.called", attempt, called);
                 }
                 let began = Instant::now();
                 let own = if self.host.answers_for(&full) {
@@ -6003,8 +6029,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// used goes on the journal (`rule.applied`). Weighed again, after a
     /// crash or in a run played again, the journal answers: the board is
     /// not read.
-    fn rule_decision(&mut self, a: &str, p: &str, key: &str, full: &str, args: &Value) -> Option<Value> {
-        if crate::autonomy::rules_for(self.file, full).is_empty() {
+    fn rule_decision(
+        &mut self,
+        a: &str,
+        p: &str,
+        key: &str,
+        full: &str,
+        args: &Value,
+        agent: Option<&str>,
+    ) -> Option<Value> {
+        if crate::autonomy::rules_for_agent(self.file, full, agent).is_empty() {
             return None;
         }
         let n = key_of(&[key, "rule"]);
@@ -6015,8 +6049,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             Some(b) => crate::autonomy::stored(&**b),
             None => json!({}),
         };
-        let d = crate::autonomy::decide_all(self.file, full, args, &stored)?;
+        let d = crate::autonomy::decide_all_for(self.file, full, args, &stored, agent)?;
         let mut data = d.json(full);
+        if let Some(who) = agent {
+            data["agent"] = json!(who);
+        }
         data["key"] = json!(key);
         self.emit(a, p, "rule.applied", n, data.clone());
         Some(data)
@@ -6036,8 +6073,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         args: &Value,
         context: Value,
         asked: Option<&str>,
+        agent: Option<&str>,
     ) -> Result<(), Held> {
-        let Some(d) = self.rule_decision(a, p, key, full, args) else {
+        let Some(d) = self.rule_decision(a, p, key, full, args, agent) else {
             return Ok(());
         };
         let rule = d["rule"].as_str().unwrap_or("").to_string();
@@ -6108,21 +6146,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
     }
 
-    fn gate(&mut self, full: &str) -> Option<String> {
-        // A gate may be about the team's figures: those of this moment.
-        self.refresh_figures();
-        for h in self.hooks.clone() {
-            if let Hook::Gate(pattern, cond, src) = h {
-                let hit = match pattern.strip_suffix('*') {
-                    Some(prefix) => full.starts_with(prefix),
-                    None => pattern == full,
-                };
-                if hit && !matches!(self.eval(cond), Ok(Value::Bool(true))) {
-                    return Some(src.clone());
-                }
-            }
-        }
-        None
+    fn gate(&mut self, full: &str, agent: Option<&str>) -> Option<String> {
+        self.gate_for(full, agent)
     }
 
     /// `: at most five words`: what a check means in the program's own

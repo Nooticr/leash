@@ -337,10 +337,25 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         written_out: Default::default(),
         again: false,
     };
-    for (h, line) in f.policy_gates.iter().zip(&f.policy_gate_lines) {
+    let mut gates: Vec<(&Hook, usize)> = f
+        .policy_gates
+        .iter()
+        .zip(&f.policy_gate_lines)
+        .map(|(h, l)| (h, *l))
+        .collect();
+    for ap in &f.agent_policies {
+        gates.extend(ap.gates.iter().map(|(h, l)| (h, *l)));
+    }
+    for (h, line) in gates {
+        let line = &line;
         if let Hook::Gate(_, cond, src) = h {
             let mut globals: HashMap<String, Ty> =
                 f.context.iter().map(|c| (c.clone(), None)).collect();
+            globals.extend(
+                crate::policy_scope::hours_in(cond)
+                    .into_iter()
+                    .map(|n| (n, Some(Type::Bool))),
+            );
             globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
             globals.extend(f.team.iter().flat_map(|t| {
                 t.metrics

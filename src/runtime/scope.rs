@@ -1,0 +1,606 @@
+//! What the engine does, while a run is played, for the policy of one agent,
+//! the limits over a window of time or a key, and the people who say yes
+//! (SPEC §8). The rules themselves, and what needs no run, are in
+//! `policy_scope.rs`.
+//!
+//! Every decision here is written on the journal before it is acted on, and
+//! read back from it when the run is played again: a moment is read from
+//! the clock once (`clock.read`, `limit.window`), a counter on the board is
+//! read once (`limit.window`), and a person's answer is the journal's
+//! (`ask.answered`). A run played again reads none of them live.
+
+use super::*;
+use crate::policy_scope as ps;
+
+impl<'a, 'h> Runtime<'a, 'h> {
+    /// Whether a gate of the policy that speaks of this tool reads the clock.
+    fn reads_clock(&self, full: &str, agent: Option<&str>) -> bool {
+        let file: &'a File = self.file;
+        let speaks = |h: &Hook| match h {
+            Hook::Gate(pattern, e, _) => tool_matches(pattern, full) && !ps::hours_in(e).is_empty(),
+            _ => false,
+        };
+        file.policy_gates.iter().any(speaks)
+            || agent.is_some_and(|who| {
+                ps::policies_for(file, who)
+                    .iter()
+                    .any(|ap| ap.gates.iter().any(|(h, _)| speaks(h)))
+            })
+    }
+
+    /// The moment the gates weigh this call at, read from the clock once and
+    /// written on the journal: a call weighed again reads it from there.
+    pub(super) fn stamp(&mut self, a: &str, p: &str, key: &str, full: &str, agent: Option<&str>) {
+        self.call_at = None;
+        if !self.reads_clock(full, agent) {
+            return;
+        }
+        let n = key_of(&[key, "clock"]);
+        let at = match self.journal.recorded(a, "clock.read", n) {
+            Some(ev) => ev["data"]["at"].as_u64().unwrap_or_else(|| self.clock()),
+            None => {
+                let at = self.clock();
+                self.emit(a, p, "clock.read", n, json!({"at": at, "key": key}));
+                at
+            }
+        };
+        self.call_at = Some(at);
+    }
+
+    /// The gates over a call, the program's and the agent's: the first that
+    /// does not hold says why.
+    pub(super) fn gate_for(&mut self, full: &str, agent: Option<&str>) -> Option<String> {
+        // A gate may be about the team's figures: those of this moment.
+        self.refresh_figures();
+        let mut all: Vec<&'a Hook> = self.hooks.clone();
+        let file: &'a File = self.file;
+        if let Some(who) = agent {
+            for ap in ps::policies_for(file, who) {
+                all.extend(ap.gates.iter().map(|(h, _)| h));
+            }
+        }
+        for h in all {
+            if let Hook::Gate(pattern, cond, src) = h {
+                if !tool_matches(pattern, full) {
+                    continue;
+                }
+                let at = self.call_at.unwrap_or_else(|| self.clock());
+                for name in ps::hours_in(cond) {
+                    let open = ps::open_at(&name, at).unwrap_or(false);
+                    self.globals.insert(name, Value::Bool(open));
+                }
+                if !matches!(self.eval(cond), Ok(Value::Bool(true))) {
+                    return Some(src.clone());
+                }
+            }
+        }
+        None
+    }
+
+    /// What an agent's `allow tools` and `deny tools` say of this call, put
+    /// on the journal as `policy.applied`; the refusal if it is refused.
+    pub(super) fn agent_weigh(
+        &mut self,
+        a: &str,
+        p: &str,
+        key: &str,
+        full: &str,
+        agent: &str,
+    ) -> Result<(), String> {
+        let file: &'a File = self.file;
+        if ps::policies_for(file, agent).is_empty() {
+            return Ok(());
+        }
+        let n = key_of(&[key, "policy"]);
+        // A call weighed before is held to what was written then.
+        let before = self.journal.recorded(a, "policy.applied", n);
+        let denied = match &before {
+            Some(ev) => (ev["data"]["level"] == "never")
+                .then(|| ev["data"]["rule"].as_str().unwrap_or("").to_string()),
+            None => ps::denied(file, agent, full),
+        };
+        let needs = ps::needs(file, Some(agent), full);
+        let asks = needs.iter().any(|x| !x.tag.is_empty());
+        let (level, rule) = match (&denied, asks) {
+            (Some(why), _) => ("never".to_string(), why.clone()),
+            (None, true) => (
+                format!(
+                    "ask {}",
+                    needs
+                        .iter()
+                        .filter(|x| !x.tag.is_empty())
+                        .flat_map(|x| x.roles.clone())
+                        .collect::<Vec<_>>()
+                        .join("+")
+                ),
+                "approve".to_string(),
+            ),
+            (None, false) => ("auto".to_string(), "allowed".to_string()),
+        };
+        self.emit(
+            a,
+            p,
+            "policy.applied",
+            n,
+            json!({"agent": agent, "tool": full, "level": level, "rule": rule, "key": key}),
+        );
+        match denied {
+            Some(why) => {
+                self.emit(
+                    a,
+                    p,
+                    "gate.blocked",
+                    key_of(&[key, "policy.denied"]),
+                    json!({"tool": full, "require": why, "agent": agent}),
+                );
+                Err(why)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// What the run's journal says a limit has counted, for the calls of
+    /// this run alone.
+    fn run_used(&self, c: &Counted, full: &str, key: &str, args: &Value) -> i64 {
+        let file: &'a File = self.file;
+        let want = ps::subject(file, c, args);
+        self.journal.with(|j| {
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut sum = 0i64;
+            for e in &j.events {
+                if e["kind"] != "tool.called" || !e["data"]["by"].is_null() {
+                    continue;
+                }
+                let tool = e["data"]["tool"].as_str().unwrap_or("");
+                if !c.counts(tool) || tool.is_empty() {
+                    continue;
+                }
+                let Some(k) = e["data"]["key"].as_str().filter(|k| *k != key) else {
+                    continue;
+                };
+                if c.agent.is_some()
+                    && !e["data"]["agent"]
+                        .as_str()
+                        .is_some_and(|by| ps::covers(file, &c.agent, by))
+                {
+                    continue;
+                }
+                if c.key.is_some() && ps::subject(file, c, &e["data"]["args"]) != want {
+                    continue;
+                }
+                if seen.insert(k.to_string()) {
+                    sum += c.adds(&e["data"]["args"]);
+                }
+            }
+            let _ = full;
+            sum
+        })
+    }
+
+    /// What a limit says in words, for a refusal: `3 call(s) to mail.send
+    /// per day for each customer(to)`.
+    fn limit_said(c: &Counted) -> String {
+        format!(
+            "{} {} per {}{}{}",
+            c.most,
+            c.what.said(),
+            c.window
+                .as_ref()
+                .map(|w| w.word())
+                .unwrap_or_else(|| "run".into()),
+            c.key
+                .as_ref()
+                .map(|(n, _, s)| format!(" for each {n}({s})"))
+                .unwrap_or_default(),
+            c.agent
+                .as_ref()
+                .map(|a| format!(" by {a}"))
+                .unwrap_or_default()
+        )
+    }
+
+    /// The limits over the calls of one run that name an agent or a key,
+    /// read from the journal: whether this call would pass one.
+    pub(super) fn counted_over_run(
+        &self,
+        full: &str,
+        key: &str,
+        args: &Value,
+        agent: Option<&str>,
+    ) -> Option<String> {
+        let file: &'a File = self.file;
+        for c in ps::counted_for(file, agent) {
+            if c.window.is_some() || !c.counts(full) {
+                continue;
+            }
+            let used = self.run_used(c, full, key, args);
+            if used + c.adds(args) > c.most {
+                return Some(format!(
+                    "the policy allows {}: {used} so far, and this call would make {}",
+                    Self::limit_said(c),
+                    used + c.adds(args)
+                ));
+            }
+        }
+        None
+    }
+
+    /// Every limit on calls that holds here, the plain ones first: whether
+    /// this call would pass them, and, if it does, counted among those over
+    /// a window. `Some(why)`: refused.
+    pub(super) fn limits_say(
+        &mut self,
+        a: &str,
+        p: &str,
+        key: &str,
+        full: &str,
+        args: &Value,
+        agent: Option<&str>,
+    ) -> Option<String> {
+        if let Some(why) = self.over_calls(full, key, args) {
+            return Some(why);
+        }
+        if let Some(why) = self.counted_over_run(full, key, args, agent) {
+            return Some(why);
+        }
+        self.window_take(a, p, key, full, args, agent)
+    }
+
+    /// The limits over a window: counted on the board, this call among them
+    /// once (by its key), the moment and the count written on the journal
+    /// (`limit.window`) and read back from it. `Some(why)`: refused.
+    pub(super) fn window_take(
+        &mut self,
+        a: &str,
+        p: &str,
+        key: &str,
+        full: &str,
+        args: &Value,
+        agent: Option<&str>,
+    ) -> Option<String> {
+        let file: &'a File = self.file;
+        // What has been decided already is read back; the rest is counted
+        // together, in one transaction, so a call that one limit refuses is
+        // counted by none.
+        let mut todo: Vec<(&'a Counted, String, u32, &'a Window)> = vec![];
+        for c in ps::counted_for(file, agent) {
+            let Some(w) = &c.window else { continue };
+            if !c.counts(full) {
+                continue;
+            }
+            let id = c.id();
+            let n = key_of(&[key, "limit.window", &id]);
+            if let Some(ev) = self.journal.recorded(a, "limit.window", n) {
+                if ev["data"]["ok"] == true {
+                    continue;
+                }
+                return Some(ev["data"]["why"].as_str().unwrap_or("").to_string());
+            }
+            todo.push((c, id, n, w));
+        }
+        if todo.is_empty() {
+            return None;
+        }
+        let at = self.clock();
+        let items: Vec<ps::Item> = todo
+            .iter()
+            .map(|(c, id, _, w)| ps::Item {
+                id: id.clone(),
+                start: w.bounds(at).0,
+                subject: ps::subject(file, c, args),
+                add: c.adds(args),
+                most: c.most,
+            })
+            .collect();
+        let counted: Result<Vec<ps::Taken>, String> = match &self.board {
+            Some(b) => ps::take_all(&**b, &items, key, true),
+            None => {
+                // No board to count on: this run's own record.
+                Ok(items
+                    .iter()
+                    .map(|it| {
+                        let used = self.journal.with(|j| {
+                            let mut seen = std::collections::HashSet::new();
+                            j.events
+                                .iter()
+                                .filter(|e| {
+                                    e["kind"] == "limit.window"
+                                        && e["data"]["limit"] == it.id.as_str()
+                                })
+                                .filter(|e| {
+                                    e["data"]["ok"] == true && e["data"]["start"] == it.start
+                                })
+                                .filter(|e| e["data"]["subject"] == it.subject.as_str())
+                                .filter(|e| e["data"]["key"].as_str().is_some_and(|k| k != key))
+                                .filter(|e| {
+                                    seen.insert(e["data"]["key"].as_str().unwrap_or("").to_string())
+                                })
+                                .map(|e| e["data"]["adds"].as_i64().unwrap_or(0))
+                                .sum::<i64>()
+                        });
+                        ps::Taken {
+                            ok: used + it.add <= it.most,
+                            used,
+                            again: false,
+                        }
+                    })
+                    .collect())
+            }
+        };
+        let said = |ms: u64| {
+            chrono::DateTime::from_timestamp_millis(ms as i64)
+                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                .unwrap_or_default()
+        };
+        let mut refused: Option<String> = None;
+        for (i, (c, id, n, w)) in todo.iter().enumerate() {
+            let it = &items[i];
+            let (ok, used, problem) = match &counted {
+                Ok(all) => match all.get(i) {
+                    Some(t) => (t.ok, t.used, None),
+                    None => (false, 0, Some("the board did not answer".to_string())),
+                },
+                Err(m) => (false, 0, Some(m.clone())),
+            };
+            let end = w.bounds(at).1;
+            let why = match problem {
+                Some(m) => format!(
+                    "the policy allows {}, and this call could not be counted ({m}): it is refused rather than let through uncounted",
+                    Self::limit_said(c)
+                ),
+                None => format!(
+                    "the policy allows {}: {used} so far, and this call would make {} (the window began {}, and ends {})",
+                    Self::limit_said(c),
+                    used + it.add,
+                    said(it.start),
+                    said(end)
+                ),
+            };
+            let mut data = json!({"limit": id, "line": c.said(), "subject": it.subject, "start": it.start, "ends": end,
+                "now": at, "used": used, "adds": it.add, "most": c.most, "ok": ok, "key": key});
+            if !ok {
+                data["why"] = json!(why);
+            }
+            self.emit(a, p, "limit.window", *n, data);
+            if !ok && refused.is_none() {
+                refused = Some(why);
+            }
+        }
+        refused
+    }
+
+    /// The limits that count an agent's model turns and money, looked at
+    /// before each turn: over a run (from the journal), and over a window
+    /// (on the board: a turn is counted as it is taken, money once it has
+    /// been paid for). `Some(why)`: no turn is taken.
+    pub(super) fn agent_turn_over(
+        &mut self,
+        a: &str,
+        p: &str,
+        agent: &str,
+        turn_key: &str,
+    ) -> Option<String> {
+        let file: &'a File = self.file;
+        for c in ps::counted_for(file, Some(agent)) {
+            if !matches!(c.what, Counting::Turns | Counting::Money(..)) {
+                continue;
+            }
+            // Only the limits that speak of an agent are looked at here: the
+            // program's own turns and money have their own place.
+            if c.agent.is_none() && c.window.is_none() {
+                continue;
+            }
+            let id = c.id();
+            match &c.window {
+                None => {
+                    let (turns, micros) = self.journal.with(|j| {
+                        let (mut t, mut m) = (0i64, 0i64);
+                        for e in j.events.iter().filter(|e| e["kind"] == "agent.turn") {
+                            if !e["data"]["agent"]
+                                .as_str()
+                                .is_some_and(|by| ps::covers(file, &c.agent, by))
+                            {
+                                continue;
+                            }
+                            t += 1;
+                            if let Counting::Money(cur, _) = &c.what {
+                                if e["data"]["money"]["currency"] == cur.as_str() {
+                                    m += e["data"]["money"]["micros"].as_i64().unwrap_or(0);
+                                }
+                            }
+                        }
+                        (t, m)
+                    });
+                    let (used, over) = match &c.what {
+                        Counting::Turns => (turns, turns >= c.most),
+                        _ => (micros, micros >= c.most),
+                    };
+                    if over {
+                        let _ = used;
+                        return Some(format!("the policy allows {}", Self::limit_said(c)));
+                    }
+                }
+                Some(w) => {
+                    let n = key_of(&[turn_key, "limit.window", &id]);
+                    if let Some(ev) = self.journal.recorded(a, "limit.window", n) {
+                        if ev["data"]["ok"] != true {
+                            return Some(ev["data"]["why"].as_str().unwrap_or("").to_string());
+                        }
+                        continue;
+                    }
+                    let at = self.clock();
+                    let (start, end) = w.bounds(at);
+                    let counted = match (&self.board, &c.what) {
+                        (Some(b), Counting::Turns) => {
+                            ps::take(&**b, &id, start, "", turn_key, 1, c.most, true)
+                                .map(|t| (t.ok, t.used))
+                        }
+                        (Some(b), _) => {
+                            let used = ps::used(&**b, &id, start, "");
+                            Ok((used < c.most, used))
+                        }
+                        (None, _) => Ok((true, 0)),
+                    };
+                    let (ok, used, problem) = match counted {
+                        Ok((ok, used)) => (ok, used, None),
+                        Err(m) => (false, 0, Some(m)),
+                    };
+                    let why = match problem {
+                        Some(m) => format!(
+                            "the policy allows {}, and it could not be counted ({m})",
+                            Self::limit_said(c)
+                        ),
+                        None => format!(
+                            "the policy allows {}: {used} so far in this window",
+                            Self::limit_said(c)
+                        ),
+                    };
+                    let mut data = json!({"limit": id, "line": c.said(), "subject": "", "start": start, "ends": end,
+                        "now": at, "used": used, "adds": 1, "most": c.most, "ok": ok, "key": turn_key});
+                    if !ok {
+                        data["why"] = json!(why);
+                    }
+                    self.emit(a, p, "limit.window", n, data);
+                    if !ok {
+                        return Some(why);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// What a model turn cost, added to the windows of the limits on money
+    /// that hold for the agent, once.
+    pub(super) fn account_windows(&self, agent: &str, turn: &str, cost: &Value) {
+        let file: &'a File = self.file;
+        let (Some(currency), Some(micros), Some(board)) = (
+            cost["currency"].as_str(),
+            cost["micros"].as_i64(),
+            self.board.as_ref(),
+        ) else {
+            return;
+        };
+        for c in ps::counted_for(file, Some(agent)) {
+            let (Counting::Money(cur, _), Some(w)) = (&c.what, &c.window) else {
+                continue;
+            };
+            if cur != currency {
+                continue;
+            }
+            let (start, _) = w.bounds(self.clock());
+            let _ = ps::take(
+                &**board,
+                &c.id(),
+                start,
+                "",
+                &format!("{}:{turn}", self.run_id),
+                micros,
+                0,
+                false,
+            );
+        }
+    }
+
+    /// Asks the people one `approve` line names, and waits for their yes:
+    /// one question, or one for each of the people a `quorum` asks for. A
+    /// yes from the person who began the run, where the line says `not
+    /// starter`, and two yeses from one person, are not taken.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn need_yes(
+        &mut self,
+        a: &str,
+        p: &str,
+        key: &str,
+        full: &str,
+        args: &Value,
+        context: &Value,
+        note: &str,
+        need: &ps::Need,
+    ) -> Result<(), Held> {
+        let short = &key[..8.min(key.len())];
+        let base = if need.tag.is_empty() {
+            format!("{a}!{short}")
+        } else {
+            format!("{a}!{short}~{}", need.tag)
+        };
+        let limit = need.timeout.as_deref().and_then(expr::duration_ms);
+        let starter = self.journal.with(|j| j.starter());
+        let duty = need.not_starter || need.people > 1;
+        let mut said_yes: Vec<String> = vec![];
+        for seat in 1..=need.people {
+            let id = if need.people > 1 {
+                format!("{base}#{seat}")
+            } else {
+                base.clone()
+            };
+            let mut ctx = context.clone();
+            ctx["tool"] = json!(full);
+            ctx["args"] = args.clone();
+            ctx["timeout_ms"] = json!(limit);
+            if duty {
+                ctx["duty"] = json!({"group": base, "seat": seat, "of": need.people,
+                    "not_starter": need.not_starter, "starter": starter});
+            }
+            let mut message = format!(
+                "Allow this call to {full}? {}{note}",
+                expr::short(args, 300)
+            );
+            if need.people > 1 {
+                message.push_str(&format!(
+                    " (yes {seat} of {}: from {} different people)",
+                    need.people, need.people
+                ));
+            }
+            if need.not_starter {
+                message.push_str(" (not the person who started the run)");
+            }
+            if !need.tag.is_empty() {
+                message.push_str(&format!(" (the policy for {})", need.tag));
+            }
+            match self.ask(
+                &id,
+                a,
+                p,
+                0,
+                &need.roles,
+                &message,
+                &["approve", "reject"],
+                ctx,
+            ) {
+                Ok(ans) if ans["answer"] == "approve" => {
+                    let who = ans["who"]
+                        .as_str()
+                        .or(ans["by"].as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    // The journal holds what was recorded; a yes that was
+                    // not taken when it was given is not taken now.
+                    if need.not_starter && who == starter {
+                        return Err(Held::Shut(format!(
+                            "the yes to its call to {full} came from `{who}`, who began the run: the policy says `not starter`"
+                        )));
+                    }
+                    if said_yes.contains(&who) {
+                        return Err(Held::Shut(format!(
+                            "`{who}` said yes twice to its call to {full}: the policy asks for different people"
+                        )));
+                    }
+                    said_yes.push(who);
+                }
+                Ok(ans) => {
+                    if ans["by"] != "timeout" {
+                        self.heard();
+                    }
+                    return Err(Held::Refused(if ans["by"] == "timeout" {
+                        format!("nobody answered in time about its call to {full}")
+                    } else {
+                        format!("a person refused its call to {full}")
+                    }));
+                }
+                Err(stop) => return Err(Held::Stop(stop)),
+            }
+        }
+        Ok(())
+    }
+}

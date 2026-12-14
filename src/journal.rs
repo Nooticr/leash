@@ -17,6 +17,9 @@ pub struct Approval {
     pub timed_out: bool,
     /// When the question was put, in milliseconds since 1970.
     pub at: u64,
+    /// How long the question may wait, as the line that asked it said:
+    /// `Some(None)` is no limit. `None`: asked before the journal held it.
+    pub limit: Option<Option<u64>>,
 }
 
 /// Where the chain of a journal stands: the file read up to `pos`, the hash
@@ -905,6 +908,9 @@ impl Journal {
                 // Nobody answered in time: the engine said no in their place.
                 timed_out: answered.is_some_and(|a| a["by"] == "timeout"),
                 at: d["at"].as_u64().unwrap_or(0),
+                limit: d["context"]
+                    .get("timeout_ms")
+                    .map(|t| t.as_u64()),
             });
         }
         out
@@ -944,6 +950,60 @@ impl Journal {
         value: Option<Value>,
         role: &str,
     ) -> Result<(), String> {
+        self.record_answer_as(id, answer, value, role, None)
+    }
+
+    /// Who began the run: the person it names, else the role. Two answers
+    /// are by one person when this is the same word.
+    pub fn starter(&self) -> String {
+        self.events
+            .first()
+            .filter(|e| e["kind"] == "run.started")
+            .map(|e| {
+                e["data"]["who"]
+                    .as_str()
+                    .or(e["data"]["by"].as_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The people who said yes to the questions of one call (the seats of
+    /// one `quorum`, or the questions two lines of the policy put of it).
+    pub fn approvers(&self, group: &str) -> Vec<String> {
+        let ids: Vec<&str> = self
+            .events
+            .iter()
+            .filter(|e| e["kind"] == "ask.waiting" && e["data"]["context"]["duty"]["group"] == group)
+            .filter_map(|e| e["data"]["id"].as_str())
+            .collect();
+        self.events
+            .iter()
+            .filter(|e| e["kind"] == "ask.answered" && e["data"]["answer"] == "approve")
+            .filter(|e| e["data"]["id"].as_str().is_some_and(|i| ids.contains(&i)))
+            .filter_map(|e| {
+                e["data"]["who"]
+                    .as_str()
+                    .or(e["data"]["by"].as_str())
+                    .map(String::from)
+            })
+            .collect()
+    }
+
+    /// As `record_answer`, by a person with a name of their own: `who`.
+    /// Without one the person is the role. A question that separates duties
+    /// (`not starter`, a `quorum`) refuses a yes from someone who may not
+    /// give it, and says why.
+    pub fn record_answer_as(
+        &mut self,
+        id: &str,
+        answer: &str,
+        value: Option<Value>,
+        role: &str,
+        who: Option<&str>,
+    ) -> Result<(), String> {
+        let person = who.filter(|w| !w.is_empty()).unwrap_or(role).to_string();
         let pending = self.pending();
         let Some(ask) = pending.iter().find(|e| e["data"]["id"] == id) else {
             if let Some(who) = self.cancelled() {
@@ -983,6 +1043,23 @@ impl Journal {
         if answer == "provide" && value.is_none() {
             return Err("`provide` needs a value".into());
         }
+        // Separation of duties: a yes from the person who began the run, or
+        // from one who already said yes to this call, is not taken.
+        let duty = &d["context"]["duty"];
+        if answer == "approve" && duty.is_object() {
+            if duty["not_starter"] == true && person == self.starter() {
+                return Err(format!(
+                    "`{person}` began this run and may not approve its call (the policy says `not starter`): someone else must say yes"
+                ));
+            }
+            let group = duty["group"].as_str().unwrap_or("");
+            if self.approvers(group).contains(&person) {
+                return Err(format!(
+                    "`{person}` already said yes to this call: the policy asks for different people (`quorum {} of ...`)",
+                    duty["of"]
+                ));
+            }
+        }
         // An approval and a failure question can share a step and an index.
         let n = key_of(&[id]).wrapping_add(d["n"].as_u64().unwrap_or(0) as u32);
         let (addr, path) = (
@@ -996,7 +1073,11 @@ impl Journal {
             &path,
             "ask.answered",
             n,
-            json!({"id": id, "answer": answer, "value": value, "by": role}),
+            if who.is_some_and(|w| !w.is_empty()) {
+                json!({"id": id, "answer": answer, "value": value, "by": role, "who": person})
+            } else {
+                json!({"id": id, "answer": answer, "value": value, "by": role})
+            },
         );
         Ok(())
     }
@@ -1307,6 +1388,21 @@ pub fn fmt_event(ev: &Value) -> String {
             d["when"].as_str().map(|w| format!(" when {w}")).unwrap_or_default(),
             if d["accepted"] == true { "set" } else { "not set" }
         ),
+        "policy.applied" => format!(
+            "{} {}: {} ({})",
+            s(&d["agent"]),
+            s(&d["tool"]),
+            s(&d["level"]),
+            s(&d["rule"])
+        ),
+        "limit.window" => format!(
+            "{}: {} of {} used{}",
+            s(&d["line"]),
+            d["used"],
+            d["most"],
+            if d["ok"] == true { "" } else { ", refused" }
+        ),
+        "clock.read" => format!("read the clock for {}", short(&d["key"], 12)),
         "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
         "ensure.passed" => s(&d["ensure"]),
         "ensure.failed" => {

@@ -32,7 +32,7 @@ const USAGE: &str = "leash: a workflow language for agents
                                          and roles, the signals between them, schedules, questions to
                                          people and the rules the owner may adjust
   leash run    [program] [workflow] [name=value ...]
-                [--as ROLE] [--input JSON] [--context JSON]
+                [--as ROLE] [--who NAME] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
                 [--stream yes|thinking] the models' answers as they come, on the error output
@@ -45,7 +45,7 @@ const USAGE: &str = "leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--value JSON]
+                --as ROLE [--who NAME] [--value JSON]
                 [--always] [--when COND] [--program DIR]
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets
@@ -121,6 +121,8 @@ const USAGE: &str = "leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash policy show <program>            what each agent may do with each tool: the program's policy and the
+                                         `policy for` of each agent, auto / notify / ask / never
   leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
@@ -344,6 +346,12 @@ fn real_main() -> i32 {
             for v in p.vouches() {
                 println!("  {v}");
             }
+            // What each agent may do, where the policy speaks of agents.
+            if !p.file.agent_policies.is_empty() {
+                for l in leash::policy_scope::show(&p.file) {
+                    println!("  {l}");
+                }
+            }
             0
         }),
         Some("test") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
@@ -413,6 +421,16 @@ fn real_main() -> i32 {
                 }
             })
         }
+        Some("policy") if pos.len() == 3 && pos[1] == "show" => load(&pos[2]).map(|p| {
+            let lines = leash::policy_scope::show(&p.file);
+            if lines.is_empty() {
+                println!("the policy says nothing of agents: no `policy for` block, no agent × tool matrix to show");
+            }
+            for l in lines {
+                println!("{l}");
+            }
+            0
+        }),
         Some("rules") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
             let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
             if pos.len() > 2 {
@@ -2609,7 +2627,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             engine = engine.stream(sink);
         }
         let screen = view.clone().map(leash::view::Screen::start);
-        let run = engine.run(Some(&wf.name), &inputs, &context, role);
+        let run = engine
+            .starter(flags.get("who").map(String::as_str))
+            .run(Some(&wf.name), &inputs, &context, role);
         if let Some(s) = screen {
             s.finish();
         }
@@ -3179,8 +3199,12 @@ fn cmd_answer(
         );
         return Ok(0);
     }
-    leash::answer(path, id, answer, value, role)?;
-    println!("recorded: {role} answered `{answer}` to {id}. Run again with the same journal to continue.");
+    let who = flags.get("who").map(String::as_str);
+    leash::answer_as(path, id, answer, value, role, who)?;
+    println!(
+        "recorded: {}{role} answered `{answer}` to {id}. Run again with the same journal to continue.",
+        who.map(|w| format!("{w} as ")).unwrap_or_default()
+    );
     Ok(0)
 }
 

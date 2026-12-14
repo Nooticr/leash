@@ -114,6 +114,30 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                 .push(format!("`{addr}` was done but is not in the plan"));
         }
     }
+    // A call that the policy for its agent said `never` to was not made.
+    let shut: HashMap<&str, String> = events
+        .iter()
+        .filter(|e| e["kind"] == "policy.applied" && e["data"]["level"] == "never")
+        .filter_map(|e| {
+            Some((
+                e["data"]["key"].as_str()?,
+                format!(
+                    "{} was held to `never` ({})",
+                    e["data"]["agent"].as_str().unwrap_or("its agent"),
+                    e["data"]["rule"].as_str().unwrap_or("")
+                ),
+            ))
+        })
+        .collect();
+    for ev in events.iter().filter(|e| e["kind"] == "tool.called") {
+        if let Some(why) = ev["data"]["key"].as_str().and_then(|k| shut.get(k)) {
+            w.audit.problems.push(format!(
+                "`{}` was called at `{}`, but {why}",
+                ev["data"]["tool"].as_str().unwrap_or(""),
+                ev["addr"].as_str().unwrap_or("")
+            ));
+        }
+    }
     w.audit
 }
 
@@ -395,7 +419,10 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
         let args = ev["data"]["args"].clone();
         let prefix = format!("{addr}!");
-        let asked = events
+        // Every question put of this call (the policy's, an agent's, each
+        // seat of a quorum), and who answered: a named person is named, with
+        // the role.
+        let answers: Vec<(String, String)> = events
             .iter()
             .filter(|e| e["kind"] == "ask.waiting")
             .filter(|e| {
@@ -405,17 +432,41 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
                     && e["data"]["context"]["tool"] == tool
                     && e["data"]["context"]["args"] == args
             })
-            .find_map(|e| {
+            .filter_map(|e| {
                 let id = e["data"]["id"].as_str()?;
                 events
                     .iter()
                     .find(|a| a["kind"] == "ask.answered" && a["data"]["id"] == id)
                     .map(|a| {
-                        (
-                            a["data"]["answer"].as_str().unwrap_or("").to_string(),
-                            a["data"]["by"].as_str().unwrap_or("").to_string(),
-                        )
+                        let role = a["data"]["by"].as_str().unwrap_or("");
+                        let by = match a["data"]["who"].as_str() {
+                            Some(who) if who != role => format!("{who} ({role})"),
+                            _ => role.to_string(),
+                        };
+                        (a["data"]["answer"].as_str().unwrap_or("").to_string(), by)
                     })
+            })
+            .collect();
+        // A no is what the line says; else the yeses, together.
+        let asked = answers
+            .iter()
+            .find(|(answer, _)| answer != "approve")
+            .cloned()
+            .or_else(|| {
+                (!answers.is_empty()).then(|| {
+                    (
+                        "approve".to_string(),
+                        {
+                            let mut by: Vec<String> = vec![];
+                            for (_, b) in &answers {
+                                if !by.contains(b) {
+                                    by.push(b.clone());
+                                }
+                            }
+                            by.join(", ")
+                        },
+                    )
+                })
             });
         out.push(Action {
             addr,

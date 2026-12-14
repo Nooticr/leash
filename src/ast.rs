@@ -1144,6 +1144,85 @@ pub enum Policy {
     /// signed with the Ed25519 key in that variable. The name of the
     /// variable, never the key, is in the file.
     SignJournals(String, usize),
+    /// `limit tool_call mail.send to 40 per hour`, `... per customer(to)`,
+    /// `limit money "300.00" USD per month for support`, `limit turns 200
+    /// per hour`: a limit over a window of time, over a key of the call, or
+    /// for one agent. Counted on the board, decided once on the journal.
+    Counted(Box<Counted>),
+    /// `approve tool_call X by finance, not starter, quorum 2 of [a, b]`:
+    /// what separates the people who say yes from the run's own, beside the
+    /// `Approve` line of the same pattern.
+    Duty(Box<Duty>),
+}
+
+/// How long the window of a limit is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Window {
+    Hour,
+    Day,
+    Week,
+    Month,
+    /// `30d`, `12h`: as written.
+    Span(String),
+}
+
+/// What a counted limit counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Counting {
+    /// Calls to the tools a pattern speaks of.
+    Calls(String),
+    /// What one whole-number input of one tool adds up to: tool, input.
+    Total(String, String),
+    /// Model turns.
+    Turns,
+    /// Money in a currency, in millionths: currency, the amount as written.
+    Money(String, String),
+}
+
+/// A limit over a window and/or a key and/or one agent.
+#[derive(Debug, Clone)]
+pub struct Counted {
+    pub what: Counting,
+    /// A number of calls or turns, the sum of an input, or millionths.
+    pub most: i64,
+    /// `per hour`: none is the run.
+    pub window: Option<Window>,
+    /// `per customer(to)`: what the counts are kept for, with the name it is
+    /// given, the expression over the call's inputs, and its source.
+    pub key: Option<(String, Expr, String)>,
+    /// `for support`, or the agent of the `policy for` block it is in.
+    pub agent: Option<String>,
+    pub line: usize,
+}
+
+/// The extra conditions of an `approve` line.
+#[derive(Debug, Clone)]
+pub struct Duty {
+    pub pattern: String,
+    /// `not starter`: the person who started the run may not say yes.
+    pub not_starter: bool,
+    /// `quorum 2 of [finance, owner]`: this many different people, each of
+    /// one of these roles.
+    pub quorum: Option<(usize, Vec<String>)>,
+    pub line: usize,
+}
+
+/// `policy for support { ... }`: what holds for one agent (and for those
+/// that start from it), on top of the program's own policy. It can only
+/// tighten.
+#[derive(Debug, Clone, Default)]
+pub struct AgentPolicy {
+    pub agent: String,
+    pub line: usize,
+    /// `allow tools [a, b.*]`: with one, every tool it does not name is
+    /// `never` for the agent. Several lines each hold.
+    pub allow: Vec<(Vec<String>, usize)>,
+    /// `deny tools a, b.*`.
+    pub deny: Vec<(Vec<String>, usize)>,
+    /// `approve`, `limit` lines, as the program's own are.
+    pub lines: Vec<Policy>,
+    /// `gate tool_call ... { require ... }`, with the line.
+    pub gates: Vec<(Hook, usize)>,
 }
 
 /// How far an agent may go alone with one call, strictest last: `auto`
@@ -1210,6 +1289,9 @@ pub struct AutoRule {
     pub arms: Vec<RuleArm>,
     pub bounds: Vec<RuleBound>,
     pub line: usize,
+    /// The agent whose `policy for` block holds it: the rule speaks of the
+    /// calls that agent makes, and nobody else's.
+    pub agent: Option<String>,
 }
 
 /// `auto when cents <= 2000`, or `never otherwise` (no condition).
@@ -2102,6 +2184,13 @@ pub enum TestStep {
     /// `answer t with approve always [when cents <= 5000]`: yes to this
     /// call, and from now on to calls like it (`reject always`: never).
     Always(String, String, Option<String>, usize),
+    /// `answer t with approve as finance who dana`: the answer of a named
+    /// person of a role: step, choice, role (the first that may, without
+    /// one), who.
+    AnswerBy(String, String, Option<String>, String),
+    /// `clock "2026-03-02T10:00:00Z"`: the moment the run's clock stands at
+    /// when it begins, for a policy that reads the time of day.
+    Clock(String, usize),
 }
 
 /// A whole run played inside the language: scripted agents, scripted humans,
@@ -2112,6 +2201,8 @@ pub struct TestDecl {
     pub workflow: String,
     pub args: Vec<(String, Expr)>,
     pub role: String,
+    /// `run main() as clerk who ana`: the person who starts the run.
+    pub who: Option<String>,
     pub steps: Vec<TestStep>,
     pub line: usize,
 }
@@ -2265,6 +2356,8 @@ pub struct File {
     /// The `rule name for set.tool { ... }` lines of the policy: how far an
     /// agent may act alone on each call, and how far the owner may move it.
     pub autonomy_rules: Vec<AutoRule>,
+    /// The `policy for <agent> { ... }` blocks: what holds for one agent.
+    pub agent_policies: Vec<AgentPolicy>,
     /// The `gate` lines of the policy: gates every workflow is under.
     pub policy_gates: Vec<Hook>,
     /// Where each of those gates was written.

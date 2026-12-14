@@ -79,8 +79,11 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 60] = [
+pub const EVENT_KINDS: [&str; 63] = [
     "rule.applied",
+    "policy.applied",
+    "limit.window",
+    "clock.read",
     "rule.proposed",
     "output.fixed",
     "run.migrated",
@@ -207,6 +210,9 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for (line, m) in crate::autonomy::check(f) {
+        c.err(line, m);
+    }
+    for (line, m) in crate::policy_scope::check(f) {
         c.err(line, m);
     }
     for t in &f.types {
@@ -534,10 +540,24 @@ impl<'a> Checker<'a> {
                     .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
             })
         };
-        for (h, line) in self.f.policy_gates.iter().zip(&self.f.policy_gate_lines) {
+        // The program's gates, and those of the policy of an agent: the
+        // second kind is looked at for its tools by `policy_scope::check`.
+        let mut gates: Vec<(&'a Hook, usize, bool)> = self
+            .f
+            .policy_gates
+            .iter()
+            .zip(&self.f.policy_gate_lines)
+            .map(|(h, l)| (h, *l, true))
+            .collect();
+        for ap in &self.f.agent_policies {
+            gates.extend(ap.gates.iter().map(|(h, l)| (h, *l, false)));
+        }
+        for (h, line, program) in gates {
+            let line = &line;
             if let Hook::Gate(pattern, cond, _) = h {
                 // Read at every tool call of every workflow: only what
-                // exists everywhere, the context and the imported texts.
+                // exists everywhere, the context and the imported texts, the
+                // team's figures, and the engine's clock of business hours.
                 let scopes: Scopes = vec![self
                     .f
                     .context
@@ -550,9 +570,10 @@ impl<'a> Checker<'a> {
                             .iter()
                             .flat_map(|t| t.metrics.iter().map(|m| m.name.clone())),
                     )
+                    .chain(crate::policy_scope::hours_in(cond))
                     .collect()];
                 self.names(cond, &scopes, &mut vec![], *line);
-                if !known(self, pattern) {
+                if program && !known(self, pattern) {
                     self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
                 }
             }
@@ -563,6 +584,9 @@ impl<'a> Checker<'a> {
                 | Policy::KeepJournals(..)
                 | Policy::KeepState(..)
                 | Policy::SignJournals(..) => {}
+                // Looked at with the policy of agents (`policy_scope::check`).
+                | Policy::Counted(_)
+                | Policy::Duty(_) => {}
                 Policy::Redact(kinds, _, line) => {
                     for k in kinds {
                         if crate::redact::Kind::of(k).is_none() {
@@ -2540,7 +2564,7 @@ impl<'a> Checker<'a> {
                             format!("test \"{}\": no task or ask `{n}` to answer", t.name),
                         )
                     }
-                    TestStep::Answer(n, _, _)
+                    TestStep::Answer(n, _, _) | TestStep::AnswerBy(n, _, _, _)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
                         self.err(

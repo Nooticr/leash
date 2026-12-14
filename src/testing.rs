@@ -487,6 +487,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 }
             }
             TestStep::Answer(..)
+            | TestStep::AnswerBy(..)
             | TestStep::Always(..)
             | TestStep::Later(_)
             | TestStep::Signal(..)
@@ -495,6 +496,13 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         }
     }
     let begun: Arc<Mutex<Vec<String>>> = Arc::default();
+    // Where the clock stands when the run begins, if the test says.
+    let frozen: Option<u64> = test.steps.iter().find_map(|s| match s {
+        TestStep::Clock(at, _) => chrono::DateTime::parse_from_rfc3339(at)
+            .ok()
+            .map(|t| t.timestamp_millis() as u64),
+        _ => None,
+    });
     if !report.failures.is_empty() {
         return report;
     }
@@ -537,6 +545,8 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         rt.inbox(inbox.clone());
         rt.seen(watched.clone());
         rt.holes = Some(holes.clone());
+        rt.who = test.who.clone();
+        rt.frozen = frozen;
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;
         rt.no_sleep = true;
@@ -671,6 +681,28 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     }
                     given.push(id);
                 }
+                // A named person of a role answers: yes from `dana` of
+                // `finance`, and no other.
+                TestStep::AnswerBy(name, choice, role, who) => {
+                    let open = pending.iter().find(|ask| {
+                        step_name(ask["path"].as_str().unwrap_or("")) == name
+                            && !given
+                                .contains(&ask["data"]["id"].as_str().unwrap_or("").to_string())
+                    });
+                    let Some(ask) = open else { continue };
+                    let d = &ask["data"];
+                    let id = d["id"].as_str().unwrap_or("").to_string();
+                    used[i] = true;
+                    moved = true;
+                    let role = role
+                        .clone()
+                        .unwrap_or_else(|| d["roles"][0].as_str().unwrap_or("").to_string());
+                    let who = Some(who.as_str()).filter(|w| !w.is_empty());
+                    if let Err(m) = journal.record_answer_as(&id, choice, None, &role, who) {
+                        fail(&mut report, format!("answer `{name}`: {m}"));
+                    }
+                    given.push(id);
+                }
                 TestStep::Answer(name, choice, value) => {
                     let open = pending.iter().find(|ask| {
                         step_name(ask["path"].as_str().unwrap_or("")) == name
@@ -768,6 +800,11 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             report.failures.push(format!(
                 "`rule {rule} ...` was never reached: a test changes a rule before the run, or while it waits, and this one was {state} first"
             ));
+        }
+        if let (TestStep::AnswerBy(name, choice, ..), false) = (s, used[i]) {
+            report
+                .failures
+                .push(format!("`answer {name} with {choice}` was never asked for"));
         }
         if let (TestStep::Answer(name, choice, _), false) = (s, used[i]) {
             report

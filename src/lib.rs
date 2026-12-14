@@ -47,6 +47,7 @@ pub mod net;
 pub mod offers;
 pub mod parser;
 pub mod plan;
+pub mod policy_scope;
 pub mod private;
 pub mod redact;
 pub mod retention;
@@ -768,6 +769,7 @@ pub(crate) fn merge_with(
             merged.team = f.team;
         }
         merged.autonomy_rules.extend(f.autonomy_rules);
+        merged.agent_policies.extend(f.agent_policies);
         merged.policy_gates.extend(f.policy_gates);
         merged.policy_gate_lines.extend(f.policy_gate_lines);
         merged.workflows.extend(f.workflows);
@@ -1314,6 +1316,8 @@ pub struct Engine<'a> {
     halt: host::Halt,
     keep_version: bool,
     no_sleep: bool,
+    who: Option<String>,
+    frozen: Option<u64>,
 }
 
 impl<'a> Engine<'a> {
@@ -1335,7 +1339,24 @@ impl<'a> Engine<'a> {
             halt: Default::default(),
             keep_version: true,
             no_sleep: false,
+            who: None,
+            frozen: None,
         }
+    }
+
+    /// The engine's clock stands at this moment (milliseconds since 1970) when
+    /// the run begins, in place of the machine's: for a test or a simulation
+    /// of a policy that reads the time of day.
+    pub fn clock_at(mut self, ms: u64) -> Self {
+        self.frozen = Some(ms);
+        self
+    }
+
+    /// The person who starts the run, by name: what a policy that says `not
+    /// starter` tells people apart by. Without one the person is the role.
+    pub fn starter(mut self, who: Option<&str>) -> Self {
+        self.who = who.filter(|w| !w.is_empty()).map(String::from);
+        self
     }
 
     /// A clock that is said, not spent: a `wait`, a hold before a retry and
@@ -1591,6 +1612,8 @@ impl<'a> Engine<'a> {
             failure::FailKind::Quota,
         ));
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
+        rt.who = self.who.clone();
+        rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);
         }
@@ -1667,6 +1690,19 @@ pub fn answer(
     value: Option<Value>,
     role: &str,
 ) -> Result<(), String> {
+    answer_as(journal, id, answer, value, role, None)
+}
+
+/// As `answer`, by a person with a name of their own (`who`): a policy that
+/// separates duties tells people apart by it, and by the role without one.
+pub fn answer_as(
+    journal: &str,
+    id: &str,
+    answer: &str,
+    value: Option<Value>,
+    role: &str,
+    who: Option<&str>,
+) -> Result<(), String> {
     // Reading what is open and writing the answer are one gesture: two
     // people answering the same question at once are served in turn, and
     // the second is told the question is no longer open.
@@ -1676,7 +1712,7 @@ pub fn answer(
         if j.events.is_empty() {
             return Err(format!("{journal}: no run in this journal"));
         }
-        j.record_answer(id, answer, value, role)
+        j.record_answer_as(id, answer, value, role, who)
     })();
     out
 }

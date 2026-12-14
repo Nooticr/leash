@@ -1,0 +1,956 @@
+//! Policy that attaches to an agent, limits over a window of time or a key,
+//! and who may say yes (SPEC §8: *Policy for one agent*, *Limits over time
+//! and by key*, *Separation of duties*).
+//!
+//! This module holds what needs no run: the agent × tool matrix, what the
+//! compiler refuses, the arithmetic of windows, the counters on the board,
+//! and the business-hours clock. The engine's use of them while a run is
+//! played is in `runtime/scope.rs`.
+
+use crate::ast::*;
+use crate::board::Board;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+/// The agent and the agents it starts from, the root first: what a
+/// `policy for` block of any of them says holds for the agent.
+pub fn chain(file: &File, agent: &str) -> Vec<String> {
+    let mut out = vec![agent.to_string()];
+    let mut at = agent.to_string();
+    while let Some((base, _)) = file.agent(&at).and_then(|a| a.base.clone()) {
+        if out.contains(&base) {
+            break;
+        }
+        out.push(base.clone());
+        at = base;
+    }
+    out.reverse();
+    out
+}
+
+/// Whether a program has any policy of an agent's own: a `policy for`
+/// block, or a limit that names an agent.
+pub fn scoped(file: &File) -> bool {
+    !file.agent_policies.is_empty()
+        || file
+            .policy
+            .iter()
+            .any(|p| matches!(p, Policy::Counted(c) if c.agent.is_some()))
+}
+
+/// The `policy for` blocks that hold for an agent: its own and its bases'.
+pub fn policies_for<'f>(file: &'f File, agent: &str) -> Vec<&'f AgentPolicy> {
+    let names = chain(file, agent);
+    file.agent_policies
+        .iter()
+        .filter(|p| names.contains(&p.agent))
+        .collect()
+}
+
+/// Whether a limit that is for an agent (or a block's agent) holds for a
+/// call made by `by`: that agent, or one that starts from it.
+pub fn covers(file: &File, limit_agent: &Option<String>, by: &str) -> bool {
+    match limit_agent {
+        None => true,
+        Some(a) => chain(file, by).contains(a),
+    }
+}
+
+/// Every counted limit that holds for a call by an agent (or by none, for
+/// the engine's own `call`): the program's lines and the agent's.
+pub fn counted_for<'f>(file: &'f File, by: Option<&str>) -> Vec<&'f Counted> {
+    let mut out: Vec<&Counted> = vec![];
+    for p in &file.policy {
+        if let Policy::Counted(c) = p {
+            if c.agent.is_none() || by.is_some_and(|b| covers(file, &c.agent, b)) {
+                out.push(c);
+            }
+        }
+    }
+    if let Some(b) = by {
+        for ap in policies_for(file, b) {
+            for p in &ap.lines {
+                if let Policy::Counted(c) = p {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What an agent's policy says of a tool, as a refusal: `deny tools` that
+/// names it, or an `allow tools` that does not. `None`: it is not refused.
+pub fn denied(file: &File, agent: &str, full: &str) -> Option<String> {
+    for ap in policies_for(file, agent) {
+        for (patterns, _) in &ap.deny {
+            if let Some(p) = patterns.iter().find(|p| tool_matches(p, full)) {
+                return Some(format!("the policy for {} denies `{p}`", ap.agent));
+            }
+        }
+        for (patterns, _) in &ap.allow {
+            if !patterns.iter().any(|p| tool_matches(p, full)) {
+                return Some(format!(
+                    "the policy for {} allows only [{}]",
+                    ap.agent,
+                    patterns.join(", ")
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// The `approve` lines that hold for a call by an agent beside the
+/// program's: the roles to ask, how many people, whether the starter is
+/// left out, how long to wait, and where the line is written.
+#[derive(Debug, Clone)]
+pub struct Need {
+    /// What tells this question from the program's own: empty for the
+    /// program's line, `agent` for the agent's.
+    pub tag: String,
+    pub roles: Vec<String>,
+    pub people: usize,
+    pub not_starter: bool,
+    pub timeout: Option<String>,
+    pub line: usize,
+}
+
+fn need_of(lines: &[Policy], full: &str, tag: &str) -> Vec<Need> {
+    let mut out = vec![];
+    for (i, p) in lines.iter().enumerate() {
+        let Policy::Approve(pattern, role, timeout, line) = p else {
+            continue;
+        };
+        if !tool_matches(pattern, full) {
+            continue;
+        }
+        // The duty of a line is written right after it.
+        let duty = lines.get(i + 1).and_then(|d| match d {
+            Policy::Duty(d) if d.pattern == *pattern => Some(d),
+            _ => None,
+        });
+        let (roles, people) = match duty.and_then(|d| d.quorum.as_ref()) {
+            Some((n, roles)) => (roles.clone(), *n),
+            None => (vec![role.clone()], 1),
+        };
+        out.push(Need {
+            tag: tag.to_string(),
+            roles,
+            people,
+            not_starter: duty.is_some_and(|d| d.not_starter),
+            timeout: timeout.clone(),
+            line: *line,
+        });
+    }
+    out
+}
+
+/// Who must say yes to a call to `full` by an agent. The program's `approve`
+/// is the first line that speaks of the tool (as it always was); each
+/// `policy for` block of the agent's chain adds its first.
+pub fn needs(file: &File, by: Option<&str>, full: &str) -> Vec<Need> {
+    let mut out: Vec<Need> = need_of(&file.policy, full, "")
+        .into_iter()
+        .take(1)
+        .collect();
+    if let Some(b) = by {
+        for ap in policies_for(file, b) {
+            out.extend(need_of(&ap.lines, full, &ap.agent).into_iter().take(1));
+        }
+    }
+    out
+}
+
+// ---- windows ----
+
+impl Window {
+    pub fn word(&self) -> String {
+        match self {
+            Window::Hour => "hour".into(),
+            Window::Day => "day".into(),
+            Window::Week => "week".into(),
+            Window::Month => "month".into(),
+            Window::Span(s) => s.clone(),
+        }
+    }
+
+    /// The window `now` (milliseconds since 1970, UTC) falls in: where it
+    /// begins and where it ends. An hour begins on the hour, a day at 00:00
+    /// UTC (as `limit money ... per day` always did), a week on Monday, a
+    /// month on the first; `30d` and the like are blocks of that length
+    /// counted from 1970-01-01.
+    pub fn bounds(&self, now: u64) -> (u64, u64) {
+        use chrono::{Datelike, TimeZone, Timelike};
+        let when = chrono::Utc
+            .timestamp_millis_opt(now as i64)
+            .single()
+            .unwrap_or_default();
+        let midnight = |d: chrono::NaiveDate| {
+            chrono::Utc
+                .from_utc_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight"))
+                .timestamp_millis() as u64
+        };
+        match self {
+            Window::Hour => {
+                let start = now - now % 3_600_000;
+                let _ = when.hour();
+                (start, start + 3_600_000)
+            }
+            Window::Day => {
+                let start = midnight(when.date_naive());
+                (start, start + 86_400_000)
+            }
+            Window::Week => {
+                let back = when.weekday().num_days_from_monday() as i64;
+                let day = when.date_naive() - chrono::Duration::days(back);
+                let start = midnight(day);
+                (start, start + 7 * 86_400_000)
+            }
+            Window::Month => {
+                let first = when.date_naive().with_day(1).expect("first of the month");
+                let next = if first.month() == 12 {
+                    chrono::NaiveDate::from_ymd_opt(first.year() + 1, 1, 1)
+                } else {
+                    chrono::NaiveDate::from_ymd_opt(first.year(), first.month() + 1, 1)
+                }
+                .expect("next month");
+                (midnight(first), midnight(next))
+            }
+            Window::Span(s) => {
+                let len = crate::expr::duration_ms(s)
+                    .unwrap_or(86_400_000)
+                    .max(60_000) as u64;
+                let start = now - now % len;
+                (start, start + len)
+            }
+        }
+    }
+}
+
+impl Counting {
+    /// What it counts, in words: `calls to mail.send`.
+    pub fn said(&self) -> String {
+        match self {
+            Counting::Calls(p) => format!("call(s) to {p}"),
+            Counting::Total(t, i) => format!("in all for `{i}` of {t}"),
+            Counting::Turns => "model turn(s)".into(),
+            Counting::Money(c, text) => format!("{text} {c}"),
+        }
+    }
+}
+
+impl Counted {
+    /// What names this limit on the board and on the journal: what is
+    /// counted, over what, for whom. The same words are the same counter.
+    pub fn id(&self) -> String {
+        let what = match &self.what {
+            Counting::Calls(p) => format!("calls {p}"),
+            Counting::Total(t, i) => format!("total {t}.{i}"),
+            Counting::Turns => "turns".into(),
+            Counting::Money(c, _) => format!("money {c}"),
+        };
+        format!(
+            "{what} per {}{}{}",
+            self.window
+                .as_ref()
+                .map(|w| w.word())
+                .unwrap_or_else(|| "run".into()),
+            self.key
+                .as_ref()
+                .map(|(n, _, s)| format!(" per {n}({s})"))
+                .unwrap_or_default(),
+            self.agent
+                .as_ref()
+                .map(|a| format!(" for {a}"))
+                .unwrap_or_default()
+        )
+    }
+
+    /// The line as the program wrote it, near enough to read back.
+    pub fn said(&self) -> String {
+        let head = match &self.what {
+            Counting::Calls(p) => format!("limit tool_call {p} to {}", self.most),
+            Counting::Total(t, i) => format!("limit total {t}.{i} to {}", self.most),
+            Counting::Turns => format!("limit turns {}", self.most),
+            Counting::Money(c, text) => format!("limit money \"{text}\" {c}"),
+        };
+        format!(
+            "{head}{}{}{}",
+            self.window
+                .as_ref()
+                .map(|w| format!(" per {}", w.word()))
+                .unwrap_or_default(),
+            self.key
+                .as_ref()
+                .map(|(n, _, s)| format!(" per {n}({s})"))
+                .unwrap_or_default(),
+            self.agent
+                .as_ref()
+                .map(|a| format!(" for {a}"))
+                .unwrap_or_default()
+        )
+    }
+
+    /// Whether a call to `full` is one this limit counts.
+    pub fn counts(&self, full: &str) -> bool {
+        match &self.what {
+            Counting::Calls(p) => tool_matches(p, full),
+            Counting::Total(t, _) => t == full,
+            _ => false,
+        }
+    }
+
+    /// What the call adds to the count: 1 call, or the input it carries.
+    pub fn adds(&self, args: &Value) -> i64 {
+        match &self.what {
+            Counting::Total(_, input) => args[input.as_str()].as_i64().unwrap_or(0),
+            _ => 1,
+        }
+    }
+}
+
+/// The key a limit keeps its count under for a call: what `customer(to)`
+/// reads of the call's inputs. A call that does not give it counts under
+/// one shared name, so what cannot be told apart is not let through.
+pub fn subject(file: &File, c: &Counted, args: &Value) -> String {
+    let Some((_, e, _)) = &c.key else {
+        return String::new();
+    };
+    let mut locals: Vec<(String, Value)> = args
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default();
+    let none = HashMap::new();
+    let env = crate::expr::Env {
+        file,
+        globals: &none,
+        scopes: &[],
+        agents: &[],
+    };
+    match crate::expr::eval(e, &env, &mut locals, &mut crate::host::NoHost) {
+        Ok(Value::String(s)) => s,
+        Ok(v) => v.to_string(),
+        Err(_) => "\u{0}unreadable".to_string(),
+    }
+}
+
+// ---- the counters on the board ----
+
+/// What one transaction on a counter found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Taken {
+    /// Counted, or already counted (`again`).
+    pub ok: bool,
+    /// What the count stood at before this call.
+    pub used: i64,
+    pub again: bool,
+}
+
+/// One counter a call is to be counted on.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub id: String,
+    pub start: u64,
+    pub subject: String,
+    pub add: i64,
+    pub most: i64,
+}
+
+/// Counts `add` for the call `call` on each counter, under its subject in
+/// the window that begins at its `start`, if it stays within its `most`.
+/// One transaction: two runs on one board cannot both take the last one,
+/// and a call that one limit refuses is counted by none. The same call
+/// counts once. A window that has gone by is forgotten. `hard: false` counts
+/// whatever the sum is (money is known only after the turn).
+pub fn take_all(
+    board: &dyn Board,
+    items: &[Item],
+    call: &str,
+    hard: bool,
+) -> Result<Vec<Taken>, String> {
+    let out = board.keep(&mut |doc| {
+        if !doc.is_object() {
+            *doc = json!({});
+        }
+        let all = doc
+            .as_object_mut()
+            .unwrap()
+            .entry("windows")
+            .or_insert_with(|| json!({}));
+        if !all.is_object() {
+            *all = json!({});
+        }
+        let short = &call[..call.len().min(24)];
+        // First what each says of this call, with nothing written.
+        let mut says = vec![];
+        for it in items {
+            let w = all
+                .as_object_mut()
+                .unwrap()
+                .entry(it.id.clone())
+                .or_insert_with(|| json!({"start": it.start, "subjects": {}}));
+            if w["start"].as_u64().unwrap_or(0) < it.start {
+                *w = json!({"start": it.start, "subjects": {}});
+            }
+            let s = &w["subjects"][it.subject.as_str()];
+            let used = s["used"].as_i64().unwrap_or(0);
+            let again = s["seen"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|k| k == short));
+            let ok = again || !hard || used.saturating_add(it.add) <= it.most;
+            says.push((ok, used, again));
+        }
+        let all_ok = says.iter().all(|(ok, _, _)| *ok);
+        if all_ok {
+            for (it, (_, used, again)) in items.iter().zip(&says) {
+                if *again {
+                    continue;
+                }
+                let subjects = all[it.id.as_str()]["subjects"]
+                    .as_object_mut()
+                    .expect("subjects");
+                let s = subjects
+                    .entry(it.subject.clone())
+                    .or_insert_with(|| json!({"used": 0, "seen": []}));
+                s["used"] = json!(used.saturating_add(it.add));
+                let seen = s["seen"].as_array_mut().expect("seen");
+                seen.push(json!(short));
+                if seen.len() > 20_000 {
+                    let extra = seen.len() - 20_000;
+                    seen.drain(..extra);
+                }
+            }
+        }
+        Ok(json!(says
+            .iter()
+            .map(|(ok, used, again)| json!({"ok": ok, "used": used, "again": again}))
+            .collect::<Vec<_>>()))
+    })?;
+    Ok(out
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|t| Taken {
+                    ok: t["ok"] == true,
+                    used: t["used"].as_i64().unwrap_or(0),
+                    again: t["again"] == true,
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// As `take_all`, for one counter.
+#[allow(clippy::too_many_arguments)]
+pub fn take(
+    board: &dyn Board,
+    id: &str,
+    start: u64,
+    subject: &str,
+    call: &str,
+    add: i64,
+    most: i64,
+    hard: bool,
+) -> Result<Taken, String> {
+    let item = Item {
+        id: id.to_string(),
+        start,
+        subject: subject.to_string(),
+        add,
+        most,
+    };
+    take_all(board, &[item], call, hard)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the board did not answer".to_string())
+}
+
+/// What a counter stands at, for the window that begins at `start`.
+pub fn used(board: &dyn Board, id: &str, start: u64, subject: &str) -> i64 {
+    board
+        .keep(&mut |doc| {
+            let w = &doc["windows"][id];
+            if w["start"].as_u64() != Some(start) {
+                return Ok(json!(0));
+            }
+            Ok(w["subjects"][subject]["used"].clone())
+        })
+        .ok()
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+}
+
+// ---- business hours ----
+
+/// The name a gate's `business_hours("Europe/Berlin")` is read under: the
+/// engine gives that name a value, true or false, at each call the gate
+/// weighs, from the clock the journal holds.
+pub const HOURS: &str = "business_hours(";
+
+/// `business_hours("Europe/Berlin")` or `("Europe/Berlin", "08:00",
+/// "18:00")`, as the name it is read under.
+pub fn hours_name(parts: &[String]) -> Result<String, String> {
+    let (zone, from, to) = match parts {
+        [z] => (z, "09:00", "17:00"),
+        [z, a, b] => (z, a.as_str(), b.as_str()),
+        _ => {
+            return Err(
+                "a time zone, and if you like the hours: `business_hours(\"Europe/Berlin\", \"08:00\", \"18:00\")`"
+                    .into(),
+            )
+        }
+    };
+    if zone.parse::<chrono_tz::Tz>().is_err() {
+        return Err(format!(
+            "`{zone}` is not a time zone of the IANA database (write `Europe/Berlin`, `America/New_York`, `UTC`)"
+        ));
+    }
+    let (a, b) = (minutes(from), minutes(to));
+    match (a, b) {
+        (Some(a), Some(b)) if a < b => Ok(format!("{HOURS}{zone},{from},{to})")),
+        (Some(_), Some(_)) => Err("it opens before it closes: \"09:00\", \"17:00\"".into()),
+        _ => Err(format!(
+            "`{from}` and `{to}` are times of the day: \"09:00\""
+        )),
+    }
+}
+
+fn minutes(t: &str) -> Option<u32> {
+    let (h, m) = t.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// Whether the name `business_hours(zone,from,to)` is true at `at`
+/// (milliseconds since 1970): a weekday there, from the opening time up to
+/// but not including the closing time. Holidays are not known.
+pub fn open_at(name: &str, at: u64) -> Option<bool> {
+    use chrono::{Datelike, TimeZone, Timelike};
+    let inner = name.strip_prefix(HOURS)?.strip_suffix(')')?;
+    let mut it = inner.split(',');
+    let zone: chrono_tz::Tz = it.next()?.parse().ok()?;
+    let (from, to) = (minutes(it.next()?)?, minutes(it.next()?)?);
+    let local = zone.timestamp_millis_opt(at as i64).single()?;
+    let now = local.hour() * 60 + local.minute();
+    let weekday = local.weekday().num_days_from_monday() < 5;
+    Some(weekday && now >= from && now < to)
+}
+
+/// The names of `business_hours(...)` an expression reads.
+pub fn hours_in(e: &Expr) -> Vec<String> {
+    let mut read = vec![];
+    crate::expr::reads(e, &mut vec![], &mut read);
+    read.retain(|n| n.starts_with(HOURS));
+    read
+}
+
+// ---- the matrix ----
+
+/// What the policy says of one agent's calls to one tool, from the loosest
+/// it can be to the strictest (rules whose arms depend on the call span
+/// both).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cell {
+    pub loosest: Level,
+    pub strictest: Level,
+    /// What held it: `deny tools`, `allow tools`, a rule, an `approve`.
+    pub by: Vec<String>,
+}
+
+impl Cell {
+    pub fn said(&self) -> String {
+        if self.loosest == self.strictest {
+            self.strictest.word()
+        } else {
+            format!("{}..{}", self.loosest.word(), self.strictest.word())
+        }
+    }
+}
+
+fn ask_word(roles: &[String]) -> Level {
+    Level::Ask(roles.join("+"))
+}
+
+/// The cell for one agent and one tool, the program's policy and the
+/// agent's together, the strictest of each.
+pub fn cell(file: &File, agent: &str, full: &str) -> Cell {
+    let mut lo = Level::Auto;
+    let mut hi = Level::Auto;
+    let mut by = vec![];
+    fn put(l: Level, h: Level, why: String, lo: &mut Level, hi: &mut Level, by: &mut Vec<String>) {
+        if l.rank() > lo.rank() {
+            *lo = l;
+        }
+        if h.rank() > hi.rank() {
+            *hi = h;
+        }
+        by.push(why);
+    }
+    for r in &file.autonomy_rules {
+        let mine = r
+            .agent
+            .as_ref()
+            .is_none_or(|a| chain(file, agent).contains(a));
+        if !mine || !tool_matches(&r.target, full) {
+            continue;
+        }
+        let levels: Vec<&Level> = r.arms.iter().map(|a| &a.level).collect();
+        let l = levels
+            .iter()
+            .copied()
+            .fold(None::<&Level>, |m, x| match m {
+                Some(y) if y.rank() <= x.rank() => Some(y),
+                _ => Some(x),
+            })
+            .cloned()
+            .unwrap_or(Level::Never);
+        let h = levels
+            .iter()
+            .copied()
+            .fold(Level::Auto, |m, x| m.stricter(x.clone()));
+        put(l, h, format!("rule {}", r.name), &mut lo, &mut hi, &mut by);
+    }
+    for n in needs(file, Some(agent), full) {
+        let l = ask_word(&n.roles);
+        let why = if n.tag.is_empty() {
+            "approve".to_string()
+        } else {
+            format!("approve ({})", n.tag)
+        };
+        put(l.clone(), l, why, &mut lo, &mut hi, &mut by);
+    }
+    if let Some(why) = denied(file, agent, full) {
+        put(Level::Never, Level::Never, why, &mut lo, &mut hi, &mut by);
+    }
+    Cell {
+        loosest: lo,
+        strictest: hi,
+        by,
+    }
+}
+
+/// Every tool the program declares, by full name, and those it speaks of.
+pub fn tools_of(file: &File) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for e in &file.tools {
+        for n in &e.names {
+            out.push(format!("{}.{n}", e.name));
+        }
+    }
+    // `calc` is every task's, declared or not.
+    if !out.iter().any(|t| t == "leash.calc") {
+        let said = file.agent_policies.iter().any(|p| {
+            p.allow
+                .iter()
+                .chain(&p.deny)
+                .any(|(ps, _)| ps.iter().any(|x| x.starts_with("leash.")))
+        });
+        if said {
+            out.push("leash.calc".into());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The matrix as lines to print: one row an agent, one column a tool.
+pub fn matrix_lines(file: &File) -> Vec<String> {
+    let tools = tools_of(file);
+    if tools.is_empty() || file.agents.is_empty() {
+        return vec![];
+    }
+    let rows: Vec<(String, Vec<String>)> = file
+        .agents
+        .iter()
+        .map(|a| {
+            (
+                a.name.clone(),
+                tools
+                    .iter()
+                    .map(|t| cell(file, &a.name, t).said())
+                    .collect(),
+            )
+        })
+        .collect();
+    // Columns are as wide as their widest word.
+    let head: usize = rows.iter().map(|r| r.0.len()).max().unwrap_or(0).max(5);
+    let widths: Vec<usize> = tools
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            rows.iter()
+                .map(|r| r.1[i].len())
+                .max()
+                .unwrap_or(0)
+                .max(t.len())
+        })
+        .collect();
+    let mut out = vec![];
+    let mut line = format!("{:<head$}", "agent");
+    for (t, w) in tools.iter().zip(&widths) {
+        line.push_str(&format!("  {t:<w$}"));
+    }
+    out.push(line.trim_end().to_string());
+    for (name, cells) in rows {
+        let mut line = format!("{name:<head$}");
+        for (c, w) in cells.iter().zip(&widths) {
+            line.push_str(&format!("  {c:<w$}"));
+        }
+        out.push(line.trim_end().to_string());
+    }
+    out
+}
+
+/// What `leash policy show` and `leash check` say of the policy that holds
+/// for agents: the matrix, then what each agent's own lines add.
+pub fn show(file: &File) -> Vec<String> {
+    let mut out = vec![];
+    let m = matrix_lines(file);
+    if m.is_empty() {
+        return out;
+    }
+    out.push("what each agent may do with each tool (strictest of the program's policy and the agent's):".to_string());
+    out.extend(m.into_iter().map(|l| format!("  {l}")));
+    for ap in &file.agent_policies {
+        out.push(format!("policy for {} (line {}):", ap.agent, ap.line));
+        for (p, _) in &ap.allow {
+            out.push(format!("  allow tools [{}]", p.join(", ")));
+        }
+        for (p, _) in &ap.deny {
+            out.push(format!("  deny tools {}", p.join(", ")));
+        }
+        for l in &ap.lines {
+            match l {
+                Policy::Counted(c) => out.push(format!("  {}", c.said())),
+                Policy::Approve(p, r, _, _) => out.push(format!("  approve tool_call {p} by {r}")),
+                Policy::Duty(d) => {
+                    let mut said = format!("    {}: ", d.pattern);
+                    if d.not_starter {
+                        said.push_str("not the person who started the run");
+                    }
+                    if let Some((n, roles)) = &d.quorum {
+                        if d.not_starter {
+                            said.push_str(", ");
+                        }
+                        said.push_str(&format!("{n} people of [{}]", roles.join(", ")));
+                    }
+                    out.push(said);
+                }
+                Policy::LimitCalls(p, n, _) => out.push(format!("  limit tool_call {p} to {n}")),
+                Policy::LimitTurns(n, _) => out.push(format!("  limit turns {n}")),
+                _ => {}
+            }
+        }
+        for (h, _) in &ap.gates {
+            if let Hook::Gate(p, _, src) = h {
+                out.push(format!("  gate tool_call {p} {{ require {src} }}"));
+            }
+        }
+    }
+    out
+}
+
+// ---- what the compiler refuses ----
+
+/// The compiler's word on `policy for` blocks, limits over windows and keys,
+/// and `approve` lines with a duty.
+pub fn check(f: &File) -> Vec<(usize, String)> {
+    let mut out = vec![];
+    let known_tool = |pattern: &str| {
+        pattern == "leash.calc"
+            || f.tools.iter().any(|e| {
+                e.names
+                    .iter()
+                    .any(|n| tool_matches(pattern, &format!("{}.{n}", e.name)))
+            })
+    };
+    let role_ok = |r: &str| f.roles.iter().any(|x| x == r);
+    let hint = |r: &str| crate::check::near(r, f.roles.iter().map(String::as_str));
+    let agent_ok = |a: &str| f.agent(a).is_some();
+    let lines_of = |lines: &[Policy], scope: &str, out: &mut Vec<(usize, String)>| {
+        for (at, p) in lines.iter().enumerate() {
+            match p {
+                Policy::Approve(pattern, role, _, line) => {
+                    if !known_tool(pattern) {
+                        out.push((*line, format!("{scope}: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)")));
+                    }
+                    if !role_ok(role) {
+                        out.push((
+                            *line,
+                            format!("{scope}: role `{role}` is not declared{}", hint(role)),
+                        ));
+                    }
+                    let duty = lines.get(at + 1).and_then(|d| match d {
+                        Policy::Duty(d) if d.pattern == *pattern => Some(d),
+                        _ => None,
+                    });
+                    if let Some((n, roles)) = duty.and_then(|d| d.quorum.as_ref()) {
+                        for r in roles {
+                            if !role_ok(r) {
+                                out.push((
+                                    *line,
+                                    format!("{scope}: role `{r}` is not declared{}", hint(r)),
+                                ));
+                            }
+                        }
+                        if !roles.contains(role) {
+                            out.push((*line, format!("{scope}: `by {role}` is not one of the roles of the quorum [{}]: those who say yes are among them", roles.join(", "))));
+                        }
+                        let _ = n;
+                    }
+                }
+                Policy::Counted(c) => {
+                    let at = |m: String| (c.line, format!("{scope}: `{}`: {m}", c.said()));
+                    if let Some(a) = &c.agent {
+                        if !agent_ok(a) {
+                            out.push(at(format!(
+                                "agent `{a}` is not declared{}",
+                                crate::check::near(a, f.agents.iter().map(|x| x.name.as_str()))
+                            )));
+                        }
+                    }
+                    if c.most < 0 || (matches!(c.what, Counting::Turns) && c.most < 1) {
+                        out.push(at("a limit is zero or more (turns, one or more)".into()));
+                    }
+                    match &c.what {
+                        Counting::Calls(p) => {
+                            if !known_tool(p) {
+                                out.push(at(format!("`{p}` matches no declared tool (write `set.tool` or `set.*`)")));
+                            }
+                        }
+                        Counting::Total(tool, input) => match f.contract(tool).filter(|_| known_tool(tool)) {
+                            None => out.push(at(format!(
+                                "`{tool}` is no declared tool with a contract: give it one, so there is an `{input}` to add up"
+                            ))),
+                            Some(k) => match k.inputs.iter().find(|(i, _)| i == input) {
+                                Some((_, Type::Int)) => {}
+                                Some((_, t)) => out.push(at(format!(
+                                    "`{input}` of `{tool}` is a {}: only a whole number adds up",
+                                    crate::expr::type_name(t)
+                                ))),
+                                None => out.push(at(format!("`{tool}` takes no `{input}`"))),
+                            },
+                        },
+                        Counting::Turns => {
+                            if c.key.is_some() {
+                                out.push(at("model turns have no input to key by".into()));
+                            }
+                        }
+                        Counting::Money(currency, _) => {
+                            let priced = |a: &AgentDecl| {
+                                a.price.as_ref().is_some_and(|p| p.2 == *currency)
+                            };
+                            match &c.agent {
+                                Some(name) => {
+                                    // The agent, and those that start from it.
+                                    for a in f
+                                        .agents
+                                        .iter()
+                                        .filter(|a| chain(f, &a.name).contains(name))
+                                    {
+                                        if !priced(a) {
+                                            out.push(at(format!(
+                                                "agent `{}` has no `price` in {currency}: what it spends would escape the limit",
+                                                a.name
+                                            )));
+                                        }
+                                    }
+                                }
+                                None => {
+                                    if !f.agents.iter().any(priced) {
+                                        out.push(at(format!("no agent has a `price` in {currency}, so this limit could never be measured")));
+                                    }
+                                    if let Some(a) = f.agents.iter().find(|a| a.price.is_none()) {
+                                        out.push(at(format!("agent `{}` has no `price`: what it spends would escape the limit", a.name)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let (Some((_, e, src)), Counting::Calls(p) | Counting::Total(p, _)) =
+                        (&c.key, &c.what)
+                    {
+                        if !p.ends_with('*') {
+                            if let Some(k) = f.contract(p) {
+                                let mut read = vec![];
+                                crate::expr::reads(e, &mut vec![], &mut read);
+                                for n in read {
+                                    if !k.inputs.iter().any(|(i, _)| *i == n)
+                                        && f.rule(&n).is_none()
+                                        && f.func(&n).is_none()
+                                    {
+                                        out.push(at(format!(
+                                            "`{src}` reads `{n}`, which `{p}` does not take (it takes {})",
+                                            k.inputs.iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>().join(", ")
+                                        )));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    lines_of(&f.policy, "policy", &mut out);
+    for ap in &f.agent_policies {
+        let scope = format!("policy for {}", ap.agent);
+        if !agent_ok(&ap.agent) {
+            out.push((
+                ap.line,
+                format!(
+                    "{scope}: agent `{}` is not declared{}",
+                    ap.agent,
+                    crate::check::near(&ap.agent, f.agents.iter().map(|x| x.name.as_str()))
+                ),
+            ));
+        }
+        for (patterns, line) in ap.allow.iter().chain(&ap.deny) {
+            for p in patterns {
+                if !known_tool(p) {
+                    out.push((
+                        *line,
+                        format!(
+                            "{scope}: `{p}` matches no declared tool (write `set.tool` or `set.*`)"
+                        ),
+                    ));
+                }
+            }
+        }
+        for (h, line) in &ap.gates {
+            if let Hook::Gate(p, _, _) = h {
+                if !known_tool(p) {
+                    out.push((
+                        *line,
+                        format!(
+                            "{scope}: `{p}` matches no declared tool (write `set.tool` or `set.*`)"
+                        ),
+                    ));
+                }
+            }
+        }
+        lines_of(&ap.lines, &scope, &mut out);
+    }
+    for r in &f.autonomy_rules {
+        if let Some(a) = &r.agent {
+            if !agent_ok(a) {
+                out.push((
+                    r.line,
+                    format!("policy for {a}: agent `{a}` is not declared"),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// A task is offered, on some agent that may do it, a tool the agent's
+/// policy denies: the words for the refusal.
+pub fn offered_denied(task: &str, workflow: &str, tool: &str, agent: &str, why: &str) -> String {
+    format!(
+        "task `{task}` of `{workflow}` is offered `{tool}`, and agent `{agent}` may perform it: {why}. Take `{tool}` out of the task's tools, give the task another agent (`by:`), or change the policy"
+    )
+}

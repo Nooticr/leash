@@ -1041,6 +1041,7 @@ impl<'s> Parser<'s> {
             arms: vec![],
             bounds: vec![],
             line,
+            agent: None,
         };
         while !self.is_sym("}") {
             let l = self.line();
@@ -1314,6 +1315,8 @@ impl<'s> Parser<'s> {
                 }
                 self.expect_sym("}")?;
                 f.team = Some(team);
+            } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Ident(w) if w == "for") {
+                self.agent_policy(&mut f)?;
             } else if self.is_kw("policy") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 self.bump();
                 self.bump();
@@ -1326,23 +1329,7 @@ impl<'s> Parser<'s> {
                         let r = self.autonomy_rule()?;
                         f.autonomy_rules.push(r);
                     } else if self.eat_kw("approve") {
-                        self.expect_kw("tool_call")?;
-                        let pattern = self.dotted()?;
-                        self.expect_kw("by")?;
-                        let role = self.ident()?;
-                        let limit = if self.eat_kw("timeout") {
-                            match self.bump() {
-                                Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => Some(d),
-                                _ => {
-                                    return Err(format!(
-                                        "line {line}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
-                                    ))
-                                }
-                            }
-                        } else {
-                            None
-                        };
-                        f.policy.push(Policy::Approve(pattern, role, limit, line));
+                        f.policy.extend(self.approve_line(line)?);
                     } else if self.eat_kw("gate") {
                         self.expect_kw("tool_call")?;
                         let pattern = self.dotted()?;
@@ -1548,65 +1535,8 @@ impl<'s> Parser<'s> {
                             }
                         }
                     } else if self.eat_kw("limit") {
-                        if self.eat_kw("tool_call") {
-                            let pattern = self.dotted()?;
-                            self.expect_kw("to")?;
-                            f.policy
-                                .push(Policy::LimitCalls(pattern, self.int()?, line));
-                        } else if self.eat_kw("total") {
-                            // `limit total shop.refund.cents to 100000`
-                            let path = self.dotted()?;
-                            self.expect_kw("to")?;
-                            let most = self.int()?;
-                            f.policy.push(Self::total(&path, most, line)?);
-                        } else if self.eat_kw("turns") {
-                            f.policy.push(Policy::LimitTurns(self.int()?, line));
-                        } else if self.eat_kw("tokens") {
-                            // `limit tokens input 200000`, `limit tokens output 20000`,
-                            // `limit tokens 250000` (both together)
-                            let side = if self.eat_kw("input") {
-                                TokenSide::Input
-                            } else if self.eat_kw("output") {
-                                TokenSide::Output
-                            } else {
-                                TokenSide::Both
-                            };
-                            f.policy.push(Policy::LimitTokens(side, self.int()?, line));
-                        } else if let Some(which) = self.run_limit_word() {
-                            // `limit steps 50000000`, `limit rounds unlimited`.
-                            let n = if self.eat_kw("unlimited") {
-                                None
-                            } else {
-                                Some(self.int()?)
-                            };
-                            f.policy.push(Policy::LimitRun(which, n, line));
-                        } else if self.eat_kw("money") {
-                            let text = self.string()?;
-                            let micros = decimal_micros(&text).ok_or(format!(
-                                "line {line}: `{text}` is not an amount: write \"2.00\""
-                            ))?;
-                            let currency = self.ident()?;
-                            // `per run` is the default; `per day` counts
-                            // every run of the program together.
-                            let mut daily = false;
-                            if self.eat_kw("per") {
-                                match self.ident()?.as_str() {
-                                    "day" => daily = true,
-                                    "run" => {}
-                                    _ => {
-                                        return Err(format!(
-                                            "line {line}: a money limit is `per run` or `per day`"
-                                        ))
-                                    }
-                                }
-                            }
-                            f.policy
-                                .push(Policy::LimitMoney(micros, currency, text, daily, line));
-                        } else {
-                            return Err(format!(
-                                "line {line}: a limit is on `tool_call set.tool to N`, `turns N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`"
-                            ));
-                        }
+                        let l = self.limit_line(line, None)?;
+                        f.policy.push(l);
                     } else {
                         return Err(format!(
                             "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `sign journals with KEY` and `redact emails, cards after 7d`"
@@ -2714,6 +2644,7 @@ impl<'s> Parser<'s> {
             workflow: String::new(),
             args: vec![],
             role: String::new(),
+            who: None,
             steps: vec![],
             line,
         };
@@ -2724,6 +2655,9 @@ impl<'s> Parser<'s> {
                 t.args = self.named_args()?;
                 if self.eat_kw("as") {
                     t.role = self.ident()?;
+                }
+                if self.eat_kw("who") {
+                    t.who = Some(self.person()?);
                 }
             } else if self.eat_kw("given") {
                 let n = self.ident()?;
@@ -2788,6 +2722,21 @@ impl<'s> Parser<'s> {
                     t.steps.push(TestStep::Always(n, choice, when, l));
                     continue;
                 }
+                if self.is_kw("as") || self.is_kw("who") {
+                    // `answer settle with approve as finance who dana`
+                    let role = if self.eat_kw("as") {
+                        Some(self.ident()?)
+                    } else {
+                        None
+                    };
+                    let who = if self.eat_kw("who") {
+                        self.person()?
+                    } else {
+                        role.clone().unwrap_or_default()
+                    };
+                    t.steps.push(TestStep::AnswerBy(n, choice, role, who));
+                    continue;
+                }
                 let value = if choice == "provide" {
                     Some(self.expr()?)
                 } else {
@@ -2824,6 +2773,14 @@ impl<'s> Parser<'s> {
                     when,
                     line: l,
                 });
+            } else if self.eat_kw("clock") {
+                let at = self.string()?;
+                if chrono::DateTime::parse_from_rfc3339(&at).is_err() {
+                    return Err(format!(
+                        "line {l}: `clock` takes a moment as `2026-03-02T10:00:00Z`"
+                    ));
+                }
+                t.steps.push(TestStep::Clock(at, l));
             } else if self.eat_kw("later") {
                 match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => {
@@ -5239,6 +5196,358 @@ impl<'s> Parser<'s> {
     }
 
     /// `task.done`, `linkedin.*`
+    /// `business_hours("Europe/Berlin")`, or with the hours it is, `business_hours("Europe/Berlin",
+    /// "08:00", "18:00")`: true on a weekday between them, there, by the
+    /// clock the run's journal holds. Read as a name the engine gives a value
+    /// to at each call a gate weighs (see `crate::policy_scope::hours_name`).
+    fn business_hours(&mut self, line: usize) -> PResult<Expr> {
+        self.expect_sym("(")?;
+        let mut parts = vec![];
+        while !self.is_sym(")") {
+            parts.push(self.string()?);
+            self.eat_sym(",");
+        }
+        self.expect_sym(")")?;
+        match crate::policy_scope::hours_name(&parts) {
+            Ok(name) => Ok(Expr::Var(name)),
+            Err(m) => Err(format!("line {line}: `business_hours`: {m}")),
+        }
+    }
+
+    /// What follows the number of a limit: `per hour`, `per 30d`, `per
+    /// customer(to)`, `per run`, `for support`, in any order.
+    #[allow(clippy::type_complexity)]
+    fn limit_tail(
+        &mut self,
+        line: usize,
+    ) -> PResult<(
+        Option<Window>,
+        bool,
+        Option<(String, Expr, String)>,
+        Option<String>,
+    )> {
+        let (mut window, mut run, mut key, mut agent) = (None, false, None, None);
+        loop {
+            if self.eat_kw("per") {
+                match self.peek().clone() {
+                    Tok::Dur(d) => {
+                        self.bump();
+                        if crate::expr::duration_ms(&d).is_none_or(|ms| ms < 60_000) {
+                            return Err(format!(
+                                "line {line}: a window is a minute or more: `per hour`, `per 30d`"
+                            ));
+                        }
+                        if window.replace(Window::Span(d)).is_some() {
+                            return Err(format!("line {line}: a limit has one window"));
+                        }
+                    }
+                    Tok::Ident(w) if matches!(w.as_str(), "hour" | "day" | "week" | "month") => {
+                        self.bump();
+                        let w = match w.as_str() {
+                            "hour" => Window::Hour,
+                            "day" => Window::Day,
+                            "week" => Window::Week,
+                            _ => Window::Month,
+                        };
+                        if window.replace(w).is_some() {
+                            return Err(format!("line {line}: a limit has one window"));
+                        }
+                    }
+                    Tok::Ident(w) if w == "run" => {
+                        self.bump();
+                        run = true;
+                    }
+                    Tok::Ident(name) if matches!(self.peek_n(1), Tok::Sym("(")) => {
+                        self.bump();
+                        self.bump();
+                        let (e, src) = self.expr_src()?;
+                        self.expect_sym(")")?;
+                        if key.replace((name, e, src)).is_some() {
+                            return Err(format!("line {line}: a limit is kept per one key"));
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `per` takes a window (`hour`, `day`, `week`, `month`, `30d`), `run`, or a key of the call: `per customer(to)`"
+                        ))
+                    }
+                }
+            } else if self.eat_kw("for") {
+                agent = Some(self.ident()?);
+            } else {
+                break;
+            }
+        }
+        Ok((window, run, key, agent))
+    }
+
+    /// A limit of the policy, after `limit`: the plain ones as ever, and
+    /// those over a window, a key or an agent.
+    fn limit_line(&mut self, line: usize, scope: Option<&str>) -> PResult<Policy> {
+        let counted = |what: Counting,
+                       most: i64,
+                       (window, _run, key, agent): (
+            Option<Window>,
+            bool,
+            Option<(String, Expr, String)>,
+            Option<String>,
+        )| {
+            Policy::Counted(Box::new(Counted {
+                what,
+                most,
+                window,
+                key,
+                agent: agent.or(scope.map(String::from)),
+                line,
+            }))
+        };
+        if self.eat_kw("tool_call") {
+            let pattern = self.dotted()?;
+            self.expect_kw("to")?;
+            let n = self.int()?;
+            let tail = self.limit_tail(line)?;
+            if tail.0.is_none() && tail.2.is_none() && tail.3.is_none() && scope.is_none() {
+                return Ok(Policy::LimitCalls(pattern, n, line));
+            }
+            return Ok(counted(Counting::Calls(pattern), n, tail));
+        }
+        if self.eat_kw("total") {
+            // `limit total shop.refund.cents to 100000 per 30d per customer(id)`
+            let path = self.dotted()?;
+            self.expect_kw("to")?;
+            let most = self.int()?;
+            let tail = self.limit_tail(line)?;
+            let Policy::LimitTotal(tool, input, _, _) = Self::total(&path, most, line)? else {
+                unreachable!()
+            };
+            if tail.0.is_none() && tail.2.is_none() && tail.3.is_none() && scope.is_none() {
+                return Ok(Policy::LimitTotal(tool, input, most, line));
+            }
+            return Ok(counted(Counting::Total(tool, input), most, tail));
+        }
+        if self.eat_kw("turns") {
+            let n = self.int()?;
+            let tail = self.limit_tail(line)?;
+            if tail.0.is_none() && tail.2.is_none() && tail.3.is_none() && scope.is_none() {
+                return Ok(Policy::LimitTurns(n, line));
+            }
+            return Ok(counted(Counting::Turns, n, tail));
+        }
+        if self.eat_kw("tokens") {
+            // `limit tokens input 200000`, `limit tokens output 20000`,
+            // `limit tokens 250000` (both together): for the whole program.
+            if scope.is_some() {
+                return Err(format!(
+                    "line {line}: `limit tokens` holds for the whole program: say it in `policy {{ }}`"
+                ));
+            }
+            let side = if self.eat_kw("input") {
+                TokenSide::Input
+            } else if self.eat_kw("output") {
+                TokenSide::Output
+            } else {
+                TokenSide::Both
+            };
+            return Ok(Policy::LimitTokens(side, self.int()?, line));
+        }
+        if let Some(which) = self.run_limit_word() {
+            // `limit steps 50000000`, `limit rounds unlimited`.
+            if scope.is_some() {
+                return Err(format!(
+                    "line {line}: `limit {}` holds for the whole program: say it in `policy {{ }}`",
+                    which.word()
+                ));
+            }
+            let n = if self.eat_kw("unlimited") {
+                None
+            } else {
+                Some(self.int()?)
+            };
+            return Ok(Policy::LimitRun(which, n, line));
+        }
+        if self.eat_kw("money") {
+            let text = self.string()?;
+            let micros = decimal_micros(&text).ok_or(format!(
+                "line {line}: `{text}` is not an amount: write \"2.00\""
+            ))?;
+            let currency = self.ident()?;
+            let tail = self.limit_tail(line)?;
+            if tail.2.is_some() {
+                return Err(format!(
+                    "line {line}: money is counted for a window or an agent, not per key of a call"
+                ));
+            }
+            // `per run` is the default; `per day` for the whole program is
+            // the one limit every run adds to.
+            let plain = tail.3.is_none() && scope.is_none();
+            match (&tail.0, plain) {
+                (None, true) => {
+                    return Ok(Policy::LimitMoney(micros, currency, text, false, line))
+                }
+                (Some(Window::Day), true) => {
+                    return Ok(Policy::LimitMoney(micros, currency, text, true, line))
+                }
+                _ => {}
+            }
+            return Ok(counted(Counting::Money(currency, text), micros, tail));
+        }
+        Err(format!(
+            "line {line}: a limit is on `tool_call set.tool to N`, `total set.tool.input to N`, `turns N`, `steps N`, `depth N`, `rounds N` or `money \"2.00\" USD`, and may go on with `per hour`, `per customer(input)` or `for agent`"
+        ))
+    }
+
+    /// An `approve` line, after the word: who says yes, who may not, how
+    /// many, how long. One line or two: the `Approve`, and its `Duty`.
+    fn approve_line(&mut self, line: usize) -> PResult<Vec<Policy>> {
+        self.expect_kw("tool_call")?;
+        let pattern = self.dotted()?;
+        let mut role = None;
+        if self.eat_kw("by") {
+            role = Some(self.ident()?);
+        }
+        let (mut not_starter, mut quorum, mut limit) = (false, None, None);
+        loop {
+            let comma = self.eat_sym(",");
+            if self.eat_kw("not") {
+                if !self.eat_kw("starter") {
+                    return Err(format!(
+                        "line {line}: `not` is followed by `starter`: the person who started the run may not say yes"
+                    ));
+                }
+                not_starter = true;
+            } else if self.eat_kw("quorum") {
+                let n = self.int()?;
+                self.expect_kw("of")?;
+                self.expect_sym("[")?;
+                let mut roles = vec![];
+                while !self.is_sym("]") {
+                    roles.push(self.ident()?);
+                    self.eat_sym(",");
+                }
+                self.expect_sym("]")?;
+                if n < 2 || roles.is_empty() {
+                    return Err(format!(
+                        "line {line}: `quorum` is two or more people of one or more roles: `quorum 2 of [finance, owner]`"
+                    ));
+                }
+                quorum = Some((n as usize, roles));
+            } else if self.eat_kw("timeout") {
+                limit = Some(match self.bump() {
+                    Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => d,
+                    _ => {
+                        return Err(format!(
+                            "line {line}: `timeout` takes a duration of a minute or more: 30m, 24h, 2d"
+                        ))
+                    }
+                });
+            } else {
+                let _ = comma;
+                break;
+            }
+        }
+        let role = match (&role, &quorum) {
+            (Some(r), _) => r.clone(),
+            (None, Some((_, roles))) => roles[0].clone(),
+            (None, None) => {
+                return Err(format!(
+                    "line {line}: `approve` says who: `approve tool_call mail.* by owner`"
+                ))
+            }
+        };
+        let mut out = vec![Policy::Approve(pattern.clone(), role, limit, line)];
+        if not_starter || quorum.is_some() {
+            out.push(Policy::Duty(Box::new(Duty {
+                pattern,
+                not_starter,
+                quorum,
+                line,
+            })));
+        }
+        Ok(out)
+    }
+
+    /// `policy for support { ... }`: what holds for one agent.
+    fn agent_policy(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        self.expect_kw("policy")?;
+        self.expect_kw("for")?;
+        let agent = self.ident()?;
+        self.expect_sym("{")?;
+        let mut ap = AgentPolicy {
+            agent: agent.clone(),
+            line,
+            ..Default::default()
+        };
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.is_kw("allow") || self.is_kw("deny") {
+                let allow = self.is_kw("allow");
+                self.bump();
+                self.expect_kw("tools")?;
+                let mut patterns = vec![];
+                if self.eat_sym("[") {
+                    while !self.is_sym("]") {
+                        patterns.push(self.dotted()?);
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym("]")?;
+                } else {
+                    patterns.push(self.dotted()?);
+                    while self.is_sym(",")
+                        && matches!(self.peek_n(1), Tok::Ident(_))
+                        && matches!(self.peek_n(2), Tok::Sym("."))
+                    {
+                        self.bump();
+                        patterns.push(self.dotted()?);
+                    }
+                }
+                if patterns.is_empty() {
+                    return Err(format!("line {l}: name the tools: `allow tools [crm.find, mail.draft]`"));
+                }
+                if allow {
+                    ap.allow.push((patterns, l));
+                } else {
+                    ap.deny.push((patterns, l));
+                }
+            } else if self.eat_kw("approve") {
+                ap.lines.extend(self.approve_line(l)?);
+            } else if self.eat_kw("limit") {
+                ap.lines.push(self.limit_line(l, Some(&agent))?);
+            } else if self.eat_kw("gate") {
+                self.expect_kw("tool_call")?;
+                let pattern = self.dotted()?;
+                self.expect_sym("{")?;
+                self.expect_kw("require")?;
+                let (e, src) = self.expr_src()?;
+                self.expect_sym("}")?;
+                ap.gates.push((Hook::Gate(pattern, e, src), l));
+            } else if self.is_kw("rule") {
+                let mut r = self.autonomy_rule()?;
+                r.agent = Some(agent.clone());
+                f.autonomy_rules.push(r);
+            } else {
+                return Err(format!(
+                    "line {l}: a `policy for {agent}` holds `allow tools [...]`, `deny tools ...`, `approve tool_call ...`, `gate tool_call ... {{ require ... }}`, `limit ...` and `rule name for tool {{ ... }}`"
+                ));
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        f.agent_policies.push(ap);
+        Ok(())
+    }
+
+    /// A person's name: a word, or text in quotes.
+    fn person(&mut self) -> PResult<String> {
+        match self.peek().clone() {
+            Tok::Str(s) => {
+                self.bump();
+                Ok(plain(&s))
+            }
+            _ => self.ident(),
+        }
+    }
+
     fn dotted(&mut self) -> PResult<String> {
         let mut s = if self.eat_sym("*") {
             "*".to_string()
@@ -7132,6 +7441,7 @@ impl<'s> Parser<'s> {
                         let tool = self.ident()?;
                         return Ok(Expr::Check(tool, self.named_args()?));
                     }
+                    "business_hours" if self.opens_call() => return self.business_hours(line),
                     _ => {}
                 }
                 // `name(a, b)`: a rule of the file, asked about these values.

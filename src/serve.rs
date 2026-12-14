@@ -30,6 +30,9 @@ struct Server {
     runs: String,
     /// Runs accepted whose journal has no first line yet, with their workflow.
     starting: Mutex<std::collections::HashMap<String, String>>,
+    /// The person who started a run, by name, from the request that began
+    /// it (`"who"`): put on its first line when it is played.
+    starters: Mutex<std::collections::HashMap<String, String>>,
     /// Runs a thread is working on right now.
     active: Mutex<HashSet<String>>,
     /// If set, every call to the server's own routes must carry it as a
@@ -450,6 +453,7 @@ fn build(
         program,
         runs: runs.to_string(),
         starting: Mutex::new(Default::default()),
+        starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
         token,
         counter: AtomicU64::new(0),
@@ -1235,7 +1239,7 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, req: Request) -> std:
                 )
                 .map(|_| ())
             } else {
-                crate::answer(&path, ask, answer, value, role)
+                crate::answer_as(&path, ask, answer, value, role, b["who"].as_str())
             };
             match done {
                 Ok(()) => {
@@ -1535,6 +1539,13 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         "r{now:x}{:03x}",
         server.counter.fetch_add(1, Ordering::SeqCst) % 4096
     );
+    if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
+        server
+            .starters
+            .lock()
+            .unwrap()
+            .insert(id.clone(), who.to_string());
+    }
     if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
         return respond(stream, 500, &json!({"error": e}));
     }
@@ -1649,7 +1660,9 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 if server.stream {
                     engine = engine.stream(crate::stream_file(&path));
                 }
+                let who = server.starters.lock().unwrap().get(&id).cloned();
                 let run = engine
+                    .starter(who.as_deref())
                     .journal(&path)
                     .board(crate::board::FileBoard(
                         std::path::Path::new(&server.runs).join("board.json"),

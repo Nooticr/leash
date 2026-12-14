@@ -48,10 +48,30 @@ pub struct Flow {
     pub rests: HashMap<String, Vec<String>>,
 }
 
+/// Whoever performs a task, or is handed it when a task fails.
+#[derive(Debug, Clone)]
+enum Who {
+    Named(String),
+    /// A value of the workflow that holds an agent.
+    Value(Node),
+}
+
+/// A task that is offered tools, and every agent that may perform it: for
+/// the policy of the agents to be held against what it is offered.
+struct Site {
+    top: String,
+    task: String,
+    line: usize,
+    tools: Vec<String>,
+    performers: Vec<Who>,
+    ups: Vec<Who>,
+}
+
 struct Walk<'f> {
     f: &'f File,
     edges: HashMap<Node, Vec<Origin>>,
     sinks: Vec<Sink>,
+    sites: Vec<Site>,
 }
 
 /// Where the steps being read stand.
@@ -64,6 +84,8 @@ struct At<'f> {
     ret: String,
     /// The name a `yield` gives its value to.
     yields: Option<String>,
+    /// Whom the workflows around hand a failed task up to.
+    ups: Vec<&'f AgentRef>,
 }
 
 impl<'f> Walk<'f> {
@@ -189,9 +211,50 @@ impl<'f> Walk<'f> {
         }
     }
 
+    /// A task, the tools it is offered and who may perform it.
+    fn site(&mut self, t: &'f Task, top: &str, performer: Option<Who>, ups: &[Who]) {
+        let Some(who) = performer else { return };
+        if self.f.agent_policies.is_empty() {
+            return;
+        }
+        let mut tools: Vec<String> = vec![];
+        for n in t.tools.iter().chain(&t.requires).chain(&t.answer_from) {
+            if !tools.contains(n) {
+                tools.push(n.clone());
+            }
+        }
+        if tools.is_empty() {
+            return;
+        }
+        self.sites.push(Site {
+            top: top.to_string(),
+            task: t.name.clone(),
+            line: t.line,
+            tools,
+            performers: vec![who],
+            ups: ups.to_vec(),
+        });
+    }
+
+    fn who(r: &AgentRef, top: &str) -> Who {
+        if r.handed {
+            Who::Value((top.to_string(), r.name.clone()))
+        } else {
+            Who::Named(r.name.clone())
+        }
+    }
+
     fn body(&mut self, b: &'f Body, mut at: At<'f>) {
         at.has_fail = at.has_fail || b.hooks.iter().any(|h| matches!(h, Hook::OnFail(..)));
         at.first = b.agents.first().or(at.first);
+        for h in &b.hooks {
+            if let Hook::OnFail(acts, _) = h {
+                at.ups.extend(acts.iter().filter_map(|a| match a {
+                    Action::Escalate(r) => Some(r),
+                    _ => None,
+                }));
+            }
+        }
         self.steps(&b.steps, &at);
     }
 
@@ -203,6 +266,20 @@ impl<'f> Walk<'f> {
                 Step::Task(t) => {
                     if t.on_fail.is_none() && !at.has_fail {
                         self.rests_on(t.by.as_ref().or(at.first), at, &t.name);
+                    }
+                    {
+                        let ups: Vec<Who> = match &t.on_fail {
+                            Some(acts) => acts
+                                .iter()
+                                .filter_map(|a| match a {
+                                    Action::Escalate(r) => Some(Self::who(r, top)),
+                                    _ => None,
+                                })
+                                .collect(),
+                            None => at.ups.iter().map(|r| Self::who(r, top)).collect(),
+                        };
+                        let performer = t.by.as_ref().or(at.first).map(|r| Self::who(r, top));
+                        self.site(t, top, performer, &ups);
                     }
                     if crate::expr::holds_agent(&t.out_type, self.f) {
                         let chosen = Origin::Chosen(format!("task `{}`", t.name), t.line);
@@ -276,6 +353,13 @@ impl<'f> Walk<'f> {
                                 Some(_) => {}
                                 None => self.rests_on(at.first, at, &t.name),
                             }
+                        }
+                        // A task of its own, run by this one, with no agent
+                        // of its own: its performer is the runner's.
+                        if t.by.is_none() {
+                            let ups: Vec<Who> = at.ups.iter().map(|r| Self::who(r, top)).collect();
+                            let performer = at.first.map(|r| Self::who(r, top));
+                            self.site(t, top, performer, &ups);
                         }
                     }
                 }
@@ -353,6 +437,7 @@ pub fn analyze(f: &File) -> Flow {
         f,
         edges: HashMap::new(),
         sinks: vec![],
+        sites: vec![],
     };
     for wf in &f.workflows {
         let top = wf.name.as_str();
@@ -383,6 +468,7 @@ pub fn analyze(f: &File) -> Flow {
                 first: None,
                 ret: RETURN.to_string(),
                 yields: None,
+                ups: vec![],
             },
         );
     }
@@ -431,6 +517,65 @@ pub fn analyze(f: &File) -> Flow {
                 let leans = flow.leans.entry(wf_name).or_default();
                 if !leans.contains(&var) {
                     leans.push(var);
+                }
+            }
+        }
+    }
+    // The policy of each agent a task may reach, held against what the
+    // task is offered.
+    for site in &w.sites {
+        let mut agents: Vec<String> = vec![];
+        let add = |name: String, agents: &mut Vec<String>| {
+            if !agents.contains(&name) {
+                agents.push(name);
+            }
+        };
+        let resolve = |who: &Who, agents: &mut Vec<String>| match who {
+            Who::Named(n) => add(n.clone(), agents),
+            Who::Value(node) => {
+                let (origins, _) = w.origins(node);
+                for o in origins {
+                    match o {
+                        Origin::Named(n, _) => add(n, agents),
+                        Origin::Chosen(..) => {
+                            for a in &f.agents {
+                                add(a.name.clone(), agents);
+                            }
+                        }
+                        Origin::Var(_) => {}
+                    }
+                }
+            }
+        };
+        for who in site.performers.iter().chain(&site.ups) {
+            resolve(who, &mut agents);
+        }
+        // And whom each of them hands a task up to, as far as that goes.
+        let mut at = 0;
+        while at < agents.len() {
+            if let Some(acts) = f.agent_policy(&agents[at]) {
+                for act in acts {
+                    if let Action::Escalate(r) = act {
+                        if !r.handed {
+                            add(r.name.clone(), &mut agents);
+                        }
+                    }
+                }
+            }
+            at += 1;
+        }
+        for agent in &agents {
+            for short in &site.tools {
+                let full = f.full_tool(short).unwrap_or_else(|| short.clone());
+                if let Some(why) = crate::policy_scope::denied(f, agent, &full) {
+                    let e = format!(
+                        "line {}: {}",
+                        site.line,
+                        crate::policy_scope::offered_denied(&site.task, &site.top, &full, agent, &why)
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
                 }
             }
         }

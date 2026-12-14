@@ -33,8 +33,19 @@ const HISTORY: usize = 500;
 
 /// The rules that speak of a tool, in the order written.
 pub fn rules_for<'f>(file: &'f File, full: &str) -> Vec<&'f AutoRule> {
+    rules_for_agent(file, full, None)
+}
+
+/// The rules that speak of a tool for a call by an agent: the program's,
+/// and those of a `policy for` block of the agent or of an agent it starts
+/// from.
+pub fn rules_for_agent<'f>(file: &'f File, full: &str, agent: Option<&str>) -> Vec<&'f AutoRule> {
+    let chain = agent
+        .map(|a| crate::policy_scope::chain(file, a))
+        .unwrap_or_default();
     file.autonomy_rules
         .iter()
+        .filter(|r| r.agent.as_ref().is_none_or(|a| chain.contains(a)))
         .filter(|r| tool_matches(&r.target, full))
         .collect()
 }
@@ -198,8 +209,19 @@ pub fn decide(file: &File, rule: &AutoRule, args: &Value, stored: &Value) -> Dec
 /// The strictest of what every rule over a tool says of a call. `None`: no
 /// rule speaks of it.
 pub fn decide_all(file: &File, full: &str, args: &Value, stored: &Value) -> Option<Decided> {
+    decide_all_for(file, full, args, stored, None)
+}
+
+/// As `decide_all`, for a call by an agent: its own rules count too.
+pub fn decide_all_for(
+    file: &File,
+    full: &str,
+    args: &Value,
+    stored: &Value,
+    agent: Option<&str>,
+) -> Option<Decided> {
     let mut best: Option<Decided> = None;
-    for r in rules_for(file, full) {
+    for r in rules_for_agent(file, full, agent) {
         let d = decide(file, r, args, &stored[&r.name]);
         best = match best {
             Some(b) if b.level.rank() >= d.level.rank() => Some(b),

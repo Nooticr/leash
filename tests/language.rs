@@ -6369,9 +6369,11 @@ fn a_days_spending_is_limited_for_every_run_together() {
         json!({"today": "0.004000", "limit": "0.003", "reached": true})
     );
 
+    // A week is a window of its own now (SPEC §8, limits over time).
+    accepted(&governed("  limit money \"1.00\" USD per week"));
     refused(
-        &governed("  limit money \"1.00\" USD per week"),
-        "`per run` or `per day`",
+        &governed("  limit money \"1.00\" USD per fortnight"),
+        "`per` takes a window",
     );
     accepted(&governed("  limit money \"1.00\" USD per run"));
 }
