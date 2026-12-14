@@ -1,3 +1,477 @@
 # Approvals and gates
 
-*This page is being written.*
+An `ask` is written at one place in one workflow. Many decisions are not
+about a place but about an *action*: every refund, from whichever workflow,
+by whichever agent, through a `call` or a model's choice, should be seen by
+someone in finance first. Writing an `ask` before each of them would miss
+the one written next month. The **policy** says it once, for every run:
+
+```leash,fragment
+policy {
+  approve tool_call shop.refund by owner timeout 24h
+}
+```
+
+A program has one `policy` block, at the top level of a file; files it
+imports add their lines to it. This section covers its lines about people
+and conditions: **approvals**, which put a person before each call;
+**gates**, which hold each call to a condition; **limits**, which cap what a
+run may do; and **policies for one agent**, which narrow what that agent may
+touch. Its lines about data and the network are in
+[Protecting data](ch08-03-data.md), and its rules the owner can move are in
+the [next section](ch09-03-autonomy.md).
+
+## A person says yes to each call: `approve`
+
+*Listing 9-8: every refund waits for the owner (main.leash)*
+
+```leash
+use roles { owner, clerk }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order                get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+policy {
+  approve tool_call shop.refund by owner timeout 24h
+}
+
+main(order: Text = "A-17") -> Text {
+  access { run: [owner, clerk]  decide: [owner] }
+  call find_order(order: order) -> found: Order
+  call refund(order: found.number, cents: found.cents) -> receipt: Text
+  return receipt
+}
+```
+
+The form:
+
+```leash,fragment
+approve tool_call <set>.<tool | *> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [timeout <duration>]
+```
+
+- `tool_call shop.refund` names the calls: one tool, or every tool of a
+  set with `shop.*`.
+- `by owner` is the role that answers.
+- `timeout 24h`: a question nobody answers in that time is a no, given in
+  the engine's name. A run does not wait on a forgotten question for ever.
+- The same line may be written as a sentence: `owner approves shop.refund
+  within 24h`.
+
+No such call goes out before a person of that role has said yes to *that
+very call*, tool and arguments. Against the test server of
+[Declaring tools](ch08-01-declaring.md), the run looks the order up, then
+stops before the refund:
+
+```bash
+leash run . --as clerk --journal run.jsonl --view lines
+```
+
+```text
+#1    1             main             run.started         main by clerk  plan 0836eb779860…
+#2    1             main             workflow.started    
+#3    1.1           found            tool.called         shop.find_order({"order":"A-17"})
+#4    1.1           found            tool.returned       ok  {"number":"A-17","cents":4500,"email":"ana@example…
+#5    1.1           found            call.done           
+#6    1.2           receipt          ask.waiting         owner: Allow this call to shop.refund? {"order":"A-17","cents":4500}  [approve | reject]
+-- waiting for a human
+   1.2!55244a7b  owner: Allow this call to shop.refund? {"order":"A-17","cents":4500}  [approve | reject]
+```
+
+The question shows the arguments. Its id, `1.2!55244a7b`, is the step and a
+mark of the call: asked again with other arguments, it would be another
+call and another question.
+
+```bash
+leash answer run.jsonl '1.2!55244a7b' approve --as owner
+leash run . --journal run.jsonl --view lines
+```
+
+```text
+recorded: owner answered `approve` to 1.2!55244a7b. Run again with the same journal to continue.
+-- resuming: 7 event(s) already in the journal
+#8    1.2           receipt          tool.called         shop.refund({"order":"A-17","cents":4500})
+#9    1.2           receipt          tool.returned       ok  refunded A-17
+#10   1.2           receipt          call.done           
+#11   1             main             workflow.done       
+#12   1             main             run.done            refunded A-17
+-- done
+"refunded A-17"
+```
+
+`leash audit` reads the journal afterwards and lists every call that acted,
+and who said yes:
+
+```bash
+leash audit . run.jsonl
+```
+
+```text
+3 of 3 planned step(s) played
+1 call(s) to tools that act:
+  1.2  shop.refund(order: A-17, cents: 4500)  approved by owner
+chain: intact, 12 line(s) chained; head efa0097f58dd2d4c52474bd65a21bfdfc412ff0cc479dcf98d668dad6343e364
+```
+
+When an agent makes the call, the same happens in the middle of its task:
+the run waits, and *no model is called while it waits*. On a yes, the agent
+is told which call was let through and makes it. On a no, the task fails
+there and then: nothing is sent, no model is called to hear it, and nothing
+is tried again, since another attempt would only ask the same question.
+
+An approval is also one of the four ways to let untrusted text reach a tool
+that acts ([Untrusted text and acting tools](ch08-02-untrusted.md)): a
+person sees each call before it is made.
+
+## Who may say yes: separation of duties
+
+Some yeses should come from someone other than the person who asked, or
+from two people. Two more parts of `approve` say so:
+
+- **`not starter`**: the person who started the run cannot say yes to its
+  calls.
+- **`quorum 2 of [finance, owner]`**: two different people, each of one of
+  those roles, must say yes. The engine asks one question for each.
+
+A person is named with `--who`, when a run starts and when a question is
+answered (`leash run --as clerk --who ana`, `leash answer ... --as finance
+--who dana`). Without a name, the person is the role.
+
+A gate may read the clock, through `business_hours`, true on a weekday from
+09:00 to 17:00 in a time zone (or the hours given). Listing 9-9 puts these
+together, with a limit:
+
+*Listing 9-9: two people, neither the starter, in office hours, and 500.00
+a run at most (main.leash)*
+
+```leash
+use roles { owner, finance, clerk }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+policy {
+  approve tool_call shop.refund by finance, not starter, quorum 2 of [finance, owner] timeout 4h
+  gate tool_call shop.refund { require business_hours("Europe/Berlin") }
+  limit total shop.refund.cents to 50000
+}
+
+main(order: Text = "A-17", cents: Int = 1500) -> Text {
+  agent: desk
+  access { run: [owner, clerk, finance]  decide: [owner, finance] }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for {cents} cents with refund, then say it is done"
+    tools: [refund]
+    ensure receipt.contains(order)   else "it names the order"
+  }
+  return receipt
+}
+
+test "two people, neither the starter, in office hours" {
+  clock "2026-03-02T10:00:00Z"
+  run main() as clerk who ana
+  task pay calls refund(order: "A-17", cents: 1500) returns "A-17 refunded"
+  tool refund returns "ok"
+  answer pay with approve as finance who dana
+  answer pay with approve as owner who omar
+  expect done
+}
+
+test "on a Sunday the gate is shut" {
+  clock "2026-03-01T10:00:00Z"
+  run main() as clerk
+  task pay calls refund(order: "A-17", cents: 1500) returns "A-17 refunded"
+  expect failed
+  expect event gate.blocked in pay
+}
+
+test "more than 500.00 in one run is refused" {
+  clock "2026-03-02T10:00:00Z"
+  run main(cents: 60000) as clerk
+  task pay calls refund(order: "A-17", cents: 60000) returns "A-17 refunded"
+  expect failed
+  expect event gate.blocked in pay
+}
+```
+
+In a test, `clock "..."` sets the moment the run begins, `as clerk who ana`
+names the starter, and `answer pay with approve as finance who dana` is one
+person's yes.
+
+```bash
+leash test .
+```
+
+```text
+ok    two people, neither the starter, in office hours  (22 events)
+ok    on a Sunday the gate is shut  (12 events)
+ok    more than 500.00 in one run is refused  (12 events)
+3 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/pay
+      `receipt` would pass as its input `order` given back (A-17); the same said over and over, a thousand words long
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+A yes the policy does not take is refused where it is given. A test in
+which `dana` starts the run and then approves it fails with:
+
+```text
+answer `pay`: `dana` began this run and may not approve its call (the policy says `not starter`): someone else must say yes
+```
+
+## A condition on every call: `gate`
+
+A gate holds every matching call to a condition, with no person:
+
+```leash,fragment
+gate tool_call <set>.<tool | *> { require <condition> }
+```
+
+A call that does not meet it is refused to the agent (`gate.blocked`), and
+the task fails on it at once, with no retry. Written in the policy, a gate
+holds for every run. Written in a workflow, it holds for everything inside
+that workflow. Its condition reads what stands at the moment of the call:
+the context, the team's figures, the clock through `business_hours`.
+
+The **context** is a set of values given when a run starts, by the
+application that starts it (`leash run --context JSON`, or `context` in
+`POST /runs`), declared with `use context`. Listing 9-10 stops sending mail
+once the week's quota is used:
+
+*Listing 9-10: a gate in a workflow, on a context value (main.leash)*
+
+```leash
+use roles { owner }
+use context { quota }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools mail {
+  url: "https://tools.example/mcp"
+  tool send(to: Text, text: Text) -> Text once   "Send a mail."
+}
+
+main(to: Text = "ana@nord.example") -> Text {
+  agent: writer
+  gate tool_call mail.* { require quota.week < 400 }
+  sent: Text = task write {
+    goal:  "Write and send, with send, a two-line welcome to {to}"
+    tools: [send]
+    ensure sent.contains(to)   else "it says who it went to"
+  }
+  return sent
+}
+
+test "under the week's quota the mail goes" {
+  run main() as owner
+  given quota = { week: 120 }
+  task write calls send(to: "ana@nord.example", text: "Welcome!\nGlad you are here.") returns "Sent to ana@nord.example."
+  tool send returns "sent"
+  expect done
+}
+
+test "past it, the gate is shut" {
+  run main() as owner
+  given quota = { week: 400 }
+  task write calls send(to: "ana@nord.example", text: "Welcome!") returns "Sent to ana@nord.example."
+  expect failed
+  expect event gate.blocked in write
+}
+```
+
+```bash
+leash test .
+```
+
+```text
+ok    under the week's quota the mail goes  (11 events)
+ok    past it, the gate is shut  (10 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/write
+      `sent` would pass as its input `to` given back (ana@nord.example); the same said over and over, a thousand words long
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+`given quota = { ... }` sets the context in a test. A gate's condition may
+ask a [rule](ch07-04-traits.md#rules-a-condition-with-a-name). A gate that
+matches no declared tool is refused, since it would guard nothing:
+
+*Listing 9-11: a gate on tools that do not exist*
+
+```leash,fails
+use roles { owner }
+tools mail {
+  url: "https://tools.example/mcp"
+  tool send(to: Text, text: Text) -> Text once   "Send a mail."
+}
+policy { gate tool_call crm.* { require true } }
+main { say "x" }
+```
+
+```text
+main.leash:6: policy: `crm.*` matches no declared tool (write `set.tool` or `set.*`)
+       6 | policy { gate tool_call crm.* { require true } }
+1 error(s): nothing was run
+```
+
+The same holds for every line of the policy: a line that could never apply,
+naming a tool or a role that does not exist, is refused.
+
+## Limits
+
+A limit caps what a run, or every run together, may do:
+
+| Line | Meaning |
+|---|---|
+| `limit tool_call shop.* to 20` | calls per run; the one too many is refused |
+| `limit total shop.refund.cents to 50000` | the sum of one `Int` input over a run's calls |
+| `limit tool_call mail.send to 3 per day per customer(to)` | per window, and per value of one input |
+| `limit turns 300`, `limit tokens input 200000` | model turns, tokens per run |
+| `limit money "2.00" USD`, `limit money "20.00" USD per day` | money per run, per day for all runs; every agent needs a `price` |
+
+A limit reached is refused like a shut gate: `gate.blocked`, and the task
+fails without a retry. A call is counted by its key: made again after a
+crash, it counts once. A `require` holds one call; a `limit total` holds the
+run: together they say "at most 200.00 a refund, and 500.00 in all". The
+full list, with the windows and keys, is in the Reference under
+[policy](appendix-01-reference.md#policy) and
+[Limits over time and by key](appendix-01-reference.md#limits-over-time-and-by-key).
+
+## The strictest wins
+
+Approvals, gates, limits and the [autonomy rules](ch09-03-autonomy.md) of the
+next section each hold a call on their own. A call goes out only if every
+one of them lets it: a gate that is shut refuses a call a person would have
+approved, and an `approve` still asks where a rule says the agent may act
+alone.
+
+## Policy for one agent
+
+Different agents deserve different reach. The agent that answers customers
+should find orders and reply, and never refund; the billing agent refunds,
+with finance's yes, and never writes to customers. A `policy for <agent>`
+block says what holds for that agent, on top of the program's policy:
+
+*Listing 9-12: what each of two agents may do (main.leash)*
+
+```leash
+use roles { owner, finance }
+
+agent care    { provider: local  model: hub::text::qwen_0_5b }
+agent billing { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool find_order(order: Text) -> Order               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once   post "/orders/{order}/refund"  "Refund an order, in cents."
+  tool reply(to: Text, text: Text) -> Text once       post "/mail/reply"             "Send a reply to a customer."
+}
+
+policy {
+  limit tool_call shop.reply to 5
+}
+
+policy for care {
+  allow tools [shop.find_order, shop.reply]
+}
+
+policy for billing {
+  deny tools shop.reply
+  approve tool_call shop.refund by finance
+}
+
+main(order: Text = "A-17") -> Text {
+  agent: billing
+  access { decide: [owner, finance] }
+  said: Text = task settle {
+    goal:  "Find order {order} and refund it"
+    tools: [find_order, refund]
+    ensure said.contains(order)   else "it names the order"
+  }
+  return said
+}
+```
+
+```leash,fragment
+policy for <agent> {
+  allow tools [<set>.<tool>, ...]
+  deny tools <set>.<tool | *>, ...
+  approve tool_call ...
+  gate tool_call ...
+  limit ...
+}
+```
+
+- `allow tools [...]`: every tool the list does not name is `never` for
+  this agent.
+- `deny tools ...`: these are `never`. A `deny` beats an `allow`.
+- `approve`, `gate`, `limit` and the autonomy rules are as in the program's
+  policy, for this agent's calls.
+
+A policy for an agent can only tighten: the rule for a call is the
+strictest of the program's policy and the agent's. It also holds for every
+agent that starts from this one (`agent b from a`). `leash check` prints
+what each agent may do with each tool:
+
+```bash
+leash check .
+```
+
+```text
+ok: 1 workflow(s), 2 agent(s), 0 test(s) in 1 file(s)
+  what each agent may do with each tool (strictest of the program's policy and the agent's):
+    agent    shop.find_order  shop.refund  shop.reply
+    care     auto             never        auto
+    billing  auto             ask finance  never
+  policy for care (line 19):
+    allow tools [shop.find_order, shop.reply]
+  policy for billing (line 23):
+    deny tools shop.reply
+    approve tool_call shop.refund by finance
+```
+
+`leash policy show .` prints the same table at any time. The compiler
+follows every agent that may perform a task (the one it names, those an
+`Agent` value may hold, those an `escalate to` may hand it to) and refuses a
+task offered a tool one of them is denied. With `agent: care` in place of
+`agent: billing`, Listing 9-12 is refused:
+
+```text
+main.leash:31: task `settle` of `main` is offered `shop.refund`, and agent `care` may perform it: the policy for care allows only [shop.find_order, shop.reply]. Take `shop.refund` out of the task's tools, give the task another agent (`by:`), or change the policy
+      31 |   said: Text = task settle {
+1 error(s): nothing was run
+```
+
+## Trying a policy on past runs
+
+A change to the policy is a change to what agents may do, and it can be
+tried before it is adopted. Every call a run made is in its journal, so
+`leash policy check new/ --against runs/` puts a new policy to the journals
+of real runs and says which calls it would now refuse, ask about, notify or
+let through, against what happened, calling no model and no tool. It exits
+1 when any call would be treated differently, which makes it a check for a
+review or a pipeline. See [Runs and journals](ch15-01-runs.md).
+
+The Reference lists every line under [policy](appendix-01-reference.md#policy),
+[gate](appendix-01-reference.md#gate),
+[Separation of duties](appendix-01-reference.md#separation-of-duties) and
+[Policy for one agent](appendix-01-reference.md#policy-for-one-agent).
+
+The next section, [Autonomy rules](ch09-03-autonomy.md), replaces the single
+`approve` for refunds with a scale: small ones alone, larger ones told,
+large ones asked, and the owner free to move the lines.

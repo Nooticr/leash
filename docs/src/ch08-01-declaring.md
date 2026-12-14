@@ -1,3 +1,599 @@
 # Declaring tools
 
-*This page is being written.*
+A declaration tells the program where a tool lives and what it is: what it
+takes, what it answers, whether it changes something. This section declares
+the shop's API, calls it from the program and from an agent, holds its
+arguments to conditions, and then covers the other places tools come from:
+an MCP server, the engine itself, the programs of the machine, and the
+application's own hooks.
+
+## A service with an HTTP API: `api`
+
+Most services a workflow touches have an HTTP API and no MCP server. An
+`api` block turns each request into a tool:
+
+*Listing 8-1: the shop's API, called by the engine (main.leash)*
+
+```leash
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order                get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+main(order: Text = "A-17") {
+  call find_order(order: order) -> found: Order
+  call refund(order: found.number, cents: found.cents) -> receipt: Text
+  say "{found.number}: {found.cents.to_money} - {receipt}"
+}
+```
+
+The form of the block:
+
+```leash,fragment
+api <name> {
+  url: "<base address>" | <VARIABLE>
+  [key: <VARIABLE>]
+  [header: "<header name>"]
+  [timeout: <duration>]
+  tool <name>(<input>: <type>, ...) -> <type> [once] [acts | reads] <get|post|put|patch|delete> "<path>" "<description>"
+  ...
+}
+```
+
+- `api shop` names the set. The policy speaks of its tools as `shop.refund`,
+  `shop.*`.
+- `url:` is the base address, written out in quotes or given as the NAME of
+  a variable of the machine (`SHOP_URL`), for a service that is not at the
+  same place everywhere.
+- `key:` is the NAME of the variable that holds the token, never the token:
+  a key written in quotes is refused. The key is sent as `Authorization:
+  Bearer ...`, or in the header `header:` names (`header: "X-Api-Key"`).
+- `timeout:` is how long one call may take (60s if unset). A call with no
+  answer in that time is tried again, then fails.
+- Each `tool` line is one request: its name, its inputs and their types,
+  `->` and the type of its answer, then the method, the path and the
+  description an agent is told.
+
+How a call becomes a request:
+
+- An input named in the path (`{order}`) goes into the path, encoded as one
+  segment: a value of `..` or `/` cannot reach another route.
+- The other inputs go in the query for `get` and `delete`, and in a JSON
+  body for `post`, `put` and `patch`.
+- A JSON answer is read as the value it is, and held to the answer type. Of
+  a record, only the fields the type names are passed on.
+- Each call carries an `Idempotency-Key` header, the same key if the call is
+  made again after a crash, so a service that honours it does the work once.
+
+A variable comes from the environment, from a `.env` file beside the
+program, or from `--env-file`. Without them nothing runs: `leash run` stops
+before the first step and names each variable that is missing, and who
+needs it. `leash doctor` lists them before you try:
+
+```bash
+leash doctor .
+```
+
+```text
+tools shop               SHOP_TOKEN                 MISSING
+tools shop (its address) SHOP_URL                   MISSING
+shop                     $SHOP_URL
+```
+
+With the two variables set, against a small test server on this machine
+that answers each order with `{"number": ..., "cents": 4500, "email": ...}`,
+the run goes through. `--view lines` prints each event as it happens:
+
+```bash
+SHOP_URL=http://127.0.0.1:17923 SHOP_TOKEN=test-token leash run . --view lines
+```
+
+```text
+#1    1             main             run.started         main by   plan bf6b0e41b4f3…
+#2    1             main             workflow.started    
+#3    1.1           found            tool.called         shop.find_order({"order":"A-17"})
+#4    1.1           found            tool.returned       ok  {"number":"A-17","cents":4500,"email":"ana@example…
+#5    1.1           found            call.done           
+#6    1.2           receipt          tool.called         shop.refund({"order":"A-17","cents":4500})
+#7    1.2           receipt          tool.returned       ok  refunded A-17
+#8    1.2           receipt          call.done           
+#9    1.3           say              said                A-17: 45.00 - refunded A-17
+#10   1             main             workflow.done       
+#11   1             main             run.done            
+-- done
+""
+```
+
+The server received `GET /orders/A-17` with `Authorization: Bearer
+test-token`, then `POST /orders/A-17/refund` with the body `{"cents":4500}`
+and an `Idempotency-Key`. The `email` the server sent is not in `found`: an
+`Order` has no such field.
+
+### The `call` step
+
+`call` is how the engine calls a tool itself:
+
+```leash,fragment
+call <tool>(<input>: <value>, ...) -> <name>: <type>
+```
+
+Each input is given by name. The result gets a name and a type, which must
+be the contract's answer type. The call is a step of the plan: it is on the
+journal (`tool.called`, `tool.returned`), and a run played again from its
+journal reads the answer there and calls nothing. A `call` is checked
+against the contract before anything runs:
+
+*Listing 8-2: a `call` that leaves out an input*
+
+```leash,fails
+api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+main {
+  call refund(order: "A-17") -> receipt: Text
+  return receipt
+}
+```
+
+```text
+main.leash:7: `call refund` needs `cents`
+       7 |   call refund(order: "A-17") -> receipt: Text
+1 error(s): nothing was run
+```
+
+An input of the wrong type is refused the same way: `cents, given to call
+refund, is a Text, where an Int is expected`.
+
+## The contract
+
+The `tool` line is the tool's **contract**: what the program says the tool
+is. It has a one-line form, used above, and a block form that says the same
+with labels:
+
+```leash,fragment
+tool <name>(<input>: <type>, ...) [-> <type>] [once] [acts | reads] [untrusted] [<request>] "<description>"
+  [require <condition> else "<words>"]
+  [fails <status or "words"> as <kind | ok>]
+
+tool <name> {
+  [<get|post|put|patch|delete> "<path>"]
+  describe: "<description>"
+  input  { <input>: <type>, ... }
+  output: <type>
+  [once] [acts | reads] [untrusted]
+  [require <condition> else "<words>"]
+}
+```
+
+What a contract does:
+
+- **An agent reads the program's words.** The description and the inputs
+  an agent is told are the contract's. For an MCP tool, what the server says
+  of the tool never reaches a model, since a server's description is text a
+  model reads, and could be written to tell it something.
+- **Arguments are held to the inputs** before the call leaves the engine:
+  all of them, each of its type, and nothing else. A call that does not fit
+  is not made, and the agent is told why.
+- **The answer is held to the output type.** An answer of another shape is
+  not shown to the agent: it is told the tool answered something else, and
+  the answer goes on the journal for the people who follow the run.
+- **`once`** is for a tool that does a thing. In one attempt of a task, a
+  call that has already answered is not made again with the same
+  arguments: the agent is given the answer it had. Without `once`, asking
+  twice is two calls, right for reading a page twice and wrong for writing
+  an entry twice.
+- **`acts`**, **`reads`** and **`untrusted`** say what the tool does and
+  what its answer is. A `post`, `put`, `patch` or `delete` of an `api`
+  acts unless marked `reads` (a search sent by `post`). They matter for the
+  compiler's rules on text from outside, in the
+  [next section](ch08-02-untrusted.md).
+
+An answer type that may be none, `-> Order?`, reads a `404` from the service
+as `none` rather than as a failure. Listing 8-3 uses it to tell a customer
+that an order does not exist.
+
+## Conditions on the arguments: `require`
+
+Types say a refund takes a number of cents. They do not say the shop never
+refunds more than 200.00 in one call. `require` does:
+
+*Listing 8-3: conditions on a tool's arguments (main.leash)*
+
+```leash
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order?               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+    require order.starts_with("A-")        else "an order number begins with A-"
+}
+
+main(order: Text = "A-17", cents: Int = 1500) {
+  call find_order(order: order) -> found: Order?
+  if found == none { fail "there is no order {order}" }
+  call refund(order: found.number, cents: cents) -> receipt: Text
+  say "{found.number}: {receipt}"
+}
+```
+
+```leash,fragment
+tool <name>(...) ... "<description>"
+  require <condition over the inputs> else "<words>"
+```
+
+- `require` follows the tool line, indented. A tool may have several.
+- The condition reads the tool's inputs by name and nothing else. It may
+  ask a [rule](ch07-04-traits.md#rules-a-condition-with-a-name).
+- `else "<words>"` is required: it is what the agent, and whoever reads the
+  journal, is told when a call does not meet the condition.
+
+It is checked before every call of the tool, whoever makes it: a `call`
+step, an agent, a `check` in an `ensure`. A call that does not meet it is not
+made and is not put to a person to approve. The agent is told the words and
+the values, and its attempt goes on. Three runs of Listing 8-3, against the
+test server, which answers `404` for order `A-404`:
+
+```bash
+leash run . --quiet yes
+leash run . --quiet yes order=A-404
+leash run . --quiet yes cents=90000
+```
+
+```text
+A-17: refunded A-17
+
+-- failed: there is no order A-404
+-- failed: `call refund` was not made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
+```
+
+When every value of a `call` is written out in the program, the compiler
+works the condition out itself, and refuses a call that can never be made:
+
+*Listing 8-4: a call that can never meet its `require`*
+
+```leash,fails
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+}
+
+main {
+  call refund(order: "A-17", cents: 90000) -> receipt: Text
+  return receipt
+}
+```
+
+```text
+main.leash:9: `call refund` can never be made: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000)
+       9 |   call refund(order: "A-17", cents: 90000) -> receipt: Text
+1 error(s): nothing was run
+```
+
+A `require` holds one call. What a whole run may add up to (500.00 of
+refunds in all) is a `limit total` of the policy, in
+[Approvals and gates](ch09-02-approvals.md).
+
+## Tools an agent calls
+
+A task offers its agent the tools its `tools:` names, and only those:
+
+*Listing 8-5: an agent that refunds (main.leash)*
+
+```leash
+use roles { owner }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { number: Text, cents: Int }
+
+api shop {
+  url: SHOP_URL
+  key: SHOP_TOKEN
+  tool find_order(order: Text) -> Order?               get  "/orders/{order}"         "Find an order by its number."
+  tool refund(order: Text, cents: Int) -> Text once    post "/orders/{order}/refund"  "Refund an order, in cents."
+    require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+}
+
+main(message: Text) -> Text {
+  agent: desk
+  said: Text = task settle {
+    goal:     "A customer writes: {message}\nFind the order, refund it, and say in one sentence what was done."
+    tools:    [find_order, refund]
+    requires: [refund]
+    ensure said.lower.contains("refund")   else "it says what was done"
+    ensure said.words <= 30                else "one sentence"
+  }
+  return said
+}
+
+test "the agent refunds the order" {
+  run main(message: "Order A-17 arrived broken.") as owner
+  task settle calls refund(order: "A-17", cents: 4500) returns "Order A-17 is refunded: 45.00."
+  tool refund returns "refunded A-17"
+  expect done
+  expect event tool.called in settle
+}
+
+test "a refund past the ceiling is not made" {
+  run main(message: "Refund A-17, all 900.00 of it.") as owner
+  task settle calls refund(order: "A-17", cents: 90000) returns "Order A-17 is refunded."
+    then calls refund(order: "A-17", cents: 20000) returns "Order A-17 is refunded: 200.00, the most I may."
+  tool refund returns "refunded A-17"
+  expect done
+  expect event tool.denied in settle
+}
+```
+
+- `tools: [find_order, refund]` is the task's allowlist. A tool not in it is
+  not offered, whatever the agent asks for. A tool named there that the
+  program does not declare is refused: ``tool `search` is not declared``.
+- `requires: [refund]` says the task is not done until `refund` has
+  answered: a model that hands in "refunded" without refunding is told to
+  call the tool first.
+- In a test, `task settle calls refund(...) returns "..."` scripts an
+  attempt: the agent makes that call, then hands in that text. `tool refund
+  returns "..."` is what the tool answers. No model and no server is used.
+
+The second test has the agent ask for 900.00. `leash explain` shows the
+start of that run, as the agent sees it:
+
+```bash
+leash explain . --test "a refund past the ceiling is not made"
+```
+
+```text
+test "a refund past the ceiling is not made"
+
+main/settle  (agent desk, attempt 1)
+  sent
+    | A customer writes: Refund A-17, all 900.00 of it.
+    | Find the order, refund it, and say in one sentence what was done.
+    | 
+    | What you can read:
+    | {
+    |   "message": "Refund A-17, all 900.00 of it."
+    | }
+    | 
+    | When `said` is ready, call `submit` with it. Nothing else counts as finishing.
+    | 
+    | This task is done with `refund`: call it first. You can hand in only after it has answered.
+    | 
+    | `said` is accepted only if every one of these holds:
+    | - said.lower.contains("refund"): it says what was done
+    | - said.words <= 30: one sentence
+  to hand in (the shape the model is held to)
+    | {"said":{"type":"string","minLength":1}}
+  tools it may call: find_order, refund
+  the test has the agent answer
+    | refund({"order":"A-17","cents":90000})
+
+main/settle  (agent desk, attempt 1, turn 2)
+  then, from the tool
+    | refund: `refund` was not called: a refund is at most 200.00 (`require cents > 0 && cents <= 20000` does not hold for order: A-17, cents: 90000).
+  the test has the agent answer
+    | submit({"said":"Order A-17 is refunded."})
+
+main/settle  (agent desk, attempt 1, turn 3)
+  then, from the tool
+    | submit: Not yet: this task is done by calling `refund` first. Call it, then hand in the result.
+```
+
+The refusal reached the agent as the tool's answer, with the words of the
+`require`. The scripted agent then tries to hand in without a refund, and
+is turned back each turn until the attempt runs out of turns; the output
+goes on in the same way. Its second attempt asks for 200.00, which is
+refunded, and the test passes:
+
+```bash
+leash test .
+```
+
+```text
+ok    the agent refunds the order  (12 events)
+ok    a refund past the ceiling is not made  (27 events)
+2 test(s), 0 failed
+
+checks that would let a wrong result through (wrong results made from what the tests hand in, played with no model):
+  main/settle
+      `said` would pass as its input `message` given back (Refund A-17, all 900.00 of it.)
+  to close one: name what the text must say, bound its length (`.words`), compare it with what the task read, or have a model read it (`ensure judge "..."`)
+```
+
+Where the program knows the arguments, prefer a `call`: it is exact, and
+asks no model. Give a tool to an agent when choosing the call is the work.
+
+## When a tool fails: `fails`
+
+A tool's failure has a kind (`transient`, `auth`, `quota`, `validation`...),
+read by the engine from the status and the words of the answer, and an `on
+fail` can treat each kind its own way ([Kinds of failure](ch10-02-kinds.md)).
+Where the engine's reading is wrong for one tool, its contract says so:
+
+```leash,fragment
+tool reply(to: Text, text: Text) -> Text  once post "/mail/reply"  "Send a reply to a customer."
+  fails 409 as ok                   // already sent: that is the answer
+  fails "plan limit" as quota       // whatever the status
+```
+
+A status, or words found anywhere in what the tool said, then `as` a kind
+or `as ok`. `as ok` makes what the service said the tool's answer. The
+first `fails` that matches wins.
+
+## A tool server: `tools`
+
+A tool on an MCP server is declared in a `tools` block:
+
+*Listing 8-6: tools of an MCP server (main.leash)*
+
+```leash
+agent researcher { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url:     "https://tools.example/mcp"
+  key:     WEB_TOKEN
+  use:     [search]
+  timeout: 30s
+  tool fetch_page {
+    describe: "Read one page of a company's site."
+    input  { url: Text }
+    output: Text
+  }
+}
+
+main(company: Text = "Nord") {
+  agent: researcher
+  fact: Text = task research {
+    goal:  "One fact about {company}, found with search or read on its site"
+    tools: [search, fetch_page]
+    ensure fact.contains(company)
+  }
+  return fact
+}
+```
+
+- `url`, `key` and `timeout` are as for an `api`.
+- `use: [search]` lets a tool of the server in by name, described by the
+  server itself.
+- A `tool` with a contract is let in without being listed in `use:`. An MCP
+  tool's contract has no request (the server has its own way of calling it)
+  and must say `describe` and `input`; one without is refused:
+  ``tool `fetch_page` has no `describe: "..."`: it is what the agent is told
+  of it, in place of what the server says``.
+
+A server can change a tool's description or arguments without telling
+anyone. `leash tools lock <program>` writes `tools.lock` beside the program:
+a fingerprint of each MCP tool as its server describes it today, written
+only after it prints what each server says, so a person reads it first.
+From then on, a run whose tools are no longer what was locked does not
+start, and a run already under way waits, `held`, until a person has read
+the change and locked again. `leash tools check <program>` says whether
+anything has changed. An `api` has no entry: its tools are the program's own
+words.
+
+`tools verified only` in the policy goes further: every tool needs a
+contract with `describe` and `output`, a test that calls it, and, on an MCP
+server, a lock entry, or the program is refused.
+
+## The engine's own tools: `use tools`
+
+Some things a model gets wrong and a program gets right every time: a sum,
+the number of words in a text, a date fifteen days on. The engine brings
+tools for them, with no server and no key:
+
+```leash,fragment
+use tools { calc, word_count, read_file }
+```
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `calc` | `expression: Text` | `Text`: an exact result, a date, or a day's name |
+| `sum` | `numbers: List<Int>` | `Int` |
+| `word_count`, `char_count` | `text: Text` | `Int` |
+| `first_words` | `text: Text, words: Int` | `Text` |
+| `contains` | `text: Text, part: Text` | `Bool` |
+| `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
+| `read_file`, `list_files`, `file_exists` | `path: Text` | the file's text; its names; `Bool` |
+| `write_file` | `path: Text, text: Text` | what was written |
+| `find_files` | `pattern: Text` | the paths that match |
+| `grep` | `text: Text, path: Text` | `path:line: text` for each line that holds the text |
+| `moderate`, `injection_scan` | `text: Text` | `ok`, or what was found ([next section](ch08-02-untrusted.md#the-engines-screens-moderate-and-injection_scan)) |
+
+Every model task is offered `calc` whether or not it is listed (except on
+small local models and remote agents), so a figure a model writes can be
+worked out rather than guessed. Files stay inside the program's directory:
+an absolute path, a `..` or a link is refused, and an agent never writes the
+program itself, `.env` or a journal. The policy names these tools
+`leash.calc`, `leash.write_file`. A name the engine does not bring is
+refused, with the list of those it does.
+
+## Programs of the machine
+
+A `tools` block with `allow` makes programs of the machine into tools:
+
+```leash,fragment
+tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>] }
+```
+
+Each program listed is a tool that takes `args: List<Text>` and answers what
+it printed. It is started directly, never through a shell, so an argument is
+an argument and not a command line. It runs in `root`, a folder inside the
+program's directory; a path outside it, a `..` or a link is refused. Only
+`PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the environment are passed.
+This keeps mistakes inside the directory. It is not a sandbox: a program
+listed does what its options let it do, and listing `bash` gives an agent
+everything the engine can do.
+
+## The application's own code: `handlers`
+
+The last kind of declaration is not a tool an agent can call. A **handler**
+is the application's own code, reached by a `POST` when a hook of the
+workflow says `call` (`on error`, `on finalize`; hooks are in
+[Failures](ch10-00-failures.md)). Listing 8-7 uses the engine's tools, a
+program of the machine and a handler together:
+
+*Listing 8-7: the engine's tools, `wc`, and a handler (main.leash)*
+
+```leash
+use roles { owner }
+use tools { calc, word_count, read_file }
+
+tools cli { allow: [wc] root: "." timeout: 10s }
+
+handlers app {
+  url: "http://127.0.0.1:17923/hooks"
+  use: [archive_run]
+}
+
+main {
+  on finalize { call archive_run }
+  call read_file(path: "notes.txt") -> notes: Text
+  call word_count(text: notes) -> words: Int
+  call wc(args: ["-l", "notes.txt"]) -> lines: Text
+  call calc(expression: "4500 * 3 / 100") -> total: Text
+  say "{words} words; wc says {lines.trim}; {total} EUR"
+}
+```
+
+With a `notes.txt` of three lines beside the program:
+
+```bash
+leash run . --quiet yes
+```
+
+```text
+11 words; wc says 3 notes.txt; 135 EUR
+```
+
+When the workflow ended, the engine sent this body to the handler's address
+(as received by the test server):
+
+```text
+POST /hooks {"handler":"archive_run","hook":"on finalize","addr":"1","path":"main","status":"done","reason":null,"output":"","scope":{"today":"2026-12-14","started":"2026-12-14T19:46:40Z","total":"135","words":11,"notes":"Charged twice for May.\nCrash on start.\nWhen do you open?\n","lines":"3 notes.txt\n"}}
+```
+
+It carries the hook, the step, the status, the reason, the output and the
+values the workflow could see. The call is written to the journal first, so
+it leaves at most once per run. A handler that fails does not fail the run:
+it is an event, `handler.failed`, said at the end of the run.
+
+The Reference has every form: [tools](appendix-01-reference.md#tools),
+[Tool contracts](appendix-01-reference.md#tool-contracts),
+[api](appendix-01-reference.md#api), [require](appendix-01-reference.md#require),
+[fails](appendix-01-reference.md#fails), [use tools](appendix-01-reference.md#use-tools),
+[Programs of the machine](appendix-01-reference.md#programs-of-the-machine) and
+[handlers](appendix-01-reference.md#handlers).
+
+The next section, [Untrusted text and acting tools](ch08-02-untrusted.md),
+gives the desk a customer's mail to read, and keeps that mail away from
+`refund`.
