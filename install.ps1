@@ -14,7 +14,7 @@
 # as a file, the same as switches:  .\install.ps1 -ModifyPath -Uninstall -AllowRoot -Help
 #
 #   LEASH_HOME          where Leash goes (default: %USERPROFILE%\.leash)
-#   LEASH_VERSION       a version, e.g. 0.1.0 (default: the latest)
+#   LEASH_VERSION       a version, e.g. 1.0.0 (default: the latest)
 #   LEASH_DOWNLOAD_URL  a base URL holding the archive and SHA256SUMS, in
 #                       place of the GitHub release (used by the tests)
 

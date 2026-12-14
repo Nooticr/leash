@@ -23,7 +23,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh 
 | `--allow-root` | the script refuses to run as root unless told so |
 | `--help` | what it does |
 | `LEASH_HOME` | where Leash goes (default `~/.leash`) |
-| `LEASH_VERSION` | a version instead of the latest, for example `0.1.0` |
+| `LEASH_VERSION` | a version instead of the latest, for example `1.0.0` |
 | `LEASH_DOWNLOAD_URL` | a base URL holding the archives and `SHA256SUMS`, in place of the GitHub release |
 
 The first release holds the Linux x86_64 binary only; macOS, Windows and Linux ARM
@@ -51,7 +51,7 @@ remove Leash, `$env:LEASH_ALLOW_ROOT = "yes"` to allow an elevated shell.
 
 ```
 $ leash --version
-leash 0.1.0 (6bb8315a7 2026-12-14)
+leash 1.0.0 (abc123def 2026-12-14)
 ```
 
 The version, then the commit and the day the binary was built from (the line

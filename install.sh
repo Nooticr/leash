@@ -11,7 +11,7 @@
 #
 # Environment:
 #   LEASH_HOME          where Leash goes (default: $HOME/.leash)
-#   LEASH_VERSION       a version to install, e.g. 0.1.0 (default: the latest)
+#   LEASH_VERSION       a version to install, e.g. 1.0.0 (default: the latest)
 #   LEASH_DOWNLOAD_URL  a base URL holding the archives and SHA256SUMS, in
 #                       place of the GitHub release (used by the tests)
 #   LEASH_TARGET        the platform to fetch, in place of the one detected,
@@ -41,7 +41,7 @@ Options:
 
 Environment:
   LEASH_HOME          where Leash goes (default: $HOME/.leash)
-  LEASH_VERSION       the version to install, e.g. 0.1.0 (default: the latest)
+  LEASH_VERSION       the version to install, e.g. 1.0.0 (default: the latest)
   LEASH_DOWNLOAD_URL  a base URL holding the archives and SHA256SUMS
   LEASH_TARGET        the platform to fetch, instead of the one detected
 
