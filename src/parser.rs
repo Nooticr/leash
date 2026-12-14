@@ -842,6 +842,79 @@ impl<'s> Parser<'s> {
             _ => self.err("expected a number"),
         }
     }
+    /// `untrusted`, written after a type: the value is text someone outside
+    /// the program wrote. A name that goes on with `:` is a field of that name.
+    fn eat_untrusted(&mut self) -> bool {
+        if self.is_kw("untrusted") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            return true;
+        }
+        false
+    }
+
+    /// `require cents <= 50000 else "a refund is at most 500.00"`, in a
+    /// tool's contract.
+    fn guard(&mut self) -> PResult<Guard> {
+        let line = self.line();
+        self.expect_kw("require")?;
+        let (expr, src) = self.expr_src()?;
+        if !(self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_))) {
+            return Err(format!(
+                "line {line}: a `require` says what it means when a call does not meet it: `require {src} else \"a refund is at most 500.00\"`"
+            ));
+        }
+        self.bump();
+        let raw = self.raw_string()?;
+        Ok(Guard {
+            rule: String::new(),
+            src,
+            says: plain(&raw),
+            expr: Some(expr),
+            line,
+        })
+    }
+
+    /// `shop.refund.cents`: the tool and the input a total is kept of.
+    fn total(path: &str, most: i64, line: usize) -> PResult<Policy> {
+        match path.rsplit_once('.') {
+            Some((tool, input)) if tool.contains('.') && !tool.ends_with('*') => {
+                Ok(Policy::LimitTotal(tool.into(), input.into(), most, line))
+            }
+            _ => Err(format!(
+                "line {line}: a total is kept of one input of one tool: `limit total shop.refund.cents to 100000`"
+            )),
+        }
+    }
+
+    /// The `require`s of an endpoint's tools, each made the rule of the
+    /// file that holds its condition over the tool's inputs.
+    fn guard_rules(e: &mut Endpoint, rules: &mut Vec<RuleDecl>) {
+        let set = e.name.clone();
+        for t in e.apis.iter_mut().chain(e.contracts.iter_mut()) {
+            let params: Vec<Param> = t
+                .inputs
+                .iter()
+                .map(|(n, ty)| Param {
+                    name: n.clone(),
+                    ty: ty.clone(),
+                    default: None,
+                    untrusted: false,
+                })
+                .collect();
+            for (i, g) in t.guards.iter_mut().enumerate() {
+                let Some(body) = g.expr.take() else { continue };
+                g.rule = format!("{set}_{}_require_{}", t.name, i + 1);
+                rules.push(RuleDecl {
+                    name: g.rule.clone(),
+                    params: params.clone(),
+                    body,
+                    src: g.src.clone(),
+                    line: g.line,
+                });
+            }
+        }
+    }
+
     fn setting(&mut self, key: &str) -> PResult<bool> {
         if self.is_kw(key) && matches!(self.peek_n(1), Tok::Sym(":")) {
             self.bump();
@@ -1085,7 +1158,16 @@ impl<'s> Parser<'s> {
                             }
                         };
                         let whole = amount.parse::<i64>().ok();
-                        if self.eat_kw("calls") {
+                        if self.eat_kw("in") {
+                            // `at most 100000 in total for shop.refund.cents`
+                            self.expect_kw("total")?;
+                            self.expect_kw("for")?;
+                            let path = self.dotted()?;
+                            let n = whole.ok_or(format!(
+                                "line {line}: a total of calls is a whole number"
+                            ))?;
+                            f.policy.push(Self::total(&path, n, line)?);
+                        } else if self.eat_kw("calls") {
                             self.expect_kw("to")?;
                             let pattern = self.dotted()?;
                             let n = whole.ok_or(format!(
@@ -1169,6 +1251,12 @@ impl<'s> Parser<'s> {
                             self.expect_kw("to")?;
                             f.policy
                                 .push(Policy::LimitCalls(pattern, self.int()?, line));
+                        } else if self.eat_kw("total") {
+                            // `limit total shop.refund.cents to 100000`
+                            let path = self.dotted()?;
+                            self.expect_kw("to")?;
+                            let most = self.int()?;
+                            f.policy.push(Self::total(&path, most, line)?);
                         } else if self.eat_kw("turns") {
                             f.policy.push(Policy::LimitTurns(self.int()?, line));
                         } else if self.eat_kw("money") {
@@ -1219,6 +1307,7 @@ impl<'s> Parser<'s> {
                         name: pname,
                         ty: self.ty()?,
                         default: None,
+                        untrusted: false,
                     });
                     self.eat_sym(",");
                 }
@@ -1270,10 +1359,14 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("agent") {
                 f.agents.push(self.agent()?);
             } else if self.eat_kw("tools") {
-                f.tools.push(self.endpoint()?);
+                let mut e = self.endpoint()?;
+                Self::guard_rules(&mut e, &mut f.rules);
+                f.tools.push(e);
             } else if self.is_kw("api") && matches!(self.peek_n(1), Tok::Ident(_)) {
                 self.bump();
-                f.tools.push(self.api()?);
+                let mut e = self.api()?;
+                Self::guard_rules(&mut e, &mut f.rules);
+                f.tools.push(e);
             } else if self.eat_kw("handlers") {
                 let e = self.endpoint()?;
                 f.handlers.extend(e.names.iter().cloned());
@@ -1316,6 +1409,7 @@ impl<'s> Parser<'s> {
             let pname = self.ident()?;
             self.expect_sym(":")?;
             let ty = self.ty()?;
+            let untrusted = self.eat_untrusted();
             let default = if self.eat_sym("=") {
                 Some(self.expr()?)
             } else {
@@ -1325,6 +1419,7 @@ impl<'s> Parser<'s> {
                 name: pname,
                 ty,
                 default,
+                untrusted,
             });
             self.eat_sym(",");
         }
@@ -1692,6 +1787,36 @@ impl<'s> Parser<'s> {
         Ok(e)
     }
 
+    /// `untrusted`, `acts` or `reads`, in a tool's contract: what the tool
+    /// answers, and what it does. Whether one was there.
+    fn contract_mark(&mut self, t: &mut ApiTool) -> PResult<bool> {
+        for word in ["untrusted", "acts", "reads"] {
+            if self.is_kw(word) && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                let line = self.line();
+                self.bump();
+                let slot = match word {
+                    "untrusted" => &mut t.untrusted,
+                    "acts" => &mut t.acts,
+                    _ => &mut t.reads,
+                };
+                if std::mem::replace(slot, true) {
+                    return Err(format!(
+                        "line {line}: tool `{}` says `{word}` twice",
+                        t.name
+                    ));
+                }
+                if t.acts && t.reads {
+                    return Err(format!(
+                        "line {line}: tool `{}` says both `acts` and `reads`: it changes something outside the program, or it does not",
+                        t.name
+                    ));
+                }
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// `name { get "/path" describe: "..." input { a: Type } output: Type }`:
     /// what the program says of a tool. Only an api's tool has a request.
     fn tool_contract(&mut self, line: usize, api: bool) -> PResult<ApiTool> {
@@ -1719,6 +1844,10 @@ impl<'s> Parser<'s> {
                 if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     self.bump();
                     t.once = true;
+                } else if self.contract_mark(&mut t)? {
+                } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                    let g = self.guard()?;
+                    t.guards.push(g);
                 } else if api
                     && t.method.is_empty()
                     && matches!(self.peek(), Tok::Ident(m) if matches!(m.as_str(), "get" | "post" | "put" | "patch" | "delete"))
@@ -1759,6 +1888,10 @@ impl<'s> Parser<'s> {
             } else if self.is_kw("once") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 self.bump();
                 t.once = true;
+            } else if self.contract_mark(&mut t)? {
+            } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+                let g = self.guard()?;
+                t.guards.push(g);
             } else if self.is_kw("input") && matches!(self.peek_n(1), Tok::Sym("{")) {
                 if t.has_input {
                     return Err(twice("input", &t.name, self.line()));
@@ -1781,12 +1914,12 @@ impl<'s> Parser<'s> {
                 t.path = self.raw_string()?.replace(OPEN, "{").replace(CLOSE, "}");
             } else if api {
                 return Err(format!(
-                    "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}`, `output: Type` and `once`",
+                    "line {}: a tool of an api holds its request (`get \"/path\"`), `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted` and `require`",
                     self.line()
                 ));
             } else {
                 return Err(format!(
-                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type` and `once`; its request is the server's",
+                    "line {}: a tool of an MCP server holds `describe: \"...\"`, `input {{ name: Type }}`, `output: Type`, `once`, `acts`, `reads`, `untrusted` and `require`; its request is the server's",
                     self.line()
                 ));
             }
@@ -2202,6 +2335,7 @@ impl<'s> Parser<'s> {
                 origin: None,
                 fields: vec![],
                 docs: vec![],
+                untrusted: vec![],
                 choices,
                 variants: vec![],
                 line,
@@ -2210,12 +2344,16 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut fields = vec![];
+        let mut untrusted = vec![];
         let mut docs: Vec<(String, String)> = vec![];
         while !self.is_sym("}") {
             let mut said = self.docs_before();
             let f = self.ident()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
+            if self.eat_untrusted() {
+                untrusted.push(f.clone());
+            }
             self.eat_sym(",");
             said.extend(self.doc_after());
             if !said.is_empty() {
@@ -2230,6 +2368,7 @@ impl<'s> Parser<'s> {
             origin: None,
             fields,
             docs,
+            untrusted,
             choices: vec![],
             variants: vec![],
             line,
@@ -2324,6 +2463,7 @@ impl<'s> Parser<'s> {
             origin: None,
             fields: vec![],
             docs: vec![],
+            untrusted: vec![],
             choices: vec![],
             variants,
             line,
@@ -2428,6 +2568,7 @@ impl<'s> Parser<'s> {
                     name: "self".into(),
                     ty: ty.clone(),
                     default: None,
+                    untrusted: false,
                 });
             }
             (Some(_), false) => {
@@ -3374,6 +3515,7 @@ impl<'s> Parser<'s> {
                 let pname = self.ident()?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
+                let untrusted = self.eat_untrusted();
                 let default = if self.eat_sym("=") {
                     Some(self.expr()?)
                 } else {
@@ -3383,6 +3525,7 @@ impl<'s> Parser<'s> {
                     name: pname,
                     ty,
                     default,
+                    untrusted,
                 });
                 self.eat_sym(",");
             }
@@ -3545,6 +3688,7 @@ impl<'s> Parser<'s> {
                 let pname = self.ident()?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
+                let untrusted = self.eat_untrusted();
                 let default = if self.eat_sym("=") {
                     Some(self.expr()?)
                 } else {
@@ -3554,6 +3698,7 @@ impl<'s> Parser<'s> {
                     name: pname,
                     ty,
                     default,
+                    untrusted,
                 });
                 self.eat_sym(",");
             }

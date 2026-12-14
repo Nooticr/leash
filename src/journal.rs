@@ -638,6 +638,29 @@ impl Journal {
         keys.len() as i64
     }
 
+    /// What the whole numbers given as `input` to a tool add up to, over
+    /// the calls of this run (a call is counted once, by its key); `but`
+    /// is the call being weighed now.
+    pub fn total_of(&self, tool: &str, input: &str, but: &str) -> i64 {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut sum = 0i64;
+        for e in &self.events {
+            if e["kind"] != "tool.called" || !e["data"]["by"].is_null() {
+                continue;
+            }
+            if e["data"]["tool"].as_str() != Some(tool) {
+                continue;
+            }
+            let Some(key) = e["data"]["key"].as_str().filter(|k| *k != but) else {
+                continue;
+            };
+            if seen.insert(key) {
+                sum += e["data"]["args"][input].as_i64().unwrap_or(0);
+            }
+        }
+        sum
+    }
+
     /// The tool calls of a step that a person was asked about, with the
     /// answer when there is one: (tool, arguments, answer).
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
@@ -845,6 +868,9 @@ impl Shared {
     }
     pub fn calls_to(&self, pattern: &str, but: &str) -> i64 {
         self.with(|j| j.calls_to(pattern, but))
+    }
+    pub fn total_of(&self, tool: &str, input: &str, but: &str) -> i64 {
+        self.with(|j| j.total_of(tool, input, but))
     }
     pub fn approvals(&self, addr: &str) -> Vec<Approval> {
         self.with(|j| j.approvals(addr))

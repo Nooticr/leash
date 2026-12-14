@@ -1560,7 +1560,75 @@ pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(
     {
         return Err(format!("it takes no `{extra}` ({})", takes()));
     }
-    Ok(())
+    match guard_failure(given, t, f) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+/// What a tool's `require`s say of a call, when one of them does not hold:
+/// the words the contract gives, and the condition with the values it met.
+/// The values are the call's own, and nothing else is read.
+pub fn guard_failure(
+    given: &Map<String, Value>,
+    t: &crate::ast::ApiTool,
+    f: &File,
+) -> Option<String> {
+    for g in &t.guards {
+        let Some(rule) = f.rule(&g.rule) else {
+            continue;
+        };
+        let mut locals: Locals = t
+            .inputs
+            .iter()
+            .map(|(n, _)| (n.clone(), given.get(n).cloned().unwrap_or(Value::Null)))
+            .collect();
+        let none = HashMap::new();
+        let env = Env {
+            file: f,
+            globals: &none,
+            scopes: &[],
+            agents: &[],
+        };
+        let held = match eval(&rule.body, &env, &mut locals, &mut crate::host::NoHost) {
+            Ok(Value::Bool(b)) => b,
+            Ok(_) => false,
+            Err(e) => {
+                return Some(format!(
+                    "{} (`require {}` could not be checked: {e})",
+                    g.says, g.src
+                ))
+            }
+        };
+        if !held {
+            let shown: Vec<String> = t
+                .inputs
+                .iter()
+                .map(|(n, _)| format!("{n}: {}", short(given.get(n).unwrap_or(&Value::Null), 60)))
+                .collect();
+            return Some(format!(
+                "{} (`require {}` does not hold for {})",
+                g.says,
+                g.src,
+                shown.join(", ")
+            ));
+        }
+    }
+    None
+}
+
+/// What the agent is told of a tool: its description, and what a call to it
+/// must satisfy.
+pub fn described(t: &crate::ast::ApiTool) -> String {
+    if t.guards.is_empty() {
+        return t.describe.clone();
+    }
+    let held: Vec<&str> = t.guards.iter().map(|g| g.says.as_str()).collect();
+    format!(
+        "{} A call is refused unless: {}.",
+        t.describe.trim_end(),
+        held.join("; ")
+    )
 }
 
 /// A tool's answer, read as the type its contract gives it. A tool answers

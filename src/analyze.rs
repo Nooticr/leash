@@ -313,6 +313,10 @@ fn read(path: &str) -> Report {
                 Some(errs) => found.extend(errs.into_iter().map(|e| ("flow", e))),
                 None => broke = true,
             }
+            match pass(|| crate::taint::analyze(&file)) {
+                Some(errs) => found.extend(errs.into_iter().map(|e| ("untrusted", e))),
+                None => broke = true,
+            }
         }
     } else {
         found.extend(linked.into_iter().map(|e| ("rules", e)));
@@ -710,7 +714,18 @@ fn lints(f: &ast::File, report: &mut Report) {
             )),
         }
     }
-    for d in &f.rules {
+    // The rule a tool's `require` is made into is asked by the tool.
+    let required: HashSet<&str> = f
+        .tools
+        .iter()
+        .flat_map(|e| e.apis.iter().chain(&e.contracts))
+        .flat_map(|t| t.guards.iter().map(|g| g.rule.as_str()))
+        .collect();
+    for d in f
+        .rules
+        .iter()
+        .filter(|d| !required.contains(d.name.as_str()))
+    {
         declared.push((
             d.line,
             &d.name,

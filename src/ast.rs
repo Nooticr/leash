@@ -817,6 +817,9 @@ pub enum Policy {
     Approve(String, String, Option<String>, usize),
     /// `limit tool_call mail.* to 20`: calls per run.
     LimitCalls(String, i64, usize),
+    /// `limit total shop.refund.cents to 100000`: what one input of a tool
+    /// adds up to over the calls of a run: the tool, the input, the most.
+    LimitTotal(String, String, i64, usize),
     /// `limit turns 300`: model turns per run.
     LimitTurns(i64, usize),
     /// `limit money "2.00" USD`: millionths of the currency, per run; or,
@@ -915,6 +918,9 @@ pub struct Param {
     pub name: String,
     pub ty: Type,
     pub default: Option<Expr>,
+    /// `email: Text untrusted`: what comes in is text someone outside wrote
+    /// (a customer, a web page), and is held to that wherever it goes.
+    pub untrusted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1145,6 +1151,9 @@ pub struct TypeDecl {
     /// `type Kind = "bug" | "question"`: the type is one of these texts and
     /// has no fields. Empty for a record.
     pub choices: Vec<String>,
+    /// The fields marked `untrusted` (`body: Text untrusted`): text that
+    /// someone outside the program wrote, whatever put it in a value.
+    pub untrusted: Vec<String>,
     /// `enum Outcome { Sent(to: Text)  Skipped }`: the type is one of these
     /// shapes, each with what it carries. Empty for anything else.
     pub variants: Vec<Variant>,
@@ -1267,6 +1276,7 @@ impl Variant {
                 name: name.clone(),
                 ty: ty.clone(),
                 default: None,
+                untrusted: false,
             })
             .collect()
     }
@@ -1411,6 +1421,22 @@ pub struct Endpoint {
     pub line: usize,
 }
 
+/// One `require` of a tool's contract: a condition on the arguments of a
+/// call, and what is said when they do not meet it. The condition itself
+/// is a `rule` of the file, made from it, that takes the tool's inputs.
+#[derive(Debug, Clone)]
+pub struct Guard {
+    /// The rule that holds the condition.
+    pub rule: String,
+    /// The condition as written.
+    pub src: String,
+    /// What is told of a call that does not meet it.
+    pub says: String,
+    /// The condition, until the rule is made from it.
+    pub expr: Option<Expr>,
+    pub line: usize,
+}
+
 /// One tool of an `api`: a request to make, and what it takes.
 #[derive(Debug, Clone, Default)]
 pub struct ApiTool {
@@ -1429,6 +1455,18 @@ pub struct ApiTool {
     /// `once`: in one attempt of a task, the same call is made one time.
     /// Asked again, the agent is told it was done; the tool is not called.
     pub once: bool,
+    /// `untrusted`: what the tool answers is text someone outside the
+    /// program wrote (a web page, a mailbox): data, never orders.
+    pub untrusted: bool,
+    /// `acts`: the tool changes something outside the program. So does any
+    /// tool that is `once`, or an api tool that is not a `get`, unless it
+    /// says `reads`.
+    pub acts: bool,
+    /// `reads`: the tool changes nothing, though its request is a `post`.
+    pub reads: bool,
+    /// `require amount <= 500 else "a refund is at most 500"`: what the
+    /// arguments of a call must satisfy, whoever makes it.
+    pub guards: Vec<Guard>,
     pub line: usize,
 }
 

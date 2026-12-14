@@ -1,0 +1,1125 @@
+//! Where text that someone outside the program wrote can go.
+//!
+//! A program says what it does not trust: an input (`email: Text
+//! untrusted`), a field of a type (`body: Text untrusted`), what a tool
+//! answers (`tool fetch_page(url: Text) -> Text untrusted`). This pass
+//! follows such text through the program, name by name, as `flow` follows
+//! agents, and refuses two things before anything runs:
+//!
+//! - a `call` of a tool that acts, given a value the text reached;
+//! - a task that reads such text, or a tool that answers it, and is offered
+//!   a tool that acts. What a task reads can tell its agent what to call.
+//!
+//! The control flow of a program is its own, and a model never chooses a
+//! step. What is left to the text is the data: the words that go into a
+//! reply, an address, an amount. So the rule is about data, and it is the
+//! rule of a quarantined model: what a model made while it read untrusted
+//! text is untrusted, unless it can only be one of a few values the program
+//! wrote down (a `Bool`, a choice type, a record of such). A person's yes to
+//! the very call (`approve tool_call` in the policy) lets any value through,
+//! and `.vouch("why")` says in words that the program has made one safe.
+//!
+//! What is not followed: which branch was taken. A value picked among the
+//! program's own values (`if`, `match`, `.find`, `.filter`) is the program's
+//! even when untrusted text chose the pick, since the choice is among what
+//! the program wrote.
+
+use crate::ast::*;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
+
+/// What is known of where a value came from: untrusted as a whole, or in
+/// some of its fields.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct T {
+    whole: Option<Rc<str>>,
+    fields: BTreeMap<String, T>,
+}
+
+impl T {
+    fn of(origin: impl Into<String>) -> T {
+        T {
+            whole: Some(Rc::from(origin.into())),
+            fields: BTreeMap::new(),
+        }
+    }
+    /// The first place untrusted text came in, in this value.
+    fn origin(&self) -> Option<String> {
+        self.whole
+            .as_ref()
+            .map(|w| w.to_string())
+            .or_else(|| self.fields.values().find_map(T::origin))
+    }
+    fn is_clean(&self) -> bool {
+        self.origin().is_none()
+    }
+    fn join(&mut self, other: &T) {
+        if self.whole.is_none() {
+            self.whole = other.whole.clone();
+        }
+        for (k, v) in &other.fields {
+            self.fields.entry(k.clone()).or_default().join(v);
+        }
+    }
+    fn joined(mut self, other: &T) -> T {
+        self.join(other);
+        self
+    }
+    /// What reading one field of the value gives.
+    fn field(&self, name: &str) -> T {
+        let mut out = T {
+            whole: self.whole.clone(),
+            fields: BTreeMap::new(),
+        };
+        if let Some(inner) = self.fields.get(name) {
+            out.join(inner);
+        }
+        out
+    }
+}
+
+/// A name, what is known of its value, and its type when that is known.
+#[derive(Clone, Default)]
+struct V {
+    t: T,
+    ty: Option<Type>,
+}
+
+impl V {
+    fn clean(ty: Option<Type>) -> V {
+        V {
+            t: T::default(),
+            ty,
+        }
+    }
+}
+
+/// What a program says of a tool.
+struct Info {
+    full: String,
+    acts: bool,
+    untrusted: bool,
+    /// The program says what the tool is.
+    said: bool,
+}
+
+struct Taint<'f> {
+    f: &'f File,
+    /// The workflows' inputs: what comes in from outside, and from `run`.
+    params: HashMap<(String, String), T>,
+    /// What each workflow hands back.
+    rets: HashMap<String, T>,
+    changed: bool,
+    /// The last round says what is wrong; the rounds before only learn.
+    report: bool,
+    errs: Vec<String>,
+    /// For the workflow being read.
+    wf: String,
+    vars: HashMap<String, V>,
+    /// What the agents of the workflows around read: their given values.
+    ambient: Vec<T>,
+    line: usize,
+    depth: usize,
+    /// Every field name that some type marks untrusted.
+    marked: HashSet<String>,
+}
+
+/// Whether the program says anything of untrusted text at all.
+pub fn used(f: &File) -> bool {
+    f.workflows
+        .iter()
+        .any(|w| w.params.iter().any(|p| p.untrusted))
+        || f.types.iter().any(|t| !t.untrusted.is_empty())
+        || f.tools
+            .iter()
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .any(|c| c.untrusted)
+}
+
+/// Whether a tool changes something outside the program, by what its
+/// contract says: `acts`; `once`; an api tool that is not a `get`, unless
+/// it `reads`.
+pub fn acts(c: &ApiTool) -> bool {
+    if c.reads {
+        return false;
+    }
+    c.acts || c.once || matches!(c.method.as_str(), "post" | "put" | "patch" | "delete")
+}
+
+pub fn analyze(f: &File) -> Vec<String> {
+    if !used(f) {
+        return vec![];
+    }
+    let mut t = Taint {
+        f,
+        params: HashMap::new(),
+        rets: HashMap::new(),
+        changed: false,
+        report: false,
+        errs: vec![],
+        wf: String::new(),
+        vars: HashMap::new(),
+        ambient: vec![],
+        line: 0,
+        depth: 0,
+        marked: f
+            .types
+            .iter()
+            .flat_map(|d| d.untrusted.iter().cloned())
+            .collect(),
+    };
+    for w in &f.workflows {
+        for p in &w.params {
+            if p.untrusted {
+                t.params.insert(
+                    (w.name.clone(), p.name.clone()),
+                    T::of(format!(
+                        "the input `{}` of `{}`, marked untrusted",
+                        p.name, w.name
+                    )),
+                );
+            }
+        }
+    }
+    for _ in 0..12 {
+        t.changed = false;
+        t.round();
+        if !t.changed {
+            break;
+        }
+    }
+    t.report = true;
+    t.round();
+    let mut errs = t.errs;
+    errs.sort_by_key(|e| {
+        e.strip_prefix("line ")
+            .and_then(|r| r.split(':').next())
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0)
+    });
+    errs.dedup();
+    errs
+}
+
+impl<'f> Taint<'f> {
+    fn round(&mut self) {
+        for w in &self.f.workflows {
+            self.wf = w.name.clone();
+            self.vars.clear();
+            self.ambient.clear();
+            for p in &w.params {
+                let t = self
+                    .params
+                    .get(&(w.name.clone(), p.name.clone()))
+                    .cloned()
+                    .unwrap_or_default();
+                let t = if self.closed(&p.ty, 0) {
+                    T::default()
+                } else {
+                    t
+                };
+                self.vars.insert(
+                    p.name.clone(),
+                    V {
+                        t,
+                        ty: Some(p.ty.clone()),
+                    },
+                );
+            }
+            let mut ret = T::default();
+            self.body(&w.body, &mut ret, &mut None);
+            if let Some(out) = &w.out_name {
+                if let Some(v) = self.vars.get(out) {
+                    ret.join(&v.t.clone());
+                }
+            }
+            if self.closed(&w.out_type, 0) {
+                ret = T::default();
+            }
+            let old = self.rets.entry(w.name.clone()).or_default();
+            if *old != ret {
+                *old = ret;
+                self.changed = true;
+            }
+        }
+    }
+
+    fn err(&mut self, line: usize, msg: String) {
+        if self.report {
+            self.errs.push(format!("line {line}: {msg}"));
+        }
+    }
+
+    // ---- types ----
+
+    /// A type whose values can only be what the program wrote down: a
+    /// `Bool`, one of a few texts, and what is made of those alone. Text
+    /// that came in cannot be one of these but by being one of the few.
+    fn closed(&self, t: &Type, depth: usize) -> bool {
+        if depth > 6 {
+            return false;
+        }
+        match t {
+            Type::Bool | Type::Approval | Type::Agent => true,
+            Type::List(i) | Type::Optional(i) => self.closed(i, depth + 1),
+            Type::Tuple(parts) => parts.iter().all(|p| self.closed(p, depth + 1)),
+            Type::Named(n) => match self.f.type_decl(n) {
+                Some(d) if !d.choices.is_empty() => true,
+                Some(d) if !d.variants.is_empty() => d
+                    .variants
+                    .iter()
+                    .all(|v| v.fields.iter().all(|(_, t)| self.closed(t, depth + 1))),
+                Some(d) => d.fields.iter().all(|(_, t)| self.closed(t, depth + 1)),
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The first field, in a type or those it holds, that is marked.
+    fn marks(&self, t: &Type, depth: usize) -> Option<String> {
+        if depth > 6 {
+            return None;
+        }
+        match t {
+            Type::List(i) | Type::Optional(i) => self.marks(i, depth + 1),
+            Type::Tuple(parts) => parts.iter().find_map(|p| self.marks(p, depth + 1)),
+            Type::Named(n) => {
+                let d = self.f.type_decl(n)?;
+                for (name, ty) in &d.fields {
+                    if d.untrusted.contains(name) && !self.closed(ty, 0) {
+                        return Some(format!("the field `{name}` of `{n}`, marked untrusted"));
+                    }
+                }
+                d.fields
+                    .iter()
+                    .chain(d.variants.iter().flat_map(|v| v.fields.iter()))
+                    .find_map(|(_, ty)| self.marks(ty, depth + 1))
+            }
+            _ => None,
+        }
+    }
+
+    fn field_type(&self, t: &Type, name: &str) -> Option<Type> {
+        match t.solid() {
+            Type::Named(n) => {
+                let d = self.f.type_decl(n)?;
+                d.fields
+                    .iter()
+                    .find(|(f, _)| f == name)
+                    .map(|(_, t)| t.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn item_type(t: &Option<Type>) -> Option<Type> {
+        match t.as_ref()?.solid() {
+            Type::List(i) => Some((**i).clone()),
+            _ => None,
+        }
+    }
+
+    /// A value taken whole: the text a record spells out holds all of its
+    /// fields, marked ones too.
+    fn whole(&self, v: &V) -> T {
+        let mut t = v.t.clone();
+        if t.whole.is_none() {
+            if let Some(o) = v.ty.as_ref().and_then(|ty| self.marks(ty, 0)) {
+                t.whole = Some(Rc::from(o));
+            }
+        }
+        t
+    }
+
+    // ---- tools ----
+
+    fn info(&self, name: &str) -> Info {
+        let full = if name.contains('.') {
+            name.to_string()
+        } else {
+            self.f.full_tool(name).unwrap_or_else(|| name.to_string())
+        };
+        match self.f.contract(&full) {
+            Some(c) => Info {
+                acts: acts(c),
+                untrusted: c.untrusted,
+                said: true,
+                full,
+            },
+            // A tool the program has not described may do anything, and
+            // answer anything.
+            None => Info {
+                acts: true,
+                untrusted: true,
+                said: false,
+                full,
+            },
+        }
+    }
+
+    /// A person says yes to each call of the tool.
+    fn approved(&self, full: &str) -> bool {
+        self.f
+            .policy
+            .iter()
+            .any(|p| matches!(p, Policy::Approve(pattern, ..) if tool_matches(pattern, full)))
+    }
+
+    // ---- expressions ----
+
+    fn lookup(&self, name: &str, loc: &[(String, V)]) -> Option<V> {
+        loc.iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+            .or_else(|| self.vars.get(name).cloned())
+    }
+
+    fn block(&mut self, b: &Block, loc: &mut Vec<(String, V)>) -> V {
+        let mark = loc.len();
+        for (name, e) in &b.lets {
+            let v = self.ev(e, loc);
+            loc.push((name.clone(), v));
+        }
+        let v = self.ev(&b.value, loc);
+        loc.truncate(mark);
+        v
+    }
+
+    fn ev(&mut self, e: &Expr, loc: &mut Vec<(String, V)>) -> V {
+        let mut v = self.ev_open(e, loc);
+        // What can only be one of a few values the program wrote carries
+        // nothing of the text that chose it.
+        if v.ty.as_ref().is_some_and(|t| self.closed(t, 0)) {
+            v.t = T::default();
+        }
+        v
+    }
+
+    fn ev_open(&mut self, e: &Expr, loc: &mut Vec<(String, V)>) -> V {
+        match e {
+            Expr::Lit(x) => V::clean(match x {
+                serde_json::Value::Bool(_) => Some(Type::Bool),
+                serde_json::Value::Number(_) => Some(Type::Int),
+                serde_json::Value::String(_) => Some(Type::Text),
+                _ => None,
+            }),
+            Expr::Str(parts) => {
+                let mut t = T::default();
+                for p in parts {
+                    if let Part::Expr(x) = p {
+                        let v = self.ev(x, loc);
+                        t.join(&self.whole(&v));
+                    }
+                }
+                V {
+                    t,
+                    ty: Some(Type::Text),
+                }
+            }
+            Expr::Var(n) => self.lookup(n, loc).unwrap_or_default(),
+            Expr::Field(o, name) => {
+                let v = self.ev(o, loc);
+                let mut t = v.t.field(name);
+                let ty = v.ty.as_ref().and_then(|t| self.field_type(t, name));
+                match &v.ty {
+                    Some(ty) => {
+                        if let Type::Named(n) = ty.solid() {
+                            if self
+                                .f
+                                .type_decl(n)
+                                .is_some_and(|d| d.untrusted.contains(name))
+                            {
+                                t.whole.get_or_insert_with(|| {
+                                    Rc::from(format!(
+                                        "the field `{name}` of `{n}`, marked untrusted"
+                                    ))
+                                });
+                            }
+                        }
+                    }
+                    // A value whose type is not known by this pass: a field
+                    // of that name that any type marks is read as marked.
+                    None if self.marked.contains(name) => {
+                        t.whole.get_or_insert_with(|| {
+                            Rc::from(format!("a field `{name}`, marked untrusted"))
+                        });
+                    }
+                    None => {}
+                }
+                V { t, ty }
+            }
+            Expr::Call(o, method, args) => self.call(o, method, args, loc),
+            Expr::Not(x) => {
+                self.ev(x, loc);
+                V::clean(Some(Type::Bool))
+            }
+            Expr::Neg(x) => self.ev(x, loc),
+            Expr::Binary(l, op, r) => {
+                let a = self.ev(l, loc);
+                let b = self.ev(r, loc);
+                match *op {
+                    "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" => {
+                        V::clean(Some(Type::Bool))
+                    }
+                    _ => V {
+                        t: self.whole(&a).joined(&self.whole(&b)),
+                        ty: a.ty.or(b.ty),
+                    },
+                }
+            }
+            Expr::Struct(name, items) => {
+                let mut t = T::default();
+                for it in items {
+                    match it {
+                        StructItem::Spread(x) => {
+                            let v = self.ev(x, loc);
+                            t.join(&v.t);
+                        }
+                        StructItem::Field(n, x) => {
+                            let v = self.ev(x, loc);
+                            if !v.t.is_clean() {
+                                t.fields.entry(n.clone()).or_default().join(&v.t);
+                            }
+                        }
+                    }
+                }
+                V {
+                    t,
+                    ty: Some(Type::Named(name.clone())),
+                }
+            }
+            Expr::List(items) => {
+                let mut v = V::default();
+                for x in items {
+                    let i = self.ev(x, loc);
+                    v.t.join(&i.t);
+                    if v.ty.is_none() {
+                        v.ty = i.ty.map(|t| Type::List(Box::new(t)));
+                    }
+                }
+                v
+            }
+            Expr::Tuple(items) => {
+                let mut v = V::default();
+                for x in items {
+                    let i = self.ev(x, loc);
+                    v.t.join(&self.whole(&i));
+                }
+                v
+            }
+            Expr::Check(tool, args) => {
+                for (_, x) in args {
+                    self.ev(x, loc);
+                }
+                let info = self.info(tool);
+                let ty = self.f.contract(&info.full).and_then(|c| c.output.clone());
+                V {
+                    t: if info.untrusted {
+                        T::of(format!("the answer of `{}`, marked untrusted", info.full))
+                    } else {
+                        T::default()
+                    },
+                    ty,
+                }
+            }
+            Expr::Rule(name, args) | Expr::Agent(AgentRef { name, args, .. }) => {
+                let vals: Vec<V> = args.iter().map(|a| self.ev(a, loc)).collect();
+                if self.f.rule(name).is_some() {
+                    return V::clean(Some(Type::Bool));
+                }
+                if let Some(d) = self.f.func(name) {
+                    return self.inline(d, vals, loc);
+                }
+                if let Some((decl, _)) = self.f.variant(name) {
+                    let mut t = T::default();
+                    for v in &vals {
+                        t.join(&self.whole(v));
+                    }
+                    return V {
+                        t,
+                        ty: Some(Type::Named(decl.name.clone())),
+                    };
+                }
+                V::default()
+            }
+            Expr::If(c, a, b) => {
+                self.ev(c, loc);
+                let x = self.block(a, loc);
+                let y = self.block(b, loc);
+                V {
+                    t: x.t.joined(&y.t),
+                    ty: x.ty.or(y.ty),
+                }
+            }
+            Expr::Match(of, arms, _) => {
+                let scrutinee = self.ev(of, loc);
+                let mut out = V::default();
+                for arm in arms {
+                    let mark = loc.len();
+                    for n in arm.binds() {
+                        loc.push((n, scrutinee.clone()));
+                    }
+                    if let Some(g) = &arm.guard {
+                        self.ev(g, loc);
+                    }
+                    let v = self.block(&arm.body, loc);
+                    loc.truncate(mark);
+                    out.t.join(&v.t);
+                    if out.ty.is_none() {
+                        out.ty = v.ty;
+                    }
+                }
+                out
+            }
+        }
+    }
+
+    /// What an `fn` gives, read from its body with its inputs as they are
+    /// here: it is the program's own, so it picks among the program's values
+    /// as an `if` does.
+    fn inline(&mut self, d: &FnDecl, vals: Vec<V>, loc: &mut Vec<(String, V)>) -> V {
+        if self.depth > 6 {
+            let mut t = T::default();
+            for v in &vals {
+                t.join(&self.whole(v));
+            }
+            return V {
+                t,
+                ty: Some(d.out.clone()),
+            };
+        }
+        self.depth += 1;
+        let mut inner: Vec<(String, V)> = vec![];
+        for (p, v) in d.params.iter().zip(vals) {
+            inner.push((
+                p.name.clone(),
+                V {
+                    t: v.t,
+                    ty: v.ty.or(Some(p.ty.clone())),
+                },
+            ));
+        }
+        let _ = loc;
+        let mut out = self.block(&d.body, &mut inner);
+        self.depth -= 1;
+        out.ty = Some(d.out.clone());
+        out
+    }
+
+    fn call(&mut self, o: &Expr, method: &str, args: &[Arg], loc: &mut Vec<(String, V)>) -> V {
+        let recv = self.ev(o, loc);
+        if method == "vouch" {
+            let said = matches!(args, [Arg::Expr(Expr::Str(p))]
+                if p.iter().any(|x| matches!(x, Part::Lit(t) if !t.trim().is_empty()))
+                    && p.iter().all(|x| matches!(x, Part::Lit(_))));
+            if !said {
+                self.err(
+                    self.line,
+                    "`.vouch` takes the reason, in words, as a text written out: `reply.vouch(\"it holds only the figures its sources give\")`".into(),
+                );
+            }
+            // Whatever it was, the program now says it is safe: the marks of
+            // its type no longer hold for it.
+            return V::clean(Some(Type::hole()));
+        }
+        let item = Self::item_type(&recv.ty);
+        // Each lambda is read with its item, as the items of the list are.
+        let mut bodies = vec![];
+        let mut exprs = vec![];
+        for a in args {
+            match a {
+                Arg::Lambda(p, body) => {
+                    loc.push((
+                        p.clone(),
+                        V {
+                            t: recv.t.clone(),
+                            ty: item.clone(),
+                        },
+                    ));
+                    bodies.push(self.ev(body, loc));
+                    loc.pop();
+                }
+                Arg::Expr(x) => exprs.push(self.ev(x, loc)),
+            }
+        }
+        let boolean = matches!(
+            method,
+            "contains"
+                | "starts_with"
+                | "ends_with"
+                | "any"
+                | "all"
+                | "is_empty"
+                | "exists"
+                | "is_blank"
+        ) || method.starts_with("is_");
+        if boolean {
+            return V::clean(Some(Type::Bool));
+        }
+        match method {
+            // What these give is some of the list's own items, picked by a
+            // condition: nothing of what the condition reads is in them.
+            "filter" | "find" | "first" | "last" | "take" | "skip" | "reverse" | "unique"
+            | "sort" | "sort_by" | "max_by" | "min_by" | "position" | "count" => {
+                let ty = match method {
+                    "find" | "first" | "last" => item.map(|i| Type::Optional(Box::new(i))),
+                    "position" | "count" => Some(Type::Int),
+                    _ => recv.ty.clone(),
+                };
+                V { t: recv.t, ty }
+            }
+            "map" => {
+                let mut t = recv.t.clone();
+                let mut ty = None;
+                for b in &bodies {
+                    t.join(&b.t);
+                    ty = ty.or(b.ty.clone().map(|i| Type::List(Box::new(i))));
+                }
+                V { t, ty }
+            }
+            _ => {
+                let mut t = self.whole(&recv);
+                for b in &bodies {
+                    t.join(&b.t);
+                }
+                for x in &exprs {
+                    t.join(&self.whole(x));
+                }
+                V { t, ty: None }
+            }
+        }
+    }
+
+    // ---- steps ----
+
+    fn body(&mut self, b: &Body, ret: &mut T, yields: &mut Option<V>) {
+        let mark = self.ambient.len();
+        let mut loc = vec![];
+        for r in &b.agents {
+            for a in &r.args {
+                let v = self.ev(a, &mut loc);
+                let t = self.whole(&v);
+                self.ambient.push(t);
+            }
+        }
+        // What the workflow's `system` text says is told to every task in it.
+        if let Some(parts) = &b.system {
+            let mut t = T::default();
+            self.reads(parts, &mut t);
+            self.ambient.push(t);
+        }
+        self.steps(&b.steps, ret, yields);
+        self.ambient.truncate(mark);
+    }
+
+    fn bind(&mut self, name: &str, v: V) {
+        self.vars.insert(name.to_string(), v);
+    }
+
+    fn reads(&mut self, parts: &[Part], t: &mut T) {
+        let mut loc = vec![];
+        for p in parts {
+            if let Part::Expr(e) = p {
+                let v = self.ev(e, &mut loc);
+                t.join(&self.whole(&v));
+            }
+        }
+    }
+
+    fn steps(&mut self, steps: &[Step], ret: &mut T, yields: &mut Option<V>) {
+        for s in steps {
+            match s {
+                Step::Task(t) => self.task(t),
+                Step::Call(c) => self.call_step(c),
+                Step::Let(name, e, line, ann) => {
+                    self.line = *line;
+                    let mut v = self.ev(e, &mut vec![]);
+                    if let Some(a) = ann {
+                        v.ty = Some(a.clone());
+                        if self.closed(a, 0) {
+                            v.t = T::default();
+                        }
+                    }
+                    self.bind(name, v);
+                }
+                Step::Return(e, line) => {
+                    self.line = *line;
+                    let v = self.ev(e, &mut vec![]);
+                    ret.join(&v.t);
+                }
+                Step::Yield(e, line) => {
+                    self.line = *line;
+                    let v = self.ev(e, &mut vec![]);
+                    if let Some(acc) = yields {
+                        acc.t.join(&v.t);
+                        if acc.ty.is_none() {
+                            acc.ty = v.ty;
+                        }
+                    }
+                }
+                Step::Emit(em) => {
+                    self.line = em.line;
+                    let v = self.ev(&em.value, &mut vec![]);
+                    for (l, _) in self.f.listeners(&em.signal) {
+                        if let Some(p) = l.params.first() {
+                            self.give(&l.name, &p.name, &v.t);
+                        }
+                    }
+                }
+                Step::Run(r) => self.run(r),
+                Step::Ask(a) => {
+                    self.bind(&a.out_name, V::clean(Some(a.out_type.clone())));
+                }
+                Step::Workflow(w) => {
+                    for p in &w.params {
+                        if let Some(d) = &p.default {
+                            let v = self.ev(d, &mut vec![]);
+                            self.bind(
+                                &p.name,
+                                V {
+                                    t: v.t,
+                                    ty: Some(p.ty.clone()),
+                                },
+                            );
+                        }
+                    }
+                    let mut inner = T::default();
+                    self.body(&w.body, &mut inner, &mut None);
+                    if let Some(out) = &w.out_name {
+                        let mut v = self.vars.get(out).cloned().unwrap_or_default();
+                        v.t.join(&inner);
+                        self.bind(out, v);
+                    }
+                }
+                Step::For(f) => {
+                    self.line = f.line;
+                    let it = self.ev(&f.iter, &mut vec![]);
+                    self.bind(
+                        &f.var,
+                        V {
+                            t: it.t.clone(),
+                            ty: Self::item_type(&it.ty),
+                        },
+                    );
+                    let mut acc = f.bind.as_ref().map(|_| V::default());
+                    self.steps(&f.steps, ret, &mut acc);
+                    if let (Some(name), Some(acc)) = (&f.bind, acc) {
+                        self.bind(
+                            name,
+                            V {
+                                t: acc.t,
+                                ty: acc.ty.map(|t| Type::List(Box::new(t))),
+                            },
+                        );
+                    }
+                }
+                Step::If(i) => {
+                    self.line = i.line;
+                    self.ev(&i.cond, &mut vec![]);
+                    let mut acc = match &i.bind {
+                        Some(_) => Some(V::default()),
+                        None => None,
+                    };
+                    let outer = acc.is_none();
+                    if outer {
+                        self.steps(&i.then, ret, yields);
+                        self.steps(&i.els, ret, yields);
+                    } else {
+                        self.steps(&i.then, ret, &mut acc);
+                        self.steps(&i.els, ret, &mut acc);
+                    }
+                    if let (Some(name), Some(acc)) = (&i.bind, acc) {
+                        self.bind(name, acc);
+                    }
+                }
+                Step::Repeat(r) => {
+                    self.line = r.line;
+                    let mut acc = r.bind.as_ref().map(|_| V::default());
+                    self.steps(&r.steps, ret, &mut acc);
+                    if let (Some(name), Some(acc)) = (&r.bind, acc) {
+                        self.bind(name, V { t: acc.t, ty: None });
+                    }
+                }
+                Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, ret, yields),
+                Step::Ensure(..)
+                | Step::Say(_)
+                | Step::Wait(_)
+                | Step::Fail(..)
+                | Step::Post(_) => {}
+            }
+        }
+    }
+
+    fn give(&mut self, wf: &str, param: &str, t: &T) {
+        if t.is_clean() {
+            return;
+        }
+        let slot = self
+            .params
+            .entry((wf.to_string(), param.to_string()))
+            .or_default();
+        let before = slot.clone();
+        slot.join(t);
+        if *slot != before {
+            self.changed = true;
+        }
+    }
+
+    fn run(&mut self, r: &Run) {
+        self.line = r.line;
+        let vals: Vec<V> = r.args.iter().map(|a| self.ev(a, &mut vec![])).collect();
+        let Some(target) = self.f.workflow(&r.target) else {
+            let mut t = T::default();
+            for v in &vals {
+                t.join(&self.whole(v));
+            }
+            self.bind(&r.out_name, V { t, ty: None });
+            return;
+        };
+        for (p, v) in target.params.iter().zip(&vals) {
+            self.give(&target.name.clone(), &p.name.clone(), &v.t);
+        }
+        if r.background {
+            self.bind(&r.out_name, V::clean(Some(Type::Text)));
+        } else {
+            let t = self.rets.get(&target.name).cloned().unwrap_or_default();
+            self.bind(
+                &r.out_name,
+                V {
+                    t,
+                    ty: Some(target.out_type.clone()),
+                },
+            );
+        }
+    }
+
+    fn task(&mut self, t: &Task) {
+        self.line = t.line;
+        let mut read = T::default();
+        for a in &self.ambient {
+            read.join(a);
+        }
+        self.reads(&t.goal, &mut read);
+        if let Some(s) = &t.system {
+            self.reads(s, &mut read);
+        }
+        if let Some((e, _)) = &t.example {
+            let v = self.ev(e, &mut vec![]);
+            read.join(&self.whole(&v));
+        }
+        for n in &t.reads {
+            if let Some(v) = self.vars.get(n).cloned() {
+                read.join(&self.whole(&v));
+            }
+        }
+        // The agent is handed the values its checks speak of, too.
+        let mut named = vec![];
+        let mut bound = vec![t.out_name.clone()];
+        for en in &t.ensures {
+            match en {
+                Ensure::Judge(parts, _) => {
+                    self.reads(parts, &mut read);
+                    crate::expr::parts_read(parts, &mut bound, &mut named);
+                }
+                Ensure::Expr(e, _, words) => {
+                    if let Some(words) = words {
+                        self.reads(words, &mut read);
+                    }
+                    crate::expr::reads(e, &mut bound, &mut named);
+                }
+            }
+        }
+        for n in named {
+            if let Some(v) = self.vars.get(&n).cloned() {
+                read.join(&self.whole(&v));
+            }
+        }
+        if let Some(by) = &t.by {
+            for a in &by.args {
+                let v = self.ev(a, &mut vec![]);
+                read.join(&self.whole(&v));
+            }
+        }
+        let mut origin = read.origin();
+        // What a tool answers is read as well.
+        let mut tools = vec![];
+        for name in &t.tools {
+            tools.push(self.info(name));
+        }
+        let source = tools.iter().find(|i| i.untrusted);
+        let seen = origin.clone().or_else(|| {
+            source.map(|i| {
+                if i.said {
+                    format!("the answer of `{}`, marked untrusted", i.full)
+                } else {
+                    format!(
+                        "the answer of `{}`, a tool the program does not describe",
+                        i.full
+                    )
+                }
+            })
+        });
+        if let Some(why) = &seen {
+            let loose: Vec<&Info> = tools
+                .iter()
+                .filter(|i| i.acts && !self.approved(&i.full))
+                .collect();
+            if !loose.is_empty() {
+                let names = loose
+                    .iter()
+                    .map(|i| format!("`{}`", i.full))
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                let describe = loose
+                    .iter()
+                    .filter(|i| !i.said)
+                    .map(|i| format!("`{}`", i.full))
+                    .collect::<Vec<_>>();
+                let undescribed = if describe.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        ". The program does not say what {} {}: give {} a contract that says `reads` or `acts`",
+                        describe.join(" and "),
+                        if describe.len() == 1 { "does" } else { "do" },
+                        if describe.len() == 1 { "it" } else { "them" },
+                    )
+                };
+                let first = loose[0];
+                self.err(
+                    t.line,
+                    format!(
+                        "task `{}` reads untrusted text ({why}) and is offered {names}, which {}. What a task reads can tell its agent what to call, and with what: give the tool to a task that reads nothing untrusted and hand it values the program has checked, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
+                        t.name,
+                        if loose.len() == 1 { "acts" } else { "act" },
+                        first.full,
+                    ),
+                );
+            }
+        }
+        if origin.is_none() {
+            origin = seen;
+        }
+        let closed = self.closed(&t.out_type, 0);
+        let result = match origin {
+            Some(o) if !closed => T::of(format!(
+                "the result `{}` of task `{}`, which read {o}",
+                t.out_name, t.name
+            )),
+            _ => T::default(),
+        };
+        self.bind(
+            &t.out_name,
+            V {
+                t: result,
+                ty: Some(t.out_type.clone()),
+            },
+        );
+    }
+
+    fn call_step(&mut self, c: &CallStep) {
+        self.line = c.line;
+        let info = self.info(&c.tool);
+        let handler = self.f.handlers.contains(&c.tool);
+        let mut bad = vec![];
+        for (name, e) in &c.args {
+            let v = self.ev(e, &mut vec![]);
+            let t = self.whole(&v);
+            if let Some(o) = t.origin() {
+                bad.push((name.clone(), o));
+            }
+        }
+        if !handler && info.acts && !bad.is_empty() && !self.approved(&info.full) {
+            let (arg, why) = &bad[0];
+            let more = if bad.len() > 1 {
+                format!(" (and {} more of its inputs)", bad.len() - 1)
+            } else {
+                String::new()
+            };
+            let undescribed = if info.said {
+                String::new()
+            } else {
+                format!(
+                    ". The program does not say what `{}` does: give it a contract that says `reads` or `acts`",
+                    info.full
+                )
+            };
+            self.err(
+                c.line,
+                format!(
+                    "`call {}` acts, and its input `{arg}` is untrusted text{more}: {why}. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch(\"...\")`, or have a person approve each call (`approve tool_call {} by <role>` in the `policy`){undescribed}",
+                    c.tool, info.full
+                ),
+            );
+        }
+        let t = if info.untrusted && !handler {
+            T::of(format!("the answer of `{}`, marked untrusted", info.full))
+        } else {
+            T::default()
+        };
+        self.bind(
+            &c.out_name,
+            V {
+                t,
+                ty: Some(c.out_type.clone()),
+            },
+        );
+    }
+}
+
+/// Every `.vouch("...")` of the program, with the line of the step that
+/// holds it and the reason given: what a person reads to know where the
+/// program has said that text is safe.
+pub fn vouched(f: &File) -> Vec<(usize, String)> {
+    fn walk(e: &Expr, line: usize, out: &mut Vec<(usize, String)>) {
+        if let Expr::Call(_, m, args) = e {
+            if m == "vouch" {
+                if let [Arg::Expr(Expr::Str(p))] = args.as_slice() {
+                    let reason: String = p
+                        .iter()
+                        .filter_map(|x| match x {
+                            Part::Lit(t) => Some(t.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    out.push((line, reason));
+                }
+            }
+        }
+        for (x, _) in e.inner() {
+            walk(x, line, out);
+        }
+    }
+    fn steps(list: &[Step], out: &mut Vec<(usize, String)>) {
+        for s in list {
+            match s {
+                Step::Let(_, e, line, _) | Step::Return(e, line) | Step::Yield(e, line) => {
+                    walk(e, *line, out)
+                }
+                Step::Call(c) => c.args.iter().for_each(|(_, e)| walk(e, c.line, out)),
+                Step::Run(r) => r.args.iter().for_each(|e| walk(e, r.line, out)),
+                Step::Task(t) => {
+                    for p in &t.goal {
+                        if let Part::Expr(e) = p {
+                            walk(e, t.line, out);
+                        }
+                    }
+                }
+                Step::Workflow(w) => steps(&w.body.steps, out),
+                other => {
+                    for b in other.blocks() {
+                        steps(b, out);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        steps(&w.body.steps, &mut out);
+    }
+    out.sort();
+    out
+}

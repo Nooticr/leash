@@ -36,6 +36,8 @@ enum G {
     Flat,
     /// The list cut into lists of so many.
     Chunked,
+    /// The value itself.
+    Same,
 }
 
 #[derive(Clone, Copy)]
@@ -119,6 +121,7 @@ const MEMBERS: &[M] = &[
     M { name: "chunks", on: On::List, params: &[P::Int], gives: G::Chunked, says: "the list cut into lists of so many (the last may hold fewer)" },
     // Anything.
     M { name: "to_text", on: On::Any, params: &[], gives: G::Text, says: "written as text, as `\"{x}\"` writes it" },
+    M { name: "vouch", on: On::Any, params: &[P::Text], gives: G::Same, says: "itself, with the reason in words that the program holds it safe wherever untrusted text may not go: `reply.vouch(\"it holds only figures its sources give\")`" },
     M { name: "to_json", on: On::Any, params: &[], gives: G::Text, says: "written as JSON: a record as an object, a list as an array, a text quoted and escaped" },
 ];
 
@@ -188,6 +191,7 @@ fn gives(m: &M, recv: &Type) -> Type {
             _ => Type::hole(),
         },
         G::Chunked => Type::List(Box::new(recv.clone())),
+        G::Same => recv.clone(),
     }
 }
 
@@ -261,6 +265,9 @@ fn run(m: &M, recv: &Value, args: &[Value]) -> Result<Value, String> {
     let some = |v: Option<Value>| v.unwrap_or(Value::Null);
     let lib = |f: &str, a: Vec<Value>| math::call(f, &a);
     if m.on == On::Any {
+        if name == "vouch" {
+            return Ok(recv.clone());
+        }
         return Ok(Value::String(match name {
             "to_json" => serde_json::to_string_pretty(recv).unwrap_or_default(),
             _ => crate::expr::text(recv),

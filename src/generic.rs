@@ -96,6 +96,7 @@ pub fn made(base: &TypeDecl, name: &str, args: &[Type], applied: &mut Applied) -
             .map(|(f, t)| (f.clone(), t.with(&given, applied)))
             .collect(),
         docs: base.docs.clone(),
+        untrusted: base.untrusted.clone(),
         choices: vec![],
         variants: base
             .variants

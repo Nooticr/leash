@@ -1931,7 +1931,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         return Err(Stop::Failed(format!("`{full}` blocked by gate: {src}")));
                     }
                     let key = call_key(&self.run_id, &a, &full, &args, 0);
-                    if let Some(why) = self.over_calls(&full, &key) {
+                    if let Some(why) = self.over_calls(&full, &key, &args) {
                         self.emit(
                             &a,
                             &p,
@@ -3416,7 +3416,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let spec = match self.file.contract(&full) {
                 Some(c) if !c.describe.trim().is_empty() => ToolSpec {
                     name: short.clone(),
-                    description: c.describe.clone(),
+                    description: expr::described(c),
                     schema: expr::contract_schema(c, self.file),
                 },
                 _ => {
@@ -4352,7 +4352,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // the work, and a small model asking once more must not lose
                 // it. It is told once; asked again, or with no call of its own
                 // to stand on, the attempt fails as a shut gate does.
-                if let Some(why) = self.over_calls(&full, &key) {
+                if let Some(why) = self.over_calls(&full, &key, &call.args) {
                     self.emit(
                         a,
                         p,
@@ -4436,7 +4436,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let _till = till.lock().unwrap_or_else(|e| e.into_inner());
                     // Checked again under the lock, told the same way: a task
                     // beside this one may have made the last call meanwhile.
-                    if let Some(why) = self.over_calls(&full, &key) {
+                    if let Some(why) = self.over_calls(&full, &key, &call.args) {
                         self.emit(
                             a,
                             p,
@@ -4747,8 +4747,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
     }
 
     /// Whether one more call to a tool would pass a `limit tool_call`.
-    fn over_calls(&self, full: &str, key: &str) -> Option<String> {
+    fn over_calls(&self, full: &str, key: &str, args: &Value) -> Option<String> {
         self.file.policy.iter().find_map(|rule| match rule {
+            Policy::LimitTotal(tool, input, most, _) if tool == full => {
+                let now = args[input.as_str()].as_i64().unwrap_or(0);
+                let so_far = self.journal.total_of(full, input, key);
+                (so_far + now > *most).then(|| {
+                    format!(
+                        "the policy allows {most} in all for `{input}` of {tool} per run: {so_far} is spent, and this call asks {now}"
+                    )
+                })
+            }
             Policy::LimitCalls(pattern, most, _)
                 if tool_matches(pattern, full) && self.journal.calls_to(pattern, key) >= *most =>
             {

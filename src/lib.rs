@@ -46,6 +46,7 @@ pub mod schedule;
 pub mod serve;
 pub mod serve_local;
 pub mod server_build;
+pub mod taint;
 pub mod testing;
 pub mod tools;
 pub mod tools_lock;
@@ -157,6 +158,11 @@ pub fn verify(file: &mut ast::File) -> Vec<String> {
     // their types.
     if errs.is_empty() {
         errs = flow::analyze(file).errs;
+    }
+    // Where text that came from outside goes, in a program whose names all
+    // have their types.
+    if errs.is_empty() {
+        errs = taint::analyze(file);
     }
     errs
 }
@@ -911,6 +917,21 @@ impl Program {
             .and_then(|e| e["data"]["workflow"].as_str());
         let wf = self.workflow(name)?;
         Ok(audit::audit(&self.file, wf, &j.events))
+    }
+
+    /// Each place the program says untrusted text is safe where it may not
+    /// go (`.vouch("...")`): where, and the reason given.
+    pub fn vouches(&self) -> Vec<String> {
+        taint::vouched(&self.file)
+            .into_iter()
+            .map(|(line, why)| locate(&format!("line {line}: vouched: {why}"), &self.files))
+            .collect()
+    }
+
+    /// Every call the run made to a tool that acts, with who said yes to it.
+    pub fn actions(&self, journal: &str) -> Result<Vec<audit::Action>, String> {
+        let j = Journal::existing(journal)?;
+        Ok(audit::actions(&self.file, &j.events))
     }
 
     /// Plays every `test` block. Nothing leaves the process.

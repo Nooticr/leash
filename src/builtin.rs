@@ -145,6 +145,7 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
                 .collect(),
             has_input: true,
             output: Some(output),
+            acts: name == "write_file",
             line,
             ..Default::default()
         });

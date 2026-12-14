@@ -608,6 +608,27 @@ tools web {
 policy { only verified tools }
 ```
 
+**Text from outside** (SPEC §3, §8, [`examples/inbox`](examples/inbox/main.spina)).
+A customer's mail may tell a model what to do. The program says what it does
+not trust (`body: Text untrusted`), what its tools do (`acts`, `once`, a
+`post`) and what a call may hold (`require`), and the compiler follows the
+text: a tool that acts is refused a value the mail reached, and a task that
+reads the mail is refused a tool that acts. A model that reads it answers
+one of a few words, and the program acts on the word. The policy holds the
+rest: a person's yes to each call, and what a run may add up to.
+
+```
+type Mail { id: Text, from: Text, body: Text untrusted }
+
+tool refund(order: Text, cents: Int) -> Text once post "/refund" "Refund an order."
+  require cents > 0 && cents <= 20000   else "a refund is at most 200.00"
+
+policy {
+  approve tool_call shop.refund by owner
+  limit total shop.refund.cents to 50000
+}
+```
+
 **For small models** (SPEC §2, §4, §7). A type can be one of a few texts; the
 engine can fix a result before checking it; a task a small model cannot do
 goes up to a larger one; and where the model server can, the reply is held to
@@ -1104,6 +1125,7 @@ SPEC §14 has the full list.
 | [`examples/brief`](examples/brief/) | a brief from a page of notes: facts read, a plan, sections written side by side, a lead and a title. Eight model calls, the program played and killed for real in `compare/` |
 | [`examples/tour`](examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](examples/verified/) | tools under contract, with their lock |
+| [`examples/inbox`](examples/inbox/) | a mailbox whose mail cannot reach a tool that acts: untrusted text, `acts`, `require`, `limit total` |
 | [`examples/small`](examples/small/) | a workflow written for the smallest models |
 | [`examples/triage`](examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
 | [`examples/outline`](examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
@@ -1125,6 +1147,7 @@ SPEC §14 has the full list.
 | `src/serve.rs`, `src/schedule.rs`, `src/board.rs` | the server, schedules, the team's figures |
 | `src/endpoint.rs` | what an exposed workflow answers: the card, OpenAPI, the socket's frames |
 | `src/flow.rs` | where each agent value goes, and whether its failure would be heard |
+| `src/taint.rs` | where text from outside goes, and the tools that act it must not reach |
 | `src/analyze.rs`, `src/lsp.rs` | the analyzer, and the language server that speaks for it |
 | `src/names.rs` | where a name is written, and the changes that give it another (find references, rename) |
 | `src/offers.rs` | what could be written at a place (completion) |

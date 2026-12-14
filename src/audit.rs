@@ -304,3 +304,97 @@ impl Walker<'_> {
         after
     }
 }
+
+/// One call of a run to a tool that acts: where it was made, to what, with
+/// what, and whether a person said yes to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Action {
+    pub addr: String,
+    pub tool: String,
+    pub args: Value,
+    /// What the person who was asked answered, and who: `("approve", "owner")`.
+    pub asked: Option<(String, String)>,
+}
+
+/// Every call a run made to a tool that changes something outside the
+/// program, in the order they were made, read from its journal. A call
+/// that was refused (a gate, a limit, a `require`, a person's no) is not
+/// here: it did nothing. Each is one line for whoever must answer for the
+/// run: what was done, by which step, and who agreed to it.
+pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
+    let mut out: Vec<Action> = vec![];
+    let mut seen: HashSet<String> = HashSet::new();
+    for ev in events {
+        if ev["kind"] != "tool.called" || !ev["data"]["by"].is_null() {
+            continue;
+        }
+        let tool = ev["data"]["tool"].as_str().unwrap_or("");
+        let acts = file.contract(tool).is_none_or(crate::taint::acts);
+        if !acts {
+            continue;
+        }
+        // A call made again after a crash is the same call.
+        if let Some(k) = ev["data"]["key"].as_str() {
+            if !seen.insert(k.to_string()) {
+                continue;
+            }
+        }
+        let addr = ev["addr"].as_str().unwrap_or("").to_string();
+        let args = ev["data"]["args"].clone();
+        let prefix = format!("{addr}!");
+        let asked = events
+            .iter()
+            .filter(|e| e["kind"] == "ask.waiting")
+            .filter(|e| {
+                e["data"]["id"]
+                    .as_str()
+                    .is_some_and(|i| i.starts_with(&prefix))
+                    && e["data"]["context"]["tool"] == tool
+                    && e["data"]["context"]["args"] == args
+            })
+            .find_map(|e| {
+                let id = e["data"]["id"].as_str()?;
+                events
+                    .iter()
+                    .find(|a| a["kind"] == "ask.answered" && a["data"]["id"] == id)
+                    .map(|a| {
+                        (
+                            a["data"]["answer"].as_str().unwrap_or("").to_string(),
+                            a["data"]["by"].as_str().unwrap_or("").to_string(),
+                        )
+                    })
+            });
+        out.push(Action {
+            addr,
+            tool: tool.to_string(),
+            args,
+            asked,
+        });
+    }
+    out
+}
+
+/// The lines `spina audit` prints for them.
+pub fn actions_said(all: &[Action]) -> Vec<String> {
+    if all.is_empty() {
+        return vec!["no call to a tool that acts".to_string()];
+    }
+    let mut out = vec![format!("{} call(s) to tools that act:", all.len())];
+    for a in all {
+        let args = match &a.args {
+            Value::Object(m) => m
+                .iter()
+                .map(|(k, v)| format!("{k}: {}", crate::expr::short(v, 40)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            other => crate::expr::short(other, 80),
+        };
+        let said = match &a.asked {
+            Some((answer, by)) if answer == "approve" => format!("  approved by {by}"),
+            Some((answer, by)) => format!("  {answer} by {by}"),
+            None => String::new(),
+        };
+        out.push(format!("  {}  {}({args}){said}", a.addr, a.tool));
+    }
+    out
+}

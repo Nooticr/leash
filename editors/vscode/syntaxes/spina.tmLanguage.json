@@ -207,7 +207,7 @@
     },
     "keyword": {
       "name": "storage.modifier.spina",
-      "match": "\\b(verified|only|once|local|within|most|per|metric|target)\\b"
+      "match": "\\b(verified|only|once|untrusted|acts|reads|require|total|local|within|most|per|metric|target)\\b"
     },
     "constant": {
       "name": "constant.language.spina",

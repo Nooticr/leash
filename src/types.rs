@@ -831,6 +831,7 @@ impl<'a> Typer<'a> {
                     name: x.name.clone(),
                     ty: put(&x.ty, &me),
                     default: x.default.clone(),
+                    untrusted: x.untrusted,
                 })
                 .collect();
             let out = put(&said.out, &me);
@@ -3962,6 +3963,39 @@ impl<'a> Typer<'a> {
                                 c.line,
                                 &format!("`{name}`, given to `call {}`,", c.tool),
                             );
+                        }
+                    }
+                    // A call whose every value is written out here is held to
+                    // the tool's `require`s before anything runs.
+                    if let Some(t) = declared.filter(|t| !t.guards.is_empty()) {
+                        let mut given = serde_json::Map::new();
+                        for (name, x) in &c.args {
+                            match x {
+                                Expr::Lit(v) => {
+                                    given.insert(name.clone(), v.clone());
+                                }
+                                Expr::Str(parts)
+                                    if parts.iter().all(|p| matches!(p, Part::Lit(_))) =>
+                                {
+                                    let text: String = parts
+                                        .iter()
+                                        .filter_map(|p| match p {
+                                            Part::Lit(t) => Some(t.as_str()),
+                                            _ => None,
+                                        })
+                                        .collect();
+                                    given.insert(name.clone(), serde_json::Value::String(text));
+                                }
+                                _ => {}
+                            }
+                        }
+                        if t.inputs.iter().all(|(n, _)| given.contains_key(n)) {
+                            if let Some(why) = crate::expr::guard_failure(&given, t, self.f) {
+                                self.err(
+                                    c.line,
+                                    format!("`call {}` can never be made: {why}", c.tool),
+                                );
+                            }
                         }
                     }
                     bind(scopes, &c.out_name, Some(c.out_type.clone()), None);

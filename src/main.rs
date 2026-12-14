@@ -192,6 +192,11 @@ fn real_main() -> i32 {
                 p.file.tests.len(),
                 p.files.len()
             );
+            // Where the program says that text from outside is safe: what a
+            // reviewer reads first.
+            for v in p.vouches() {
+                println!("  {v}");
+            }
             0
         }),
         Some("test") if pos.len() == 2 => cmd_test(&pos[1], flags.get("holes").map(String::as_str)),
@@ -2499,6 +2504,9 @@ fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
     }
     for p in &a.problems {
         println!("  PROBLEM: {p}");
+    }
+    for line in spina::audit::actions_said(&program.actions(journal)?) {
+        println!("{line}");
     }
     Ok(if a.problems.is_empty() && a.remaining.is_empty() {
         0

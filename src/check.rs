@@ -541,6 +541,38 @@ impl<'a> Checker<'a> {
                         self.err(*line, "policy: a limit is zero or more".into());
                     }
                 }
+                Policy::LimitTotal(tool, input, n, line) => {
+                    match self.f.contract(tool).filter(|_| known(self, tool)) {
+                        None if !known(self, tool) => self.err(
+                            *line,
+                            format!("policy: `{tool}` is no declared tool (write `set.tool.input`)"),
+                        ),
+                        None => self.err(
+                            *line,
+                            format!("policy: `{tool}` has no contract, so there is no `{input}` to add up: give it one"),
+                        ),
+                        Some(c) => match c.inputs.iter().find(|(i, _)| i == input) {
+                            Some((_, Type::Int)) => {}
+                            Some((_, t)) => self.err(
+                                *line,
+                                format!(
+                                    "policy: `{input}` of `{tool}` is a {}: only a whole number adds up",
+                                    crate::expr::type_name(t)
+                                ),
+                            ),
+                            None => {
+                                let hint = near(input, c.inputs.iter().map(|(i, _)| i.as_str()));
+                                self.err(
+                                    *line,
+                                    format!("policy: `{tool}` takes no `{input}`{hint}"),
+                                )
+                            }
+                        },
+                    }
+                    if *n < 0 {
+                        self.err(*line, "policy: a limit is zero or more".into());
+                    }
+                }
                 Policy::LimitTurns(n, line) => {
                     if *n < 1 {
                         self.err(*line, "policy: a run needs at least one turn".into());
