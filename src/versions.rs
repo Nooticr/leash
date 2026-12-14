@@ -15,6 +15,7 @@
 //!       tree/           the program's files, laid out as they were
 //!         main.leash
 //!         prompts/brief.md
+//!         skills/refunds/SKILL.md
 //!         tools.lock
 //!         models.lock
 //! ```
@@ -70,7 +71,7 @@ fn relative(root: &Path, file: &Path) -> Option<String> {
 }
 
 /// Every file the program is made of, by its path inside its folder: the
-/// `.leash` files it read, and the texts they import.
+/// `.leash` files it read, the texts they import, and the files of its skills.
 fn members(program: &Program) -> Result<Vec<String>, String> {
     let root = program
         .root
@@ -105,6 +106,15 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
                         all.push(rel);
                     }
                 }
+            }
+        }
+    }
+    // The skills' folders: every file of each is part of the program.
+    for skill in &program.file.skills {
+        for f in &skill.files {
+            let rel = format!("{}/{}", skill.path, f.path);
+            if !all.contains(&rel) {
+                all.push(rel);
             }
         }
     }

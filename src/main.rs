@@ -1755,6 +1755,15 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
             println!("  {l}");
         }
         println!();
+        // The skills: what an agent that has one is told of it before it
+        // loads it, and the files it may read once it has.
+        if !program.file.skills.is_empty() {
+            println!("skills: an agent that has one is told its name and what it is for, in its system text; it loads the rest itself (`load_skill`, `read_skill_file`), and no file of a skill is ever run\n");
+            for l in leash::skills::listing(&program.file) {
+                println!("  {l}");
+            }
+            println!();
+        }
     }
     if rules_only {
         return Ok(0);

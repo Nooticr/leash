@@ -1728,6 +1728,46 @@ pub struct TextFile {
     pub line: usize,
 }
 
+/// `skill refunds from "skills/refunds"`: a folder in the format of Agent
+/// Skills (a `SKILL.md` and the files beside it), read with the program and
+/// part of it. The parser fills what is written; the files are read when the
+/// program's files are put together.
+#[derive(Debug, Clone, Default)]
+pub struct Skill {
+    /// The name the program gives it (`skills: [refunds]`).
+    pub name: String,
+    /// The folder as written, from the folder of the file that declares it.
+    pub dir: String,
+    /// The folder from the program's folder, with `/`.
+    pub path: String,
+    /// The `name` of its SKILL.md: what an agent calls it by.
+    pub title: String,
+    /// The `description` of its SKILL.md, on one line.
+    pub description: String,
+    /// The instructions: SKILL.md after its front matter.
+    pub body: String,
+    /// Every file of the folder, by path inside it, sorted. SKILL.md too.
+    pub files: Vec<SkillFile>,
+    pub line: usize,
+}
+
+/// One file of a skill's folder, as the program holds it.
+#[derive(Debug, Clone, Default)]
+pub struct SkillFile {
+    pub path: String,
+    /// SHA-256 of its bytes.
+    pub sha: String,
+    pub size: usize,
+    /// What an agent may read: text, not over the limit. None for the rest.
+    pub text: Option<String>,
+}
+
+impl Skill {
+    pub fn file(&self, path: &str) -> Option<&SkillFile> {
+        self.files.iter().find(|f| f.path == path)
+    }
+}
+
 /// An agent, described entirely in the file: which model, how it is reached,
 /// what it is told and how hard it thinks.
 #[derive(Debug, Clone, Default)]
@@ -1825,6 +1865,14 @@ pub struct AgentDecl {
     pub set: Vec<String>,
     /// How many of its inputs (the first ones) are its base's.
     pub inherited: usize,
+    /// `skills: [refunds, shipping]`: the skills it is given, by the names the
+    /// program declares them under. An agent that starts from another has its
+    /// base's first, then its own.
+    pub skills: Vec<String>,
+    /// How many of them (the first ones) are its base's.
+    pub skills_inherited: usize,
+    /// `skills: none`: the skills of its base are not its own.
+    pub skills_none: bool,
     pub line: usize,
 }
 
@@ -1932,6 +1980,11 @@ pub enum Expectation {
     /// `expect rule refunds auto`: the last call this rule of the policy
     /// weighed was let through at this level.
     Rule(String, String),
+    /// `expect loaded refunds`: the run loaded this skill, by its program name.
+    Loaded(String),
+    /// `expect read refunds "references/windows.md"`: the run read this file
+    /// of the skill.
+    ReadSkill(String, String),
 }
 
 #[derive(Debug, Clone)]
@@ -2074,6 +2127,8 @@ pub struct File {
     /// Text files brought in by `import "x.md" as name`: a value like any other.
     pub texts: Vec<TextFile>,
     pub agents: Vec<AgentDecl>,
+    /// `skill refunds from "skills/refunds"`.
+    pub skills: Vec<Skill>,
     pub tools: Vec<Endpoint>,
     pub handler_sets: Vec<Endpoint>,
     /// Every handler name a `call` may reach, from all `handlers` blocks.
@@ -2129,6 +2184,9 @@ impl File {
 
     pub fn workflow(&self, name: &str) -> Option<&Workflow> {
         self.workflows.iter().find(|w| w.name == name)
+    }
+    pub fn skill(&self, name: &str) -> Option<&Skill> {
+        self.skills.iter().find(|s| s.name == name)
     }
     pub fn queue(&self, name: &str) -> Option<&QueueDecl> {
         self.queues.iter().find(|q| q.name == name)
@@ -2388,6 +2446,14 @@ impl AgentDecl {
         }
         if !writes(self, "on") {
             self.on_fail = base.on_fail.clone();
+        }
+        // Skills add up: the base's, then this agent's own. `skills: none`
+        // leaves the base's behind.
+        if !self.skills_none {
+            let mut all = base.skills.clone();
+            self.skills_inherited = all.len();
+            all.extend(std::mem::take(&mut self.skills));
+            self.skills = all;
         }
         // A setting given by an input is the base's when this agent wrote
         // that setting no other way.

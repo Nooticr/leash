@@ -51,6 +51,7 @@ pub mod runtime;
 pub mod schedule;
 pub mod serve;
 pub mod serve_local;
+pub mod skills;
 pub mod server_build;
 pub mod stackless;
 pub mod taint;
@@ -686,6 +687,28 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
                 None => {}
             }
         }
+        // The skills it declares: each folder is read now, whole, and is
+        // part of the program from here on.
+        for skill in f.skills {
+            let at = format!("{shown}:{}", skill.line % FILE_SPAN);
+            let mut read = skills::load(
+                &skill.name,
+                &skill.dir,
+                p.parent().unwrap_or(Path::new(".")),
+                &root,
+                &at,
+            )
+            .map_err(|e| vec![e])?;
+            read.line = skill.line;
+            // What the plan's fingerprint reads of it: the name the program
+            // gives it, and each file by its path and its hash.
+            let mut said = format!("skill {}\0", skill.name);
+            for file in &read.files {
+                said.push_str(&format!("{}\0{}\0", file.path, file.sha));
+            }
+            text_sources.push(said);
+            merged.skills.push(read);
+        }
         sources.push(src.clone());
         merged.models.extend(f.models);
         merged.agents.extend(f.agents);
@@ -1042,6 +1065,12 @@ impl Program {
             return Err(vec![format!(
                 "line {}: `import` needs files: load the program from disk",
                 i.line
+            )]);
+        }
+        if let Some(s) = file.skills.first() {
+            return Err(vec![format!(
+                "line {}: `skill` needs files: load the program from disk",
+                s.line
             )]);
         }
         let wrong = name_models(&mut file);
@@ -2465,6 +2494,7 @@ fn leash_files(dir: &Path, out: &mut Vec<PathBuf>) {
             if name.starts_with('.')
                 || matches!(name.as_str(), "target" | "node_modules")
                 || p.join("main.leash").exists()
+                || p.join("SKILL.md").exists()
             {
                 continue;
             }

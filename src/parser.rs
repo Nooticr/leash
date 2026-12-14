@@ -1091,6 +1091,23 @@ impl<'s> Parser<'s> {
                     None
                 };
                 f.imports.push(Import { path, alias, line });
+            } else if self.is_kw("skill")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "from")
+            {
+                // `skill refunds from "skills/refunds"`: a folder with a
+                // SKILL.md, read with the program.
+                let line = self.line();
+                self.bump();
+                let name = self.ident()?;
+                self.bump();
+                let dir = self.string()?;
+                f.skills.push(Skill {
+                    name,
+                    dir,
+                    line,
+                    ..Default::default()
+                });
             } else if self.is_kw("type") {
                 f.types.push(self.type_decl()?);
             } else if self.is_kw("enum") && matches!(self.peek_n(1), Tok::Ident(_)) {
@@ -1839,6 +1856,22 @@ impl<'s> Parser<'s> {
                     }
                 }
                 "thinking" => a.thinking = Some(self.ident()?),
+                // `skills: [refunds, shipping]`, or `skills: none`.
+                "skills" if matches!(self.peek(), Tok::Ident(n) if n == "none") => {
+                    self.bump();
+                    a.skills.clear();
+                    a.skills_none = true;
+                }
+                "skills" if self.is_sym("[") => {
+                    a.skills = self.ident_list()?;
+                    a.skills_none = false;
+                }
+                "skills" => {
+                    return Err(format!(
+                        "line {line}: agent `{}`: `skills` is a list of the skills the program declares: `skills: [refunds, shipping]`, or `skills: none`",
+                        a.name
+                    ))
+                }
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
@@ -1872,13 +1905,13 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `context`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "system",
-                                "thinking", "tool_calls", "tools", "context", "max_tokens", "max_turns", "timeout",
+                                "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
                                 "price", "voice", "size", "language"
                             ]
                             .into_iter()
@@ -2457,6 +2490,16 @@ impl<'s> Parser<'s> {
                 } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Begun(self.ident()?)
+                } else if self.is_kw("loaded") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    Expectation::Loaded(self.ident()?)
+                } else if self.is_kw("read")
+                    && matches!(self.peek_n(1), Tok::Ident(_))
+                    && matches!(self.peek_n(2), Tok::Str(_))
+                {
+                    self.bump();
+                    let skill = self.ident()?;
+                    Expectation::ReadSkill(skill, self.string()?)
                 } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     let name = self.ident()?;

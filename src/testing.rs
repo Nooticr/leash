@@ -809,6 +809,26 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             }
             Expectation::Called(h) if called.contains(h) => None,
             Expectation::Called(h) => Some(format!("handler `{h}` was never called")),
+            Expectation::Loaded(n) | Expectation::ReadSkill(n, _) => {
+                let want = match e {
+                    Expectation::ReadSkill(_, path) => path.as_str(),
+                    _ => "SKILL.md",
+                };
+                let hit = journal.events.iter().any(|ev| {
+                    ev["kind"] == "tool.returned"
+                        && ev["data"]["by"] == "skill"
+                        && ev["data"]["ok"] == true
+                        && ev["data"]["skill"] == n.as_str()
+                        && ev["data"]["file"] == want
+                });
+                if hit {
+                    None
+                } else if matches!(e, Expectation::Loaded(_)) {
+                    Some(format!("skill `{n}` was never loaded"))
+                } else {
+                    Some(format!("`{want}` of skill `{n}` was never read"))
+                }
+            }
             Expectation::Rule(name, level) => {
                 let last = journal
                     .events

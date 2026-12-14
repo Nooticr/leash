@@ -255,6 +255,15 @@ fn declarations(file: &File) -> u32 {
     for t in &file.texts {
         all.push_str(&format!("text {} {:?}\n", t.name, t.content));
     }
+    // Only where there are skills, so a program with none reads as it did:
+    // what each is called, what the agent is told of it and what its files hold.
+    for s in &file.skills {
+        let files: Vec<String> = s.files.iter().map(|f| format!("{}={}", f.path, f.sha)).collect();
+        all.push_str(&format!("skill {} {:?} {:?} {}\n", s.name, s.title, s.description, files.join(",")));
+    }
+    for a in file.agents.iter().filter(|a| !a.skills.is_empty()) {
+        all.push_str(&format!("skills {} {:?}\n", a.name, a.skills));
+    }
     key_of(&[&all])
 }
 

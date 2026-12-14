@@ -142,7 +142,7 @@
           }
         },
         {
-          "match": "\\b(agent|tools|api|handlers)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "match": "\\b(agent|tools|api|handlers|skill)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": {
               "name": "keyword.declaration.struct.leash storage.type.leash"

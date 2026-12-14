@@ -195,6 +195,9 @@ pub fn check(f: &File) -> Vec<String> {
         }
     }
     c.agents();
+    for (line, m) in crate::skills::check(f) {
+        c.err(line, m);
+    }
     c.tests();
     c.schedules();
     c.exposes();
@@ -2447,6 +2450,26 @@ impl<'a> Checker<'a> {
                             Expectation::Called(h) if !self.f.handlers.contains(h) => {
                                 self.err(*line, format!("`expect called {h}`: no such handler"))
                             }
+                            Expectation::Loaded(n) | Expectation::ReadSkill(n, _)
+                                if self.f.skill(n).is_none() =>
+                            {
+                                self.err(
+                                    *line,
+                                    format!(
+                                        "test \"{}\": `expect loaded/read {n}`: no skill `{n}`{}",
+                                        t.name,
+                                        near(n, self.f.skills.iter().map(|s| s.name.as_str()))
+                                    ),
+                                )
+                            }
+                            Expectation::ReadSkill(n, path)
+                                if self.f.skill(n).is_some_and(|s| s.file(path).is_none()) =>
+                            {
+                                self.err(
+                                    *line,
+                                    format!("test \"{}\": `expect read {n} \"{path}\"`: the skill has no such file", t.name),
+                                )
+                            }
                             Expectation::Event(kind, step) => {
                                 self.event_kind(kind, *line);
                                 if let Some(st) = step {
@@ -2499,7 +2522,10 @@ impl<'a> Checker<'a> {
                                     }
                                 }
                             }
-                            Expectation::Outcome(_) | Expectation::Called(_) => {}
+                            Expectation::Outcome(_)
+                            | Expectation::Called(_)
+                            | Expectation::Loaded(_)
+                            | Expectation::ReadSkill(..) => {}
                         }
                     }
                     _ => {}

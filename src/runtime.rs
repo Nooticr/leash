@@ -4195,6 +4195,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if let Some(note) = self.team_note() {
             system.push(note);
         }
+        // What an agent with skills is told of them: each one's name and what
+        // it is for, and nothing more until it loads one.
+        let file: &'a File = self.file;
+        let skills: Vec<&'a Skill> = if agent.no_tools {
+            vec![]
+        } else {
+            agent.skills.iter().filter_map(|n| file.skill(n)).collect()
+        };
+        if !skills.is_empty() {
+            system.push(crate::skills::section(&skills));
+        }
         let system = system.join("\n\n");
         let task_tools = offered_tools(t, agent);
         self.emit(
@@ -4280,6 +4291,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
             };
             tools.push(spec);
+        }
+        if !skills.is_empty() {
+            for (name, description, schema) in crate::skills::tools(&skills) {
+                tools.push(ToolSpec {
+                    name,
+                    description,
+                    schema,
+                });
+            }
         }
         tools.push(ToolSpec {
             name: "submit".into(),
@@ -5012,6 +5032,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut calc_now = false;
             let mut submitted = None;
             for call in &reply.calls {
+                // The engine's own tools for skills: read from the skills the
+                // program holds, never from the disk.
+                if !skills.is_empty() && (call.name == crate::skills::LOAD || call.name == crate::skills::READ) {
+                    if self.halted().is_some() {
+                        return Err(Fault::Cancelled);
+                    }
+                    let result = self.skill_call(&skills, call, a, p, attempt, &mut asked);
+                    certain |= result.is_error;
+                    results.push(result);
+                    continue;
+                }
                 // A small model that has the answer often hands it in under a
                 // name of its own making (`calculator`, `math`, `None`) with
                 // exactly the result's argument. No tool has that name, so it
@@ -5062,6 +5093,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // does have, and the attempt goes on.
                 if self.file.full_tool(&call.name).is_none() {
                     let mut have: Vec<&str> = task_tools.iter().map(String::as_str).collect();
+                    if !skills.is_empty() {
+                        have.push(crate::skills::LOAD);
+                        have.push(crate::skills::READ);
+                    }
                     if owed.is_empty() {
                         have.push("submit");
                     }
@@ -5657,6 +5692,93 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }),
             turns,
         ))
+    }
+
+    /// A call to `load_skill` or `read_skill_file`. On record like any call
+    /// (`tool.called`, `tool.returned`, marked `by: skill` so that no limit,
+    /// gate or audit of the tools that act counts it), with the skill, the
+    /// file and the hash of what was read. A call the journal already holds
+    /// an answer to (the attempt played again after a crash, or a retry) is
+    /// answered from the journal; otherwise from the skills the program holds.
+    /// Nothing here reads a file.
+    fn skill_call(
+        &mut self,
+        skills: &[&Skill],
+        call: &crate::host::ToolCall,
+        a: &str,
+        p: &str,
+        attempt: u32,
+        asked: &mut HashMap<String, u32>,
+    ) -> ToolResult {
+        let full = format!("skill.{}", call.name);
+        let same = format!("{full} {}", canonical(&call.args));
+        let nth = asked.get(&same).copied().unwrap_or(0);
+        let key = call_key(&self.run_id, a, &full, &call.args, nth);
+        self.emit(
+            a,
+            p,
+            "tool.called",
+            attempt,
+            json!({"tool": full, "args": call.args, "key": key, "by": "skill"}),
+        );
+        let began = Instant::now();
+        let held: Option<Value> = self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .find(|e| {
+                    e["kind"] == "tool.returned"
+                        && e["data"]["by"] == "skill"
+                        && e["data"]["key"] == key.as_str()
+                        && e["data"]["ok"] == true
+                        && e["data"]["answer"].is_string()
+                })
+                .map(|e| e["data"].clone())
+        });
+        let answered = match held {
+            Some(d) => Ok(crate::skills::Read {
+                skill: d["skill"].as_str().unwrap_or("").to_string(),
+                file: d["file"].as_str().unwrap_or("").to_string(),
+                sha: d["sha"].as_str().unwrap_or("").to_string(),
+                bytes: d["bytes"].as_u64().unwrap_or(0) as usize,
+                content: d["answer"].as_str().unwrap_or("").to_string(),
+            }),
+            None => crate::skills::answer(skills, &call.name, &call.args),
+        };
+        let ms = began.elapsed().as_millis() as i64;
+        let (content, is_error) = match answered {
+            Ok(read) => {
+                *asked.entry(same).or_insert(0) += 1;
+                self.emit(
+                    a,
+                    p,
+                    "tool.returned",
+                    attempt,
+                    json!({"tool": full, "by": "skill", "ok": true, "key": key, "ms": ms,
+                        "skill": read.skill, "file": read.file, "sha": read.sha, "bytes": read.bytes,
+                        "result": expr::short(&Value::from(read.content.clone()), 400),
+                        "answer": read.content}),
+                );
+                (read.content, false)
+            }
+            Err(m) => {
+                self.emit(
+                    a,
+                    p,
+                    "tool.returned",
+                    attempt,
+                    json!({"tool": full, "by": "skill", "ok": false, "key": key, "ms": ms,
+                        "result": expr::short(&Value::from(m.clone()), 400)}),
+                );
+                (m, true)
+            }
+        };
+        ToolResult {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            content,
+            is_error,
+        }
     }
 
     fn daily_limits(&self) -> bool {

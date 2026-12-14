@@ -101,6 +101,8 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
     }
     w.step("1", &root.name, "workflow.done", 0);
     w.steps(&root.body.steps, "1", "", 0);
+    // What the agents read of their skills is what the program holds.
+    w.audit.problems.extend(crate::skills::audit(file, events));
     // Nothing may be done that the plan does not hold.
     for ev in events {
         let kind = ev["kind"].as_str().unwrap_or("");
