@@ -923,3 +923,88 @@ workflow go() -> Text {{
     let answer = host.tool("crm.find", &json!({"id": "c1"}));
     assert_eq!(answer, Ok(json!("found")));
 }
+
+// ---- secrets, and the address of a handler ----
+
+#[test]
+fn a_secret_is_not_sent_to_a_model_and_nothing_of_it_is_written() {
+    std::env::set_var("DP_TEST_API_KEY", "sk-live-0123456789abcdef");
+    let p = accepted(&flow("policy { deny secrets to model * }"));
+    let host = Spy::new(|_| panic!("the model is not asked"));
+    let j = journal("secret");
+    let out = run(
+        &p,
+        host,
+        &j,
+        json!({"note": "the key is sk-live-0123456789abcdef, use it"}),
+    );
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
+    let d = of_kind(&j, "data.denied");
+    assert_eq!(d[0]["kinds"], json!(["secret"]));
+    let text = std::fs::read_to_string(&j).unwrap();
+    assert!(!text.contains("sk-live-0123456789abcdef"), "a key is never written down");
+}
+
+#[test]
+fn the_address_of_a_handler_is_held_to_the_policy() {
+    std::env::set_var("DP_APP_URL", "https://app.other.example/hooks");
+    let src = format!(
+        "{BASE}\nhandlers app {{ url: DP_APP_URL  use: [on_end] }}\npolicy {{ egress allow [api.crm.example, agent.invalid, pages.other.example, bank.example] }}\n{}",
+        r#"
+workflow go() -> Text {
+  agent: bot
+  access { run: [owner, clerk] }
+  on finalize { call on_end }
+  task work -> said: Text {
+    goal: "x"
+    ensure said.exists
+  }
+  return said
+}"#
+    );
+    // Not on the list: the compiler cannot see the variable, the engine can.
+    let p = accepted(&src.replace("bank.example]", "bank.example, app.other.example]"));
+    let calls = Arc::new(Mutex::new(0));
+    struct H(Arc<Mutex<i32>>, Spy);
+    impl Host for H {
+        fn turn(&mut self, r: &TurnRequest) -> Result<Turn, String> {
+            self.1.turn(r)
+        }
+        fn tool_spec(&mut self, f: &str) -> ToolSpec {
+            open_spec(f)
+        }
+        fn tool(&mut self, f: &str, a: &Value) -> Result<Value, String> {
+            self.1.tool(f, a)
+        }
+        fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+            Some(true)
+        }
+        fn handler(&mut self, _: &Call) -> Result<(), String> {
+            *self.0.lock().unwrap() += 1;
+            Ok(())
+        }
+    }
+    let spy = Spy::new(|_| vec![("submit".into(), json!({"said": "done"}))]);
+    let j = journal("handler");
+    let out = Engine::new(&p, H(calls.clone(), spy))
+        .journal(&j)
+        .run(Some("go"), &json!({}), &json!({}), "clerk")
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(*calls.lock().unwrap(), 1, "the handler is on the list");
+    // Take it off the list: the hook is not delivered, and says why.
+    let p = accepted(&src);
+    let j = journal("handler2");
+    let spy = Spy::new(|_| vec![("submit".into(), json!({"said": "done"}))]);
+    *calls.lock().unwrap() = 0;
+    let out = Engine::new(&p, H(calls.clone(), spy))
+        .journal(&j)
+        .run(Some("go"), &json!({}), &json!({}), "clerk")
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(*calls.lock().unwrap(), 0, "the handler is not reached");
+    assert_eq!(of_kind(&j, "tool.denied")[0]["reason"], "egress");
+    assert!(of_kind(&j, "handler.failed")[0]["reason"].as_str().unwrap().contains("blocked by egress"));
+}

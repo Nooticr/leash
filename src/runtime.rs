@@ -5335,6 +5335,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if self.scoped {
                     again["agent"] = json!(agent.name);
                 }
+                // Counted when it was first taken: not again in the next.
+                sieve.masker.take();
                 self.emit(a, p, "agent.turn", attempt, again);
             } else {
                 let ms = began.elapsed().as_millis() as i64;
