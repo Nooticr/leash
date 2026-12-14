@@ -1,0 +1,4717 @@
+# Syntax reference
+
+This page lists every construct of Leash: what you write, what it means, and
+one small example. Every example on this page is a whole program that
+`leash check` accepts, except those under
+[Common mistakes](#common-mistakes-the-compiler-refuses), which it refuses on
+purpose. Copy one, change it, and run `leash check` on it.
+
+The full rules are in [SPEC.md](https://github.com/nooticr/leash/blob/main/SPEC.md).
+Each entry links to its section there. Where this page and the SPEC differ,
+the compiler is right, and the SPEC is the next place to look.
+
+## Leash in one screen
+
+### A complete program
+
+A support desk. One agent sorts each message. A person approves refunds. A
+test plays the whole run with no model and no key.
+
+```leash
+// A support desk: one agent sorts each message, a person approves refunds.
+
+agent desk {                                   // who does the work
+  provider: local                              // a model served on this machine
+  model:    hub::text::qwen_0_5b               // from the engine's catalogue
+}
+
+use roles { owner }                            // who exists
+
+type Kind = "refund" | "question"              // one of a few words
+type Message { id: Text, body: Text }          // a record
+
+workflow main(inbox: List<Message>) -> Text {
+  agent: desk                                  // does every task below
+  on fail { retry 2  notify owner "A message was left unsorted"  abort }
+
+  replies = for m in inbox {                   // a loop gives a list
+    kind: Kind = task sort {                   // a model's work, typed
+      goal: "Is this a refund request or a question? {m.body}"
+      unchecked: ok                            // a choice: no text to check
+    }
+    reply = if kind == "refund" {              // a branch gives a value
+      ask owner -> ok: Approval { label: "Refund this order?"  show: m.body }
+      yield "{m.id}: refund sent"
+    } else {
+      let answer = task "A short, friendly answer to: {m.body}" {
+        ensure answer.words >= 5    else "a sentence, not a word"
+        ensure answer.words <= 60   else "at most sixty words"
+      }
+      yield "{m.id}: {answer}"
+    }
+    yield reply
+  }
+
+  say "{replies.len} message(s) handled"      // a line for whoever watches
+  return replies.join("\n")
+}
+
+test "a question gets an answer, a refund gets a yes" {
+  run main(inbox: [Message { id: "m1", body: "Where is my parcel?" },
+      Message { id: "m2", body: "Please refund order 7." }]) as owner
+  task sort when m.id == "m1" returns "question"
+  task sort returns "refund"
+  task answer returns "Your parcel left this morning and arrives tomorrow."
+  answer ok with approve
+  expect done
+  expect result.contains("m2: refund sent")
+}
+```
+
+```sh
+leash check desk      # what the compiler refuses
+leash test desk       # play the tests, with no model
+leash run desk inbox='[{"id": "m1", "body": "Where is my parcel?"}]'
+```
+
+What to notice:
+
+- The file reads top to bottom. The order of the text is the order of the run.
+- A `task` is work for a model. Its result has a type, and `ensure` says
+  when it is done. The engine checks; the model does not.
+- `on fail` says who is told when a task gives up. Every failure ends with a
+  person told or asked.
+- `if`, `match` and `for` give values. A block hands its value out with `yield`.
+- A `test` says what each task and each person answers, and plays the real
+  engine on it.
+
+### Every keyword
+
+| Keyword | Meaning | Section |
+|---|---|---|
+| `access` | who may start, watch and answer a workflow | [access](#access) |
+| `add` | put an item in a queue, ready now | [Queue steps](#queue-steps-add-defer-close) |
+| `after` | a hook played after each task or the workflow | [before and after](#before-and-after) |
+| `agent` | declare an agent; `agent:` names the one a workflow uses | [agent](#agent) |
+| `agents` | several agents for one workflow | [Workflow settings](#workflow-settings) |
+| `answer` | a task setting (`answer: [calc]`); a test or eval line | [Task settings](#task-settings), [test](#test) |
+| `anyway` | `note x = v anyway`: write over another run's write | [note](#note) |
+| `api` | a set of tools that are plain HTTP requests | [api](#api) |
+| `approve` | in a policy: a person says yes to each call | [policy](#policy) |
+| `ask` | a question to a person (a step, or an `on fail` action) | [ask](#ask) |
+| `autonomy` | `auto`, `notify` or `ask` before a task runs | [autonomy](#autonomy) |
+| `await` | wait for a workflow begun with `start` | [start and await](#start-and-await) |
+| `before` | a hook played before each task or the workflow | [before and after](#before-and-after) |
+| `budget` | credits and time for one workflow | [Workflow settings](#workflow-settings) |
+| `by` | the agent of one task; the key of a queue or a watch | [Task settings](#task-settings) |
+| `call` | the engine calls a tool itself; a hook calls a handler | [call](#call), [Hook actions](#hook-actions) |
+| `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
+| `close` | end an item of a queue, `done` or `blocked` | [Queue steps](#queue-steps-add-defer-close) |
+| `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
+| `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
+| `emit` | say that a signal happened | [emit](#emit) |
+| `ensure` | a condition the result must meet | [ensure](#ensure) |
+| `enum` | a type that is one of several shapes | [enum](#enum) |
+| `escalate to` | hand a failed task to another agent | [escalate to](#escalate-to) |
+| `eval` | measure how often real models get it right | [eval](#eval) |
+| `expose` | put a workflow at a path of the server | [expose](#expose) |
+| `fail` | stop the workflow, failed, with a reason | [fail](#fail) |
+| `fails` | in a tool contract: how a failure is classed | [fails](#fails) |
+| `fn` | a pure function | [fn](#fn) |
+| `follow` | call a tool again and again until a condition holds | [follow](#follow) |
+| `for` | a loop over a list | [for](#for) |
+| `from` | an agent that starts from another | [from](#from) |
+| `gate` | a condition every matching tool call must meet | [gate](#gate) |
+| `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
+| `handlers` | the application's own hooks, reached by POST | [handlers](#handlers) |
+| `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
+| `impl` | methods of a type | [impl](#impl) |
+| `import` | bring in a file | [import](#import) |
+| `isolated as` | a loop whose items fail alone | [for](#for) |
+| `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
+| `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
+| `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
+| `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
+| `metric` | a figure the team reads and moves | [team](#team) |
+| `note` | write a value kept for the next run | [note](#note) |
+| `notes` | declare the values a workflow keeps between runs | [notes](#notes) |
+| `notify` | tell a role (an action of a hook or `on fail`) | [Hook actions](#hook-actions) |
+| `on fail` | what happens when a task fails | [on fail](#on-fail) |
+| `on error`, `on finalize`, `on cancel` | hooks at the end of a workflow | [on error, on finalize, on cancel](#on-error-on-finalize-on-cancel) |
+| `on event` | a hook on the run's events | [on event](#on-event) |
+| `on ready` | begin a run when a queue has work ready | [on ready](#on-ready) |
+| `on signal` | begin a run when a signal is emitted | [on signal](#on-signal) |
+| `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
+| `policy` | what holds for every run | [policy](#policy) |
+| `post` | set or add to a team metric | [post](#post) |
+| `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
+| `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
+| `queue` | work carried between runs | [queue](#queue) |
+| `repeat` | a loop that ends on a condition | [repeat](#repeat) |
+| `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
+| `retry` | try a failed task again | [Hook actions](#hook-actions) |
+| `return` | what the workflow hands back | [return and yield](#return-and-yield) |
+| `rule` | a named condition | [rule](#rule) |
+| `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
+| `say` | a line for whoever follows the run | [say](#say) |
+| `schedule` | begin a workflow on a clock | [schedule](#schedule) |
+| `signal` | something that can happen, with a type | [signal](#signal) |
+| `spawn` | begin a separate run and go on | [spawn](#spawn) |
+| `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
+| `task` | work done by an agent | [task](#task) |
+| `team` | goal, metrics and targets shared by the workflows | [team](#team) |
+| `test` | play a run with scripted agents and people | [test](#test) |
+| `tool` | a tool contract inside `tools` or `api` | [Tool contracts](#tool-contracts) |
+| `tools` | a tool server, or programs of the machine; a task's allowlist | [tools](#tools), [Programs of the machine](#programs-of-the-machine) |
+| `trait` | what several types can do | [trait](#trait) |
+| `type` | a record, or one of a few words | [type](#type), [Choice types](#choice-types) |
+| `untrusted` | text written by someone outside the program | [untrusted, acts and reads](#untrusted-acts-and-reads) |
+| `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
+| `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
+| `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
+| `workflow` | a container of steps with a typed result | [workflow](#workflow) |
+| `yield` | the value a block hands out | [return and yield](#return-and-yield) |
+
+## How to read this page
+
+Each construct has:
+
+- a **form**: what you write. `<name>` is a place you fill in. `[ ... ]`
+  is a part you may leave out. `...` means more of the same.
+- **Meaning**: what the engine does, and what the compiler refuses.
+- **Example**: a whole program. `leash check` accepts every one of them.
+- a link to the SPEC section with the full rules.
+
+Two words recur:
+
+- A **role** is a kind of person (`owner`, `ops`). Roles are declared with
+  `use roles { ... }`. People are told, asked and allowed things by role.
+- A **step** is one line of a workflow's plan: a `task`, a `call`, a `let`,
+  an `ask` and so on. Steps run in the order they are written.
+
+Most examples use a model from the engine's catalogue,
+`hub::text::qwen_0_5b`: it needs no key. `leash check` does not call any
+model.
+
+## Files and names
+
+### Programs and files
+
+```leash
+// <dir>/main.leash, and any other <file>.leash under <dir>
+```
+
+**Meaning.** A program is a directory with an entry file, `main.leash`.
+Every `.leash` file under that directory is part of the program, imported or
+not. A folder with a `main.leash` of its own is another program and is not
+read. Hidden folders, `target` and `node_modules` are not read either.
+`leash check <dir>` or `leash check <dir>/main.leash` checks the whole
+directory.
+
+The top of a file holds declarations only: `agent`, `type`, `workflow`,
+`policy` and the rest. Steps live inside workflows. There are no global
+variables or constants: at the top of a file `let` only names a model. A
+fixed value shared by several workflows is an `fn` with no inputs:
+`fn vat_percent() -> Int = 20`.
+
+**Example.**
+
+```leash
+workflow main(name: Text = "world") -> Text {
+  let greeting = "Hello, {name}!"
+  say greeting
+  return greeting
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### Comments
+
+```leash
+// a comment for people, to the end of the line
+/// a field's description, told to the model that fills the field in
+```
+
+**Meaning.** `//` starts a comment that runs to the end of the line. There is
+no block comment. `///` before a field of a `type`, or after it on its line,
+describes the field: the model that fills in that type is told it. See
+[Field descriptions](#field-descriptions).
+
+**Example.**
+
+```leash
+// The program's notes for people.
+type Line {
+  item: Text,         /// its code when it has one, like BX-40
+  /// digits, a dot and two decimals: "1250.50"
+  unit_price: Text
+}
+
+main {
+  say "nothing to do"   // a line for whoever runs it
+}
+```
+
+[SPEC §5, What a field is for](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-field-is-for-)
+
+### Names and reserved words
+
+**Meaning.** A name is letters, digits and `_`, and starts with a letter or
+`_`. Any alphabet works (`rédacteur`). Types, enum shapes and traits start
+with a capital by convention, and an `fn` must start with a small letter.
+
+These words are the language's and are never names:
+
+`workflow` `task` `agent` `type` `enum` `fn` `rule` `tools` `api`
+`handlers` `signal` `policy` `team` `test` `use` `import` `public`
+`private` `let` `run` `call` `ask` `say` `wait` `fail` `ensure` `return`
+`yield` `if` `else` `match` `for` `in` `parallel` `repeat` `until` `start`
+`await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
+`abort` `escalate` `goal` `by` `check` `judge` `none` `true` `false`
+`Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
+`impl` `self` `Self` `result` `main` `not` `and`.
+
+Other words mean something in one place only (`to`, `note`, `notes`,
+`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `limit`, `then`,
+`returns`, `label`, `system` …) and are plain names anywhere else.
+
+Some names are given by the engine: `today` and `started` (the day and the
+moment the run began), `round` inside a `repeat`, `case` and `result` in an
+eval, `worked_out` in a task's checks, and `failure`, `source`,
+`failed_tool`, `failure_status`, `failure_reason` in an `on fail` message.
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### Modules, public and private
+
+```leash
+public <declaration>
+private <declaration>
+<module>::<path>::<name>
+```
+
+**Meaning.** A file at the top of the program's directory shares the
+program's top namespace. A file in a folder is a module named by its path:
+`workflows/email.leash` is `workflows::email`. A name is looked for in its
+own module, then in each folder above, up to the top. Anything else is
+reached by its path: `workflows::email::welcome_mail`.
+
+What a module declares is seen by that module and the modules below it.
+`public` before a `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`,
+`trait`, `tools`, `api`, `signal`, `handlers` or a model's `let` lets any
+module reach it by its path. `private` says the default aloud. What the top
+of the program declares is seen everywhere. An `impl` is neither: a method
+goes wherever its type goes.
+
+From the command line and the server, only a workflow at the top of the
+program, or a `public` one of a module, can be started.
+
+**Example.**
+
+```leash
+public workflow welcome_mail(name: Text) -> Text {
+  return "Welcome, {name}."
+}
+
+private rule polite(t: Text) = t.words >= 1
+
+main {
+  run welcome_mail("Ana") -> mail
+  return mail
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### import
+
+```leash
+import "<file>.leash"
+import "<file>" as <name>
+import "<file>" as <name>(<input>: <type>, ...)
+```
+
+**Meaning.** A `.leash` file under the program's directory is read without
+an import; `import "x.leash"` still works. `import "x.md" as name` brings in
+the text of any file under a name. It is a value like any other: an agent's
+`system: name`, or `{name}` inside a text. The file is taken as it is.
+
+With inputs, the file is a template: inside it, `{input}` is one of the
+inputs, and `\{` writes a brace. The compiler refuses an input the file never
+reads, and a name the file reads that is not an input. `name(a, b)` is then a
+text, written wherever a text goes.
+
+An import stays inside the program's directory.
+
+**Example.** With `prompts/welcome.md` holding:
+
+```text
+Write one warm sentence to {name}, who just joined {company}.
+```
+
+```leash
+import "prompts/welcome.md" as welcome(name: Text, company: Text)
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana", company: Text = "Atelier Nord") {
+  agent: writer
+  note: Text = task greet {
+    goal: welcome(name, company)
+    ensure note.contains(name)   else "the sentence names the person"
+  }
+  return note
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+## Values and expressions
+
+Expressions are pure and small: they compute, they never call a model or a
+tool (except `check` and `judge`, which live only in `ensure`). Anything
+heavier is a task or a tool.
+
+### Literals
+
+```leash
+42   -7                         // Int: whole numbers only
+"text with {value} inside"      // Text
+"""
+  several lines
+  """                           // Text of several lines
+true   false                    // Bool
+none                            // no value, for an optional type
+[1, 2, 3]                       // List
+{ name: "Ana", size: 3 }        // a record with no declared type
+Lead { name: "Ana", size: 3 }   // a value of the type Lead
+(lead, 3)                       // a tuple
+30s  5m  2h  3d                 // a duration, where a step takes one
+```
+
+**Meaning.**
+
+- Numbers are whole (`Int`, 64 bits). `7 / 2` is `3`. There are no
+  decimals: hold an amount in cents. A decimal like `2.50` is refused in
+  code; it appears only in an agent's `price` and a policy's money limit.
+- A record is written `Type { field: value, ... }`. A field named alone
+  takes the value of the name: `{ name }` is `{ name: name }`.
+  `{ ...other, field: v }` copies every field of `other`, then sets more. A
+  field may be named in quotes, as JSON names it: `{ "for": "applicants" }`.
+- Commas between list items and record fields are optional. Write them when
+  items share a line.
+- A tuple holds two values or more, each of its own type.
+- Durations are a whole number and a unit: `s`, `m`, `h`, `d`.
+
+**Example.**
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let n = 42
+  let ok = n > 10 && true
+  let names = ["Ana", "Louis"]
+  let lead = Lead { name: "Nord", size: 40 }
+  let bigger = Lead { ...lead, size: 50 }
+  let loose = { name: "Sud", count: n }
+  let pair = (lead, 3)
+  say "{n} {ok} {names.len} {bigger.size} {loose.count} {pair.1}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Text and interpolation
+
+```leash
+"... {<expression>} ..."
+"\{ a brace \}"
+```
+
+**Meaning.** In a text, `{...}` holds any expression, and its value is
+written in. `\{` and `\}` write braces. A brace that cannot start a value is
+a plain brace: one at the end, one before `}` (`"{}"`), one before a JSON key
+(`"{\"n\": {n}}"`). A value inside braces may hold a text of its own, on the
+same line: `"{note ?? "none given"}"`. `\n` is a new line, `\"` a quote.
+
+A value that may be `none` shows as `none`. An agent shows as its name.
+
+**Example.**
+
+```leash
+main(name: Text = "Ana", note: Text? = none) {
+  let n = 3
+  say "Hello, {name.upper}! You have {n * 2} messages."
+  say "Note: {note ?? "none given"}"
+  say "JSON: {\"name\": \"{name}\"} and a brace: \{"
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program), [SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Text of several lines
+
+```leash
+"""
+  <line>
+  <line>
+  """
+```
+
+**Meaning.** A text between three quotes. The line the opening quotes end
+and the line the closing quotes stand on are not part of it, nor is the
+margin its lines share. So it is indented with the code around it. A single
+`"` inside is part of the text, and `{name}` inserts a value. A text opened
+with three quotes and not closed with three is refused.
+
+**Example.**
+
+```leash
+main(notes: List<Text> = ["sales up", "one outage"]) {
+  let prompt = """
+    A report with exactly these headings, each written `## Title`:
+    Summary, Risks, Next steps.
+
+    Notes:
+    {notes.join("\n")}
+    """
+  say prompt
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### Operators
+
+| Operators, from loosest to tightest | Meaning |
+|---|---|
+| `a \|\| b` | or |
+| `a && b` | and |
+| `==  !=  <  <=  >  >=` | compare (one per expression: `a < b < c` is refused) |
+| `a ?? b` | `a`, or `b` when `a` is none |
+| `+  -` | add, subtract; `+` also joins two texts or two lists |
+| `*  /  %` | multiply, whole division, remainder |
+| `!x`  `-x` | not, minus |
+| `x.f`  `x?.f`  `x.m(...)`  `x.0` | field, field if there, method, tuple part |
+
+**Meaning.** `==` and `!=` work on any two values of one type, records and
+lists included. Comparing a number with a text is refused. Use brackets to
+group: `(a + b) * c`. `!`, `&&` and `||` take `Bool` only; the words `not`
+and `and` are reserved but are not operators.
+
+**Example.**
+
+```leash
+main(a: Int = 7, b: Int = 2, note: Text? = none) {
+  let whole = a / b               // 3
+  let rest = a % b                // 1
+  let both = a > b && !(a == 0)
+  let words = ["a"] + ["b", "c"]
+  let size = note?.len ?? 0
+  say "{whole} {rest} {both} {words.len} {size} {"ab" + "cd"}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Optional values
+
+```leash
+<value> ?? <fallback>
+<value>?.<field>
+<value>?.<method>(...)
+<value> == none
+<value> != none
+```
+
+**Meaning.** A type followed by `?` (`Text?`) is that type or `none`. The
+compiler keeps the two apart: what may be none cannot be read as if it were
+there (`.len`, `+`, `>`, or passing it where the plain type is wanted).
+
+- `x ?? y` gives `y` when `x` is none.
+- `x?.f` reads a field or calls a method when `x` is there, and gives none
+  when it is not.
+- After `if x != none { ... }`, `ensure x != none`,
+  `if x == none { fail "..." }`, or to the right of `x != none &&`, the compiler knows `x` is
+  there and it reads as the plain type.
+- `.first`, `.last`, `.sum`, `.int` give none on an empty list or a text with
+  no number: follow them with `??` or `.or(...)`.
+
+Refused: `??`, `?.` or `== none` on what is never none; `T??`;
+`Approval?`.
+
+**Example.**
+
+```leash
+type Lead { company: Text, note: Text? }
+
+main {
+  let lead = Lead { company: "Nord" }        // note is none
+  let size = lead.note?.len ?? 0
+  let shown = lead.note ?? "nothing said"
+  if lead.note != none {
+    say "the note has {lead.note.len} characters"
+  }
+  say "{size} {shown}"
+}
+```
+
+[SPEC §5, A value that may not be there](https://github.com/nooticr/leash/blob/main/SPEC.md#a-value-that-may-not-be-there-t)
+
+### Lambdas
+
+```leash
+<list>.<method>(<name> => <expression>)
+<list>.<method>((<a>, <b>) => <expression>)
+<list>.<method>(<name> => { let <x> = ...  <value> })
+```
+
+**Meaning.** A lambda is written only as the argument of a list method
+(`map`, `filter`, `all`, `sort_by` …). `(a, b) => ...` takes a tuple apart.
+A lambda's body may be a block: its `let`s, then the value on the last line.
+Braces that hold fields (`x => { x, double: x * 2 }`) are a record, not a
+block. A program's own methods do not take lambdas.
+
+**Example.**
+
+```leash
+type Line { qty: Int, unit_cents: Int }
+
+main {
+  let lines = [Line { qty: 2, unit_cents: 150 }, Line { qty: 1, unit_cents: 999 }]
+  let totals = lines.map(l => { let cents = l.qty * l.unit_cents  cents.to_money })
+  let ranked = [("Nord", 40), ("Sud", 3)].map((name, size) => "{name}: {size}")
+  say "{totals.join(", ")} / {ranked.join(", ")}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### if and match as values
+
+```leash
+if <condition> { <value> } else { <value> }
+if <condition> { <value> } else if <condition> { <value> } else { <value> }
+match <value> {
+  <pattern> => <value>
+  <pattern> if <condition> => <value>
+}
+```
+
+**Meaning.** Wherever a value goes, `if` gives one of two values and `match`
+one of several. An `if` that gives a value has an `else`, and both sides have
+one type. A branch may start with `let`s of its own. A `match` must cover
+every value: every choice of a choice type, every shape of an enum, `true`
+and `false`, `none` for an optional. For numbers and free text, end with
+`_ => ...`. Arms go one to a line; on one line, separate them with `,`.
+
+When a branch holds steps (a `task`, an `ask` …), it is a step instead: see
+[if](#if) and [match](#match).
+
+**Example.**
+
+```leash
+type Kind = "billing" | "bug" | "question"
+
+main(total: Int = 12, kind: Kind = "bug") {
+  let tone = if total > 10 { "formal" } else { "warm" }
+  let cost = match kind {
+    "billing" => 10
+    "bug" | "question" => 5
+  }
+  let size = match total {
+    0 => "none"
+    n if n < 10 => "few"
+    _ => "many"
+  }
+  say "{tone} {cost} {size}"
+}
+```
+
+[SPEC §5, if and match give a value](https://github.com/nooticr/leash/blob/main/SPEC.md#if-and-match-give-a-value)
+
+### Patterns
+
+| Pattern | Takes |
+|---|---|
+| `"bug"`, `3`, `-1`, `true`, `none` | that value |
+| `Sent(to, at)` | that enum shape; its parts in order, each a pattern again |
+| `Sent(to: who)` | that shape; the named parts, the others left alone |
+| `(0, name)` | a tuple; each part a pattern again |
+| `name` | anything, and calls it `name` in the arm |
+| `_` | anything, and names nothing |
+| `a \| b` | what either takes; both give the same names |
+| `<pattern> if <condition>` | the pattern, when the condition holds |
+
+**Meaning.** The first arm that takes the value is played. An arm with an
+`if` does not count as covering anything. An arm that no value can reach is
+refused, and so is a `match` that leaves a value out (the refusal names it).
+
+**Example.**
+
+```leash
+enum Outcome {
+  Sent(to: Text, at: Int)
+  Bounced(reason: Text)
+  Skipped
+}
+
+main {
+  let out = Sent(to: "ana", at: 12)
+  let label = match out {
+    Sent(to, at) if at > 10 => "late to {to}"
+    Sent(to, _)             => "to {to}"
+    Bounced(reason: why)    => "bounced: {why}"
+    Skipped                 => "skipped"
+  }
+  let pair = match (true, false) {
+    (true, _)      => "first"
+    (false, true)  => "second"
+    (false, false) => "neither"
+  }
+  say "{label} {pair}"
+}
+```
+
+[SPEC §5, if and match give a value](https://github.com/nooticr/leash/blob/main/SPEC.md#if-and-match-give-a-value)
+
+### Built-in functions
+
+| Function | Gives |
+|---|---|
+| `range(a, b)` | `List<Int>`: the numbers `a` to `b` |
+| `min(a, b)`, `max(a, b)`, `abs(n)`, `pow(n, e)` | `Int` |
+| `div_round(a, b)` | `Int`: `a / b` to the nearest, a half away from zero |
+| `scaled(text, places)` | `Int?`: the number a text writes, times ten to the places (`scaled("1 060,00 €", 2)` is `106000`) |
+| `decimal(n, places)`, `grouped(n, places)` | `Text`: `decimal(106050, 2)` is `"1060.50"`, `grouped(106050, 2)` is `"1,060.50"` |
+| `add_days(date, n)`, `days_between(a, b)`, `weekday(date)` | on dates written `YYYY-MM-DD` |
+| `date_in(text)` | `Text?`: the first date a text writes, as `YYYY-MM-DD` |
+| `padded(n, width)` | `Text`: `padded(7, 3)` is `"007"` |
+| `json(value)` | `Text`: the value as JSON |
+| `json_at(text, path)` | `Text?`: what a JSON text holds at a dotted path |
+| `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>` |
+| `labelled(text, label)` | `Text?`: what follows `Label:` on the first line that starts with it |
+| `read(path)` | `Text`: a file of the program's directory (text, PDF or `.docx`) |
+| `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool` |
+| `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
+| `Type.from_json(text)` | `Type`: a JSON text held to the type |
+| `previous(name)` | inside a loop: see [previous and round](#previous-and-round) |
+| `today`, `started` | the day (`YYYY-MM-DD`) and the moment the run began |
+
+**Meaning.** A program's own `fn` of the same name comes first, except for
+`range`, `min` and `max`, which cannot be taken.
+
+**Example.**
+
+```leash
+type Row { name: Text, cents: Int }
+
+main {
+  let total = div_round(5, 2)                          // 3
+  let cents = scaled("£1,340.00", 2) ?? 0              // 134000
+  let shown = grouped(cents, 2)                        // "1,340.00"
+  let due = add_days("2027-03-30", 15)                 // "2027-04-14"
+  let rows = Row.from_csv("name,cents\nNord,1200\nSud,800")
+  say "{total} {shown} {due} {weekday(due)} {rows.len} {range(1, 5).sum} {today}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Methods on Text
+
+A method with nothing to give may be written with or without `()`:
+`t.is_empty` or `t.is_empty()`. Methods chain: `name.trim.lower.words`.
+
+| Method | Gives |
+|---|---|
+| `.len`, `.words` | `Int`: characters, words |
+| `.lower`, `.upper`, `.trim`, `.trim_start`, `.trim_end` | `Text` |
+| `.contains(x)`, `.starts_with(x)`, `.ends_with(x)` | `Bool` |
+| `.split(sep)`, `.lines`, `.to_words`, `.to_chars` | `List<Text>` |
+| `.replace(a, b)`, `.without(chars)`, `.repeat(n)`, `.digits` | `Text` |
+| `.first_words(n)` | `Text`: the first `n` words |
+| `.strip_prefix(p)`, `.strip_suffix(s)`, `.labelled(label)` | `Text?` |
+| `.find(t)`, `.count_of(t)` | `Int?` (from 1), `Int` |
+| `.int`, `.to_int`, `.to_cents`, `.to_scaled(places)` | `Int?`: the number it writes |
+| `.numbers` | `List<Text>`: the numbers it holds, as values (`"24,200.00"` holds `"24200"`) |
+| `.to_date` | `Text?`: the first date it writes, as `YYYY-MM-DD` |
+| `.currencies` | `List<Text>`: currency codes it mentions |
+| `.host` | `Text`: the host of an address |
+| `.is_empty`, `.is_blank`, `.is_digits`, `.is_int`, `.is_number`, `.is_decimal(places)` | `Bool` |
+| `.is_date`, `.is_email`, `.is_url`, `.is_upper`, `.is_lower`, `.is_iban` | `Bool` |
+| `.to_iban`, `.iban_country`, `.iban_printed` | IBANs |
+| `.add_days(n)`, `.days_until(other)`, `.weekday` | on a date `YYYY-MM-DD` |
+| `.to_upper`, `.to_lower` | `Text` |
+| `.paragraphs`, `.headings`, `.section(title)`, `.pieces(n)` | see [Large texts](#large-texts) |
+
+**Example.**
+
+```leash
+main(raw: Text = "  Invoice 2027-03-08: EUR 1,060.50 ") {
+  let t = raw.trim
+  let n = t.words
+  let amount = t.to_cents ?? 0
+  let due = t.to_date?.add_days(30) ?? "?"
+  let shout = t.upper.replace("INVOICE", "BILL")
+  say "{n} words, {amount} cents, due {due}: {shout} {t.contains("EUR")}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Methods on Int
+
+| Method | Gives |
+|---|---|
+| `.is_zero`, `.is_positive`, `.is_negative`, `.is_even`, `.is_odd` | `Bool` |
+| `.abs`, `.signum`, `.pow(e)`, `.div_round(b)`, `.min(b)`, `.max(b)`, `.clamp(lo, hi)` | `Int` |
+| `.to_decimal(places)`, `.to_grouped(places)` | `Text`: `106050.to_grouped(2)` is `"1,060.50"` |
+| `.to_money` | `Text`: cents written `"4,920.09"` |
+| `.padded(width)` | `Text` with zeros in front |
+
+**Example.**
+
+```leash
+main(cents: Int = 492009) {
+  let shown = cents.to_money                  // "4,920.09"
+  let capped = cents.clamp(0, 100000)
+  say "{shown} {capped} {cents.is_odd} {7.padded(3)}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Methods on lists
+
+Lists count from 1: `.at(1)` is the first item.
+
+| Method | Gives |
+|---|---|
+| `.len`, `.is_empty` | `Int`, `Bool` |
+| `.first`, `.last`, `.at(n)` | the item; on an empty list `.first` and `.last` give no value, so follow them with `??` or `.or(…)` |
+| `.sum`, `.min`, `.max` | of a `List<Int>`, `Int?` |
+| `.contains(x)` | `Bool` |
+| `.all(x => …)`, `.any(x => …)` | `Bool` |
+| `.filter(x => …)`, `.map(x => …)`, `.flat_map(x => […])`, `.filter_map(x => …)` | `List` |
+| `.count(x => …)`, `.sum_by(x => …)` | `Int` |
+| `.find(x => …)`, `.position(x => …)` | the first item that holds, or none; its place from 1 |
+| `.max_by(x => …)`, `.min_by(x => …)` | the item that gives the most, the least |
+| `.sort`, `.sort_by(x => …)`, `.reverse`, `.unique`, `.unique_by(x => …)` | `List` |
+| `.take(n)`, `.skip(n)`, `.take_while(x => …)`, `.skip_while(x => …)` | `List` |
+| `.group_by(x => key)` | `List<(K, List<T>)>`, in the order keys come |
+| `.partition(x => …)` | `(kept, left)` |
+| `.enumerate` | `List<(Int, T)>`, counted from 1 |
+| `.zip(other)`, `.flatten`, `.chunks(n)` | `List` |
+| `.join(sep)` | `Text` |
+| `a + b` | the two lists end to end |
+
+**Example.**
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let leads = [Lead { name: "Nord", size: 40 }, Lead { name: "Sud", size: 3 }]
+  let big = leads.filter(l => l.size > 10).map(l => l.name)
+  let biggest = leads.max_by(l => l.size)?.name ?? "nobody"
+  let (small, large) = leads.partition(l => l.size < 10)
+  for (i, l) in leads.enumerate {
+    say "{i}. {l.name}"
+  }
+  say "{big.join(", ")} {biggest} {small.len} {large.len} {leads.sum_by(l => l.size)}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Methods on any value
+
+| Method | Gives |
+|---|---|
+| `.exists` | `Bool`: the value is there and not empty |
+| `.or(other)` | the value, or `other` when there is none |
+| `.to_text` | `Text` |
+| `.to_json` | `Text`: the value as JSON |
+| `.vouch("<why>")` | the value itself, now trusted (see [untrusted, acts and reads](#untrusted-acts-and-reads)) |
+| `.is` | on an enum value: the name of its shape |
+
+**Example.**
+
+```leash
+main(numbers: List<Int> = []) {
+  let total = numbers.sum.or(0)
+  let doc = { state: "done", total: total }
+  say "{numbers.exists} {total.to_text} {doc.to_json}"
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### Large texts
+
+| Written | Gives |
+|---|---|
+| `text.pieces(n)` | the text in pieces of at most `n` words, cut between paragraphs where it can |
+| `text.paragraphs` | what blank lines set apart |
+| `text.headings` | the titles of its Markdown headings, in order |
+| `text.section("Risks")` | what stands under that heading; `""` when there is none |
+
+**Meaning.** A long text to read is read in pieces, side by side, and a last
+task reads what they gave. A long text to write is held by its parts: its
+headings and sections are values a check can read.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(doc: Text = "First part.\n\nSecond part.") {
+  agent: writer
+  let notes = for piece in doc.pieces(800) parallel 4 {
+    let note = task "The three facts that matter most in this passage, one a line:\n{piece}" {
+      ensure note.lines.len <= 5   else "at most five lines"
+    }
+    yield note
+  }
+  let report = task "A report with the headings Summary and Risks, from:\n{notes.join("\n")}" {
+    ensure report.headings == ["Summary", "Risks"]   else "the two headings, in that order"
+    ensure report.section("Risks").words >= 20       else "the risks, in twenty words or more"
+  }
+  return report
+}
+```
+
+[SPEC §6, Large texts](https://github.com/nooticr/leash/blob/main/SPEC.md#large-texts)
+
+## Types
+
+### Built-in types
+
+| Type | Holds |
+|---|---|
+| `Text` | a text |
+| `Int` | a whole number, 64 bits |
+| `Bool` | `true` or `false` |
+| `Url` | an address; reads as a text, `.host` gives its host |
+| `Audio`, `Image` | a recording, a picture: the path of a file (`.wav`, `.png` …) |
+| `List<T>` | a list of `T` |
+| `Approval` | a person's yes or no, from an `ask` |
+| `Agent` | an agent with what it was given |
+| `T?` | a `T`, or `none` |
+| `(A, B)` | a tuple |
+
+**Meaning.** Types are checked before anything runs: a field that does not
+exist, a number compared with a text, an `ensure` that is not true or false,
+a record built with a field missing. Where a type cannot be known before the
+run (a context value, an answer of a tool with no contract), the run
+decides.
+
+**Example.**
+
+```leash
+main(site: Url = "https://nord.example/about", count: Int = 2, sure: Bool = true) {
+  let tags: List<Text> = ["a", "b"]
+  let maybe: Text? = none
+  say "{site.host} {count} {sure} {tags.len} {maybe ?? "-"}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### type
+
+```leash
+type <Name> { <field>: <type>, <field>: <type>? , ... }
+type <Name><<T>> { <field>: <type>, ... }
+```
+
+**Meaning.** A record type. Each field has a type; a field whose type ends
+in `?` may be left out when a value is built, and is then `none`. Fields are
+read with `.`. A field read that does not exist is refused with the fields
+the type has. A type may hold itself (a list of itself, an optional of
+itself), as long as a value can end.
+
+**Example.**
+
+```leash
+type Lead { company: Text, size: Int, note: Text? }
+type Folder { name: Text, inside: List<Folder> }
+
+main {
+  let lead = Lead { company: "Nord", size: 40 }
+  let root = Folder { name: "/", inside: [Folder { name: "docs", inside: [] }] }
+  say "{lead.company} {root.inside.len}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### Choice types
+
+```leash
+type <Name> = "<word>" | "<word>" | ...
+```
+
+**Meaning.** A text that is one of a few words and nothing else. A model's
+result, an input or a tool answer with another word is of the wrong type. It
+reads as a text everywhere (`kind.upper`). The compiler knows the choices:
+`kind == "bugg"` is refused. Any other text becomes one of the choices only
+through a task, an `ask`, a tool contract, an input, or a `let` that says the
+type, which fails the run there if the text is none of them.
+
+**Example.**
+
+```leash
+type Kind = "billing" | "bug" | "question"
+type Ticket { id: Text, kind: Kind, urgent: Bool }
+
+main(category: Text = "bug") {
+  let kind: Kind = category        // fails the run here if it is not one
+  let t = Ticket { id: "T-1", kind: kind, urgent: kind == "bug" }
+  say "{t.id} is about {t.kind.upper}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### Tuples
+
+```leash
+(<value>, <value>, ...)
+let (<name>, <name>) = <tuple>
+<tuple>.0
+```
+
+**Meaning.** Two values or more side by side, each of its own type, with no
+names: `(Lead, Int)`. Read a part by its place from 0 (`.0`, `.1`), or take
+the tuple apart with `let (a, b) = …`, `for (a, b) in …`, a lambda
+`(a, b) => …`, or a `match` arm. `_` skips a part. An agent is not kept in a
+tuple.
+
+**Example.**
+
+```leash
+fn split_name(full: Text) -> (Text, Int) = (full.split(" ").first ?? full, full.words)
+
+main {
+  let (first, count) = split_name("Ana Lopez")
+  let pair = ("Nord", 40)
+  for (name, size) in [pair, ("Sud", 3)] {
+    say "{name}: {size}"
+  }
+  say "{first} {count} {pair.0}"
+}
+```
+
+[SPEC §5, Several values side by side](https://github.com/nooticr/leash/blob/main/SPEC.md#several-values-side-by-side-a-tuple)
+
+### enum
+
+```leash
+enum <Name> {
+  <Shape>(<part>: <type>, ...)
+  <Shape>
+}
+```
+
+**Meaning.** One of several shapes; each shape carries its own parts. A value
+is the shape's name with its parts in order or by name: `Sent("ana", 12)`,
+`Sent(to: "ana", at: 12)`, `Skipped`. `Outcome::Sent(...)` is the same. Shape
+names start with a capital and are unique in the program. Parts are read
+through a `match`, never with `.`; `.is` gives the shape's name as text.
+Outside the program (JSON) a value is
+`{"is": "Sent", "to": "ana", "at": 12}`. An enum may take types (`enum Result<T, E>`) and hold itself.
+
+**Example.**
+
+```leash
+enum Outcome {
+  Sent(to: Text, at: Int)
+  Bounced(reason: Text, retry: Bool?)
+  Skipped
+}
+
+main {
+  let out = Bounced(reason: "full mailbox")
+  let said = match out {
+    Sent(to, _)    => "sent to {to}"
+    Bounced(r, _)  => "bounced: {r}"
+    Skipped        => "skipped"
+  }
+  say "{out.is}: {said}"
+}
+```
+
+[SPEC §5, One of several shapes](https://github.com/nooticr/leash/blob/main/SPEC.md#one-of-several-shapes-enum)
+
+### Generics
+
+```leash
+type <Name><T> { ... }
+enum <Name><T, E> { ... }
+fn <name><T>(<input>: T) -> <type> = ...
+fn <name><T: <Trait> + <Trait>>(<input>: T) -> <type> = ...
+```
+
+**Meaning.** A `type`, an `enum` and an `fn` may take types, named between `<`
+and `>`. `Page<Lead>` is a type; `Page` alone is not, and is refused where a
+type is written. Which types is worked out from the values. Inside an `fn`,
+nothing is known of a `T` (no `.name`, no `+`) unless the `fn` asks for a
+trait: `<T: Describe>`.
+
+**Example.**
+
+```leash
+type Page<T> { items: List<T>, next: Text? }
+enum Result<T, E> { Ok(value: T)  Err(error: E) }
+
+fn first<T>(xs: List<T>) -> T? = if xs.len > 0 { xs.first } else { none }
+fn half(n: Int) -> Result<Int, Text> = if n % 2 == 0 { Ok(n / 2) } else { Err("odd") }
+
+main {
+  let page = Page { items: ["a", "b"] }                 // a Page<Text>
+  let shown = match half(7) {
+    Ok(v)    => "{v}"
+    Err(why) => why
+  }
+  say "{first(page.items) ?? "-"} {shown}"
+}
+```
+
+[SPEC §5, A type that takes a type](https://github.com/nooticr/leash/blob/main/SPEC.md#a-type-that-takes-a-type-paget)
+
+### Field descriptions
+
+```leash
+type <Name> {
+  <field>: <type>,   /// <what it holds>
+  /// <what it holds>
+  <field>: <type>
+}
+```
+
+**Meaning.** A `///` comment says what a field holds. It is told to every
+model that hands in that type, beside the field, so a goal need not list the
+fields again. `//` is for people and is told to no one.
+
+**Example.**
+
+```leash
+agent reader { provider: local  model: hub::text::qwen_0_5b }
+
+type Invoice {
+  number: Text,     /// as printed, like F-2027-001
+  /// the total in cents, a whole number
+  total_cents: Int
+}
+
+main(text: Text = "Invoice F-2027-001, total 1,060.50") {
+  agent: reader
+  invoice: Invoice = task read {
+    goal: "Read this invoice: {text}"
+    ensure invoice.total_cents > 0
+    ensure text.contains(invoice.number)   else "the number as the invoice prints it"
+  }
+  return invoice.number
+}
+```
+
+[SPEC §5, What a field is for](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-field-is-for-)
+
+### fn
+
+```leash
+fn <name>(<input>: <type> [= <default>], ...) -> <type> {
+  let <name> = <value>
+  ...
+  <value>
+}
+fn <name>(<input>: <type>, ...) -> <type> = <value>
+```
+
+**Meaning.** A pure function, written at the top of a file and called
+wherever a value goes. It reads only its inputs: no workflow values, no tool,
+no model, no person. The same inputs give the same value, so nothing is
+recorded for it. Inputs are given in order or by name; one with a default
+may be left out. It may call itself; a call in tail position costs no depth.
+Its name starts with a small letter. Refused: reading anything but its
+inputs, giving another type than it says.
+
+**Example.**
+
+```leash
+type Kind = "billing" | "bug" | "question"
+
+fn price(kind: Kind, count: Int = 1) -> Int {
+  let each = match kind {
+    "billing" => 10
+    "bug" | "question" => 5
+  }
+  each * count
+}
+
+fn fact(n: Int) -> Int = if n <= 1 { 1 } else { n * fact(n - 1) }
+
+main {
+  say "{price("bug", count: 3)} {fact(5)}"
+}
+```
+
+[SPEC §5, A value with a name](https://github.com/nooticr/leash/blob/main/SPEC.md#a-value-with-a-name-fn)
+
+### rule
+
+```leash
+rule <name>(<input>: <type>, ...) = <condition>
+```
+
+**Meaning.** A condition with a name, written once and asked wherever a
+condition goes: an `ensure`, an `if`, a `repeat … until`, a gate, a tool's
+`require`, another rule. It reads only its inputs and calls no model. An
+agent held to a rule is told what the rule says. One exception: a rule named
+by `defer … until` may `check` a tool (see [Queue steps](#queue-steps-add-defer-close)).
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+rule brief(t: Text, most: Int) = t.words <= most && !t.contains("!!")
+rule signed(t: Text) = t.ends_with("Tiphaine") && brief(t, 40)
+
+main(name: Text = "Ana") {
+  agent: writer
+  note: Text = task write {
+    goal: "A note to {name}, signed Tiphaine"
+    ensure signed(note)
+    ensure note.contains(name)
+  }
+  return note
+}
+```
+
+[SPEC §5, Rules](https://github.com/nooticr/leash/blob/main/SPEC.md#rules-a-condition-with-a-name)
+
+### impl
+
+```leash
+impl <Type> {
+  fn <name>(self, <input>: <type>, ...) -> <type> = <value>
+}
+impl<T> <Type><T> { ... }
+```
+
+**Meaning.** Methods of a type. A method is an `fn` that takes the value it
+is called on first, as `self`, and is called with a `.`: `lead.label()`.
+`Self` is the type of the `impl`. An `impl` is for a type or enum of the
+program, or for `Text`, `Int`, `Bool` or `Url`. A method may share its name
+with a field (`lead.name` reads, `lead.name()` calls), but not with a
+language method (`map`, `len` …). Several `impl`s of one type add up.
+
+**Example.**
+
+```leash
+type Lead { name: Text, size: Int }
+
+impl Lead {
+  fn label(self) -> Text = "{self.name} ({self.size})"
+  fn bigger(self, than: Int = 3) -> Bool = self.size > than
+}
+
+impl Text {
+  fn shout(self) -> Text = "{self.upper}!"
+}
+
+main {
+  let leads = [Lead { name: "Nord", size: 40 }, Lead { name: "Sud", size: 2 }]
+  let big = leads.filter(l => l.bigger(10))
+  say "{big.len} {leads.at(1).label()} {"hello".shout()}"
+}
+```
+
+[SPEC §5, Methods](https://github.com/nooticr/leash/blob/main/SPEC.md#methods-impl)
+
+### trait
+
+```leash
+trait <Name> {
+  fn <name>(self) -> <type>
+  fn <name>(self) -> <type> = <value>
+}
+impl <Trait> for <Type> { fn <name>(self) -> <type> = <value> }
+```
+
+**Meaning.** A trait names methods. `impl Trait for Type` writes each method
+the trait only names; the ones the trait writes out come for free. An `fn`
+asks for a trait with `<T: Trait>` (several with `+`), and may then call its
+methods on a `T`. Everything is settled before the run. A trait is not a
+type: `List<Describe>` is refused; use an `enum`.
+
+**Example.**
+
+```leash
+type Lead { name: Text, size: Int }
+
+trait Describe {
+  fn describe(self) -> Text
+  fn loud(self) -> Text = self.describe().upper
+}
+
+impl Describe for Lead { fn describe(self) -> Text = "{self.name} ({self.size})" }
+impl Describe for Int  { fn describe(self) -> Text = "number {self}" }
+
+fn show<T: Describe>(x: T) -> Text = "<{x.describe()}>"
+
+main {
+  let lead = Lead { name: "Nord", size: 40 }
+  say "{show(lead)} {show(7)} {lead.loud()}"
+}
+```
+
+[SPEC §5, What several types can do](https://github.com/nooticr/leash/blob/main/SPEC.md#what-several-types-can-do-trait)
+
+## Agents
+
+### agent
+
+```leash
+agent <name>[(<input>: <type> [= <default>], ...)] [from <base>] {
+  provider: <provider>
+  model:    "<model id>" | hub::<kind>::<name> | <model name> | <input>
+  <setting>: <value>
+  ...
+  price { input: "<per million>" output: "<per million>" currency: <CODE> }
+  on fail { ... }
+}
+```
+
+**Meaning.** An agent is a model, or a program, that does tasks. It is
+described entirely in the file. A workflow names the agent it uses with
+`agent:`; a task may name another with `by:`. A program with one agent that
+takes no inputs need not name it: its tasks are that agent's. Keys are never
+written in a file: `key:` names the variable that holds one.
+
+| `provider` | What it is |
+|---|---|
+| `anthropic` | Claude's Messages API |
+| `openai` | any endpoint that speaks the OpenAI protocol (most servers do, local ones included) |
+| `http` | any agent behind a URL: it receives one turn as JSON and answers `{"text", "calls"}` |
+| `local` | a model the engine fetches once and serves on this machine |
+| `remote` | a workflow another Leash server exposes: the whole task is handed to it |
+
+**Example.**
+
+```leash
+agent writer {
+  provider:   local
+  model:      hub::text::qwen_0_5b
+  system:     "You write plainly."
+  thinking:   off
+  max_tokens: 800
+  on fail { retry 2  notify owner "Nothing was written"  abort }
+}
+
+use roles { owner }
+
+main(name: Text = "Ana") {
+  agent: writer
+  return task "One friendly sentence to {name}"
+}
+```
+
+[SPEC §2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)
+
+### Agent settings
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `provider:` | `anthropic`, `openai`, `http`, `local`, `remote` | the door the agent plugs in through |
+| `model:` | `"id"`, `hub::text::name`, `hub::text("owner/repo", "file")`, a model `let` | which model |
+| `system:` | `"text {input}"`, or an imported text | the system prompt; may read the agent's inputs |
+| `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
+| `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
+| `tools:` | `none` | a model that cannot call tools: it is asked for its result directly |
+| `context:` | a number | tokens the model holds; a turn that cannot fit is not sent |
+| `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
+| `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
+| `key:` | a VARIABLE | the name of the variable that holds the key |
+| `timeout:` | a duration, 1s to 24h | for a `remote` agent only (10m if unset) |
+| `does:` | `speech_to_text`, `text_to_speech`, `text_to_image` | a model that hears, speaks or draws |
+| `serve:` | `"cmd … {model} … {port}"` | the command that serves a `local` model |
+| `voice:`, `size:`, `language:` | a text | for models that speak, draw, hear |
+| `price { … }` | `input`, `output`, optional `cached`, `currency` | per million tokens, for cost and money limits |
+| `on fail { … }` | actions | the agent's own failure policy (see [on fail](#on-fail)) |
+
+**Meaning.** An input of the agent may be the whole value of `model`, `url`,
+`thinking`, `max_tokens`, `max_turns` or `system`, and is read inside the
+`system` text. Nothing else takes an input: the provider, the key and the
+price are the program's. In an agent written `from` another, `setting: none`
+leaves a setting unsaid whatever the base says.
+
+**Example.**
+
+```leash
+agent small {
+  provider:   openai
+  url:        MODEL_URL                     // the NAME of a variable that holds the address
+  model:      "my-small-model"              // the name its server serves it under
+  tool_calls: json
+  context:    4096
+  tools:      none
+  max_tokens: 600
+  max_turns:  4
+  price { input: "0.10" output: "0.40" currency: USD }
+}
+
+main(text: Text = "a long text") {
+  agent: small
+  return task "One sentence that sums up: {text}"
+}
+```
+
+[SPEC §2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents), [SPEC §2, What a model holds](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-model-holds-and-what-it-cannot-do)
+
+### Agent inputs
+
+```leash
+agent <name>(<input>: <type> [= <default>], ...) { ... }
+agent: <name>(<value>, <input>: <value>)
+by: <name>(<value>)
+```
+
+**Meaning.** An agent takes inputs, written as a workflow's are. The workflow
+or the task that names it gives them, in order, by name, or the first in
+order and the rest by name. An input passed over keeps its default; one with
+no default must be given. A name alone (`by: writer`) is the agent as a
+workflow around bound it, or with its defaults. The `system` text and the
+agent's `on fail` read the agent's inputs and nothing else of the workflows
+that use it.
+
+**Example.**
+
+```leash
+agent writer(company: Text, tone: Text = "plain") {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  system:   "You write for {company}. Your tone is {tone}."
+}
+
+main(company: Text = "Atelier Nord") {
+  agent: writer(company, tone: "warm")
+  return task "A one-line welcome to new customers"
+}
+```
+
+[SPEC §2, What an agent is given](https://github.com/nooticr/leash/blob/main/SPEC.md#what-an-agent-is-given)
+
+### from
+
+```leash
+agent <name> from <base> { <setting>: <value>  ... }
+agent <name>(<more input>: <type>) from <base> { ... }
+```
+
+**Meaning.** The new agent starts from the base and replaces what it writes.
+What goes together is replaced together: a `model:` replaces the model whole,
+and `price { }` and `on fail { }` are replaced as blocks. `setting: none`
+leaves a setting unsaid. The base's inputs are the new agent's first inputs;
+taking one of them again is refused. The base must be a whole agent, with a
+`provider`. A chain that comes back to itself is refused.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent small {
+  provider:   local
+  model:      hub::text::qwen3_1_7b
+  thinking:   off
+  max_tokens: 1200
+  system:     "You work on the support desk of an online shop."
+  on fail { retry 2  notify owner "A support email was not handled"  abort }
+}
+
+agent bigger from small {
+  model:    hub::text::qwen3_4b
+  thinking: none                     // leave thinking unsaid
+}
+
+main(mail: Text = "Where is my parcel?") {
+  agent: bigger
+  return task "A short reply to: {mail}"
+}
+```
+
+[SPEC §2, An agent that starts from another](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-that-starts-from-another)
+
+### Models by name
+
+```leash
+let <name> = await hub::<kind>::<catalogue name>
+let <name> = await hub::<kind>("<owner>/<repo>", "<file part>"[, "<second file>"])
+agent <name> { provider: local  model: <name> }
+agent <name> { provider: local  model: hub::<kind>::<catalogue name> }
+```
+
+**Meaning.** A model of the engine's catalogue is named by its path:
+`hub::text::…` (answers in words), `hub::speech_to_text::…`,
+`hub::text_to_speech::…`, `hub::text_to_image::…`. `leash models` prints the
+catalogue. Any other model of the Hugging Face hub is written out by its
+repository and part of its file name. At the top of a file, `let` names a
+model only, once, for several agents. For `provider: local`, the engine
+fetches the model, starts its server on this machine and stops it at the end.
+A name the catalogue does not have is refused, with the names it has.
+`huggingface("owner/repo", "file")`, the older spelling, is still read as
+`hub::text(...)`.
+
+**Example.**
+
+```leash
+let small = await hub::text::qwen_0_5b
+
+agent here  { provider: local  model: small }
+agent there { provider: local  model: hub::text("owner/some-model-GGUF", "Q4_K_M") }
+
+main(name: Text = "Ana") {
+  agent: here
+  let note = task "One friendly sentence to {name}"
+  let other = task "Say this again, shorter: {note}" { by: there }
+  return other
+}
+```
+
+[SPEC §3, Models by name](https://github.com/nooticr/leash/blob/main/SPEC.md#models-by-name)
+
+### Several agents
+
+```leash
+agents: [<agent>, <agent>(<values>), ...]
+```
+
+**Meaning.** A workflow names as many agents as it needs, once. The first
+does every task that names none; the others are reached by a task's `by:` or
+an `escalate to`, in this workflow and the ones inside it. `agent: x` is the
+same list with one name. Naming agents twice, or one agent twice, is refused.
+
+**Example.**
+
+```leash
+agent junior(company: Text) { provider: local  model: hub::text::qwen_0_5b  system: "You write for {company}." }
+agent senior(company: Text) { provider: local  model: hub::text::qwen3_4b   system: "You review for {company}." }
+
+main(company: Text = "Nord") {
+  agents: [junior(company), senior(company)]
+  draft: Text = task write {
+    goal: "A welcome note to a new customer"
+    ensure draft.words <= 60
+  }
+  final: Text = task check {
+    by:   senior
+    goal: "Fix any mistake in this note and hand it back: {draft}"
+    ensure final.words <= 60
+  }
+  return final
+}
+```
+
+[SPEC §2, Several agents](https://github.com/nooticr/leash/blob/main/SPEC.md#several-agents)
+
+### An agent as a value
+
+```leash
+workflow <name>(<input>: Agent [= <agent>]) -> <type> { agent: <input> ... }
+let <name> = <agent>(<values>)
+<agent> == <agent>
+```
+
+**Meaning.** `Agent` is a type. A list holds agents, a record has one for a
+field, a workflow takes one as an input, a task or a person may choose one.
+Where an agent works (`agent:`, `agents:`, `by:`, `escalate to`), a value is
+named alone, by its name or its path (`desk.worker`). Read as text, an agent
+is its name. From the command line it is given by name: `checker=senior`. The
+compiler follows the value back to every agent it may be, and refuses a task
+that rests on an `on fail` one of them lacks.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent junior { provider: local  model: hub::text::qwen_0_5b }
+agent senior { provider: local  model: hub::text::qwen3_4b }
+
+workflow review(text: Text, checker: Agent) -> Text {
+  agent: checker
+  on fail { retry 1  notify owner "No verdict"  abort }
+  verdict: Text = task check {
+    goal: "Is this note clear? Answer in one sentence: {text}"
+    ensure verdict.words >= 3
+  }
+  return "{checker}: {verdict}"
+}
+
+main(note: Text = "Welcome aboard.", who: Agent = junior) {
+  run review(note, senior) -> first
+  run review(text: note, checker: who) -> second
+  return "{first}\n{second}"
+}
+```
+
+[SPEC §2, An agent is a value](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-is-a-value)
+
+### Remote agents
+
+```leash
+agent <name>[(<input>: <type>)] {
+  provider: remote
+  url:      <VARIABLE> | "<address>"
+  key:      <VARIABLE>
+  timeout:  <duration>
+}
+```
+
+**Meaning.** The task is handed whole to a workflow another Leash server
+exposes (see [expose](#expose)). The agent's inputs are that workflow's
+inputs, by name; an input named `goal` there receives the task's goal. What
+comes back is held to the task's type and `ensure`s here. A failure there, an
+address that does not answer, or a result refused here is a failed attempt.
+`model`, `system`, `thinking`, `max_tokens`, `tool_calls`, and a task's
+`tools:`, `requires:` and `answer:` are refused for a remote agent.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Outreach { company: Text, message: Text }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+agent sdr(seller: Text) {
+  provider: remote
+  url:      SDR_URL
+  key:      SDR_KEY
+  timeout:  5m
+  on fail { retry 1  escalate to writer  notify owner "No message"  abort }
+}
+
+main(company: Text = "Nord") {
+  out: Outreach = task reach {
+    by:   sdr("Atelier Nord")
+    goal: "Qualify {company} and draft the first message to it."
+    ensure out.message.contains(company)
+  }
+  return out.message
+}
+```
+
+[SPEC §2, A remote agent](https://github.com/nooticr/leash/blob/main/SPEC.md#a-remote-agent-a-task-handed-to-another-program)
+
+### Models that hear, speak and draw
+
+```leash
+agent <name> { provider: local  model: hub::speech_to_text::<name> }
+agent <name> { provider: local  model: hub::text_to_speech::<name>  voice: "<voice>" }
+agent <name> { provider: local  model: hub::text_to_image::<name>   size: "<w>x<h>" }
+agent <name> { provider: openai  model: "<id>"  does: <speech_to_text | text_to_speech | text_to_image> }
+```
+
+**Meaning.** Their work is a task like any other, with a result, `ensure` and
+`on fail`. A model that hears reads the one `Audio` its task `reads:` and
+hands in a `Text`. A model that speaks is given its goal and hands in an
+`Audio`; one that draws hands in an `Image`. The file is written under
+`out/<run>/` by the engine. They take no `system`, `thinking`, `tool_calls`
+or `tools`, and no `judge` of their own work.
+
+**Example.**
+
+```leash
+agent ear   { provider: local  model: hub::speech_to_text::whisper_tiny }
+agent voice { provider: local  model: hub::text_to_speech::tiny_voca }
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(memo: Audio = "memo.wav") {
+  agent: writer
+  task hear -> said: Text {
+    by:    ear
+    reads: [memo]
+    ensure said.words >= 2
+  }
+  task answer -> reply: Text {
+    goal: "Answer this voice memo in one friendly sentence: {said}"
+    ensure reply.words <= 30
+  }
+  task speak -> spoken: Audio {
+    by:   voice
+    goal: "{reply}"
+    ensure spoken.exists
+  }
+  return spoken
+}
+```
+
+[SPEC §3, Models that hear, speak and draw](https://github.com/nooticr/leash/blob/main/SPEC.md#models-that-hear-speak-and-draw)
+
+## Tools and the application's code
+
+### tools
+
+```leash
+tools <name> {
+  url: "<address of an MCP server>" | <VARIABLE>
+  [key: <VARIABLE>]
+  [use: [<tool>, ...]]
+  [timeout: <duration>]
+  [tool <contract>]
+}
+```
+
+**Meaning.** A set of tools on an MCP server. `use:` lets tools in by name;
+a tool with a contract (below) is let in without being listed. A task is
+offered only the tools its own `tools:` list names. `key:` names the
+variable that holds the server's token. A call that gets no answer in its `timeout` (60s if unset) is
+tried again, then fails. `leash tools lock` writes `tools.lock`, so that a
+tool that changed on its server stops the run before anything is played.
+
+**Example.**
+
+```leash
+agent researcher { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url:     "https://tools.example/mcp"
+  key:     WEB_TOKEN
+  use:     [search]
+  timeout: 30s
+}
+
+main(company: Text = "Nord") {
+  agent: researcher
+  fact: Text = task research {
+    goal:  "One fact about {company}, found with search"
+    tools: [search]
+    ensure fact.contains(company)
+  }
+  return fact
+}
+```
+
+[SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)
+
+### Tool contracts
+
+```leash
+tool <name>(<input>: <type>, ...) [-> <type>] [<marks>] [<request>] "<description>"
+  [require <condition> else "<words>"]
+  [fails <status or "words"> as <kind or ok>]
+
+tool <name> {
+  describe: "<description>"
+  input  { <input>: <type>, ... }
+  output: <type>
+  [once] [acts | reads] [untrusted]
+  [require <condition> else "<words>"]
+}
+```
+
+**Meaning.** A contract says what a tool takes and answers, in the program's
+words. Written inside `tools` or `api`. The agent is told the contract's
+description and arguments, never the server's. Arguments are checked against
+`input` before the call leaves the engine; an answer that is not of the
+`output` type is not shown to the agent. Marks:
+
+- `once`: in one attempt of a task, the same call is not made twice.
+- `acts`: the tool changes something outside. `reads`: it does not (for an
+  api `post` that only searches).
+- `untrusted`: its answer is text someone outside wrote.
+
+The one-line form is the one the examples use. A tool of an MCP server with a
+contract must have a `describe` and an `input`.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url: "https://tools.example/mcp"
+  tool fetch_page(url: Text) -> Text untrusted   "Read one page of a company's site."
+  tool record_entry {
+    describe: "Write one order's total into a ledger book."
+    input  { book: Text, order_id: Text, total_cents: Int }
+    output: Text
+    once
+  }
+}
+
+main(site: Text = "https://nord.example/about") {
+  agent: writer
+  call fetch_page(url: site) -> page: Text
+  call record_entry(book: "2027", order_id: "A-1", total_cents: 1200) -> receipt: Text
+  return receipt
+}
+```
+
+[SPEC §3, What the program says of a tool](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-program-says-of-a-tool)
+
+### api
+
+```leash
+api <name> {
+  url: "<base address>" | <VARIABLE>
+  [key: <VARIABLE>]
+  [header: "<header name>"]
+  [timeout: <duration>]
+  tool <name>(<input>: <type>, ...) -> <type> [once] <get|post|put|patch|delete> "<path with {input}>" "<description>"
+  tool <name> {
+    <get|post|put|patch|delete> "<path>"
+    describe: "<description>"
+    input { <input>: <type>, ... }
+    output: <type>
+  }
+}
+```
+
+**Meaning.** Tools that are plain HTTP requests, for a service with no MCP
+server. Each tool is one request. What the path names (`{email}`) goes into
+the path, percent-encoded as one segment; other inputs go in the query for
+`get` and `delete`, and in a JSON body for `post`, `put` and `patch`. The key
+is sent as `Authorization: Bearer …`, or in the header `header:` names. A
+JSON answer is read as the value it is. A `post`, `put`, `patch` or
+`delete` acts, unless marked `reads`. A tool whose type is optional
+(`-> Company?`) reads a 404 as none.
+
+**Example.**
+
+```leash
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+type Contact { id: Int, name: Text }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool find_contact(email: Text) -> Contact          get  "/contacts/{email}"        "Find a contact by its email."
+  tool add_note(id: Int, body: Text) -> Text once    post "/contacts/{id}/notes"     "Add a note to a contact."
+}
+
+main(email: Text = "ana@nord.example") {
+  agent: clerk
+  call find_contact(email: email) -> who: Contact
+  call add_note(id: who.id, body: "Called today") -> receipt: Text
+  return "{who.name}: {receipt}"
+}
+```
+
+[SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)
+
+### require
+
+```leash
+tool <name>(<input>: <type>, ...) ... "<description>"
+  require <condition over the inputs> else "<words>"
+```
+
+**Meaning.** A condition on a tool's arguments, checked before every call to
+it (an agent's, a `call` step's, a `check`'s). A call that does not meet it
+is not made and not put to a person; the agent is told the words. The
+condition reads the tool's inputs only. `else "…"` is required. A `call`
+whose values are all written out and that cannot meet it is refused by the
+compiler.
+
+**Example.**
+
+```leash
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order."
+  require cents > 0 && cents <= 20000    else "a refund is at most 200.00"
+  require order.starts_with("A-")         else "an order number begins with A-"
+}
+
+main {
+  call refund(order: "A-17", cents: 1500) -> receipt: Text
+  return receipt
+}
+```
+
+[SPEC §3, What the program says of a tool](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-program-says-of-a-tool)
+
+### fails
+
+```leash
+tool <name>(...) ... "<description>"
+  fails <HTTP status> as <kind | ok>
+  fails "<words>" as <kind | ok>
+```
+
+**Meaning.** How a tool's failure is classed, where the engine's own reading
+is not right for that tool. A status, or words found anywhere in what the
+tool said (case ignored), then `as` one of the [failure kinds](#failure-kinds)
+or `as ok`. `as ok` makes what the service said the tool's answer. The first
+`fails` that matches wins over the engine's reading.
+
+**Example.**
+
+```leash
+api notes {
+  url: "https://api.notes.example"
+  key: NOTES_TOKEN
+  tool add_note(id: Int, text: Text) -> Text once post "/notes/{id}" "Add a note."
+  fails 409 as ok                  // the note was already there: that is the answer
+  fails "plan limit" as quota
+  fails 423 as transient
+}
+
+main {
+  call add_note(id: 7, text: "Called today") -> receipt: Text
+  return receipt
+}
+```
+
+[SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
+
+### untrusted, acts and reads
+
+```leash
+type <Name> { <field>: Text untrusted, ... }
+workflow <name>(<input>: Text untrusted) -> <type> { ... }
+tool <name>(...) -> Text untrusted "<description>"
+tool <name>(...) -> Text acts "<description>"
+<value>.vouch("<why it is safe>")
+```
+
+**Meaning.** Text that someone outside wrote (a mail, a page) is marked
+`untrusted` where it comes in. The compiler follows it through `let`, `fn`,
+task results, loops and `run`, and refuses two things:
+
+- a `call` of a tool that acts, given a value the text reached;
+- a task that reads untrusted text and is offered a tool that acts.
+
+A value is clean again when it can only be one the program wrote (a `Bool`,
+a choice type, an `Approval`), when it is picked among the program's own
+values (an `if` or `match` branch, `.filter` of the program's list), or when
+`.vouch("why")` says so in words. A policy `approve` for the tool also lets
+the value through, since a person sees each call. In a program that marks
+something untrusted, a tool with no contract is taken to act and to answer
+untrusted text.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent reader { provider: local  model: hub::text::qwen_0_5b }
+
+type Mail { id: Text, from: Text, body: Text untrusted }
+type Wish = "refund" | "question"
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool reply(to: Text, text: Text) -> Text once post "/replies" "Send a reply."
+}
+
+main(mail: Mail = Mail { id: "m1", from: "ana@nord.example", body: "Refund me" }) {
+  agent: reader
+  wish: Wish = task sort {                  // reads the mail, has no tool
+    goal: "Is this a refund request or a question? {mail.body}"
+    unchecked: ok
+  }
+  let text = if wish == "refund" { "We will refund you." } else { "We will answer soon." }
+  call reply(to: mail.from, text: text) -> sent: Text     // only the program's words
+  return sent
+}
+```
+
+[SPEC §3, Text from outside, and what acts](https://github.com/nooticr/leash/blob/main/SPEC.md#text-from-outside-and-what-acts)
+
+### use tools
+
+```leash
+use tools { <tool>, ... }
+```
+
+**Meaning.** The engine's own tools, with no server behind them. The policy
+speaks of them as `leash.<tool>`.
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `calc` | `expression: Text` | `Text`: an exact result, a date or a day's name |
+| `sum` | `numbers: List<Int>` | `Int` |
+| `word_count`, `char_count` | `text: Text` | `Int` |
+| `first_words` | `text: Text, words: Int` | `Text` |
+| `contains` | `text: Text, part: Text` | `Bool` |
+| `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
+| `read_file`, `list_files`, `file_exists` | `path` | the file's text; its names; `Bool` |
+| `write_file` | `path`, `text` | what was written (never `*.leash`, `.env`, a journal) |
+| `find_files` | `pattern` | the paths that match |
+| `grep` | `text`, `path` | `path:line: text` for each line that holds the text |
+
+Every model task is offered `calc` whether or not it is listed (except small
+local models and remote agents). Paths stay inside the program's directory.
+In a task's checks, `worked_out` holds what its tools answered.
+
+**Example.**
+
+```leash
+use tools { calc, read_file, word_count }
+
+type Order { quantity: Int, unit_cents: Int }
+
+main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
+  call calc(expression: "{order.quantity} * {order.unit_cents}") -> total: Text
+  call word_count(text: "one two three") -> n: Int
+  return "{total} {n}"
+}
+```
+
+[SPEC §3, The engine's own tools](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-own-tools)
+
+### Programs of the machine
+
+```leash
+tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>] }
+```
+
+**Meaning.** Each program listed is a tool that takes `args: List<Text>` and
+answers what it printed. It is started directly, never through a shell, in
+`root` (a folder inside the program's directory). Paths outside it, `..` and
+links are refused. Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
+environment are passed. A set with `allow` has no `url`, `use` or `tool`.
+This keeps mistakes inside the directory; it is not a sandbox.
+
+**Example.**
+
+```leash
+tools cli { allow: [git] root: "." timeout: 20s }
+
+main {
+  call git(args: ["log", "--oneline", "-5"]) -> log: Text
+  return log
+}
+```
+
+[SPEC §3, The machine the engine runs on](https://github.com/nooticr/leash/blob/main/SPEC.md#the-machine-the-engine-runs-on)
+
+### handlers
+
+```leash
+handlers <name> { url: "<address>" | <VARIABLE>  use: [<handler>, ...] }
+```
+
+**Meaning.** The application's own code, reached by a POST for each `call`
+from a hook (`on error { call alert_ops }`). The POST carries the hook, the
+step, the status, the reason, the output and the visible values. The call is
+written to the journal first, so it leaves at most once per run. A handler
+that fails is an event (`handler.failed`), said at the end of the run.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+handlers app {
+  url: "https://my-app.example/hooks"
+  use: [alert_ops, archive_run]
+}
+
+main {
+  on error    { notify owner "Failed"  call alert_ops }
+  on finalize { call archive_run }
+  say "working"
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+## Workflows
+
+### workflow
+
+```leash
+workflow <name>(<input>: <type> [untrusted] [= <default>], ...) -> <type> {
+  <settings and hooks>
+  <steps>
+  return <value>
+}
+```
+
+**Meaning.** A workflow is a container of steps with a typed result. Its plan
+is fixed before anything runs, and the engine walks it in the order of the
+text. It ends `done` (it returned a value and every `ensure` held), `failed`,
+`cancelled`, or stays `waiting` for a person, a time or a signal. A workflow
+does not start itself, directly or not. The compiler refuses a step after
+`return`, a name read before it is given, and a workflow that does not
+produce its result. With no `->`, a workflow is refused (only `main` may
+leave it out).
+
+**Example.**
+
+```leash
+workflow total(prices: List<Int> = [120, 80], discount: Int = 0) -> Int {
+  let sum = prices.sum ?? 0
+  ensure sum >= discount
+  return sum - discount
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### main
+
+```leash
+main { <steps> }
+main(<input>: <type> [= <default>], ...) { <steps> }
+main(<input>: <type>, ...) -> <type> { <steps> }
+```
+
+**Meaning.** `main` is `workflow main`, the one `leash run` plays when no
+workflow is named. Without `->` it hands back a `Text` (an empty one when it
+has no `return`). Inputs come from the command line as `name=value`, read as
+the type the input declares; `name=@file` gives a file's text.
+
+**Example.**
+
+```leash
+main(name: Text = "world", times: Int = 2) {
+  say "Hello, {name}!"
+  return "said {times} times"
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### Workflow settings
+
+```leash
+label: "<name shown to people>"
+agent: <agent>
+agents: [<agent>, ...]
+system: "<system text>"
+autonomy: <auto | notify | ask>
+budget { credits: <number>  time: <duration> }
+access { run: [<role>, ...]  watch: [<role>, ...]  decide: [<role>, ...] }
+schedule ...
+expose ...
+notes { ... }
+on signal ... / on ready ...
+```
+
+**Meaning.** Settings and hooks may stand anywhere among the steps, and
+usually come first.
+
+| Setting | Meaning |
+|---|---|
+| `label:` | the name shown to people; fixed text, no `{…}` |
+| `agent:`, `agents:` | the agents of this workflow and those inside it |
+| `system:` | added to the system prompt of every task inside |
+| `autonomy:` | see [autonomy](#autonomy) |
+| `budget { credits: N  time: D }` | model turns (credits) and time spent in turns and calls, for this workflow |
+| `access { … }` | see [access](#access) |
+| `schedule`, `expose`, `notes`, `on signal`, `on ready` | see their own entries |
+
+A task's system prompt is its agent's, then each workflow's around it
+(outermost first), then its own.
+
+**Example.**
+
+```leash
+use roles { owner, member }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+workflow digest(topic: Text = "the week") -> Text {
+  label:    "Weekly digest"
+  agent:    writer
+  system:   "You write for busy readers."
+  autonomy: notify
+  budget { credits: 20  time: 10m }
+  access { run: [owner]  watch: [owner, member]  decide: [owner] }
+  on fail { retry 1  notify owner "No digest"  abort }
+  return task "Five lines on {topic}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task), [SPEC §8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)
+
+### Nested workflow
+
+```leash
+workflow <name>(<input>: <type> = <value>, ...) -> <output>: <type> {
+  ...
+}
+```
+
+**Meaning.** A workflow written inside another is a step, played where it
+stands. Nobody hands it anything, so every input says its value there, read
+from what its parent can read. Its result is bound to `<output>` for the
+steps after it. Its names are its own: the workflow around does not see
+inside. It may narrow its parent's access and autonomy, never widen them.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(draft: Text = "A long first draft of the note.") {
+  agent: writer
+  workflow polish(text: Text = draft, limit: Int = 80) -> out: Text {
+    after workflow { notify owner "Polished to {limit} words" }
+    out: Text = task tidy {
+      goal: "Bring this under {limit} words: {text}"
+      ensure out.words <= limit
+    }
+    ensure out.exists
+  }
+  return out
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### Task at the top of a file
+
+```leash
+task <name>(<input>: <type>, ...) -> <result>: <type> {
+  goal: "..."
+  ensure ...
+}
+```
+
+**Meaning.** A task written once and played by name from any workflow with
+`run <name>(...) -> <result>`. Its agent is the one of the workflow that runs
+it, unless it says `by:`; its failure policy is its own `on fail`, else its
+agent's, else that workflow's. Without an agent and a policy of its own, it
+cannot be the first workflow of a run.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent here { provider: local  model: hub::text::qwen_0_5b }
+
+task welcome(name: Text, company: Text) -> note: Text {
+  goal: "Write one friendly sentence to {name}, who just joined {company}"
+  ensure note.contains(name)
+}
+
+main(name: Text = "Ana", company: Text = "Atelier Nord") {
+  agent: here
+  on fail { retry 2  notify owner "No note for {name}"  abort }
+  run welcome(name, company) -> note
+  ensure note.exists
+  return note
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+## Tasks
+
+### task
+
+```leash
+task <name> -> <result>: <type> {
+  goal: "<what to do, with {values}>"
+  [<setting>: <value>]
+  ensure <condition> [else "<plain words>"]
+  ...
+  [on fail { ... }]
+}
+
+<result>: <type> = task <name> { ... }
+```
+
+**Meaning.** A task is work done by an agent. The engine sends the model the
+system prompt, the goal, the values the goal, the system text and the checks
+name, every `ensure`, and the task's tools. The model hands in a result. The
+engine checks its type, refuses an empty text or the task said back, then
+checks each `ensure`. All pass: the task is `done`. Otherwise the attempt
+failed: the next attempt is told every refusal, and the failure policy
+applies. With no `on fail` anywhere above, a task is tried three times, then
+the run fails and whoever started it is told.
+
+A task written out needs at least one `ensure` that is not a `judge` alone
+(or `unchecked: ok`, for a result of choices only). Both forms above are the
+same task; the second names the result first.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  task draft -> note: Text {
+    goal: "A two-sentence welcome note for {name}"
+    ensure note.contains(name)   else "the note names the person"
+    ensure note.words <= 40      else "at most forty words"
+  }
+  title: Text = task headline {
+    goal: "A title of three to six words for this note: {note}"
+    ensure title.words >= 3 && title.words <= 6
+  }
+  return "{title}\n\n{note}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### Task settings
+
+| Setting | Meaning |
+|---|---|
+| `goal: "…"` | what to do; `{name}` writes a value in; may be a value (`goal: brief(ticket)`) |
+| `label: "…"` | the name shown to people; fixed text |
+| `by: <agent>` | the agent that does this task |
+| `system: "…"` | added to the system prompt |
+| `tools: [a, b]` | the tools the agent is offered; `[]` for none |
+| `reads: [x, y]` | more values for the agent to read |
+| `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
+| `answer: [calc]` | tools whose answer may be the result, if it passes every check |
+| `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
+| `example: <value>` | one result of the right form, shown as form, not as the answer |
+| `empty: ok` | an empty text is a result |
+| `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
+| `autonomy: <auto \| notify \| ask>` | for this task only |
+| `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
+| `ensure …` | see [ensure](#ensure) |
+| `on fail { … }` | see [on fail](#on-fail) |
+
+**Meaning.** The agent reads only what the task mentions: the names in its
+goal, its system text and its `ensure`s, plus `reads:`. In a goal, `{checks}`
+places the list of checks and, inside a `repeat`, `{rounds}` places what the
+earlier rounds handed in. Refused: a `requires` tool not in `tools`; an
+`example` of another type; a `fix` that calls a tool or changes the type; an
+`answer` task with a `check` or `judge` or with no `ensure`.
+
+**Example.**
+
+```leash
+use roles { owner }
+use tools { calc }
+
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+type Order { quantity: Int, unit_cents: Int }
+
+tools crm {
+  url: "https://tools.example/mcp"
+  tool add_note(id: Int, body: Text) -> Text once   "Add a note to a contact."
+}
+
+main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
+  agent: clerk
+  access { decide: [owner] }
+  task compute -> total: Int {
+    label:  "Work out the total"
+    goal:   "The total in cents: {order.quantity} times {order.unit_cents}"
+    tools:  [calc]
+    answer: [calc]
+    ensure total == order.quantity * order.unit_cents
+  }
+  task slogan -> line: Text {
+    system:  "Be brief."
+    goal:    "A slogan for a shop of good tools"
+    tools:   []
+    fix:     line.trim
+    fix:     line.first_words(5)
+    example: "Tools that outlive you"
+    ensure line.words <= 5
+  }
+  task save -> receipt: Text {
+    goal:     "Save this line as a note on contact 7 with add_note: {line}"
+    tools:    [add_note]
+    requires: [add_note]
+    reads:    [total]
+    autonomy: ask
+    ensure receipt.exists
+  }
+  return "{total} {line} {receipt}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### Short tasks
+
+```leash
+let <name> = task "<goal>"
+let <name>: <type> = task "<goal>"
+let <name> = task "<goal>" { <settings, ensure ...> }
+return task "<goal>"
+```
+
+**Meaning.** A task written as a call: the goal stands where the name would
+be, and the task is named after its result. `let note = task "..."` is
+`note: Text = task note { goal: "..." }`. `return task "..."` is a task named
+`answer` (then `answer_2` …) of the workflow's result type. Without braces it
+needs no `ensure`: it is held to its type and to having something in it.
+Braces add settings and checks; the goal is not said again inside them.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+type Kind = "billing" | "bug" | "question"
+
+main(report: Text = "Sales 120, costs 80, staff 4.") {
+  agent: writer
+  let figures = task "The figures of this report, one a line:\n{report}"
+  let kind: Kind = task "Which team should read this? {report}"
+  let sorted = task "These lines, the largest figure first:\n{figures}" {
+    ensure sorted.lines.len == figures.lines.len   else "every line, none added"
+  }
+  return task "A markdown table for the {kind} team of:\n{sorted}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### explore and pick
+
+```leash
+task <name> -> <result>: <type> {
+  goal:    "..."
+  explore: <2 to 8>
+  pick:    "<what makes one better>"
+  ensure ...
+}
+```
+
+**Meaning.** The same task is written N times side by side, each told it is
+one of several and to take its own approach. One more turn sees all the
+candidates and hands in the number of the one to keep. Every candidate is
+held to the task's `ensure`s. The candidates are also a list,
+`<result>_candidates`. It costs N tasks and a turn. `explore` needs `pick`,
+takes 2 to 8, and cannot go with `requires`.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Louis Garnier", company: Text = "Nord") {
+  agent: writer
+  task draft -> text: Text {
+    goal:    "An opening line for {name} of {company}"
+    explore: 3
+    pick:    "the one most specific to this company"
+    ensure text.words <= 30
+    ensure text.contains(company)
+  }
+  return text
+}
+```
+
+[SPEC §4, Open tasks](https://github.com/nooticr/leash/blob/main/SPEC.md#open-tasks-several-candidates-one-kept)
+
+### ensure
+
+```leash
+ensure <condition> [else "<plain words>"]
+ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>"]
+ensure judge "<a criterion, said plainly>"
+```
+
+**Meaning.** What "ready" means. Inside a task it is checked on each result;
+in a workflow, as a step, on what its tasks made: a failed workflow `ensure`
+fails the workflow.
+
+- A plain condition is a pure computation, true or false.
+- `check` calls a tool, through the gates, on record, and reads its answer.
+  It is allowed only in an `ensure` (and in a rule named by `defer … until`).
+- `judge` asks a model. It is the weakest check: only inside a task, and a
+  task cannot rest on judges alone.
+- `else "…"` says the check in plain words. The agent is told it, and it is
+  the reason when the check fails. Small models follow these words best.
+
+Comparing a field that does not exist is an error, not "not equal".
+
+**Example.**
+
+```leash
+agent researcher { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url: "https://tools.example/mcp"
+  tool fetch_page(url: Text) -> Text   "Read one page."
+}
+
+type Fact { quote: Text, source: Text }
+
+main(company: Text = "nord.example") {
+  agent: researcher
+  task research -> fact: Fact {
+    goal:  "One sentence about {company}, quoted from https://{company}/about"
+    tools: [fetch_page]
+    ensure fact.quote.words >= 5                                  else "a whole sentence"
+    ensure check fetch_page(url: fact.source).contains(fact.quote) else "quoted word for word from the source"
+    ensure judge "the sentence says what the company does"
+  }
+  ensure fact.source.contains(company)
+  return fact.quote
+}
+```
+
+[SPEC §5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+## Steps
+
+### let
+
+```leash
+let <name> = <value>
+let <name>: <type> = <value>
+let (<name>, <name>) = <tuple>
+```
+
+**Meaning.** Gives a value a name, for the steps after it. A `let` with a
+type holds the value to it when the run gets there: `let kind: Kind = text`
+fails the run if `text` is not one of the choices. A name is given once in a
+workflow; giving two steps one name is refused. Inside a loop, each item or
+round gives the name again.
+
+**Example.**
+
+```leash
+type Kind = "bug" | "question"
+
+main(row: Text = "bug") {
+  let total = 3 * 4
+  let kind: Kind = row
+  let (first, rest) = ("a", ["b", "c"])
+  say "{total} {kind} {first} {rest.len}"
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### say
+
+```leash
+say "<text with {values}>"
+say <value>
+```
+
+**Meaning.** A line for whoever follows the run, on record, said once (a run
+played again does not say it twice). With `--quiet yes`, `leash run` prints
+only these lines and the result. An exposed workflow's caller sees them as
+`said`.
+
+**Example.**
+
+```leash
+main(n: Int = 3) {
+  say "Starting with {n} items"
+  say n * 2
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### call
+
+```leash
+call <tool>(<input>: <value>, ...) -> <name>: <type>
+```
+
+**Meaning.** The engine calls a tool itself, with no model in between. The
+answer is held to the type. Inputs are given by name. A call to a tool with a
+contract is checked against its `input` before the run; a call to an `api`
+tool must give every input the tool declares. The call goes through the
+policy's gates, limits and approvals, and carries a key so that a run played
+again does not make it twice.
+
+**Example.**
+
+```leash
+use tools { calc }
+
+main(quantity: Int = 3, unit_cents: Int = 250) {
+  call calc(expression: "{quantity} * {unit_cents}") -> total: Text
+  return total
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### run
+
+```leash
+run <workflow>(<value>, <input>: <value>, ...) -> <name>
+```
+
+**Meaning.** Plays another workflow of the program inside this run and waits
+for its result, bound to `<name>`. Values are given in the order of its
+inputs, by name, or the first in order and the rest by name; an input passed
+over keeps its default. The other workflow reads only what it is given. A
+role that may not run it may not run this one either.
+
+**Example.**
+
+```leash
+workflow shout(text: Text, times: Int = 1) -> Text {
+  return text.upper.repeat(times)
+}
+
+main {
+  run shout("hey") -> once
+  run shout(text: "ho", times: 2) -> twice
+  return "{once} {twice}"
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+### start and await
+
+```leash
+start <workflow>(<values>) -> <job>
+<steps that go on at the same time>
+await <job> -> <name>
+```
+
+**Meaning.** `start` begins a workflow inside this run; the steps written
+before its `await` go on at the same time. `await` waits for it and binds its
+result. It is a `parallel` of the two, on the plan like any step. A `start`
+with no `await` in the same block is refused; what is started last is awaited
+first; the result cannot be read before its `await`.
+
+**Example.**
+
+```leash
+workflow enrich(company: Text) -> Text {
+  return "{company}: 40 people"
+}
+
+main(company: Text = "Nord") {
+  start enrich(company) -> job
+  say "drafting while the profile is read"
+  await job -> profile
+  return profile
+}
+```
+
+[SPEC §6, Not waiting](https://github.com/nooticr/leash/blob/main/SPEC.md#not-waiting-start-await-and-spawn)
+
+### spawn
+
+```leash
+spawn <workflow>(<values>) -> <id>
+```
+
+**Meaning.** Begins a separate run in the background, with its own id,
+journal and audit, started as the same role. This run records `run.spawned`
+and goes on; `<id>` is the child's run id, a `Text`. The id is the same each
+time that step is played, so a run played again begins no second child. A
+workflow cannot spawn itself, directly or not.
+
+**Example.**
+
+```leash
+workflow archive(note: Text) -> Text {
+  return "archived: {note}"
+}
+
+main(note: Text = "done for today") {
+  spawn archive(note) -> child
+  return "started {child}"
+}
+```
+
+[SPEC §6, Not waiting](https://github.com/nooticr/leash/blob/main/SPEC.md#not-waiting-start-await-and-spawn)
+
+### ask
+
+```leash
+ask <role> -> <name>: <type> {
+  label: "<the question, fixed text>"
+  [show: <value>]
+  [timeout <duration> then <notify ... | abort>]
+}
+```
+
+**Meaning.** A question to a person of that role. The run waits (and is
+parked; nothing is held in memory) until someone answers. With `Approval`,
+the answer is a yes or no; a no ends the step failed. With another type, the
+person provides a value of that type. `label` is fixed text; values go in
+`show`. After `timeout`, what follows `then` happens once and the question
+stays open, or the run stops with `abort`. `leash answer` and the server's
+`POST /runs/{id}/answers` answer it.
+
+**Example.**
+
+```leash
+use roles { owner, admin }
+
+type Review { ok: Bool, note: Text }
+
+main(draft: Text = "Welcome aboard!") {
+  ask owner -> go: Approval {
+    label: "Send this note?"
+    show:  draft
+    timeout 48h then notify admin "Still unanswered"
+  }
+  ask owner -> review: Review { label: "Anything to change?"  show: draft }
+  return review.note
+}
+```
+
+[SPEC §8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)
+
+### if
+
+```leash
+if <condition> { <steps> }
+if <condition> { <steps> } else if <condition> { <steps> } else { <steps> }
+<name> = if <condition> { <steps>  yield <value> } else { <steps>  yield <value> }
+```
+
+**Meaning.** A branch of the plan. Both branches are in the plan; the one
+played is decided by a value and written to the journal (`branch.taken`).
+What a branch makes stays inside it and comes out through `yield`. `x = if …`
+(or `let x = if …`) with `yield`s in the branches is a step; without steps it
+is a plain value (see [if and match as values](#if-and-match-as-values)).
+
+**Example.**
+
+```leash
+use roles { owner }
+
+main(count: Int = 12) {
+  if count > 100 { fail "{count} is too many" }
+  verdict = if count > 10 {
+    ask owner -> ok: Approval { label: "Send to everyone?" }
+    yield "approved"
+  } else if count > 0 {
+    yield "small batch"
+  } else {
+    yield "nothing to send"
+  }
+  return verdict
+}
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)
+
+### match
+
+```leash
+[<name> =] match <value> {
+  <pattern> => { <steps>  [yield <value>] }
+  ...
+}
+```
+
+**Meaning.** A branch for each arm, with the [patterns](#patterns) of a
+value `match`. Every arm is in the plan; the one played is on record. Every
+value must have an arm, and the last arm has no `if`.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+enum Outcome { Sent(to: Text, at: Int)  Bounced(reason: Text)  Skipped }
+
+main {
+  agent: writer
+  let report = Sent(to: "Ana", at: 9)
+  verdict = match report {
+    Sent(to, _) => {
+      task thank -> t: Text { goal: "A one-line thanks to {to}"  ensure t.contains(to) }
+      yield "thanked: {t}"
+    }
+    Bounced(reason) => { yield "bounced: {reason}" }
+    Skipped         => { yield "nothing" }
+  }
+  return verdict
+}
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)
+
+### for
+
+```leash
+[<name> =] for <item> in <list> [parallel <N>] [isolated as <lost> [with kind]] {
+  <steps>
+  yield <value>
+}
+for (<a>, <b>) in <list of tuples> { ... }
+```
+
+**Meaning.** A loop over a list. Its value is the list of what each item
+yields, in the order of the list, whatever order they finish in.
+
+- `parallel N`: up to N items run at the same time. An item waiting for a
+  person does not hold the others back.
+- Without `isolated`, a failure stops the loop and the run.
+- `isolated as lost`: an item that fails is set aside; the others go on.
+  The loop gives what the others yielded, and `lost` is a
+  `List<(Int, Text)>`: the position (from 1) and the reason of each failed
+  item. `with kind` adds the [failure kind](#failure-kinds) as a third part.
+  A limit of the run, or a stop, still ends the run.
+
+There is no `while`: see [repeat](#repeat).
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(names: List<Text> = ["Ana", "Louis", "Mia"]) {
+  agent: writer
+  notes = for name in names parallel 2 isolated as lost {
+    task greet -> note: Text {
+      goal: "One welcome sentence to {name}"
+      ensure note.contains(name)
+      on fail { retry 1  notify owner "No note for {name}"  abort }
+    }
+    yield note
+  }
+  let missed = lost.map((n, why) => "{names.at(n)}: {why}")
+  return "{notes.join("\n")}\n{missed.join("\n")}"
+}
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [SPEC §6, isolated as](https://github.com/nooticr/leash/blob/main/SPEC.md#items-that-fail-alone-isolated-as)
+
+### repeat
+
+```leash
+[<name> =] repeat up to <N> until <condition> { <steps>  yield <value> }
+[<name> =] repeat until <condition> { <steps>  yield <value> }
+```
+
+**Meaning.** A loop that ends on a condition, read at the end of each round.
+Its value is what the last round yielded.
+
+- `repeat up to N until …`: at most N rounds. If the condition still does not
+  hold after the Nth, the workflow fails. Each round's tasks are told the
+  condition, the round number, and what earlier rounds made.
+- `repeat until …`: no ceiling of its own. The policy's `limit rounds` holds
+  it (1 000 rounds if it calls a model, a tool or a person; 1 000 000 if it
+  only computes).
+
+There is no `while` in Leash: a `repeat until` over a value carried with
+`previous` is the loop that can end, and an `fn` that calls itself is a loop
+in pure code.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(text: Text = "A first draft that is a good deal too long for its purpose.") {
+  agent: writer
+  short = repeat up to 3 until draft.words <= 8 {
+    task cut -> draft: Text {
+      goal: "Shorten this to eight words or fewer: {previous(draft) ?? text}"
+      ensure draft.exists
+    }
+    yield draft
+  }
+  steps = repeat until n == 1 {
+    let n = if (previous(n) ?? 27) % 2 == 0 { (previous(n) ?? 27) / 2 } else { (previous(n) ?? 27) * 3 + 1 }
+    yield n
+  }
+  return "{short} ({steps})"
+}
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [SPEC §6, Computing without a bound](https://github.com/nooticr/leash/blob/main/SPEC.md#computing-without-a-bound)
+
+### previous and round
+
+```leash
+previous(<name>)
+round
+```
+
+**Meaning.** `previous(name)` is what `name` was at the end of the round
+before (in a `repeat`) or the item before (in a `for` whose items come one
+after the other). The first time it is none, so it is read with `??` or
+`?.`. It is refused outside a loop and in a `for … parallel`. `round` is the
+number of the current round of a `repeat`, from 1; in a nested `repeat` it
+counts the inner loop's rounds.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(text: Text = "Leash runs agents.", steps: List<Text> = ["Translate to French", "Make it formal"]) {
+  agent: writer
+  made = for step in steps {
+    task apply -> out: Text {
+      goal: "{step}:\n\n{previous(out) ?? text}"
+      ensure out.exists
+    }
+    yield out
+  }
+  return made.last ?? text
+}
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)
+
+### parallel
+
+```leash
+parallel {
+  <task | workflow | run | ask>
+  ...
+}
+```
+
+**Meaning.** Different steps side by side. None reads what another is making;
+everything they made is there once the block ends. Only `task`, nested
+`workflow`, `run` and `ask` may stand in it.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+workflow enrich(company: Text) -> Text {
+  return "{company}: 40 people"
+}
+
+main(text: Text = "Nord makes anvils and ships them to forty countries.") {
+  agent: writer
+  parallel {
+    task summary -> s: Text { goal: "One sentence that sums up: {text}"  ensure s.words <= 25 }
+    task tags -> t: List<Text> { goal: "Three one-word tags for: {text}"  ensure t.len == 3 }
+    run enrich("Nord") -> extra
+  }
+  return "{s} [{t.join(", ")}] {extra}"
+}
+```
+
+[SPEC §6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches)
+
+### wait
+
+```leash
+wait <duration>
+```
+
+**Meaning.** Nothing happens for that long, up to 90 days. Up to an hour,
+the process sleeps through it; a run killed while it waits waits only what is
+left. Longer, the run is parked on its journal (`waiting`, with `wakes_at`),
+and `leash serve`, or `leash run --journal`, picks it up when the moment has
+passed. For something that recurs, use a [schedule](#schedule).
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(customer: Text = "Ana") {
+  agent: writer
+  let note = task "A short message to {customer} about their order"
+  wait 3d
+  let reminder = task "A gentle follow-up on: {note}"
+  return reminder
+}
+```
+
+[SPEC §6, Waiting for days](https://github.com/nooticr/leash/blob/main/SPEC.md#waiting-for-days-wait-3d)
+
+### wait for signal
+
+```leash
+wait for signal <signal> [where <condition>] timeout <duration> -> <name>
+```
+
+**Meaning.** The run is parked until a signal of that name arrives whose
+value makes the condition true (inside `where`, `<name>` is the signal's
+value), or until the timeout (1 second to 90 days). `<name>` is then the
+signal's value, or `none` when the time ran out. A signal is taken by a run
+once, however often the run is played. Signals come from `emit`, `leash emit`
+or `POST /signals`.
+
+**Example.**
+
+```leash
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+
+main(tid: Text = "t-17") {
+  wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
+  let said = reply?.text ?? "no reply in three days"
+  return said
+}
+```
+
+[SPEC §6, Waiting for a signal](https://github.com/nooticr/leash/blob/main/SPEC.md#waiting-for-a-signal-wait-for-signal)
+
+### follow
+
+```leash
+follow <tool>(<input>: <value>, ...) -> <name>: <type> every <duration> for <duration> until <condition>
+  [wake on <signal> as <value name> [where <condition>]] [{ <steps> }]
+```
+
+**Meaning.** The tool is called at once, then after each interval, until the
+condition holds or the time is over. `<name>` is the last look. After each
+look that did not end it, the steps between the braces are played and the
+run is parked. With `wake on`, a signal that fits brings the next look
+forward. After it, the run goes on either way, and can test the value again.
+`every`, `for` and `until` are all required.
+
+**Example.**
+
+```leash
+type Pr { id: Int, checks: Text }
+signal pr_updated: Pr
+
+tools gh {
+  url: "https://tools.example/mcp"
+  tool get_pr(id: Int) -> Pr   "Read a pull request."
+}
+
+main(id: Int = 42) {
+  follow get_pr(id: id) -> now: Pr every 30m for 2d until now.checks == "green"
+  wake on pr_updated as u where u.id == id {
+    say "still {now.checks}"
+  }
+  return now.checks
+}
+```
+
+[SPEC §6, Following](https://github.com/nooticr/leash/blob/main/SPEC.md#following-follow)
+
+### emit
+
+```leash
+emit <signal>(<value>)
+```
+
+**Meaning.** Says that something happened. Every workflow with
+`on signal <signal> as <role>` begins a run of its own with the value as its
+first input, and every run waiting for that signal whose `where` fits takes
+it. The one that emits does not know who listens and does not wait. The
+value is checked against the signal's type. A ring of signals that would
+emit itself again is refused.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+
+main(day: Text = "Monday", signups: Int = 120) {
+  if signups > 100 {
+    emit signup_spike(Spike { day: day, signups: signups })
+  }
+  return "{signups} on {day}"
+}
+```
+
+[SPEC §8, A team](https://github.com/nooticr/leash/blob/main/SPEC.md#a-team-several-workflows-one-goal)
+
+### post
+
+```leash
+post <metric> = <value>
+post <metric> += <value>
+```
+
+**Meaning.** Sets a team metric, or adds to it. Metrics live on a board
+outside the runs, so every run of every workflow reads them as they stand. A
+post is applied once, whatever is retried, and posts made side by side add up
+exactly. The value must have the metric's type.
+
+**Example.**
+
+```leash
+team {
+  goal: "More people signing up"
+  metric signups: Int = 0
+  target signups >= 500
+}
+
+main(count: Int = 12) {
+  post signups += count
+  return "{signups} so far"
+}
+```
+
+[SPEC §8, A team](https://github.com/nooticr/leash/blob/main/SPEC.md#a-team-several-workflows-one-goal)
+
+### note
+
+```leash
+note <name> = <value> [anyway]
+note <name> += <value>
+```
+
+**Meaning.** Writes a value the workflow keeps for its next run, declared in
+its [notes](#notes) block. `=` writes only if no other run wrote the note
+since this run read it; otherwise the step fails and writes nothing.
+`anyway` writes over whatever is there. `+=` adds to a number, or appends to
+a list, and never fails for that. Each write is one transaction, on record.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+workflow desk() -> Text {
+  schedule every 1d as owner
+  notes {
+    last_run: Text = ""
+    runs:     Int = 0
+    seen:     List<Text> = []
+  }
+  say "run {runs + 1}; the last was {last_run}"
+  note last_run = today
+  note runs += 1
+  note seen += "{today}"
+  return "{runs} runs"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### Queue steps: add, defer, close
+
+```leash
+add <queue> <item> ["<reason>"]
+defer <queue> <item> until <YYYY-MM-DD | moment | rule(<values>)> ["<reason>"]
+defer <queue> <item> for <duration> ["<reason>"]
+for <item> in <queue>.ready [limit <N>] { ... }
+close <queue> <item> done ["<reason>"]
+close <queue> <item> blocked "<why>"
+```
+
+**Meaning.** Steps on a [queue](#queue) of work carried between runs.
+
+| Step | What it does |
+|---|---|
+| `add q item` | carries the item, ready at once |
+| `defer q item until 2027-01-04` | ready on that date, or a moment |
+| `defer q item for 1d` | ready this long after the step |
+| `defer q item until connected(item.store)` | ready when the rule holds, asked each time a run looks |
+| `for f in q.ready limit 20 { … }` | takes what is ready, oldest first, and loops over it |
+| `close q f done` / `close q f blocked "why"` | ends the item; `blocked` says why |
+
+An item found again while open is the same item. A taken item is held by the
+run; one the run does not close is let go when the run ends. In the loop, the
+item has its fields plus `f.attempts` and `f.reason`. No step reads a queue
+except by taking what is ready.
+
+**Example.**
+
+```leash
+use roles { owner, ops }
+
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool store_status(store: Text) -> Text  get "/stores/{store}/status"  "Whether a store is connected."
+  tool repair(store: Text, problem: Text) -> Text  once post "/stores/{store}/repair"  "Repair a store."
+}
+
+rule connected(store: Text) = check store_status(store: store) == "connected"
+
+workflow desk(scan: List<Fix> = []) -> Text {
+  on ready fixes as ops
+  on fail { notify owner "The desk stopped"  abort }
+  for f in scan {
+    defer fixes f until connected(f.store) "waiting for the store"
+  }
+  for f in fixes.ready limit 20 {
+    if f.attempts > 3 {
+      close fixes f blocked "tried {f.attempts - 1} times; last: {f.reason}"
+    } else {
+      call repair(store: f.store, problem: f.problem) -> out: Text
+      close fixes f done "repaired: {out}"
+    }
+  }
+  return "done"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### fail
+
+```leash
+fail "<reason with {values}>"
+```
+
+**Meaning.** The workflow stops there, failed, for that reason. The failure
+policy and the hooks (`on error`, `on finalize`) are played; whoever started
+the run is told. In a loop with `isolated as`, only that item fails.
+
+**Example.**
+
+```leash
+main(count: Int = 5) {
+  if count > 100 { fail "{count} is too many" }
+  return "ok: {count}"
+}
+```
+
+[SPEC §1](https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program)
+
+### return and yield
+
+```leash
+return <value>
+return task "<goal>"
+yield <value>
+```
+
+**Meaning.** `return` ends the workflow with its result, which must have the
+workflow's type. A step written after `return` is refused. `yield` is the
+value a block hands out: each item of a `for`, each round of a `repeat`, a
+branch of an `if` or `match` that holds steps. A nested workflow returns by
+giving its `-> <output>` name a value.
+
+**Example.**
+
+```leash
+main(names: List<Text> = ["ana", "louis"]) {
+  upper = for n in names {
+    yield n.upper
+  }
+  return upper.join(", ")
+}
+```
+
+[SPEC §4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)
+
+## Hooks and failures
+
+### on fail
+
+```leash
+on fail {
+  [retry <N>]
+  [escalate to <agent>] ...
+  [notify <role> "<message>"] ...
+  [ask <role> "<message>" { retry | provide | abort } | abort]
+}
+on fail <kind>[, <kind>] { [retry <N>] [backoff <duration>] [wait [<duration>]] [notify ...] [ask ... | abort] }
+```
+
+**Meaning.** What happens when a task fails (its attempts are refused, a
+tool or a model fails). It is written in a workflow, a task or an agent. A
+task plays the nearest: its own, else its agent's, else the workflows' around
+it, the nearest first. Actions are written in the order they are played:
+`retry`, then any `escalate to`, then the `notify`s, then one `ask` or
+`abort`. Any other order is refused. `then` between actions is optional. An
+`on fail` must tell or ask someone. With no `on fail` anywhere, the engine's
+own holds: `retry 2`, then the run fails and whoever started it is told.
+
+In the `ask` of an `on fail`, the person chooses: `retry` (one more attempt),
+`provide` (they supply the result, held to the same `ensure`s) or `abort`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  on fail {
+    retry 2
+    ask owner "The note for {name} is not getting there" { retry | provide | abort }
+  }
+  note: Text = task draft {
+    goal: "A welcome note for {name}"
+    ensure note.contains(name)
+    on fail { retry 1 then notify owner "Draft failed for {name}" then abort }
+  }
+  return note
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+### Failure kinds
+
+```leash
+on fail transient { retry 3 backoff 2s }
+on fail auth { ask <role> "<message>" { retry | abort } }
+on fail quota { wait 1h  retry }
+on fail validation, capability { notify <role> "{failed_tool}: {failure_reason}"  abort }
+```
+
+**Meaning.** Every failure of a tool or a model is read into one of eight
+kinds; `on fail <kind>` says what each does. Any other name after `on fail`
+is refused.
+
+| Kind | What it is | Read from |
+|---|---|---|
+| `transient` | passing: later it works | 408, 425, 5xx, a timeout, a dropped connection |
+| `auth` | the credential is missing, expired or refused | 401, 403, 407 |
+| `quota` | a limit is reached; room later | 402, 429, "rate limit" |
+| `validation` | the call was malformed | 400, 409, 413, 415, 422 |
+| `capability` | the tool cannot do this | 404, 405, 410, 501 |
+| `unavailable` | the tool's server is not there | "not connected", a refused connection |
+| `output` | the model's result was refused (type or `ensure`) | the engine |
+| `other` | none of these (a shut gate, a person's no, a policy limit) | |
+
+- A section for a kind is written beside the plain `on fail`, in any order;
+  several kinds may share one. A kind is written once per level.
+- Its order: `retry n` (with `backoff 2s`, doubled each time), `wait 1h` (or
+  `wait` alone: as long as the service asked), then `notify`, then one `ask`
+  or `abort`. `escalate to` belongs to the plain block. `wait` and `backoff`
+  are refused for `output`. A section need not tell anyone.
+- Levels are read nearest first. A level with a section for the kind plays
+  it; a level with only a plain `on fail` plays that, and stops there.
+- In the messages: `failure` (the kind), `source` (the tool set or provider),
+  `failed_tool`, `failure_status`, `failure_reason`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent clerk { provider: local  model: hub::text::qwen_0_5b }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  key: CRM_TOKEN
+  tool find(email: Text) -> Text  get "/contacts/{email}"  "Find a contact."
+}
+
+main(email: Text = "ana@nord.example") {
+  agent: clerk
+  on fail transient { retry 3 backoff 2s }
+  on fail auth      { ask owner "Reconnect {source}" { retry | abort } }
+  on fail quota     { wait 1h  retry }
+  on fail validation, capability { notify owner "{failed_tool}: {failure_reason}"  abort }
+  on fail { retry 2  notify owner "The lookup failed"  abort }
+  who: Text = task look {
+    goal:  "Find the contact {email} with find and give their name"
+    tools: [find]
+    ensure who.words >= 1
+  }
+  return who
+}
+```
+
+[SPEC §7, Failure kinds](https://github.com/nooticr/leash/blob/main/SPEC.md#failure-kinds-on-fail-by-kind)
+
+### escalate to
+
+```leash
+on fail { [retry <N>]  escalate to <agent>[(<values>)]  ...  notify <role> "..."  abort }
+```
+
+**Meaning.** Once the task's agent is out of attempts, the task goes to the
+named agent with everything refused so far. That agent has as many attempts,
+unless it has an `on fail` of its own, which is then played from there.
+Several may be written, each the next one up. A person's no or a shut gate
+ends the task without going up. An agent that escalates to itself, or agents
+that hand a task round in a ring, are refused.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent small { provider: local  model: hub::text::qwen_0_5b }
+agent big   { provider: local  model: hub::text::qwen3_4b }
+
+main(text: Text = "Leash runs agents and holds them to checks.") {
+  agent: small
+  on fail {
+    retry 1
+    escalate to big
+    notify owner "Neither model could summarise the text"
+    abort
+  }
+  summary: Text = task sum {
+    goal: "One sentence of at most twelve words that sums up: {text}"
+    ensure summary.words <= 12
+  }
+  return summary
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks), [SPEC §2, An agent's own on fail](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agents-own-on-fail)
+
+### Hook actions
+
+| Action | Where | Meaning |
+|---|---|---|
+| `log <word>` | any hook | a line on the journal |
+| `notify <role> ["<message>"]` | any hook | tell the people of a role |
+| `call <handler>` | any hook | POST to a [handler](#handlers) |
+| `retry [N]` | `on fail` | N more attempts (one if no number) |
+| `backoff <duration>` | `on fail <kind>` | wait before each retry, doubled each time |
+| `wait [<duration>]` | `on fail <kind>` | hold the work before each retry |
+| `escalate to <agent>` | plain `on fail` | hand the task to another agent |
+| `ask <role> "<message>" { retry \| provide \| abort }` | `on fail` | a person decides |
+| `abort` | `on fail`, an `ask` timeout | stop: the task fails |
+| `then` | anywhere between actions | optional, for reading |
+
+**Meaning.** A hook's message may name anything the workflow reads or makes;
+what is not there yet shows as `{?}`. A name nothing bears is refused, with
+the closest one.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+handlers app { url: "https://my-app.example/hooks"  use: [alert_ops] }
+
+main {
+  before task { log audit }
+  on error { notify owner "The run failed"  call alert_ops }
+  say "nothing to do"
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+### before and after
+
+```leash
+before <task | workflow> { <actions> }
+after <task | workflow> { <actions> }
+```
+
+**Meaning.** Hooks that observe: played before or after each task inside the
+workflow, or the workflow itself. They hold for everything the workflow
+contains. They change nothing in the run.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  before task    { log audit }
+  after workflow { notify owner "Finished the note for {name}" }
+  return task "One welcome sentence to {name}"
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+### on event
+
+```leash
+on event <event name> { <actions> }
+```
+
+**Meaning.** Listens to what happens inside the workflow, by the journal's
+event names: `task.done`, `task.attempt_failed`, `task.failed`,
+`ensure.failed`, `ensure.passed`, `output.rejected`, `output.fixed`,
+`tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
+and others. It does not see the run begin or end (use `before workflow`,
+`on finalize`, `on error`, `on cancel`). An event that does not exist is
+refused.
+
+**Example.**
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+handlers app { url: "https://my-app.example/hooks"  use: [on_task_done] }
+
+main(name: Text = "Ana") {
+  agent: writer
+  on event task.done { call on_task_done }
+  return task "One welcome sentence to {name}"
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+### on error, on finalize, on cancel
+
+```leash
+on error    { <actions> }
+on finalize { <actions> }
+on cancel   { <log | notify | call> }
+```
+
+**Meaning.** Hooks at the end of the workflow that declares them (not the
+workflows inside it).
+
+- `on error`: the workflow ends failed. It observes the failure; it does not
+  turn it into a success.
+- `on finalize`: the workflow ends, done, failed or stopped.
+- `on cancel`: the run was told to stop while this workflow was under way.
+  It holds only `log`, `notify` and `call`. `on finalize` plays after it;
+  `on error` does not.
+
+`on error` and `on finalize` do not fire while the workflow waits for a
+person or a time; the run has not ended.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+handlers app { url: "https://my-app.example/hooks"  use: [archive_run, release_seat] }
+
+main {
+  on error    { notify owner "Failed" }
+  on finalize { call archive_run }
+  on cancel   { log stopped  call release_seat }
+  say "working"
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)
+
+### gate
+
+```leash
+gate tool_call <set>.<tool or *> { require <condition> }
+```
+
+**Meaning.** A condition every matching tool call must meet, read at the
+moment of the call. A call that does not meet it is refused to the agent
+(`gate.blocked`), and the task fails on it at once, with no retry. In a
+workflow it holds for everything inside; in the [policy](#policy), for every
+run. A gate that matches no declared tool is refused.
+
+**Example.**
+
+```leash
+use roles { owner }
+use context { quota }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools mail {
+  url: "https://tools.example/mcp"
+  tool send(to: Text, text: Text) -> Text once   "Send a mail."
+}
+
+main(to: Text = "ana@nord.example") {
+  agent: writer
+  gate tool_call mail.* { require quota.week < 400 }
+  sent: Text = task write {
+    goal:  "Write and send, with send, a two-line welcome to {to}"
+    tools: [send]
+    ensure sent.exists
+  }
+  return sent
+}
+```
+
+[SPEC §7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks), [SPEC §8, The policy](https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run)
+
+## People and access
+
+### use roles and use context
+
+```leash
+use roles { <role>, ... }
+use context { <name>, ... }
+```
+
+**Meaning.** `use roles` declares the kinds of people the program knows. A
+role that is not declared is refused wherever it is named. `use context`
+declares values given when a run starts (`leash run --context JSON`, or
+`context` in `POST /runs`), read by name. Their type is not known before the
+run; give one with `let x: Type = name`. A workflow that reads context
+cannot be scheduled or exposed.
+
+**Example.**
+
+```leash
+use roles { owner, admin, member }
+use context { quota }
+
+main {
+  say "this week: {quota.week}"
+}
+```
+
+[SPEC §3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [SPEC §8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)
+
+### access
+
+```leash
+access {
+  run:    [<role>, ...]
+  watch:  [<role>, ...]
+  decide: [<role>, ...]
+}
+```
+
+**Meaning.** Who may start the workflow (`run`), follow it (`watch`), and
+answer its questions (`decide`). `leash run` starts as the first role that
+may run the workflow, unless `--as` says who. A nested workflow may narrow
+its parent's access, never widen it. A workflow that runs another cannot be
+started by a role the other does not allow.
+
+**Example.**
+
+```leash
+use roles { owner, admin, member }
+
+main {
+  access {
+    run:    [owner, admin]
+    watch:  [owner, admin, member]
+    decide: [owner]
+  }
+  ask owner -> ok: Approval { label: "Go ahead?" }
+  return "approved"
+}
+```
+
+[SPEC §8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)
+
+### autonomy
+
+```leash
+autonomy: auto | notify | ask
+```
+
+**Meaning.** In a workflow, or in a task.
+
+| Value | Meaning |
+|---|---|
+| `auto` | runs and goes on |
+| `notify` | runs, goes on, and tells those who decide |
+| `ask` | waits for a person's approval before running |
+
+A nested workflow's autonomy cannot be looser than its parent's. `notify`
+and `ask` need someone to tell: an `access { decide: [...] }`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  autonomy: ask
+  access { decide: [owner] }
+  return task "One welcome sentence to {name}"
+}
+```
+
+[SPEC §8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)
+
+### policy
+
+```leash
+policy {
+  approve tool_call <pattern> by <role> [timeout <duration>]
+  gate tool_call <pattern> { require <condition> }
+  limit tool_call <pattern> to <N>
+  limit total <set>.<tool>.<input> to <N>
+  limit turns <N>
+  limit money "<amount>" <CURRENCY> [per day]
+  limit rounds <N | unlimited>
+  limit steps <N | unlimited>
+  limit depth <N | unlimited>
+  tools verified only
+  keep journals <duration>
+  keep notes <duration>
+  keep carried <duration>
+  redact <emails | phones | cards | ibans | ssns>, ... after <duration>
+}
+```
+
+**Meaning.** What holds for every workflow and task of every run, whatever
+they say. A program has one policy; imported files add their lines to it.
+
+| Line | Meaning |
+|---|---|
+| `approve tool_call mail.* by owner timeout 24h` | no such call goes out before a person of that role says yes to that very call; no answer in time is a no |
+| `gate tool_call …` | a condition on every matching call, reading context and team metrics |
+| `limit tool_call x.* to 20` | calls per run; the one too many is refused |
+| `limit total shop.refund.cents to 50000` | the sum of one `Int` input over a run's calls |
+| `limit turns 300` | model turns per run |
+| `limit money "2.00" USD` | money per run; `per day` for every run together. Every agent needs a `price` |
+| `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, expressions per evaluation, `fn` calls open at once |
+| `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
+| `keep journals 90d` | a finished run's journal is deleted this long after its last line |
+| `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
+| `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
+
+Each line can also be written as a sentence, which means the same:
+`owner approves mail.* within 24h`, `at most 20 calls to mail.*`,
+`at most 50000 in total for shop.refund.cents`, `at most 300 turns`,
+`at most 2.00 USD`, `at most 20.00 USD per day`, `at most 5000 rounds`,
+`only verified tools`.
+
+A line that could never apply (a tool or role that does not exist, a currency
+no agent is priced in) is refused.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  price { input: "0.10" output: "0.40" currency: USD }
+}
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order."
+}
+
+policy {
+  approve tool_call shop.refund by owner timeout 24h
+  limit tool_call shop.* to 20
+  limit total shop.refund.cents to 50000
+  limit turns 300
+  limit money "2.00" USD
+  at most 20.00 USD per day
+  limit rounds 5000
+  keep journals 90d
+  redact emails, cards after 7d
+}
+
+main(order: Text = "A-17") {
+  agent: writer
+  on fail { retry 1  notify owner "No refund for {order}"  abort }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for 1500 cents with refund"
+    tools: [refund]
+    ensure receipt.exists
+  }
+  return receipt
+}
+```
+
+[SPEC §8, The policy](https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run), [SPEC §3, What the engine fetches, sends and keeps](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-engine-fetches-sends-and-keeps)
+
+## Teams, signals and work over time
+
+### signal
+
+```leash
+signal <name>: <type>
+```
+
+**Meaning.** Something that can happen, and the type of what is known when it
+does. A signal is emitted by [emit](#emit), by
+`leash emit <program> <signal> --as <role> --value '{…}'`, or by `POST /signals`. It begins the workflows
+that listen ([on signal](#on-signal)) and wakes runs that
+[wait for it](#wait-for-signal). A signal nobody listens to is still on
+record.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Spike { day: Text, signups: Int }
+signal signup_spike: Spike
+
+workflow celebrate(spike: Spike) -> Text {
+  on signal signup_spike as owner
+  return "{spike.signups} people joined on {spike.day}"
+}
+```
+
+[SPEC §8, A team](https://github.com/nooticr/leash/blob/main/SPEC.md#a-team-several-workflows-one-goal)
+
+### on signal
+
+```leash
+on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>]
+```
+
+**Meaning.** In a workflow: each time the signal is emitted, a run of this
+workflow begins, as that role, with the value as its first input (which must
+have the signal's type). The other inputs need defaults.
+
+- `skip r when …`: read first for each signal; one it holds for begins
+  nothing. No model, tool or person is asked.
+- `gather 2m`: signals are kept; once the first has waited two minutes, one
+  run begins with the **list** (the first input is then `List<Signal>`).
+- `at most 6 per hour`: counts runs begun in the last hour; the rest waits
+  for the next run. It needs `gather`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Review { id: Text, stars: Int }
+signal review_received: Review
+
+workflow triage(batch: List<Review>) -> Text {
+  on signal review_received as owner gather 2m at most 6 per hour skip r when r.stars >= 4
+  let worst = batch.min_by(r => r.stars)
+  return "{batch.len} reviews; the worst: {worst?.id ?? "none"}"
+}
+```
+
+[SPEC §6, Events that do not flood](https://github.com/nooticr/leash/blob/main/SPEC.md#events-that-do-not-flood-gather-at-most-skip)
+
+### team
+
+```leash
+team {
+  goal: "<what the team works towards>"
+  metric <name>: <Int | Text | Bool> = <start value>
+  target <condition on metrics>
+}
+```
+
+**Meaning.** The workflows of one program form a team. The `team` block
+declares a goal, figures (`metric`) that every workflow reads by name and
+moves with [post](#post), and `target`s that say when the goal is met. Every
+agent is told the goal, the targets and where the figures stand. A gate may
+read the figures. A program has one `team`. `leash team <program>` shows it.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+team {
+  goal: "More people signing up, on a platform that stays up"
+  metric signups_this_week: Int = 0
+  metric open_incidents:    Int = 0
+  target signups_this_week >= 500
+  target open_incidents == 0
+}
+
+main(new_signups: Int = 40) {
+  post signups_this_week += new_signups
+  if open_incidents > 0 { say "on hold: an incident is open" }
+  return "{signups_this_week} this week"
+}
+```
+
+[SPEC §8, A team](https://github.com/nooticr/leash/blob/main/SPEC.md#a-team-several-workflows-one-goal)
+
+### schedule
+
+```leash
+schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [overlap allow]
+schedule every <duration> as <role> [with (...)]
+schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
+```
+
+**Meaning.** In a top-level workflow: `leash serve` begins a whole run on the
+clock, as the role named. `cron` takes the five usual fields. `every` counts
+from the round hour in UTC. `at` happens once. `zone` is an IANA time zone,
+UTC if unset. `with (…)` gives the run its inputs, written out; every other
+input needs a default. While the last scheduled run has not ended, the next
+moment is skipped, unless `overlap allow`. `leash schedule <program>` shows
+the next moments.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+workflow digest(topic: Text = "the week") -> Text {
+  schedule cron "0 9 * * 1-5" zone "Europe/Paris" as owner
+  schedule every 6h as owner
+  schedule at "2027-01-04T09:00" zone "Europe/Paris" as owner
+  schedule every 1d as owner with (topic: "yesterday")
+  return "A digest of {topic}"
+}
+```
+
+[SPEC §6, Starting on its own](https://github.com/nooticr/leash/blob/main/SPEC.md#starting-on-its-own-schedule)
+
+### watch
+
+```leash
+watch <name>: <type> in <tool>(<inputs>) every <duration> as <role> by <key> [changed] [from now | from start] emit <signal>(<value>)
+```
+
+**Meaning.** At the top of a file: a workflow of its own (`watch_<signal>`)
+that calls a tool on a clock (1 minute to 1 day), reads each item's key with
+`by`, and emits the signal for each item it has not seen. `changed` also
+emits an item seen again with other content. `from now` (the default) only
+notes what is there at the first look; `from start` emits everything. No
+model is called.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Review { id: Text, stars: Int }
+signal review_received: Review
+
+tools shop {
+  url: "https://tools.example/mcp"
+  tool list_reviews() -> List<Review>   "The latest reviews."
+}
+
+watch r: Review in list_reviews() every 10m as owner by r.id from now emit review_received(r)
+
+workflow thank(review: Review) -> Text {
+  on signal review_received as owner
+  return "review {review.id}: {review.stars} stars"
+}
+```
+
+[SPEC §6, Watchers that cost no model](https://github.com/nooticr/leash/blob/main/SPEC.md#watchers-that-cost-no-model-watch)
+
+### notes
+
+```leash
+notes {
+  <name>: <type> [untrusted] = <start value>
+  ...
+}
+```
+
+**Meaning.** In a workflow that begins runs (not one another workflow `run`s):
+values kept for its next run. Each note is read by its name like an input, as
+it stood when the run began, and written with [note](#note). A note is typed,
+and at most 64 KB as JSON. No workflow reads another's notes.
+`leash notes <program>` shows and edits them.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+workflow tally(found: Int = 3) -> Text {
+  schedule every 1h as owner
+  notes {
+    total: Int = 0
+    last:  Text = ""
+  }
+  note total += found
+  note last = today
+  return "{total + found} so far"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### queue
+
+```leash
+queue <name>: <record type> by <field>
+```
+
+**Meaning.** At the top of a file: a durable queue of work carried between
+runs. Each item is a record of the type, named by the field after `by` (a
+text or a number): the same key is the same item, whichever run finds it.
+Items are put, taken and closed with the [queue steps](#queue-steps-add-defer-close).
+`leash carried <program>` shows them.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+
+main(store: Text = "north") {
+  add fixes Fix { store: store, problem: "feed empty" } "found in the nightly scan"
+  return "carried"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### on ready
+
+```leash
+on ready <queue> as <role>
+```
+
+**Meaning.** In a workflow whose inputs all have defaults: a run of it begins,
+as the role, when the queue has an item ready (added, deferred to a moment
+that came, or made ready from outside). `leash serve` looks every ten
+seconds and begins one unless a run it began that way is still going.
+
+**Example.**
+
+```leash
+use roles { owner, ops }
+
+type Fix { store: Text, problem: Text }
+queue fixes: Fix by store
+
+workflow desk() -> Text {
+  on ready fixes as ops
+  on fail { notify owner "The desk stopped"  abort }
+  for f in fixes.ready limit 5 {
+    close fixes f done "seen"
+  }
+  return "done"
+}
+```
+
+[SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### expose
+
+```leash
+expose "<path>" as <role> {
+  [describe: "<what it does>"]
+  key: <VARIABLE> | open: yes
+  [limit: <N> per <second | minute | hour | day>]
+  [origins: ["<scheme://host>", ...] | any]
+  [wait: <duration, 1s to 10m>]
+}
+```
+
+**Meaning.** In a top-level workflow: puts the workflow at a path of
+`leash serve`, for callers outside. It says as whom a caller acts (a role
+allowed to run the workflow) and who may call: `key:` names the variable that
+holds the token callers present, or `open: yes` lets anyone in. There is no
+default for either. A caller can begin a run, follow it, answer what it asks
+the caller's role, and stop it; nothing else leaves. A workflow that reads
+context cannot be exposed.
+
+**Example.**
+
+```leash
+use roles { owner, client }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
+  agent: writer
+  expose "/sdr" as client {
+    describe: "Drafts the first message to one company"
+    key:      SDR_KEY
+    limit:    30 per hour
+    origins:  ["https://app.example.com"]
+    wait:     20s
+  }
+  access { run: [owner, client]  decide: [owner] }
+  on fail { retry 1  notify owner "No message"  abort }
+  message: Text = task draft {
+    goal: "For {seller}: {goal}"
+    ensure message.words <= 120
+  }
+  return message
+}
+```
+
+[SPEC §12, expose](https://github.com/nooticr/leash/blob/main/SPEC.md#a-workflow-reached-from-outside-expose)
+
+## Tests and evals
+
+### test
+
+```leash
+test "<name>" {
+  run <workflow>(<input>: <value>, ...) [as <role>]
+  <test lines>
+  expect <outcome | condition | ...>
+}
+```
+
+**Meaning.** A test plays a whole run on the real engine, with no model, no
+key and no network. The agents' and the people's answers are written in the
+test. `leash test` plays every test, then says which wrong results each
+task's checks would let through. A test cannot pass by accident: it is
+refused if it names a task, tool, input or event that does not exist, and it
+fails if a task ran that the test did not script, or if a scripted answer was
+never asked for.
+
+| Line | Meaning |
+|---|---|
+| `run wf(a: v) [as role]` | the run to play (required) |
+| `given name = value` | a context value, a team metric or a note, as the run begins |
+| `task t returns v` | what the agent hands in for task `t` |
+| `task t returns v then returns w` | by attempt: the first, the next, the last for every attempt after |
+| `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
+| `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
+| `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
+| `judge t returns true \| false` | what the `judge` of task `t` says |
+| `answer q with approve \| reject \| retry \| abort` | what a person answers to `q` |
+| `answer q with provide <value>` | a person provides the value |
+| `later <duration>` | time goes by: a timeout or a wait comes |
+| `signal s(<value>)` | a signal arrives while the run waits |
+| `cancel as role ["<reason>"]` | the run is told to stop where it waits |
+| `expect done \| failed \| waiting \| cancelled \| refused` | how the run ended |
+| `expect <condition>` | over `result`, the metrics, notes and queues |
+| `expect event <name> [in <step>]` | the journal holds this event |
+| `expect called <handler>` | a handler was called |
+| `expect begun <workflow>` | a `spawn` or a signal began that workflow |
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+workflow welcome(name: Text, company: Text) -> Text {
+  agent: writer
+  on fail {
+    retry 2
+    ask owner "The note is not getting there" { retry | provide | abort }
+  }
+  note: Text = task draft {
+    goal: "A two-sentence welcome note for {name}, who just joined {company}"
+    ensure note.contains(name)   else "the note names the person"
+    ensure note.words >= 8       else "two sentences, not a name"
+    ensure note.words <= 40      else "at most forty words"
+  }
+  ask owner -> ok: Approval { label: "Send this note?"  show: note }
+  return note
+}
+
+test "a note that is too long is refused, then accepted" {
+  run welcome(name: "Ana", company: "Atelier Nord") as owner
+  task draft
+    returns "Welcome Ana, we are so very glad, and so on, and so on, for far more than forty words, because this first draft does not know when to stop and keeps going well past the point where anyone would still be reading it at all."
+    then returns "Welcome, Ana. Atelier Nord is glad you are here."
+  answer ok with approve
+  expect done
+  expect result.contains("Ana")
+  expect event ensure.failed in draft
+}
+```
+
+**Example, with a tool, the context, a signal and time going by.**
+
+```leash
+use roles { owner }
+use context { quota }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+tools web {
+  url: "https://tools.example/mcp"
+  tool fetch_page(url: Text) -> Text   "Read one page."
+}
+
+type Reply { thread: Text, text: Text }
+signal customer_replied: Reply
+
+main(site: Text = "https://nord.example", tid: Text = "t-1") {
+  agent: writer
+  on fail { retry 1  notify owner "No summary of {site}"  abort }
+  call fetch_page(url: site) -> page: Text
+  summary: Text = task sum {
+    goal: "One sentence on what this page says: {page}"
+    ensure summary.words >= 4
+    ensure summary.words <= 30
+  }
+  wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
+  say "quota left: {quota.week}"
+  return "{summary} / {reply?.text ?? "no reply"}"
+}
+
+test "the page is summed up, and the reply is read" {
+  run main(site: "https://nord.example", tid: "t-1") as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "Nord makes anvils and ships them worldwide."
+  task sum returns "Nord makes anvils for the whole world."
+  signal customer_replied(Reply { thread: "t-1", text: "Thanks!" })
+  expect done
+  expect result == "Nord makes anvils for the whole world. / Thanks!"
+  expect event tool.called
+}
+
+test "with no reply in three days, the run goes on" {
+  run main() as owner
+  given quota = { week: 120 }
+  tool fetch_page returns "Nord makes anvils."
+  task sum returns "Nord makes anvils for the whole world."
+  later 3d
+  expect done
+  expect result.ends_with("no reply")
+}
+```
+
+[SPEC §9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language), [SPEC §9, What the checks would let through](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-checks-would-let-through)
+
+### eval
+
+```leash
+eval "<title>" {
+  cases from "<file.json>" | cases [<value>, ...]
+  run <workflow>(<input>: case.<field>, ...) as <role>
+  [times <N>]
+  [answer <question> with <choice> [<value>]]
+  score "<name>": <condition on case and result> [at least <N>%]
+}
+```
+
+**Meaning.** An eval plays the run on the real models and measures how often
+they get it right. Each case is `case`; `result` is what the run returned. A
+run that did not end done holds no score. `at least N%` is the share of runs
+a score must hold on; `leash eval` exits 1 when one is under it. `leash eval`
+also reports cost, tokens and time.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+workflow main(name: Text) -> Text {
+  agent: writer
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+
+eval "the note names the person" {
+  cases [{ name: "Ana" }, { name: "Louis" }]
+  run main(name: case.name) as owner
+  times 3
+  score "named": result.contains(case.name) at least 90%
+  score "short": result.words <= 30
+}
+```
+
+[SPEC §9, Evals](https://github.com/nooticr/leash/blob/main/SPEC.md#evals-how-often-the-models-get-it-right)
+
+### against
+
+```leash
+eval "<title>" {
+  against <Agent input>: [<agent>, <agent>, ...]
+  ...
+}
+```
+
+**Meaning.** The same cases are played by each agent in turn, through an
+input of type `Agent` of the workflow (not given in `run`). The report is one
+column per agent, then a choice: of the agents that hold every `at least`,
+the cheapest, else the fastest. Each agent must need nothing handed to it.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent small { provider: local  model: hub::text::qwen_0_5b }
+agent big   { provider: local  model: hub::text::qwen3_4b }
+
+workflow main(name: Text, brain: Agent = small) -> Text {
+  agent: brain
+  on fail { retry 1  notify owner "No note for {name}"  abort }
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+
+eval "which model writes the note" {
+  against brain: [small, big]
+  cases [{ name: "Ana" }, { name: "Louis" }]
+  run main(name: case.name) as owner
+  times 3
+  score "named": result.contains(case.name) at least 90%
+}
+```
+
+[SPEC §9, One eval, several models](https://github.com/nooticr/leash/blob/main/SPEC.md#one-eval-several-models-against)
+
+### Eval templates
+
+```leash
+eval <name>(<input>: <type> [= <default>], ...) { ... }
+eval "<title>" = <name>(<values>)
+```
+
+**Meaning.** An eval written with inputs is a template: it is not played. Each
+`eval "title" = name(values)` is an eval made from it, as if the template were
+written out with the values in. `cases from <input>` and `times <input>`
+take values written out. `case` and `result` cannot be inputs.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent small { provider: local  model: hub::text::qwen_0_5b }
+agent big   { provider: local  model: hub::text::qwen3_4b }
+
+workflow main(name: Text, brain: Agent = small) -> Text {
+  agent: brain
+  on fail { retry 1  notify owner "No note for {name}"  abort }
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+
+eval notes(brain: Agent, rounds: Int = 3) {
+  cases [{ name: "Ana" }, { name: "Louis" }]
+  run main(name: case.name, brain: brain) as owner
+  times rounds
+  score "named": result.contains(case.name) at least 90%
+}
+
+eval "on the small model" = notes(small)
+eval "on the big model, five rounds" = notes(big, rounds: 5)
+```
+
+[SPEC §9, One eval, played with different values](https://github.com/nooticr/leash/blob/main/SPEC.md#one-eval-played-with-different-values)
+
+## Common mistakes the compiler refuses
+
+Each program below is refused by `leash check`. The compiler names the line
+and, for a misspelt name, the closest one. The full list is in
+[SPEC §10](https://github.com/nooticr/leash/blob/main/SPEC.md#10-what-the-compiler-refuses).
+
+### A task with no ensure
+
+A task written out says what "ready" means.
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  task draft -> note: Text {
+    goal: "A welcome note for {name}"
+  }
+  return note
+}
+```
+
+The compiler says:
+`task draft has no ensure: nothing says what "ready" means`. Fix: add `ensure note.contains(name)`, or write the short form
+`let note = task "A welcome note for {name}"`.
+
+### A task held by a judge alone
+
+A `judge` is a model; a task needs at least one check the engine computes.
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  task draft -> note: Text {
+    goal: "A welcome note for {name}"
+    ensure judge "the note is warm"
+  }
+  return note
+}
+```
+
+Fix: add a computed check beside it, such as `ensure note.words <= 40`.
+
+### A task with no agent
+
+With several agents, or one that takes inputs, a task must know whose it is.
+
+```leash
+agent a { provider: local  model: hub::text::qwen_0_5b }
+agent b { provider: local  model: hub::text::qwen3_4b }
+
+main(name: Text = "Ana") {
+  return task "A welcome note for {name}"
+}
+```
+
+Fix: `agent: a` in the workflow, or `by: a` in the task.
+
+### An on fail that tells nobody
+
+No failure is silent: an `on fail` must `notify` or `ask` someone.
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { retry 2  abort }
+  return task "A welcome note for {name}"
+}
+```
+
+Fix: `on fail { retry 2  notify owner "No note for {name}"  abort }`.
+
+### on fail actions out of order
+
+The order is `retry`, `escalate to`, `notify`, then one `ask` or `abort`.
+
+```leash
+use roles { owner }
+
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  on fail { notify owner "failed"  retry 2  abort }
+  return task "A welcome note for {name}"
+}
+```
+
+Fix: `on fail { retry 2  notify owner "failed"  abort }`.
+
+### notify used as a step
+
+`notify` is an action of a hook or an `on fail`, not a step. A step that
+tells someone is `say` (for whoever follows the run) or an `ask`.
+
+```leash
+use roles { owner }
+
+main {
+  notify owner "Done"
+}
+```
+
+Fix: `after workflow { notify owner "Done" }`.
+
+### A field that does not exist
+
+```leash
+type Lead { name: Text, size: Int }
+
+main {
+  let lead = Lead { name: "Nord", size: 4 }
+  say "{lead.sight}"
+}
+```
+
+The compiler says: `Lead has no field sight (it has: name, size)`.
+
+### A method from another language
+
+`.length`, `.size` and `.count` are `.len` in Leash.
+
+```leash
+main(names: List<Text> = ["a"]) {
+  say "{names.length}"
+}
+```
+
+The compiler says: `a List<Text> has no .length (did you mean len?)`.
+
+### An optional value read as if it were there
+
+```leash
+main(note: Text? = none) {
+  let n = note.len
+  say "{n}"
+}
+```
+
+Fix: `note?.len ?? 0`, or read it inside `if note != none { ... }`.
+
+### A word that is not one of the choices
+
+```leash
+type Kind = "billing" | "bug"
+
+main(kind: Kind = "bug") {
+  if kind == "bugg" { say "bug" }
+}
+```
+
+The compiler says: `"bugg" is not a Kind: it is one of "billing", "bug"`.
+
+### A match that leaves a value out
+
+```leash
+type Kind = "billing" | "bug" | "question"
+
+main(kind: Kind = "bug") {
+  let cost = match kind {
+    "billing" => 10
+    "bug" => 5
+  }
+  say "{cost}"
+}
+```
+
+Fix: add `"question" => 5`, or end with `_ => 5`.
+
+### An if that gives a value with no else
+
+```leash
+main(n: Int = 3) {
+  let size = if n > 2 { "big" }
+  say size
+}
+```
+
+Fix: `if n > 2 { "big" } else { "small" }`.
+
+### A decimal number
+
+Numbers are whole. Hold amounts in cents.
+
+```leash
+main {
+  let price = 2.50
+  say "{price}"
+}
+```
+
+Fix: `let price_cents = 250`, and show it with `price_cents.to_money`.
+
+### A while loop
+
+There is no `while`.
+
+```leash
+main {
+  let n = 0
+  while n < 3 { say "{n}" }
+}
+```
+
+Fix: `for i in range(1, 3) { ... }`, or `repeat until …` over a value carried
+with `previous(...)`.
+
+### A name read before it is made
+
+The order of the text is the order of the run.
+
+```leash
+main {
+  say "{total}"
+  let total = 3
+}
+```
+
+Fix: move the `let` above the `say`.
+
+### A name given twice
+
+A name is given once in a workflow.
+
+```leash
+main {
+  let x = 1
+  let x = 2
+  say "{x}"
+}
+```
+
+Fix: give the second value another name.
+
+### A step after return
+
+```leash
+main {
+  return "done"
+  say "too late"
+}
+```
+
+Fix: put the `say` before the `return`.
+
+### A start that is never awaited
+
+```leash
+workflow helper(x: Text) -> Text { return x }
+
+main {
+  start helper("a") -> job
+  return "never awaited"
+}
+```
+
+Fix: `await job -> out` before the `return`, in the same block.
+
+### A workflow with no result type
+
+```leash
+workflow greet(name: Text) {
+  return name
+}
+```
+
+Fix: `workflow greet(name: Text) -> Text { ... }`. Only `main` may leave
+the type out.
+
+### Values in a label
+
+A `label` is fixed text.
+
+```leash
+use roles { owner }
+
+main(name: Text = "Ana") {
+  ask owner -> ok: Approval { label: "Send to {name}?" }
+}
+```
+
+Fix: `ask owner -> ok: Approval { label: "Send this note?"  show: name }`.
+
+### A key written in the file
+
+`key:` takes the NAME of a variable, never the key itself.
+
+```leash
+agent writer { provider: anthropic  model: "a-model"  key: "sk-123" }
+
+main { return "x" }
+```
+
+Fix: `key: ANTHROPIC_API_KEY`, and put the key in the environment or in a
+`.env` file beside the program.
+
+### A tool that is not declared
+
+```leash
+agent writer { provider: local  model: hub::text::qwen_0_5b }
+
+main(name: Text = "Ana") {
+  agent: writer
+  task draft -> note: Text {
+    goal: "A note for {name}, looked up with search"
+    tools: [search]
+    ensure note.exists
+  }
+  return note
+}
+```
+
+Fix: declare it, for example `tools web { url: "https://…/mcp"  use: [search] }`.
+
+### Untrusted text given to a tool that acts
+
+```leash
+agent reader { provider: local  model: hub::text::qwen_0_5b }
+
+type Mail { from: Text, body: Text untrusted }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool reply(to: Text, text: Text) -> Text once post "/replies" "Send a reply."
+}
+
+main(mail: Mail = Mail { from: "a@b.c", body: "hi" }) {
+  agent: reader
+  let text = task "A reply to: {mail.body}"
+  call reply(to: mail.from, text: text) -> sent: Text
+  return sent
+}
+```
+
+Fix: narrow the text to a choice type, pick the reply among the program's
+own texts, `.vouch("why it is safe")`, or have a person approve each call in
+the policy (see [untrusted, acts and reads](#untrusted-acts-and-reads)).
+
+### An fn with a capital letter
+
+```leash
+fn Double(n: Int) -> Int = n * 2
+
+main { say "{Double(2)}" }
+```
+
+Fix: `fn double(n: Int) -> Int = n * 2`. Capitals begin types and enum
+shapes.
+
+## CLI at a glance
+
+`<program>` is a directory holding a `main.leash`, or a `.leash` file. With
+no program, `leash run` uses the current directory.
+
+| Command | What it does |
+|---|---|
+| `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
+| `leash check <program>` | what the compiler refuses |
+| `leash analyze <program> [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
+| `leash fmt <file-or-dir> [--check yes]` | one layout for every program |
+| `leash lsp` | a language server, for an editor |
+| `leash test <program> [--holes fail\|off\|ask]` | plays the `test` blocks, then says which wrong results the checks would let through |
+| `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
+| `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |
+| `leash plan <program> [--workflow NAME]` | the plan, before anything runs |
+| `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |
+| `leash status <RUN.jsonl> [program] [--watch yes]` | the state of a run |
+| `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--value JSON]` | answers a run's question |
+| `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
+| `leash audit <program> <RUN.jsonl>` | was the whole plan played? |
+| `leash history <RUN.jsonl>` | the points of a run one can go back to |
+| `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
+| `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
+| `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
+| `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
+| `leash serve <program> [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]` | the HTTP server: runs, schedules, signals, exposed workflows |
+| `leash schedule <program>` | when each scheduled workflow begins next |
+| `leash team <program> [--runs DIR]` | the team's goal, figures, targets and runs |
+| `leash emit <program> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened |
+| `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
+| `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
+| `leash carried <program> [queue [state]]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close` |
+| `leash doctor <program>` | the keys and addresses this machine must hold, and the model servers |
+| `leash models` | the catalogue of models a program can name |
+| `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
+| `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
+| `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
+| `leash prune <program> [--runs DIR] [--dry-run yes]` | carries out `keep` and `redact` on finished runs |
+| `leash docker <program> [--name NAME] [--port 7700]` | writes a Dockerfile, a .dockerignore and a compose.yaml |
+| `leash --version`, `leash help` | the version; every command |
+
+Flags of `leash run`:
+
+| Flag | Meaning |
+|---|---|
+| `name=value`, `name=@file` | an input; `@file` gives a file's text |
+| `--as ROLE` | the role the run is started as |
+| `--input JSON`, `--context JSON` | inputs or context as JSON |
+| `--journal RUN.jsonl` | keep the run, to resume, answer or play it again |
+| `--quiet yes` | print only what the program says and its result |
+| `--stream yes\|thinking` | the models' answers as they come, on the error output |
+| `--view tree\|lines` | the plan as a live tree, or one line an event |
+| `--unchecked fail` | end in failure (4) when the run took a text no check read |
+| `--background yes` | start the run and return at once |
+| `--trace URL` | send the run's trace to an OTLP collector when it ends |
+| `--env-file FILE` | where keys come from, before the environment and `.env` |
+
+Exit codes: `0` done, `2` waiting for a person, `3` cancelled, `1` failed or
+refused, `4` with `--unchecked fail` when a text went unchecked.
+
+```sh
+leash new hello && cd hello
+leash check
+leash test
+leash run name=Ana --quiet yes
+leash run --journal runs/r1.jsonl        # keep the run
+leash status runs/r1.jsonl
+```
+
+[SPEC §13](https://github.com/nooticr/leash/blob/main/SPEC.md#13-the-tools-around-the-language)

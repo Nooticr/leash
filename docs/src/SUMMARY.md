@@ -11,6 +11,7 @@
   - [Order, loops and branches](language/order.md)
   - [Hooks, failures and what the compiler refuses](language/failures.md)
   - [How a run is played](language/runs.md)
+- [Syntax reference](reference.md)
 - [Agents and models](agents.md)
 - [Tools](tools.md)
 - [People and approvals](people.md)
