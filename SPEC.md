@@ -121,6 +121,32 @@ itself (a task's result, an input, a `let`, a loop's name, a test's `result`)
 is its own, even where its module declares the same name. In a module a name
 says one thing: two declarations of one name there are refused.
 
+**One declaration per file.** A file whose task, workflow, type or other
+declaration has the file's own name is reached by the file's path alone:
+`tasks/classify.leash` declaring `public task classify(...)` is run as
+`run tasks::classify(body)`, and a test says `task tasks::classify returns
+...`. The long path, `tasks::classify::classify`, still works; it is the name
+the journal and `leash explain` show. The short one is read only where
+nothing is declared under that path itself.
+
+```
+// tasks/classify.leash
+public task classify(body: Text untrusted) -> kind: Text { ... }
+
+// workflows/refund_desk.leash
+public workflow refund_desk(ticket: Ticket) -> Text { ... }
+
+// main.leash
+workflow handle(ticket: Ticket) -> Text {
+  run tasks::classify(ticket.body) -> kind
+  ...
+  run workflows::refund_desk(ticket) -> reply
+}
+```
+
+[`examples/modules`](examples/modules/main.leash) is a program written this
+way.
+
 **`public` and `private`.** What a module declares (`workflow`, `task`, `agent`,
 `type`, `enum`, `rule`, `fn`, `trait`, `tools`, `api`, `signal`, a model's
 `let`) is seen by that module and the modules below it. A method is not

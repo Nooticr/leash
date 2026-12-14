@@ -1,18 +1,18 @@
 test "a delivery question is summarised and answered" {
   run handle(ticket: Ticket { customer: "Ana", body: "Where is my parcel?", cents: 0 }) as owner
-  task tasks::classify::classify returns "delivery"
-  task tasks::summarise::summarise returns "Ana wants to know where her parcel is."
-  task tasks::answer::answer returns "Hello Ana, your parcel left yesterday and arrives tomorrow."
+  task tasks::classify returns "delivery"
+  task tasks::summarise returns "Ana wants to know where her parcel is."
+  task tasks::answer returns "Hello Ana, your parcel left yesterday and arrives tomorrow."
   expect done
   expect result.contains("Ana")
 }
 
 test "a refund goes through the refund desk and a person" {
   run handle(ticket: Ticket { customer: "Ben", body: "I want my money back", cents: 4500 }) as owner
-  task tasks::classify::classify returns "refund"
-  task tasks::summarise::summarise returns "Ben wants a refund."
+  task tasks::classify returns "refund"
+  task tasks::summarise returns "Ben wants a refund."
   answer ok with approve
-  task tasks::answer::answer returns "Hello Ben, your refund of 45.00 is on its way."
+  task tasks::answer returns "Hello Ben, your refund of 45.00 is on its way."
   expect done
   expect result.contains("Ben")
 }

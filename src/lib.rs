@@ -574,7 +574,7 @@ pub(crate) fn merge_with(
                     } else {
                         format!("{}::{name}", parts[..k].join("::"))
                     };
-                    declared.contains(&cand).then_some(cand)
+                    named_by_file(&cand, &declared)
                 })
             };
             let seen = parser::mentions(&src, &plain);
@@ -591,9 +591,7 @@ pub(crate) fn merge_with(
                 } else {
                     format!("{}::{name}", parts[..k].join("::"))
                 };
-                if !declared.contains(&cand) {
-                    return None;
-                }
+                let cand = named_by_file(&cand, &declared)?;
                 let home = cand.rsplit_once("::").map(|(m, _)| m).unwrap_or("");
                 let below =
                     home.is_empty() || module == home || module.starts_with(&format!("{home}::"));
@@ -2666,4 +2664,18 @@ fn interpolations(text: &str) -> Vec<String> {
         rest = &rest[i + j + 1..];
     }
     out
+}
+
+/// A name as declared, or, for a path that names a file whose declaration
+/// has the file's own name, that declaration: `tasks::classify` is
+/// `tasks::classify::classify` when `tasks/classify.leash` declares
+/// `classify` and nothing is declared as `tasks::classify` itself. One task
+/// or one workflow per file is then reached by the file's path alone.
+fn named_by_file(cand: &str, declared: &std::collections::HashSet<String>) -> Option<String> {
+    if declared.contains(cand) {
+        return Some(cand.to_string());
+    }
+    let (_, last) = cand.rsplit_once("::")?;
+    let longer = format!("{cand}::{last}");
+    declared.contains(&longer).then_some(longer)
 }

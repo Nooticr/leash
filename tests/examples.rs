@@ -267,3 +267,46 @@ fn the_universal_example_passes_its_own_tests() {
         );
     }
 }
+
+/// One task or one workflow per file, reached by the file's path alone
+/// (`tasks::classify` for `tasks::classify::classify`), the long path still
+/// working, and the short one never hiding a declaration of its own.
+#[test]
+fn the_modules_example_reaches_one_declaration_per_file_by_its_path() {
+    let program =
+        leash::Program::load("examples/modules").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 2);
+    for r in reports {
+        assert!(r.failures.is_empty(), "test \"{}\":\n{}", r.name, r.failures.join("\n"));
+    }
+    // The long path still works.
+    let dir = std::env::temp_dir().join(format!("leash-modules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("tasks")).unwrap();
+    std::fs::write(
+        dir.join("tasks/greet.leash"),
+        "public task greet(name: Text) -> note: Text {\n  goal: \"Greet {name}\"\n  ensure note.contains(name)\n}\n",
+    )
+    .unwrap();
+    let main = |call: &str| {
+        format!(
+            "use roles {{ owner }}\nagent a {{ provider: local  model: hub::text::qwen_0_5b }}\nworkflow main(name: Text) -> Text {{\n  agent: a\n  on fail {{ retry 1 then notify owner \"x\" then abort }}\n  run {call}(name) -> note\n  return note\n}}\n"
+        )
+    };
+    for call in ["tasks::greet", "tasks::greet::greet"] {
+        std::fs::write(dir.join("main.leash"), main(call)).unwrap();
+        leash::Program::load(dir.to_str().unwrap())
+            .unwrap_or_else(|e| panic!("{call}: {}", e.join("\n")));
+    }
+    // A private declaration is not reached through the short path either.
+    std::fs::write(
+        dir.join("tasks/greet.leash"),
+        "task greet(name: Text) -> note: Text {\n  goal: \"Greet {name}\"\n  ensure note.contains(name)\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("main.leash"), main("tasks::greet")).unwrap();
+    let e = leash::Program::load(dir.to_str().unwrap()).err().expect("private is refused");
+    assert!(e.join("\n").contains("private"), "{}", e.join("\n"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

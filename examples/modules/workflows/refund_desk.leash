@@ -3,8 +3,8 @@
 public workflow refund_desk(ticket: Ticket) -> Text {
   agent: care
   on fail { retry 2  then notify owner "{ticket.customer} is waiting"  then abort }
-  run tasks::summarise::summarise(ticket.body) -> short
+  run tasks::summarise(ticket.body) -> short
   ask support -> ok: Approval { label: "Refund this customer?" show: "{ticket.customer}: {ticket.cents} cents. {short}" }
-  run tasks::answer::answer(ticket, "a refund of {ticket.cents} cents, approved") -> reply
+  run tasks::answer(ticket, "a refund of {ticket.cents} cents, approved") -> reply
   return reply
 }

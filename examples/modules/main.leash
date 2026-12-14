@@ -3,11 +3,12 @@
 //
 //   main.leash              the agent, the roles, the workflow that leads
 //   types.leash             the shapes of data every file shares
-//   tasks/*.leash          one task per file: tasks::classify::classify
-//   workflows/*.leash       one workflow per file: workflows::refund_desk::refund_desk
+//   tasks/*.leash          one task per file: tasks::classify
+//   workflows/*.leash       one workflow per file: workflows::refund_desk
 //
 // A file in a folder is a module named by its path; `public` is what the
-// other files may run.
+// other files may run. A file whose declaration has the file's own name is
+// reached by the path alone: `tasks::classify` is `tasks::classify::classify`.
 //
 //   leash test examples/modules
 
@@ -22,13 +23,13 @@ agent care {
 workflow handle(ticket: Ticket) -> Text {
   agent: care
   on fail { retry 2  then notify owner "{ticket.customer} is waiting"  then abort }
-  run tasks::classify::classify(ticket.body) -> kind
+  run tasks::classify(ticket.body) -> kind
   reply = if kind == "refund" {
-    run workflows::refund_desk::refund_desk(ticket) -> done
+    run workflows::refund_desk(ticket) -> done
     yield done
   } else {
-    run tasks::summarise::summarise(ticket.body) -> short
-    run tasks::answer::answer(ticket, short) -> written
+    run tasks::summarise(ticket.body) -> short
+    run tasks::answer(ticket, short) -> written
     yield written
   }
   return reply

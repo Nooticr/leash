@@ -313,6 +313,14 @@ program's top namespace. A file in a folder is a module named by its path:
 own module, then in each folder above, up to the top. Anything else is
 reached by its path: `workflows::email::welcome_mail`.
 
+A file whose declaration has the file's own name is reached by the path
+alone: `tasks/classify.leash` declaring `public task classify(...)` is
+`run tasks::classify(body)`, and `task tasks::classify returns ...` in a test.
+The long path `tasks::classify::classify` still works, and is the name the
+journal shows. The short one is read only where nothing is declared under
+that path itself. One task or one workflow per file reads this way
+([`examples/modules`](https://github.com/nooticr/leash/tree/main/examples/modules/)).
+
 What a module declares is seen by that module and the modules below it.
 `public` before a `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`,
 `trait`, `tools`, `api`, `signal`, `handlers` or a model's `let` lets any
