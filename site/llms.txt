@@ -2,29 +2,111 @@
 
 > Leash (Leashlang) is a programming language for agent workflows. The program is the plan: the engine holds the order of the work and decides when a task is done; the agent (a language model) does the work inside each step. Runs are journaled, resumable and auditable.
 
-Everything an agent needs to write correct Leash programs is in [llms-full.txt](https://nooticr.github.io/leash/llms-full.txt). Each part is also available on its own:
+Everything an agent needs to write correct Leash programs is in [llms-full.txt](https://nooticr.github.io/leash/llms-full.txt): the whole book, then the specification. Each page is also available on its own, as Markdown:
 
-## Guide
+## The book
 
-- [Install](https://nooticr.github.io/leash/md/install.md): Get the leash command on your PATH: one line on Linux, or a build from the repository.
-- [Quick start](https://nooticr.github.io/leash/md/quick-start.md): Make a program, test it, run it, answer a question it asks, and check that every step was played.
-- [Agents and models](https://nooticr.github.io/leash/md/agents.md): An agent is a model behind a provider. It does the work inside a step. It cannot choose the next step or declare itself done.
-- [Tasks and ensure](https://nooticr.github.io/leash/md/tasks.md): A task is done when its checks pass. The agent's word does not count.
-- [Tools](https://nooticr.github.io/leash/md/tools.md): A tool comes from an MCP server or a plain HTTP API. It is written like a function: what it takes, what it answers, and the words the agent is told about it.
-- [Workflows](https://nooticr.github.io/leash/md/workflows.md): The order of the text is the order of execution. Loops, branches and nested workflows are all on the plan before anything runs.
-- [Turing complete, and its limits](https://nooticr.github.io/leash/md/limits.md): Leash can compute anything a machine can. What a run may spend is bounded anyway, and each limit says so when it is reached.
-- [People and approvals](https://nooticr.github.io/leash/md/people.md): A person can be a step, a gate in front of a tool call, or the owner of a failure. The run waits without holding a process.
-- [Teams and signals](https://nooticr.github.io/leash/md/teams.md): Several workflows work towards one goal. One says what happened, others begin because of it. Agents never talk to each other.
-- [What outlives a run](https://nooticr.github.io/leash/md/outlive.md): A run reads its inputs and its journal. Two things carry across runs: a workflow's notes, and work that was not finished.
-- [Failures](https://nooticr.github.io/leash/md/failures.md): A failure retries, then notifies or asks a declared role. The compiler refuses an on fail that tells nobody.
-- [Tests and evals](https://nooticr.github.io/leash/md/tests.md): A test plays a whole run with no model and no network. An eval plays it on real models and counts how often they get it right.
-- [Running and deploying](https://nooticr.github.io/leash/md/running.md): A run is its journal. The same command resumes it, a server runs many of them, and a parked run finishes on the version of the program it began on.
-- [CLI reference](https://nooticr.github.io/leash/md/cli.md): Every command of leash help. A program is a .leash file, or a directory holding a main.leash.
+- [Foreword](https://nooticr.github.io/leash/md/foreword.md): This page is being written.
+- [Introduction](https://nooticr.github.io/leash/md/ch00-00-introduction.md): This page is being written.
 
-## Reference
+## Getting started
 
-- [Syntax reference](https://nooticr.github.io/leash/md/reference.md): every construct of the language, its meaning, and a checked example
-- [Specification](https://nooticr.github.io/leash/spec.md): the full specification, SPEC.md
+- [1. Getting started](https://nooticr.github.io/leash/md/ch01-00-getting-started.md): This page is being written.
+- [1.1. Installation](https://nooticr.github.io/leash/md/ch01-01-installation.md): This page is being written.
+- [1.2. Hello, world!](https://nooticr.github.io/leash/md/ch01-02-hello-world.md): This page is being written.
+- [1.3. Hello, agent!](https://nooticr.github.io/leash/md/ch01-03-hello-agent.md): This page is being written.
+- [2. Tutorial: a support desk](https://nooticr.github.io/leash/md/ch02-00-support-desk.md): This page is being written.
+
+## The language
+
+- [3. Common concepts](https://nooticr.github.io/leash/md/ch03-00-common-concepts.md): This page is being written.
+- [3.1. Values and let](https://nooticr.github.io/leash/md/ch03-01-values.md): This page is being written.
+- [3.2. Types](https://nooticr.github.io/leash/md/ch03-02-types.md): This page is being written.
+- [3.3. Functions](https://nooticr.github.io/leash/md/ch03-03-functions.md): This page is being written.
+- [3.4. Comments](https://nooticr.github.io/leash/md/ch03-04-comments.md): This page is being written.
+- [3.5. Control flow](https://nooticr.github.io/leash/md/ch03-05-control-flow.md): This page is being written.
+- [4. Workflows](https://nooticr.github.io/leash/md/ch04-00-workflows.md): This page is being written.
+- [4.1. Declaring a workflow](https://nooticr.github.io/leash/md/ch04-01-declaring.md): This page is being written.
+- [4.2. The plan](https://nooticr.github.io/leash/md/ch04-02-the-plan.md): This page is being written.
+- [4.3. Calling workflows](https://nooticr.github.io/leash/md/ch04-03-calling.md): This page is being written.
+- [5. Agents and models](https://nooticr.github.io/leash/md/ch05-00-agents.md): This page is being written.
+- [5.1. Declaring an agent](https://nooticr.github.io/leash/md/ch05-01-declaring.md): This page is being written.
+- [5.2. Providers and models](https://nooticr.github.io/leash/md/ch05-02-providers.md): This page is being written.
+- [5.3. Variants, fallbacks and agent values](https://nooticr.github.io/leash/md/ch05-03-variants.md): This page is being written.
+- [6. Tasks and ensure](https://nooticr.github.io/leash/md/ch06-00-tasks.md): This page is being written.
+- [6.1. Tasks](https://nooticr.github.io/leash/md/ch06-01-tasks.md): This page is being written.
+- [6.2. ensure: what done means](https://nooticr.github.io/leash/md/ch06-02-ensure.md): This page is being written.
+- [6.3. Judges](https://nooticr.github.io/leash/md/ch06-03-judges.md): This page is being written.
+- [6.4. Best of N, lessons and learning](https://nooticr.github.io/leash/md/ch06-04-learning.md): This page is being written.
+- [7. Custom types](https://nooticr.github.io/leash/md/ch07-00-custom-types.md): This page is being written.
+- [7.1. Records](https://nooticr.github.io/leash/md/ch07-01-records.md): This page is being written.
+- [7.2. Choices and enum](https://nooticr.github.io/leash/md/ch07-02-enums.md): This page is being written.
+- [7.3. match and patterns](https://nooticr.github.io/leash/md/ch07-03-match.md): This page is being written.
+- [7.4. Generics, traits and methods](https://nooticr.github.io/leash/md/ch07-04-traits.md): This page is being written.
+- [8. Tools](https://nooticr.github.io/leash/md/ch08-00-tools.md): This page is being written.
+- [8.1. Declaring tools](https://nooticr.github.io/leash/md/ch08-01-declaring.md): This page is being written.
+- [8.2. Untrusted text and acting tools](https://nooticr.github.io/leash/md/ch08-02-untrusted.md): This page is being written.
+- [8.3. Protecting data](https://nooticr.github.io/leash/md/ch08-03-data.md): This page is being written.
+- [9. People and approvals](https://nooticr.github.io/leash/md/ch09-00-people.md): This page is being written.
+- [9.1. Roles and ask](https://nooticr.github.io/leash/md/ch09-01-ask.md): This page is being written.
+- [9.2. Approvals and gates](https://nooticr.github.io/leash/md/ch09-02-approvals.md): This page is being written.
+- [9.3. Autonomy rules](https://nooticr.github.io/leash/md/ch09-03-autonomy.md): This page is being written.
+- [10. Failures](https://nooticr.github.io/leash/md/ch10-00-failures.md): This page is being written.
+- [10.1. on fail](https://nooticr.github.io/leash/md/ch10-01-on-fail.md): This page is being written.
+- [10.2. Kinds of failure](https://nooticr.github.io/leash/md/ch10-02-kinds.md): This page is being written.
+- [11. Teams, signals and waiting](https://nooticr.github.io/leash/md/ch11-00-teams.md): This page is being written.
+- [11.1. Signals](https://nooticr.github.io/leash/md/ch11-01-signals.md): This page is being written.
+- [11.2. Waiting](https://nooticr.github.io/leash/md/ch11-02-waiting.md): This page is being written.
+- [11.3. Watchers and follow-ups](https://nooticr.github.io/leash/md/ch11-03-watchers.md): This page is being written.
+- [11.4. Shared figures and team rules](https://nooticr.github.io/leash/md/ch11-04-figures.md): This page is being written.
+- [12. What outlives a run](https://nooticr.github.io/leash/md/ch12-00-outlive.md): This page is being written.
+- [12.1. Memory and sessions](https://nooticr.github.io/leash/md/ch12-01-memory.md): This page is being written.
+- [12.2. Knowledge](https://nooticr.github.io/leash/md/ch12-02-knowledge.md): This page is being written.
+- [12.3. Notes and carried work](https://nooticr.github.io/leash/md/ch12-03-notes.md): This page is being written.
+- [13. Modules and workspaces](https://nooticr.github.io/leash/md/ch13-00-modules.md): This page is being written.
+- [13.1. Files and modules](https://nooticr.github.io/leash/md/ch13-01-files.md): This page is being written.
+- [13.2. Workspaces and the organisation](https://nooticr.github.io/leash/md/ch13-02-workspaces.md): This page is being written.
+
+## Shipping
+
+- [14. Tests and evals](https://nooticr.github.io/leash/md/ch14-00-testing.md): This page is being written.
+- [14.1. Tests](https://nooticr.github.io/leash/md/ch14-01-tests.md): This page is being written.
+- [14.2. Evals](https://nooticr.github.io/leash/md/ch14-02-evals.md): This page is being written.
+- [15. Running](https://nooticr.github.io/leash/md/ch15-00-running.md): This page is being written.
+- [15.1. Runs and journals](https://nooticr.github.io/leash/md/ch15-01-runs.md): This page is being written.
+- [15.2. Serving](https://nooticr.github.io/leash/md/ch15-02-serving.md): This page is being written.
+- [15.3. Versions and migration](https://nooticr.github.io/leash/md/ch15-03-versions.md): This page is being written.
+- [15.4. Tenants](https://nooticr.github.io/leash/md/ch15-04-tenants.md): This page is being written.
+- [16. Deploying](https://nooticr.github.io/leash/md/ch16-00-deploying.md): This page is being written.
+- [16.1. Containers and deploy.toml](https://nooticr.github.io/leash/md/ch16-01-deploy.md): This page is being written.
+- [16.2. NATS and several machines](https://nooticr.github.io/leash/md/ch16-02-nats.md): This page is being written.
+- [16.3. Models on your own hardware](https://nooticr.github.io/leash/md/ch16-03-hardware.md): This page is being written.
+
+## Library
+
+- [Standard library](https://nooticr.github.io/leash/md/std/index.md): This page is being written.
+- [Text](https://nooticr.github.io/leash/md/std/text.md): This page is being written.
+- [Int and Float](https://nooticr.github.io/leash/md/std/numbers.md): This page is being written.
+- [Bool](https://nooticr.github.io/leash/md/std/bool.md): This page is being written.
+- [List](https://nooticr.github.io/leash/md/std/list.md): This page is being written.
+- [Map](https://nooticr.github.io/leash/md/std/map.md): This page is being written.
+- [Optional values](https://nooticr.github.io/leash/md/std/optional.md): This page is being written.
+- [Time and durations](https://nooticr.github.io/leash/md/std/time.md): This page is being written.
+- [Approval and other built-in types](https://nooticr.github.io/leash/md/std/builtin-types.md): This page is being written.
+- [Built-in functions](https://nooticr.github.io/leash/md/std/functions.md): This page is being written.
+
+## Appendix
+
+- [A. Reference](https://nooticr.github.io/leash/md/appendix-01-reference.md): This page lists every construct of Leash: what you write, what it means, and one small example.
+- [B. Keywords](https://nooticr.github.io/leash/md/appendix-02-keywords.md): This page is being written.
+- [C. Operators](https://nooticr.github.io/leash/md/appendix-03-operators.md): This page is being written.
+- [D. Command line](https://nooticr.github.io/leash/md/appendix-04-cli.md): leash help prints this.
+- [E. What the engine guarantees](https://nooticr.github.io/leash/md/appendix-05-guarantees.md): The engine runs where keys are, and its journals hold customers' words (SPEC §3, What the engine fetches, sends and keeps).
+- [F. Status and limits](https://nooticr.github.io/leash/md/appendix-06-status.md): Real models, a real MCP server and injected faults, all recorded in stress/README.md with the way to run it again.
+
+## Specification
+
+- [SPEC.md](https://nooticr.github.io/leash/spec.md): the full specification of the language
 
 ## Optional
 

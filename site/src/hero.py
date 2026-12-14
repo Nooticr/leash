@@ -12,11 +12,11 @@ def catmull(pts):
     return d
 
 STATIONS = [
-    ("agent", "Agent", "a model, by provider", "#agents", (170, 398), "The agent: a model behind a provider. Go to Agents and models."),
-    ("task", "Task", "a goal and its tools", "#tasks", (395, 336), "The task: a goal, tools and checks. Go to Tasks and ensure."),
-    ("ensure", "Ensure", "the checks say done", "#ensure", (625, 398), "The ensure check: the engine decides when a task is done. Go to ensure."),
-    ("ask", "Ask owner", "a person says yes", "#ask", (855, 326), "Ask owner: a person approves. Go to Asking a person."),
-    ("audit", "Audit", "was the plan played?", "#audit", (1075, 392), "Audit: the proof that every step was played. Go to the audit."),
+    ("agent", "Agent", "a model, by provider", "book/ch05-00-agents.html", (170, 398), "The agent: a model behind a provider. Read Agents and models."),
+    ("task", "Task", "a goal and its tools", "book/ch06-01-tasks.html", (395, 336), "The task: a goal, tools and checks. Read Tasks."),
+    ("ensure", "Ensure", "the checks say done", "book/ch06-02-ensure.html", (625, 398), "The ensure check: the engine decides when a task is done. Read ensure: what done means."),
+    ("ask", "Ask owner", "a person says yes", "book/ch09-01-ask.html", (855, 326), "Ask owner: a person approves. Read Roles and ask."),
+    ("audit", "Audit", "was the plan played?", "book/ch15-01-runs.html", (1075, 392), "Audit: the proof that every step was played. Read Runs and journals."),
 ]
 
 def droid(state="ok", chip=False):

@@ -1,10 +1,11 @@
 # The site: https://nooticr.github.io/leash
 #
-#   /              the landing page and field guide (site/, built by site/src/build.py)
-#   /md/*.md       each chapter of the guide as Markdown
-#   /llms.txt      the index for agents; /llms-full.txt is guide + syntax reference + SPEC
+#   /              the landing page (site/, built by site/src/build.py)
+#   /book/ /std/   the book (docs/src), one HTML page per page of SUMMARY.md
+#   /md/*.md       each page of the book as Markdown
+#   /llms.txt      the index for agents; /llms-full.txt is the whole book, then SPEC
 #   /spec.md       SPEC.md as it is
-#   /docs/         the book (docs/, built with mdBook)
+#   /docs/         the same book built with mdBook, the printable version
 #   /install.sh    the installers, served as they are in the repository
 #   /install.ps1
 #

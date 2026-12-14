@@ -12,5 +12,9 @@ __pycache__/
 /site-out/
 site/spec.md
 site/llms-full.txt
+site/book/
+site/std/
+site/md/
+site/search-index.js
 site/src/__pycache__/
 _site/
