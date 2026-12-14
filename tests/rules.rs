@@ -1,0 +1,1018 @@
+//! Rules the owner can adjust: `rule name for set.tool { ... }` in the
+//! policy. Each level's behaviour, a setting changed while the program runs
+//! (within the bounds in the code, tighter at any time), the strictest of
+//! every line winning, a parked run on an older version, a run played again
+//! from its journal, and "yes, and from now on".
+
+use leash::board::FileBoard;
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+fn program(extra_policy: &str, bound: &str) -> String {
+    format!(
+        r#"
+use roles {{ owner, clerk, admin }}
+use context {{ open }}
+
+agent desk {{ provider: http url: "http://agent.invalid" }}
+
+api shop {{
+  url: "http://shop.invalid"
+  tool refund(order: Text, cents: Int) -> Text  once post "/orders/{{order}}/refund"  "Refund an order, in cents."
+  tool letter(order: Text) -> Text  post "/orders/{{order}}/letter"  "Write to the customer."
+}}
+
+policy {{
+  rule refunds for shop.refund {{
+    auto       when cents <= 2000
+    notify     when cents <= 10000
+    ask owner  when cents <= 50000
+    never      otherwise
+    {bound}
+  }}
+  rule letters for shop.letter {{
+    ask owner otherwise
+    owner may change it up to notify
+  }}
+{extra_policy}
+}}
+
+workflow main(cents: Int) -> Text {{
+  access {{ run: [owner, clerk]  decide: [owner] }}
+  call refund(order: "A-1", cents: cents) -> done: Text
+  return done
+}}
+
+workflow parked(cents: Int) -> Text {{
+  access {{ run: [owner, clerk]  decide: [owner] }}
+  ask owner -> ok: Approval {{ label: "go on?" }}
+  call refund(order: "A-1", cents: cents) -> done: Text
+  return done
+}}
+
+workflow write() -> Text {{
+  access {{ run: [owner]  decide: [owner] }}
+  call letter(order: "A-1") -> done: Text
+  return done
+}}
+
+workflow proposer(cents: Int = 0) -> Text {{
+  access {{ run: [owner]  decide: [owner] }}
+  propose rule refunds notify when cents <= 5000 because "thirty refunds this month, none disputed"
+  return "asked"
+}}
+
+workflow agentic(cents: Int) -> Text {{
+  agent: desk
+  access {{ run: [owner, clerk]  decide: [owner] }}
+  task settle -> said: Text {{
+    goal: "Refund order A-1: {{cents}} cents."
+    tools: [refund]
+    ensure said.exists
+  }}
+  return said
+}}
+"#
+    )
+}
+
+const BOUND: &str = "owner may change it up to auto when cents <= 20000";
+
+/// Counts what reached the tools and the model. Its model refunds what the
+/// task names, then hands in "done".
+#[derive(Clone, Default)]
+struct Shop {
+    sent: Arc<Mutex<Vec<Value>>>,
+    turns: Arc<Mutex<usize>>,
+}
+
+impl Host for Shop {
+    fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
+        *self.turns.lock().unwrap() += 1;
+        let cents = req.scope["cents"].clone();
+        let (name, args) = if req.turn == 0 {
+            ("refund", json!({"order": "A-1", "cents": cents}))
+        } else {
+            ("submit", json!({"said": "done"}))
+        };
+        Ok(Turn {
+            calls: vec![ToolCall {
+                id: format!("c{}", req.turn),
+                name: name.into(),
+                args,
+            }],
+            ..Default::default()
+        })
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, full: &str, args: &Value) -> Result<Value, String> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push(json!({"tool": full, "args": args}));
+        Ok(json!("ok"))
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        Some(true)
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct Place {
+    dir: std::path::PathBuf,
+    n: std::sync::atomic::AtomicUsize,
+}
+
+fn place(name: &str) -> Place {
+    let dir = std::env::temp_dir().join(format!("leash-rules-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("prog")).unwrap();
+    std::fs::create_dir_all(dir.join("runs")).unwrap();
+    Place {
+        dir,
+        n: Default::default(),
+    }
+}
+
+impl Place {
+    fn board(&self) -> FileBoard {
+        FileBoard(self.dir.join("runs").join("board.json"))
+    }
+    fn journal(&self) -> String {
+        let n = self.n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        self.dir
+            .join("runs")
+            .join(format!("r{n}.jsonl"))
+            .to_string_lossy()
+            .to_string()
+    }
+    fn write(&self, src: &str) -> Program {
+        std::fs::write(self.dir.join("prog").join("main.leash"), src).unwrap();
+        Program::load(&self.dir.join("prog").to_string_lossy())
+            .unwrap_or_else(|e| panic!("refused:\n{}", e.join("\n")))
+    }
+    fn play(&self, p: &Program, shop: &Shop, j: &str, wf: &str, cents: i64) -> Outcome {
+        self.play_with(p, shop, j, wf, cents, json!({"open": true}))
+    }
+    fn play_with(
+        &self,
+        p: &Program,
+        shop: &Shop,
+        j: &str,
+        wf: &str,
+        cents: i64,
+        context: Value,
+    ) -> Outcome {
+        Engine::new(p, shop.clone())
+            .journal(j)
+            .board(self.board())
+            .run(Some(wf), &json!({"cents": cents}), &context, "owner")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .outcome
+    }
+}
+
+fn events(j: &str) -> Vec<Value> {
+    std::fs::read_to_string(j)
+        .unwrap()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+fn applied(j: &str) -> Vec<Value> {
+    events(j)
+        .into_iter()
+        .filter(|e| e["kind"] == "rule.applied")
+        .map(|e| e["data"].clone())
+        .collect()
+}
+
+fn asks(j: &str) -> Vec<Value> {
+    leash::pending(j).unwrap()
+}
+
+fn audited(p: &Program, j: &str) {
+    let a = p.audit(j).unwrap();
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+}
+
+fn refused(src: &str, why: &str) {
+    match Program::parse(src) {
+        Ok(_) => panic!("accepted, but should be refused for {why:?}:\n{src}"),
+        Err(e) => assert!(
+            e.iter().any(|m| m.contains(why)),
+            "refused, but not for {why:?}:\n{}",
+            e.join("\n")
+        ),
+    }
+}
+
+#[test]
+fn the_compiler_refuses_a_rule_that_could_not_hold() {
+    let base = program("", BOUND);
+    assert!(
+        Program::parse(&base).is_ok(),
+        "{:?}",
+        Program::parse(&base).err()
+    );
+    // No `otherwise`: a call no arm speaks of would be decided by nobody.
+    refused(
+        &base.replace("    never      otherwise\n", ""),
+        "has no `otherwise` arm",
+    );
+    // A role that is not declared.
+    refused(
+        &program("", "boss may change it up to auto when cents <= 20000"),
+        "role `boss` is not declared in `use roles`",
+    );
+    refused(
+        &base.replace("ask owner  when", "ask boss  when"),
+        "role `boss` is not declared",
+    );
+    // A ceiling that reaches what the code forbids.
+    refused(
+        &program("", "owner may change it up to auto when cents <= 90000"),
+        "reaches calls the rule says `never` to (50001 <= cents <= 90000)",
+    );
+    refused(
+        &program("", "owner may change it up to notify"),
+        "it has no `when`, and the rule says `never` to some calls",
+    );
+    // A ceiling that lets nothing more than the arms.
+    refused(
+        &program("", "owner may change it up to never when cents <= 100"),
+        "tightening is always allowed",
+    );
+    refused(
+        &base
+            .replace(
+                "auto       when cents <= 2000",
+                "ask owner  when cents <= 2000",
+            )
+            .replace(
+                "notify     when cents <= 10000",
+                "ask owner  when cents <= 10000",
+            )
+            .replace(
+                BOUND,
+                "owner may change it up to ask owner when cents <= 100",
+            ),
+        "this lets nothing more",
+    );
+    // An arm after `otherwise`, a name the tool does not take, no such tool.
+    refused(
+        &base.replace(
+            "never      otherwise",
+            "never      otherwise\n    auto when cents <= 1",
+        ),
+        "nothing comes after `otherwise`",
+    );
+    refused(
+        &base.replace(
+            "auto       when cents <= 2000",
+            "auto       when amount <= 2000",
+        ),
+        "`shop.refund` does not take",
+    );
+    refused(
+        &base.replace(
+            "rule refunds for shop.refund",
+            "rule refunds for shop.refunds",
+        ),
+        "matches no declared tool",
+    );
+    refused(
+        &base.replace("auto       when cents <= 2000", "auto       when cents"),
+        "",
+    );
+    // A proposal nobody could say yes to.
+    refused(
+        &base.replace(
+            "because \"thirty",
+            "because \"x\"\n  propose rule letters auto because \"thirty",
+        ),
+        "`propose rule letters auto`: nobody could say yes to it",
+    );
+    refused(
+        &base.replace("propose rule refunds notify", "propose rule nope notify"),
+        "`propose rule nope`: no rule `nope`",
+    );
+}
+
+#[test]
+fn each_level_does_what_it_says() {
+    let at = place("levels");
+    let p = at.write(&program("", BOUND));
+
+    // auto: it goes, nobody is asked or told.
+    let shop = Shop::default();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 1500),
+        Outcome::Done(_)
+    ));
+    assert_eq!(shop.sent.lock().unwrap().len(), 1);
+    assert_eq!(applied(&j)[0]["level"], "auto");
+    assert_eq!(applied(&j)[0]["from"], "code");
+    assert!(!events(&j).iter().any(|e| e["kind"] == "notify.sent"));
+    audited(&p, &j);
+
+    // notify: it goes, and those who decide are told.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 8000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(shop.sent.lock().unwrap().len(), 2);
+    let told: Vec<Value> = events(&j)
+        .into_iter()
+        .filter(|e| e["kind"] == "notify.sent")
+        .collect();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["data"]["to"], "owner");
+    assert!(told[0]["data"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("rule `refunds`"));
+    audited(&p, &j);
+
+    // ask: it waits, as `approve` does; a yes lets it go.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Waiting
+    ));
+    assert_eq!(
+        shop.sent.lock().unwrap().len(),
+        2,
+        "nothing sent while it waits"
+    );
+    let a = &asks(&j)[0]["data"];
+    assert_eq!(a["roles"], json!(["owner"]));
+    assert_eq!(a["context"]["rule"], "refunds");
+    assert!(leash::answer(&j, a["id"].as_str().unwrap(), "approve", None, "clerk").is_err());
+    leash::answer(&j, a["id"].as_str().unwrap(), "approve", None, "owner").unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(shop.sent.lock().unwrap().len(), 3);
+    audited(&p, &j);
+
+    // ask, and a no: the run fails there, nothing is sent.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Waiting
+    ));
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    leash::answer(&j, &id, "reject", None, "owner").unwrap();
+    let out = at.play(&p, &shop, &j, "main", 30000);
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("a person refused it")),
+        "{out:?}"
+    );
+    assert_eq!(shop.sent.lock().unwrap().len(), 3);
+    audited(&p, &j);
+
+    // never: refused as a shut gate refuses.
+    let j = at.journal();
+    let out = at.play(&p, &shop, &j, "main", 90000);
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("rule `refunds` does not allow this call")),
+        "{out:?}"
+    );
+    assert!(events(&j).iter().any(|e| e["kind"] == "gate.blocked"));
+    assert_eq!(shop.sent.lock().unwrap().len(), 3);
+    audited(&p, &j);
+}
+
+#[test]
+fn an_agent_is_held_the_same_and_a_no_is_not_tried_again() {
+    let at = place("agent");
+    let p = at.write(&program("", BOUND));
+    let shop = Shop::default();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "agentic", 30000),
+        Outcome::Waiting
+    ));
+    let turns = *shop.turns.lock().unwrap();
+    // Looked at again while it waits: no model is called.
+    assert!(matches!(
+        at.play(&p, &shop, &j, "agentic", 30000),
+        Outcome::Waiting
+    ));
+    assert_eq!(*shop.turns.lock().unwrap(), turns);
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    leash::answer(&j, &id, "reject", None, "owner").unwrap();
+    let out = at.play(&p, &shop, &j, "agentic", 30000);
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    assert_eq!(
+        *shop.turns.lock().unwrap(),
+        turns,
+        "no model is called to hear the no"
+    );
+    assert!(shop.sent.lock().unwrap().is_empty());
+    audited(&p, &j);
+
+    // never: the task fails at once, not tried again.
+    let j = at.journal();
+    let before = *shop.turns.lock().unwrap();
+    let out = at.play(&p, &shop, &j, "agentic", 90000);
+    assert!(matches!(&out, Outcome::Failed(_)), "{out:?}");
+    assert_eq!(
+        *shop.turns.lock().unwrap(),
+        before + 1,
+        "one turn, one attempt"
+    );
+    assert!(shop.sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_owner_loosens_within_the_bounds_and_tightens_at_will() {
+    let at = place("set");
+    let p = at.write(&program("", BOUND));
+    let board = at.board();
+    let shop = Shop::default();
+
+    // Looser, within the ceiling: 150.00 goes alone from the next call on.
+    let done = leash::autonomy::set(
+        &p.file,
+        &board,
+        "refunds",
+        "auto",
+        Some("cents <= 20000"),
+        "owner",
+        "a calm week",
+        "test",
+    )
+    .unwrap();
+    assert_eq!(done["version"], 1);
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 15000),
+        Outcome::Done(_)
+    ));
+    let d = &applied(&j)[0];
+    assert_eq!(
+        (
+            d["level"].as_str(),
+            d["from"].as_str(),
+            d["version"].as_u64()
+        ),
+        (Some("auto"), Some("override"), Some(1))
+    );
+
+    // Set looser than the ceiling: held to it, call by call. 300.00 is
+    // past what the owner may let go alone: it is still asked.
+    leash::autonomy::set(
+        &p.file, &board, "refunds", "auto", None, "owner", "", "test",
+    )
+    .unwrap();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Waiting
+    ));
+    assert_eq!(applied(&j)[0]["level"], "ask owner");
+    assert!(applied(&j)[0]["note"]
+        .as_str()
+        .unwrap()
+        .contains("held to `ask owner`"));
+    // And what the code says `never` to stays refused.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 90000),
+        Outcome::Failed(_)
+    ));
+
+    // Refused beyond the bounds, with the ceiling named.
+    let err = leash::autonomy::set(
+        &p.file, &board, "letters", "auto", None, "owner", "", "test",
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("may not loosen it to `auto`") && err.contains("owner up to `notify`"),
+        "{err}"
+    );
+    let err = leash::autonomy::set(
+        &p.file, &board, "refunds", "auto", None, "clerk", "", "test",
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("`clerk` may not change rule `refunds`"),
+        "{err}"
+    );
+    let err = leash::autonomy::set(
+        &p.file,
+        &board,
+        "refunds",
+        "auto",
+        Some("amount < 3"),
+        "owner",
+        "",
+        "test",
+    )
+    .unwrap_err();
+    assert!(err.contains("takes no `amount`"), "{err}");
+    leash::autonomy::set(
+        &p.file, &board, "letters", "notify", None, "owner", "", "test",
+    )
+    .unwrap();
+
+    // Tighter: always allowed. Even 15.00 now waits.
+    leash::autonomy::set(
+        &p.file,
+        &board,
+        "refunds",
+        "never",
+        None,
+        "owner",
+        "audit week",
+        "test",
+    )
+    .unwrap();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 1500),
+        Outcome::Failed(_)
+    ));
+    assert_eq!(applied(&j)[0]["level"], "never");
+
+    // Back to the code; the history says who did what.
+    leash::autonomy::reset(&p.file, &board, "refunds", "owner", "", "test").unwrap();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 1500),
+        Outcome::Done(_)
+    ));
+    let shown = leash::autonomy::show(&p.file, &board);
+    let r = &shown["rules"][0];
+    assert_eq!(r["version"], 4);
+    assert_eq!(r["now"], "code");
+    let h = r["history"].as_array().unwrap();
+    assert_eq!(h[0]["from"], "code");
+    assert_eq!(h[0]["to"], "auto when cents <= 20000");
+    assert_eq!(h[0]["by"], "owner");
+    assert_eq!(h[0]["reason"], "a calm week");
+    assert_eq!(h[3]["to"], "code");
+
+    // The server's routes say and do the same.
+    let (code, body) = leash::autonomy::route(&p.file, &board, "GET", &["rules"], &Value::Null);
+    assert_eq!(code, 200);
+    assert_eq!(body["rules"][1]["name"], "letters");
+    let (code, body) = leash::autonomy::route(
+        &p.file,
+        &board,
+        "POST",
+        &["rules", "letters"],
+        &json!({"level": "auto", "as": "owner"}),
+    );
+    assert_eq!(code, 403, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("up to `notify`"));
+    let (code, _) = leash::autonomy::route(
+        &p.file,
+        &board,
+        "POST",
+        &["rules", "refunds"],
+        &json!({"level": "auto", "when": "cents <= 5000", "as": "owner"}),
+    );
+    assert_eq!(code, 200);
+    let (code, _) = leash::autonomy::route(
+        &p.file,
+        &board,
+        "POST",
+        &["rules", "nope"],
+        &json!({"as": "owner"}),
+    );
+    assert_eq!(code, 404);
+}
+
+#[test]
+fn the_strictest_line_of_the_policy_wins() {
+    let at = place("strictest");
+    // A rule that says auto, and `approve` that asks: asked.
+    let p = at.write(&program(
+        "  approve tool_call shop.refund by admin\n  gate tool_call shop.refund { require open }",
+        BOUND,
+    ));
+    let shop = Shop::default();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 1500),
+        Outcome::Waiting
+    ));
+    let a = asks(&j);
+    assert_eq!(a.len(), 1);
+    assert_eq!(a[0]["data"]["roles"], json!(["admin"]));
+    leash::answer(
+        &j,
+        a[0]["data"]["id"].as_str().unwrap(),
+        "approve",
+        None,
+        "admin",
+    )
+    .unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 1500),
+        Outcome::Done(_)
+    ));
+
+    // The rule asks the owner, `approve` the admin: both say yes first.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Waiting
+    ));
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    leash::answer(&j, &id, "approve", None, "admin").unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Waiting
+    ));
+    let a = asks(&j);
+    assert_eq!(a[0]["data"]["roles"], json!(["owner"]));
+    assert_eq!(shop.sent.lock().unwrap().len(), 1);
+    leash::answer(
+        &j,
+        a[0]["data"]["id"].as_str().unwrap(),
+        "approve",
+        None,
+        "owner",
+    )
+    .unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(shop.sent.lock().unwrap().len(), 2);
+    audited(&p, &j);
+
+    // A shut gate refuses what the rule lets go alone.
+    let j = at.journal();
+    let out = at.play_with(&p, &shop, &j, "main", 1500, json!({"open": false}));
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("blocked by gate")),
+        "{out:?}"
+    );
+    // And the setting cannot loosen past `approve`: still asked.
+    leash::autonomy::set(
+        &p.file,
+        &at.board(),
+        "refunds",
+        "auto",
+        Some("cents <= 20000"),
+        "owner",
+        "",
+        "test",
+    )
+    .unwrap();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 15000),
+        Outcome::Waiting
+    ));
+    assert_eq!(asks(&j)[0]["data"]["roles"], json!(["admin"]));
+}
+
+#[test]
+fn a_parked_run_keeps_its_versions_bounds() {
+    let at = place("parked");
+    // Version one lets the owner go up to notify, no further.
+    let p1 = at.write(&program(
+        "",
+        "owner may change it up to notify when cents <= 20000",
+    ));
+    let shop = Shop::default();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p1, &shop, &j, "parked", 15000),
+        Outcome::Waiting
+    ));
+    // Version two lets the owner go up to auto; the owner does.
+    let p2 = at.write(&program("", BOUND));
+    leash::autonomy::set(
+        &p2.file,
+        &at.board(),
+        "refunds",
+        "auto",
+        Some("cents <= 20000"),
+        "owner",
+        "",
+        "test",
+    )
+    .unwrap();
+    // The parked run goes on, on its own version: held to its own ceiling.
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    let old = leash::versions::on(&p2, &j).unwrap().expect("kept");
+    assert!(matches!(
+        at.play(&old, &shop, &j, "parked", 15000),
+        Outcome::Done(_)
+    ));
+    let d = &applied(&j)[0];
+    assert_eq!(d["level"], "notify");
+    assert_eq!(d["from"], "override");
+    assert!(events(&j).iter().any(|e| e["kind"] == "notify.sent"));
+    // A new run, on the newest version, goes alone.
+    let j2 = at.journal();
+    assert!(matches!(
+        at.play(&p2, &shop, &j2, "main", 15000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(applied(&j2)[0]["level"], "auto");
+    audited(&p2, &j);
+}
+
+#[test]
+fn a_run_played_again_reads_its_journal_not_the_setting() {
+    let at = place("replay");
+    let p = at.write(&program("", BOUND));
+    let shop = Shop::default();
+    // Decided `ask owner`, and waiting.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "agentic", 15000),
+        Outcome::Waiting
+    ));
+    // Meanwhile the owner forbids it: that counts from the next call, not
+    // for the one already weighed.
+    leash::autonomy::set(
+        &p.file,
+        &at.board(),
+        "refunds",
+        "never",
+        None,
+        "owner",
+        "",
+        "test",
+    )
+    .unwrap();
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "agentic", 15000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(shop.sent.lock().unwrap().len(), 1);
+    assert_eq!(applied(&j).len(), 1);
+    assert_eq!(applied(&j)[0]["level"], "ask owner");
+    audited(&p, &j);
+
+    // Played again from its finished journal: no model, no tool, and the
+    // board is not read (it is not even there).
+    std::fs::remove_file(at.dir.join("runs").join("board.json")).unwrap();
+    std::fs::create_dir_all(at.dir.join("runs").join("board.json")).unwrap();
+    let turns = *shop.turns.lock().unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "agentic", 15000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(*shop.turns.lock().unwrap(), turns);
+    assert_eq!(shop.sent.lock().unwrap().len(), 1);
+    audited(&p, &j);
+
+    // A new run reads the setting as it is: never.
+    std::fs::remove_dir_all(at.dir.join("runs").join("board.json")).unwrap();
+    leash::autonomy::set(
+        &p.file,
+        &at.board(),
+        "refunds",
+        "never",
+        None,
+        "owner",
+        "",
+        "test",
+    )
+    .unwrap();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "agentic", 15000),
+        Outcome::Failed(_)
+    ));
+}
+
+#[test]
+fn yes_and_from_now_on() {
+    let at = place("always");
+    let p = at.write(&program("", BOUND));
+    let board = at.board();
+    let shop = Shop::default();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 15000),
+        Outcome::Waiting
+    ));
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    // Only who is asked, and only within the ceiling.
+    assert!(
+        leash::autonomy::answer_always(&p.file, &board, &j, &id, "approve", None, "clerk").is_err()
+    );
+    let err = leash::autonomy::answer_always(
+        &p.file,
+        &board,
+        &j,
+        &id,
+        "approve",
+        Some("cents <= 100"),
+        "owner",
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("does not hold for the call you are answering"),
+        "{err}"
+    );
+    let done = leash::autonomy::answer_always(
+        &p.file,
+        &board,
+        &j,
+        &id,
+        "approve",
+        Some("cents <= 20000"),
+        "owner",
+    )
+    .unwrap();
+    assert_eq!(done["version"], 1);
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 15000),
+        Outcome::Done(_)
+    ));
+    let answered = events(&j)
+        .into_iter()
+        .find(|e| e["kind"] == "ask.answered")
+        .unwrap();
+    assert_eq!(answered["data"]["value"]["always"], true);
+    audited(&p, &j);
+
+    // The next call like it goes alone; one past the ceiling is still asked.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 12000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(applied(&j)[0]["level"], "auto");
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Waiting
+    ));
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    // Beyond the ceiling: refused, said why, and the question still open.
+    let err = leash::autonomy::answer_always(&p.file, &board, &j, &id, "approve", None, "owner")
+        .unwrap_err();
+    assert!(
+        err.contains("up to `ask owner` at most") && err.contains("Answer without `always`"),
+        "{err}"
+    );
+    assert_eq!(asks(&j).len(), 1);
+    // The opposite: no, and never again for calls like it.
+    leash::autonomy::answer_always(&p.file, &board, &j, &id, "reject", None, "owner").unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 30000),
+        Outcome::Failed(_)
+    ));
+    let j = at.journal();
+    let out = at.play(&p, &shop, &j, "main", 40000);
+    assert!(
+        matches!(&out, Outcome::Failed(m) if m.contains("does not allow")),
+        "{out:?}"
+    );
+    // Other arms are untouched: 150.00 still goes alone, 50.00 still tells.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "main", 5000),
+        Outcome::Done(_)
+    ));
+    assert_eq!(applied(&j)[0]["level"], "notify");
+    // A question no rule asked has nothing to set.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "parked", 100),
+        Outcome::Waiting
+    ));
+    let err = leash::autonomy::answer_always(&p.file, &board, &j, "1.1", "approve", None, "owner")
+        .unwrap_err();
+    assert!(err.contains("not asked by a rule"), "{err}");
+}
+
+#[test]
+fn a_test_sets_a_rule_and_answers_always() {
+    let src = format!(
+        "{}\n{}",
+        program("", BOUND),
+        r#"
+test "set, then go alone" {
+  rule refunds set auto when cents <= 20000
+  run main(cents: 15000) as owner
+  given open = true
+  tool refund returns "ok"
+  expect done
+  expect rule refunds auto
+}
+
+test "out of bounds in a test fails the test" {
+  rule letters set auto
+  run write() as owner
+  given open = true
+  tool letter returns "ok"
+  expect done
+}
+
+test "yes, and from now on, in a test" {
+  run main(cents: 15000) as owner
+  given open = true
+  tool refund returns "ok"
+  answer done with approve always
+  expect done
+  expect rule refunds ask owner
+}
+"#
+    );
+    let p = Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = p.test();
+    assert!(reports[0].failures.is_empty(), "{:?}", reports[0].failures);
+    assert!(
+        reports[1]
+            .failures
+            .iter()
+            .any(|f| f.contains("may not loosen it to `auto`")),
+        "{:?}",
+        reports[1].failures
+    );
+    assert!(reports[2].failures.is_empty(), "{:?}", reports[2].failures);
+}
+
+#[test]
+fn an_agent_proposes_and_a_person_decides() {
+    let at = place("propose");
+    let p = at.write(&program("", BOUND));
+    let board = at.board();
+    let shop = Shop::default();
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "proposer", 0),
+        Outcome::Waiting
+    ));
+    let a = &asks(&j)[0]["data"];
+    assert_eq!(a["roles"], json!(["owner"]));
+    assert!(a["message"]
+        .as_str()
+        .unwrap()
+        .contains("thirty refunds this month"));
+    // Nothing is set while it waits.
+    assert_eq!(
+        leash::autonomy::show(&p.file, &board)["rules"][0]["version"],
+        0
+    );
+    leash::answer(&j, a["id"].as_str().unwrap(), "approve", None, "owner").unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "proposer", 0),
+        Outcome::Done(_)
+    ));
+    let shown = leash::autonomy::show(&p.file, &board);
+    let r = &shown["rules"][0];
+    assert_eq!(r["version"], 1);
+    assert_eq!(r["now"], "notify when cents <= 5000");
+    assert_eq!(r["history"][0]["by"], "owner");
+    assert_eq!(r["history"][0]["via"], "proposed by a run");
+    let said: Vec<Value> = events(&j)
+        .into_iter()
+        .filter(|e| e["kind"] == "rule.proposed")
+        .collect();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0]["data"]["accepted"], true);
+    // Played again: nothing is set twice.
+    assert!(matches!(
+        at.play(&p, &shop, &j, "proposer", 0),
+        Outcome::Done(_)
+    ));
+    assert_eq!(
+        leash::autonomy::show(&p.file, &board)["rules"][0]["version"],
+        1
+    );
+    audited(&p, &j);
+    // A no sets nothing, and the run goes on.
+    let j = at.journal();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "proposer", 0),
+        Outcome::Waiting
+    ));
+    let id = asks(&j)[0]["data"]["id"].as_str().unwrap().to_string();
+    leash::answer(&j, &id, "reject", None, "owner").unwrap();
+    assert!(matches!(
+        at.play(&p, &shop, &j, "proposer", 0),
+        Outcome::Done(_)
+    ));
+    assert_eq!(
+        leash::autonomy::show(&p.file, &board)["rules"][0]["version"],
+        1
+    );
+    audited(&p, &j);
+}
