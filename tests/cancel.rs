@@ -5,7 +5,7 @@
 use serde_json::json;
 use spina::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
 use spina::{Engine, Outcome, Program, Value};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 const HEAD: &str = r#"
 agent a { provider: http url: "http://agent.invalid" }
@@ -93,6 +93,17 @@ struct Stage {
     turns: Arc<Mutex<Vec<String>>>,
     called: Arc<Mutex<Vec<Called>>>,
     forks: bool,
+    /// When set, the turn that stops the run first waits until this is
+    /// opened: what must be under way beside it is, before the word comes.
+    gate: Option<Gate>,
+}
+
+/// Shut until something has happened elsewhere in the run.
+type Gate = Arc<(Mutex<bool>, Condvar)>;
+
+fn open(gate: &Gate) {
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
 }
 
 fn stage(at: Option<(&'static str, When)>) -> Stage {
@@ -102,6 +113,7 @@ fn stage(at: Option<(&'static str, When)>) -> Stage {
         turns: Arc::default(),
         called: Arc::default(),
         forks: false,
+        gate: None,
     }
 }
 
@@ -132,6 +144,10 @@ impl Host for Stage {
         }
         if let Some((task, when)) = &self.at {
             if *task == req.task {
+                if let Some(gate) = &self.gate {
+                    let shut = gate.0.lock().unwrap();
+                    drop(gate.1.wait_while(shut, |open| !*open).unwrap());
+                }
                 // Whoever waits long on the outside looks at this.
                 assert!(req.halt.asked().is_none(), "told before anyone told");
                 self.stopper.stop("owner", "no longer needed");
@@ -416,9 +432,22 @@ fn every_workflow_under_way_is_wound_up_once_whatever_it_was_doing() {
         });
         let mut host = stage(Some(("slow", When::StopAndFail)));
         host.forks = forks;
+        // Side by side, nothing says the branch that asks has got to its
+        // question before the one that works is told to stop; if it has
+        // not begun, it never begins and has nothing to wind up. So the
+        // word comes only once the question is on record.
+        let asked: Gate = Arc::default();
+        if forks {
+            host.gate = Some(asked.clone());
+        }
         let r = Engine::new(&p, host.clone())
             .journal(&j)
             .stopper(&host.stopper)
+            .on_event(move |ev| {
+                if ev["kind"] == "ask.waiting" {
+                    open(&asked);
+                }
+            })
             .run(None, &json!({}), &json!({}), "owner")
             .unwrap();
         assert!(
