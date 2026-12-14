@@ -287,6 +287,10 @@ handler's error is an event (`handler.failed`).
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
+- in a workspace ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a member that is not there, a `use` of a name another
+  member does not make `public`, a signal declared by two members, a signal
+  heard that no member emits and `outside` does not list, a ring of signals
+  from one member to another and back, a `public` name made of one that is not;
 - `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
 - a text that is not one of a type's choices, a choice said twice; any text
   given where one of a few texts is wanted, unless it is written out and is

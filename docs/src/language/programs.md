@@ -180,7 +180,9 @@ Five steps need no agent:
 `notify` is not a step: it is an action of a hook or an `on fail` ([§7](https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks)). A
 step that tells someone is a `say`, or an `ask` that waits for them.
 
-A program is a directory with an entry file, `main.leash`. Every `.leash` file
+A program is a directory with an entry file, `main.leash`. (Several programs
+that work towards one goal live in a *workspace*, a folder with a
+`workspace.leash` at its root: [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), "An organization".) Every `.leash` file
 under that directory is part of it, imported or not; a folder that has a
 `main.leash` of its own is another program and is not read, nor are hidden
 folders, `target` or `node_modules`.

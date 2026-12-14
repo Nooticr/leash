@@ -27,6 +27,12 @@ leash: a workflow language for agents
                                          task as the engine words it, the shape it hands in, and what
                                          it is told after a refusal. `--unsaid yes`: the first part alone
   leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
+  leash new    --workspace <dir>         an organization to start from: a workspace of two members
+                                         that talk by a signal, with their tests
+  leash org    <workspace> [--format text|mermaid|json]
+                                         how the whole organization works: its members, their agents
+                                         and roles, the signals between them, schedules, questions to
+                                         people and the rules the owner may adjust
   leash run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
@@ -89,7 +95,8 @@ leash: a workflow language for agents
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
                                          say from outside that something happened: it begins what
-                                         listens and wakes the runs waiting for it
+                                         listens and wakes the runs waiting for it (given a workspace,
+                                         in every member that listens)
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
@@ -108,7 +115,9 @@ Keys and addresses kept in variables come from the environment, from a `.env`
 beside the program (lines of NAME=value), or from --env-file FILE, which wins
 over both.
 
-<program> is a .leash file, or a directory holding a main.leash.
+<program> is a .leash file, or a directory holding a main.leash. `check`, `test`, `org`,
+`serve` and `emit` also take a workspace: a directory holding a workspace.leash, whose
+members are programs; `serve` runs them all in one process, each with its own folder of runs.
 Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 ```
 
@@ -129,10 +138,12 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
 | `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
-| `leash serve <program>` | the HTTP server, which also fires schedules; `--stream yes` sends the models' answers on the owner's feed as they come |
+| `leash serve <program-or-workspace>` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |
 | `leash emit <program> <signal> --as <role>` | a signal from outside |
+| `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
+| `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents and roles, the signals between them, schedules, questions to people, adjustable rules |
 | `leash migrate <program> <journal> [--as ROLE] [--dry-run yes]` | carries a parked run over to the program as it is now, when what it waits for is in it and compatible (a run otherwise finishes on the version it began on, kept beside its journal) |
 | `leash versions <program> [--runs DIR]` | the versions runs are on, how many runs each has; `leash versions prune` removes those no run needs |
 | `leash fmt <program>` | one layout for every program |

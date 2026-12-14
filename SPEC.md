@@ -101,7 +101,9 @@ Five steps need no agent:
 `notify` is not a step: it is an action of a hook or an `on fail` (§7). A
 step that tells someone is a `say`, or an `ask` that waits for them.
 
-A program is a directory with an entry file, `main.leash`. Every `.leash` file
+A program is a directory with an entry file, `main.leash`. (Several programs
+that work towards one goal live in a *workspace*, a folder with a
+`workspace.leash` at its root: §8, "An organization".) Every `.leash` file
 under that directory is part of it, imported or not; a folder that has a
 `main.leash` of its own is another program and is not read, nor are hidden
 folders, `target` or `node_modules`.
@@ -3784,6 +3786,148 @@ figure. Everything that passes between them is typed, on record, and in the
 audit. A ring of signals (one that would, through its listeners, be emitted
 again) does not compile: it would begin runs without end.
 
+### An organization: several programs, one workspace
+
+A team is the workflows of one program. An organization is several programs,
+each an employee with its own agents, roles, rules and runs, that work towards
+one goal. Several members in one **workspace** are to programs what a Cargo
+workspace is to crates: each stays a program of its own, run alone as ever,
+and the workspace says which they are, what each lets the others see, and
+checks that they fit.
+
+```
+shop/
+  workspace.leash            the organization: its members, and what comes from outside
+  shared/types/main.leash    a member with no workflow: the shapes of what is said
+  employees/care/main.leash
+  employees/finance/main.leash
+  employees/shipping/main.leash
+```
+
+```
+// workspace.leash
+workspace shop {
+  goal:    "Customers are answered, billed and shipped to"
+  members: ["shared/types", "employees/care", "employees/finance", "employees/shipping"]
+  outside: [order_placed]          // said by the world, not by a member: a webhook, `leash emit`
+}
+```
+
+```
+// employees/finance/main.leash
+use types { order_placed }                  // what it takes from another member
+
+public type Payment { order: Text, cents: Int }
+public signal order_paid: Payment           // what it lets the others hear
+
+workflow bill(order: Order) -> Text {
+  on signal order_placed as billing
+  emit order_paid(Payment { order: order.id, cents: order.cents })
+  return order.id
+}
+
+// employees/shipping/main.leash
+use finance { order_paid }
+workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... }
+```
+
+- **The workspace file** is Leash, not another format: a `workspace.leash` at
+  the root, read by the same lexer, with no second syntax to learn and no
+  dependency. `members` lists folders, each holding a `main.leash`; a member is
+  named by the last folder of its path (`employees/care` is `care`), and two
+  members of one name are refused, as are `roles`, `context` and `tools`, which
+  `use` already means. `outside` lists signals that no member says and the
+  outside world does (§8, a signal "from outside"). `goal` is for the people who
+  read `leash org`. A folder with a `workspace.leash` is a workspace and not a
+  program: `leash check`, `test`, `org`, `serve` and `emit` take it; the others
+  take a member, which is a program like any.
+- **A member is a program.** It has a `main.leash`, its own agents, models,
+  roles, policy, notes and tests, and `leash run`, `test`, `serve` and `audit`
+  take its folder, exactly as for a program that is in no workspace. A member
+  with no workflow is a library: the shapes the others read.
+- **`public` is the interface.** A `public` signal or type of a member is what
+  the other members may name; the rest is private to it, as a private name of a
+  module is. (A `public` name at the top of a program that is in no workspace
+  says nothing more than it did.) A workflow is no part of an interface: no
+  member starts another's workflow, reads its notes or answers its questions.
+  What passes between members is a signal, typed, on record, and begun and
+  heard as within one program (above). A `public` signal or type that is made
+  of a type that is not `public` is refused: the others could not read it.
+- **`use member { names }`** brings a public signal or type of another member
+  in, as that member declares it, with the types it is made of (a signal comes
+  with its type, and what that is made of). The declaration is the other's, not
+  a copy that could differ: the two sides of a signal hold the same type
+  because they hold the same declaration. Names are plain, so that an
+  organization has one `Order` and one `order_paid`; a member that declares a
+  name itself and also takes another by it is refused, naming both. A name that
+  is not public, not there, or a member that is not one is refused with the
+  members' own names (`did you mean`). Two members may `use` each other (care
+  hears finance's `refund_issued`, finance hears care's `refund_requested`). A
+  type that takes types does not cross yet. Taken names are part of the
+  member's plan: a run goes on under the interfaces it began with, which a kept
+  version holds in its own folder (`.members/`), so that it is read back
+  without the workspace.
+- **What `leash check <workspace>` refuses**, besides all that it refuses of
+  each member, each time naming the members and files: a member that is not
+  there, listed twice or named like another; a `use` of a member or name that
+  does not exist or is not public; a signal declared by two members (a signal
+  is declared once, by one member, and the others `use` it); a signal a
+  member hears (`on signal`, `wait for signal`, `wake on`) that no member emits
+  and `outside` does not list; an `outside` name no member declares; and **a
+  ring of signals across members**: where a workflow says a signal that
+  begins one of another member, which in turn leads back to the first (the
+  compiler already refuses one inside a program), the message follows the ring
+  from workflow to workflow. What a member emits that nobody hears is allowed,
+  as in a program.
+- **`leash org <workspace> [--format text|mermaid|json]`** says how the whole
+  thing works: each member with its agents and their models, its roles, its
+  `public` interface and what it `use`s; each workflow with its schedules, the
+  signals it begins on or waits for (and as which role), the signals it says,
+  where it asks a person (`ask`, `autonomy: ask`) and what it exposes; the
+  `approve` lines of its policy; its `rule`s that the owner may adjust and how
+  far; and, at the end, each signal of the organization with its type, who
+  declares it, who says it and who hears it (or `outside`). `mermaid` draws the
+  same as a graph, a box for each member and an arrow, named by the signal, from
+  the workflow that says it to the workflow it begins (dotted for one that
+  waits); `json` is the same data for a tool.
+- **`leash test <workspace>`** plays every member's tests. A member's test can
+  say `expect emitted order_paid`: the run said that signal, whether or not
+  anything in the member listens to it.
+- **`leash serve <workspace>`** runs every member in one process, on one
+  address: each member answers as a server would, at `/members/<name>/...`
+  (`/members/care/runs`, its `expose` paths too), and the organization at
+  `/org` (the data of `leash org`), `/members` and `POST /signals` (a signal
+  from outside, told to every member that hears it). **Each member keeps its
+  own folder** of journals, `<runs>/<member>/`, with its own inbox, board and
+  kept versions, so its replay, its audit (`leash audit care <runs>/care/R.jsonl`)
+  and its retention are what they are for a program served alone. A signal
+  that a member's run emits is handed to the members that hear it as one
+  that comes from outside is: kept in the receiver's own inbox, under an id
+  made from the emitting member, run and step, so that every run it begins has
+  an id made from them too. A step played again after a crash hands the same
+  signal over, and begins nobody a second time; a run played again from its
+  journal does not hand anything over, calls no model and no tool. The
+  journal of the emitting run says what it began elsewhere (`to` on its
+  `signal.emitted` line), and each run begun says which member's run began it
+  (`leash status`, `leash team`: "signal order_paid, from member finance").
+  `leash emit <workspace> <signal> --as ROLE` tells every member that hears
+  it, each in its own folder (the runs it begins are processes of their own, as
+  for a program: what those emit reaches their own member's listeners, and
+  crosses to another member only in `leash serve`, which holds them all).
+- **Scaffold.** `leash new --workspace <dir>` writes a workspace of two
+  members, a writer that says `draft_ready` and an editor that begins on it,
+  with a test each that needs no model.
+
+A member served or run alone, outside its workspace's process, still works: a
+signal it emits reaches the listeners of its own program and no other, because
+nothing else is running to hear it. What it `use`s is read from the workspace
+around it; a program that `use`s a member and is in no workspace is refused.
+
+What an organization cannot do, on purpose: no member calls another's workflow,
+no member reads another's notes, queues or figures, and nothing passes between
+members but a signal. A signal is not a message from one agent to another: it
+says that something happened, to whoever listens.
+
 ### What outlives a run: notes, and work carried
 
 The application's own data (settings, goals, customers) stays in the
@@ -4006,7 +4150,8 @@ A team is tested the same way. `given` also sets one of the team's figures as
 it stands when the run begins; an expectation reads the figures as the run
 left them; `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
-its own).
+its own); `expect emitted name` says the run said that signal, whoever listens
+(a member of a workspace tests what it tells the others this way, §8).
 
 ```
 test "a spike begins the campaign, from where the team stands" {
@@ -4347,6 +4492,10 @@ read.
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
+- in a workspace (§8): a member that is not there, a `use` of a name another
+  member does not make `public`, a signal declared by two members, a signal
+  heard that no member emits and `outside` does not list, a ring of signals
+  from one member to another and back, a `public` name made of one that is not;
 - `explore` without `pick`, or with fewer than 2 or more than 8 candidates;
 - a text that is not one of a type's choices, a choice said twice; any text
   given where one of a few texts is wanted, unless it is written out and is
@@ -5205,6 +5354,8 @@ that holds the certificate.
 | `leash schedule` | when each scheduled workflow begins next |
 | `leash team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
 | `leash emit <signal>` | says from outside that something happened |
+| `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents, roles, signals between them, schedules, questions to people, adjustable rules (§8) |
+| `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
 | `leash tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
 | `leash docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
@@ -5450,6 +5601,15 @@ What the files rest on:
 
 ## 14. What this version does not do yet
 
+- **Workspaces** (§8): a type that takes types (`Page<Order>`) does not cross
+  from one member to another, and neither does an `fn`, a method or a rule: what
+  members share is the shape of data and the signals that carry it. `leash
+  plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
+  workspace; there is no organization-wide `team` block, figure or policy (each
+  member has its own). `leash serve <workspace>` reads the members once, as it
+  starts: a changed member is served after a restart, and the runs of the old
+  one go on under the version they began on. A member started alone, outside
+  its workspace's process, tells nobody else.
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that

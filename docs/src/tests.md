@@ -128,7 +128,8 @@ A team is tested the same way. `given` also sets one of the team's figures as
 it stands when the run begins; an expectation reads the figures as the run
 left them; `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
-its own).
+its own); `expect emitted name` says the run said that signal, whoever listens
+(a member of a workspace tests what it tells the others this way, [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)).
 
 ```
 test "a spike begins the campaign, from where the team stands" {

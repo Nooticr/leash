@@ -29,6 +29,7 @@ plays the tests each one carries, with no model and no network.
 | [`examples/project`](https://github.com/nooticr/leash/tree/main/examples/project/) | a program over folders: workflows, tasks and tools as modules |
 | [`examples/outreach`](https://github.com/nooticr/leash/tree/main/examples/outreach/) | a complete program in several files |
 | [`examples/company`](https://github.com/nooticr/leash/tree/main/examples/company/) | a team: signals, shared figures, a goal |
+| [`examples/org`](https://github.com/nooticr/leash/tree/main/examples/org/) | an organization: a workspace of four members (care, finance, shipping and a shared `types`) that talk by signals, with a checked contract and `leash org` |
 
 ## Beyond the examples
 

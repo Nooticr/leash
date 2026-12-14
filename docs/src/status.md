@@ -44,6 +44,15 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 
 ### 14. What this version does not do yet
 
+- **Workspaces** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): a type that takes types (`Page<Order>`) does not cross
+  from one member to another, and neither does an `fn`, a method or a rule: what
+  members share is the shape of data and the signals that carry it. `leash
+  plan`, `run`, `team`, `schedule`, `notes` and the like take a member, not the
+  workspace; there is no organization-wide `team` block, figure or policy (each
+  member has its own). `leash serve <workspace>` reads the members once, as it
+  starts: a changed member is served after a restart, and the runs of the old
+  one go on under the version they began on. A member started alone, outside
+  its workspace's process, tells nobody else.
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that
