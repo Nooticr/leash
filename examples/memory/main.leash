@@ -1,0 +1,148 @@
+// What a program remembers, knows and has been told, so that an agent does
+// not start from nothing at every ticket.
+//
+// A support desk answers a customer's ticket. Before the model is asked, the
+// engine reads three things, each on the journal:
+//
+//   - what the desk remembers of this customer      (`memory customer`)
+//   - what has been said in this ticket so far       (`session chat`)
+//   - the passages of the policies that bear on it   (`knowledge policies`)
+//
+// The reply must cite only passages it was given, and only a reply that
+// passed every check is remembered: the engine writes the customer's record
+// and the new turn after the checks, held to the version the task read.
+//
+//   leash test      examples/memory
+//   leash knowledge examples/memory search policies "how long does a refund take"
+//   leash memory    examples/memory show customer c-42 --runs runs
+//   leash memory    examples/memory erase customer c-42    # the customer asked to be forgotten
+
+agent care {
+  provider:   openai
+  url:        "http://127.0.0.1:11434/v1"
+  model:      "qwen2.5:0.5b"
+  tool_calls: json
+  max_turns:  4
+}
+
+use roles { owner }
+
+// ---- what is known: files of the program, pinned by knowledge.lock ----------
+
+knowledge policies {
+  from:  "kb/policies/*.md"
+  index: bm25
+  lock
+}
+
+// ---- what is remembered of each customer ------------------------------------
+
+// `customer_id` names the subject. A field that is one of a few words
+// (`Lang?`) is the program's own, and so is a count. What the customer wrote
+// is someone else's text, and a model that read it may have been told what to
+// say: such text is kept only in a field that says `untrusted`. A customer
+// nobody has written about reads as every field blank: none, 0, nothing.
+type Lang  = "en" | "de" | "fr" | "es"
+type Issue = "parcel" | "refund" | "billing" | "other"
+
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  last_issue:  Issue?
+  visits:      Int
+  last_words:  Text untrusted
+}
+
+memory customer: Profile by customer_id {
+  keep 365d                       // a customer nobody has written about for a year is dropped
+  redact emails after 30d         // and what is kept loses these before that
+  erase on request                // `leash memory ... erase` may forget a customer
+}
+
+// ---- what has been said in this ticket --------------------------------------
+
+session chat by ticket {
+  window 10 turns                 // what a task is given, and what is kept
+  keep 30d
+  redact emails after 7d
+}
+
+// ---- the desk ---------------------------------------------------------------
+
+type Ticket { id: Text, customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang, issue: Issue, sources: List<Text> }
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail {
+    retry 1
+    notify owner "A ticket was left unanswered"
+    abort
+  }
+
+  task reply -> r: Reply {
+    goal: """Answer this ticket in the customer's own language ({customer.language}, when known).
+They came {customer.visits} time(s) before, and last asked about {customer.last_issue}.
+What was said in this ticket so far: {chat}
+The new message: {ticket.text}
+Say which passages of the policies your answer rests on, by their ids."""
+    reads:     [customer(ticket.customer_id), chat(ticket.id)]
+    knows:     [policies top 3 about ticket.text]
+    remembers: customer(ticket.customer_id) {
+      language,
+      last_issue: r.issue,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    remembers: chat(ticket.id) { user: ticket.text, assistant: r.text }
+    ensure r.text.words >= 3                                  else "an answer is a sentence, not a word"
+    ensure r.text.words <= 120                                else "keep it short"
+    ensure r.sources.len >= 1                                 else "rest the answer on a policy: cite one"
+    ensure r.sources.all(s => policies.contains(s))           else "cite only the passages you were given"
+  }
+  return r.text
+}
+
+// ---- tests: the whole loop, with no model ------------------------------------
+
+test "a first ticket is answered from the policies, and remembered" {
+  run handle(ticket: Ticket { id: "t-1", customer_id: "c-42", text: "How long does a refund take to reach my card?" }) as owner
+  task reply returns Reply {
+    text: "Within 5 business days of our receiving the parcel.",
+    language: "en", issue: "refund", sources: ["returns.md#refunds"]
+  }
+  expect done
+  expect event knowledge.retrieved in reply
+  expect event memory.read in reply
+  expect event memory.written in reply
+  expect customer.len == 1
+  expect customer.first.visits == 1
+  expect customer.first.last_issue == "refund"
+  expect chat.first.len == 1
+  expect chat.first.first.user == "How long does a refund take to reach my card?"
+}
+
+test "a returning customer, mid-conversation, is read before the model is asked" {
+  given customer("c-42") = Profile {
+    customer_id: "c-42", language: "en", last_issue: "parcel", visits: 3, last_words: ""
+  }
+  given chat("t-1") = [ChatTurn { user: "Where is my parcel?", assistant: "It left on Monday." }]
+  run handle(ticket: Ticket { id: "t-1", customer_id: "c-42", text: "And my refund?" }) as owner
+  task reply when customer.visits == 3 && chat.len == 1 returns Reply {
+    text: "Your refund goes back to your card within 5 business days.",
+    language: "en", issue: "refund", sources: ["returns.md#refunds"]
+  }
+  expect done
+  expect customer.first.visits == 4
+  expect chat.first.len == 2
+  expect chat.first.last.assistant.contains("5 business days")
+}
+
+test "a source nobody gave the agent is refused, and nothing is remembered" {
+  run handle(ticket: Ticket { id: "t-2", customer_id: "c-7", text: "Can I return a lamp?" }) as owner
+  task reply returns Reply { text: "Yes, within 90 days.", language: "en", issue: "other", sources: ["returns.md#ninety"] }
+  task reply returns Reply { text: "Yes, within 90 days.", language: "en", issue: "other", sources: ["returns.md#ninety"] }
+  expect failed
+  expect customer.len == 0
+  expect chat.len == 0
+}
