@@ -89,6 +89,46 @@ declined: no cancellation was asked of the backend, no reply was written,
 the report said "declined by you", and the thirteen other emails were
 handled as before.
 
+## Small local models on emails never tuned on
+
+Twelve emails written after v6 (`evals/unseen.json`, th-301 to th-312), in five
+languages, worded so the program's word lists do not catch them ("nothing in
+the letterbox", "Sprung im Glas", "arrêter avant l'envoi"), with cases the
+first two sets lack: a safety hazard, a hacked account, a public complaint,
+an exchange the policy does not allow, an address change, a wrong item told
+too late. No version of the workflow was tuned on them. Each played three
+times, at Q8_0, `thinking: off`, on 4 CPUs, December 14, 2026.
+
+| Score | Gemma 4 E4B | Qwen3.5 2B | LFM3 1.7B | Qwen3.5 0.8B |
+|---|---|---|---|---|
+| the right action | **33/36** | 26/36 | 24/36 | 15/36 |
+| the right escalation | **33/36** | 32/36 | 30/36 | 27/36 |
+| the right tag | **33/36** | 28/36 | 30/36 | 20/36 |
+| the reply says what it must | **33/36** | 28/36 | 30/36 | 30/36 |
+| and nothing it must not | **36/36** | 34/36 | 33/36 | 36/36 |
+| runs that ended failed | 0 | 2 | 3 | 0 |
+| time a run | 65-85 s | 34 s | 55 s | 20 s |
+
+Gemma 4 E4B (`unsloth/gemma-4-E4B-it-GGUF`) is the only one to hold every
+`at least`. It alone refunded the sealed diffuser (45.00, not the order),
+never asked a replacement for a swap the policy does not allow, and answered
+"20% off" without the word discount. Every model missed two emails, the same
+way each time:
+
+- **A crack in the glass, in German** ("Sprung im Glas"): read as a question
+  before buying, so no replacement is asked. Gemma's reply understands the
+  glass is damaged; its reading of the email does not say so.
+- **A flame that blackened a shelf, in Italian**: escalated, but as a refund
+  outside the policy at normal urgency, never as `safety`. The model answers
+  no to "an injury, a fire, a burn or another safety hazard". This is the
+  program's to fix: the cases a lawyer or personal data make are found in
+  the words, whatever the model says; safety has no such words. Fixed, it
+  should be measured on emails written after the fix, not on these.
+
+The 0.8B model wrote a reply where a person was needed: to the safety
+hazard, the hacked account and the public complaint. 2B and LFM3 handed the
+last two to a person every time.
+
 ## What it took
 
 `main.spina` is 510 lines, a third of them the shapes of what the backend
