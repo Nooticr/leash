@@ -968,3 +968,54 @@ eval "on Haiku, held-out emails" {
   score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
   score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
 }
+
+// A second held-out set (evals/unseen.json, th-301..312), written after v6
+// and never tuned on: Qwen3.5 0.8B against 2B on emails neither has met.
+
+eval "on Qwen3.5 2B, held-out emails" {
+  cases from "evals/fresh.json"
+  run main(only: case.thread, brain: qwen35) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}
+
+eval "on Qwen3.5 0.8B, unseen emails" {
+  cases from "evals/unseen.json"
+  run main(only: case.thread, brain: qwen08) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}
+
+eval "on Qwen3.5 2B, unseen emails" {
+  cases from "evals/unseen.json"
+  run main(only: case.thread, brain: qwen35) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}
+
+eval "on Haiku, unseen emails" {
+  cases from "evals/unseen.json"
+  run main(only: case.thread, brain: care) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}

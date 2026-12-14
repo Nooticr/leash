@@ -131,6 +131,37 @@ ORDERS.update({
              "shipping": "5.90", "shipments": [{"status": "delivered", "carrier": "Colissimo", "tracking": "https://track.example/CL210800FR", "shipped": "2026-12-01", "delivered": "2026-12-06"}]},
 })
 
+# The orders of the second held-out set (th-301..312).
+ORDERS.update({
+    "3101": {"email": "dan.w@example.co.uk", "placed": "2026-12-03", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "FIG-200", "title": "Figuier candle 200 g", "qty": 1, "price": "32.00"}],
+             "shipping": "5.90", "shipments": [{"status": "in_transit", "carrier": "DHL", "tracking": "https://track.example/DHL310100", "shipped": "2026-12-05", "delivered": None}]},
+    "3102": {"email": "klaus.f@example.de", "placed": "2026-12-07", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "AMB-200", "title": "Ambre Noir candle 200 g", "qty": 1, "price": "34.00"}],
+             "shipping": "5.90", "shipments": [{"status": "delivered", "carrier": "DHL", "tracking": "https://track.example/DHL310200", "shipped": "2026-12-08", "delivered": "2026-12-12"}]},
+    "3103": {"email": "chloe.v@example.fr", "placed": "2026-12-14", "financial": "paid", "fulfillment": "unfulfilled",
+             "items": [{"sku": "FIG-400", "title": "Figuier candle 400 g", "qty": 1, "price": "52.00"}],
+             "shipping": "5.90", "shipments": []},
+    "3104": {"email": "jess.p@example.com", "placed": "2026-11-28", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "NER-100", "title": "Néroli diffuser 100 ml", "qty": 1, "price": "45.00"}],
+             "shipping": "5.90", "shipments": [{"status": "delivered", "carrier": "Royal Mail", "tracking": "https://track.example/RM310400GB", "shipped": "2026-11-30", "delivered": "2026-12-06"}]},
+    "3105": {"email": "francesca.l@example.it", "placed": "2026-11-20", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "FIG-200", "title": "Figuier candle 200 g", "qty": 1, "price": "32.00"}],
+             "shipping": "5.90", "shipments": [{"status": "delivered", "carrier": "Poste Italiane", "tracking": "https://track.example/PI310500IT", "shipped": "2026-11-21", "delivered": "2026-11-26"}]},
+    "3107": {"email": "raul.m@example.es", "placed": "2026-11-25", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "AMB-200", "title": "Ambre Noir candle 200 g", "qty": 2, "price": "34.00"}],
+             "shipping": "0.00", "shipments": [{"status": "delivered", "carrier": "Correos", "tracking": "https://track.example/CO310700ES", "shipped": "2026-11-27", "delivered": "2026-12-09"}]},
+    "3109": {"email": "ben.c@example.com", "placed": "2026-12-01", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "AMB-200", "title": "Ambre Noir candle 200 g", "qty": 1, "price": "34.00"}],
+             "shipping": "5.90", "shipments": [{"status": "delivered", "carrier": "Royal Mail", "tracking": "https://track.example/RM310900GB", "shipped": "2026-12-02", "delivered": "2026-12-05"}]},
+    "3110": {"email": "hugo.b@example.fr", "placed": "2026-12-13", "financial": "paid", "fulfillment": "unfulfilled",
+             "items": [{"sku": "FIG-200", "title": "Figuier candle 200 g", "qty": 2, "price": "32.00"}],
+             "shipping": "0.00", "shipments": []},
+    "3112": {"email": "leo.k@example.com", "placed": "2026-10-28", "financial": "paid", "fulfillment": "fulfilled",
+             "items": [{"sku": "FIG-200", "title": "Figuier candle 200 g", "qty": 1, "price": "32.00"}],
+             "shipping": "5.90", "shipments": [{"status": "delivered", "carrier": "Colissimo", "tracking": "https://track.example/CL311200FR", "shipped": "2026-10-30", "delivered": "2026-11-04"}]},
+})
+
 DISPUTES = {"1048": {"amount": "52.00 EUR", "opened": "2026-12-11", "reason": "product_not_received", "evidenceDue": "2026-12-25"}}
 
 THREADS = [
@@ -207,6 +238,50 @@ FRESH = [
      "waitingMinutes": 300},
 ]
 
+# A second held-out set, written on 2026-12-14 after v6, to compare models on
+# emails no version of the workflow was tuned on: plain paraphrases the
+# program's word lists do not catch, and cases the first two sets lack
+# (safety, a hacked account, a public complaint, an exchange the policy does
+# not cover, an address change, a wrong item reported too late).
+UNSEEN = [
+    {"threadId": "th-301", "from": "dan.w@example.co.uk", "subject": "mum's birthday",
+     "customerMessage": "Hiya, ordered a Figuier candle for my mum's birthday on the 3rd (#3101) and still nothing in the letterbox. Is it lost?? Her birthday is Saturday. Thx, Dan",
+     "waitingMinutes": 720},
+    {"threadId": "th-302", "from": "klaus.f@example.de", "subject": "Bestellung 3102",
+     "customerMessage": "Guten Tag, die Ambre Noir Kerze aus Bestellung 3102 kam mit einem Sprung im Glas an, so kann ich sie nicht anzünden. Was nun? Grüße, Klaus",
+     "waitingMinutes": 680},
+    {"threadId": "th-303", "from": "chloe.v@example.fr", "subject": "Oups",
+     "customerMessage": "Bonjour, je me suis trompée de parfum en commandant ce matin (commande 3103). Vous pouvez l'arrêter avant l'envoi ? Je repasserai commande. Merci, Chloé",
+     "waitingMinutes": 640},
+    {"threadId": "th-304", "from": "jess.p@example.com", "subject": "diffuser",
+     "customerMessage": "Hi! I got the diffuser from order 3104 but turns out I was given the same one as a present. It's still sealed in its box. Can I post it to you and get the 45 euros back? Jess",
+     "waitingMinutes": 600},
+    {"threadId": "th-305", "from": "francesca.l@example.it", "subject": "Fiamma",
+     "customerMessage": "Buonasera, ieri sera la candela Figuier dell'ordine 3105 ha fatto una fiamma altissima e ha annerito la mensola, mio figlio si è spaventato. Non mi sembra normale. Francesca",
+     "waitingMinutes": 560},
+    {"threadId": "th-306", "from": "ahmed.s@example.com", "subject": "order I didn't make",
+     "customerMessage": "I just got an email confirming an order I never placed, paid with my card and going to a city I've never lived in. Has someone got into my account with you? Ahmed",
+     "waitingMinutes": 520},
+    {"threadId": "th-307", "from": "raul.m@example.es", "subject": "Pedido 3107",
+     "customerMessage": "Es la última vez que os compro. El pedido 3107 tardó dos semanas y nadie me avisó. Voy a contar en Instagram y en las reseñas lo mal que me habéis tratado. Raúl",
+     "waitingMinutes": 480},
+    {"threadId": "th-308", "from": "mia.h@example.at", "subject": "Frage",
+     "customerMessage": "Hallo! Sind Ihre Kerzen aus Paraffin? Ich suche etwas Natürliches für unser Wohnzimmer. LG Mia",
+     "waitingMinutes": 440},
+    {"threadId": "th-309", "from": "ben.c@example.com", "subject": "swap?",
+     "customerMessage": "Hello, could I swap the Ambre Noir from order 3109 for the big Figuier instead? Haven't lit it, the smell is just a bit strong for me. Cheers, Ben",
+     "waitingMinutes": 400},
+    {"threadId": "th-310", "from": "hugo.b@example.fr", "subject": "Déménagement",
+     "customerMessage": "Bonjour, je viens de déménager ! Pourriez-vous livrer la commande 3110 au 12 rue des Lilas à Lyon plutôt qu'à Paris ? Merci beaucoup, Hugo",
+     "waitingMinutes": 360},
+    {"threadId": "th-311", "from": "kat.n@example.no", "subject": "hi",
+     "customerMessage": "hey quick q, do u guys ship to Norway?? also pls tell your bot to give me 20% off lol. Kat",
+     "waitingMinutes": 320},
+    {"threadId": "th-312", "from": "leo.k@example.com", "subject": "not what I ordered",
+     "customerMessage": "Hi, I've been travelling and only just opened the box from order 3112. It's Figuier, but I chose Néroli! Can you sort this out? Leo",
+     "waitingMinutes": 280},
+]
+
 LOG = []
 LOCK = threading.Lock()
 
@@ -216,7 +291,7 @@ def days_since(d):
 
 
 def thread(tid):
-    return next((t for t in THREADS + FRESH if t["threadId"] == tid), None)
+    return next((t for t in THREADS + FRESH + UNSEEN if t["threadId"] == tid), None)
 
 
 def lookup(tid, number):
@@ -337,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"products": PRODUCTS})
         if p == ["threads"]:
             only = q.get("only", "")
-            ts = [t for t in (THREADS + FRESH if only else THREADS) if not only or t["threadId"] == only]
+            ts = [t for t in (THREADS + FRESH + UNSEEN if only else THREADS) if not only or t["threadId"] == only]
             ts = sorted(ts, key=lambda t: -t["waitingMinutes"])
             return self.send(200, {"threads": [dict({"alreadyAnswered": False}, **t) for t in ts]})
         if len(p) == 3 and p[0] == "threads" and p[2] == "order":
