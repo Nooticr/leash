@@ -1341,8 +1341,16 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["child"], 60)
         ),
         "agent.turn" if d["judge"] == true => {
-            format!("judge: {}  ({})", short(&d["text"], 40), d["verdict"])
+            let by = d["agent"].as_str().map(|a| format!(" by {a}")).unwrap_or_default();
+            format!("judge{by}: {}  ({})", short(&d["text"], 40), d["verdict"])
         }
+        "judge.voted" => format!(
+            "{} of {} (quorum {}): {}",
+            d["yes"],
+            d["judges"],
+            d["quorum"],
+            if d["passed"] == true { "passed" } else { "refused" }
+        ),
         "agent.turn" => {
             let calls = list(&d["calls"]);
             if calls.is_empty() {

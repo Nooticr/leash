@@ -227,6 +227,36 @@ pub enum StructItem {
     Field(String, Expr),
 }
 
+/// Who judges, when not the agent that did the task: `by expert`, or
+/// `by [expert, critic, checker] quorum 2`.
+#[derive(Debug, Clone)]
+pub struct JudgeBy {
+    pub agents: Vec<AgentRef>,
+    /// How many must say yes. Left out, all of them.
+    pub quorum: Option<u32>,
+    /// Written as a list (`[a, b]`), even a list of one.
+    pub listed: bool,
+    pub line: usize,
+}
+
+impl JudgeBy {
+    pub fn needed(&self) -> usize {
+        self.quorum.map(|q| q as usize).unwrap_or(self.agents.len())
+    }
+    pub fn spelled(&self) -> String {
+        let names: Vec<String> = self.agents.iter().map(|a| a.spelled()).collect();
+        let who = if self.listed {
+            format!("[{}]", names.join(", "))
+        } else {
+            names.join(", ")
+        };
+        match self.quorum {
+            Some(q) => format!("{who} quorum {q}"),
+            None => who,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Ensure {
     /// A pure expression over the output, with its source text for the
@@ -234,21 +264,26 @@ pub enum Ensure {
     /// (`ensure line.words <= 5 else "at most five words"`).
     Expr(Expr, String, Option<Vec<Part>>),
     /// A model's verdict. The weakest check: a task cannot rest on it alone.
-    Judge(Vec<Part>, String),
+    /// `ensure judge by expert "the reply is polite" else "be gentler"`: the
+    /// criterion with its source text, the agent that judges (the task's own
+    /// when none is named: an agent of the program or a value that holds
+    /// one), and what the producing agent is told besides the judge's reason.
+    Judge(Vec<Part>, String, Option<JudgeBy>, Option<Vec<Part>>),
 }
 
 impl Ensure {
     /// What the check means in the program's own words, when it says so.
     pub fn words(&self) -> Option<&[Part]> {
         match self {
-            Ensure::Expr(_, _, Some(words)) => Some(words),
+            Ensure::Expr(_, _, Some(words)) | Ensure::Judge(_, _, _, Some(words)) => Some(words),
             _ => None,
         }
     }
     pub fn src(&self) -> String {
         match self {
             Ensure::Expr(_, s, _) => s.clone(),
-            Ensure::Judge(_, s) => format!("judge \"{s}\""),
+            Ensure::Judge(_, s, None, _) => format!("judge \"{s}\""),
+            Ensure::Judge(_, s, Some(by), _) => format!("judge by {} \"{s}\"", by.spelled()),
         }
     }
 }
@@ -425,7 +460,17 @@ impl Ensure {
                     parts_mut(w, out);
                 }
             }
-            Ensure::Judge(parts, _) => parts_mut(parts, out),
+            Ensure::Judge(parts, _, by, words) => {
+                parts_mut(parts, out);
+                if let Some(by) = by {
+                    for r in &mut by.agents {
+                        out.extend(r.args.iter_mut());
+                    }
+                }
+                if let Some(w) = words {
+                    parts_mut(w, out);
+                }
+            }
         }
     }
 }
@@ -2426,7 +2471,11 @@ pub enum TestStep {
     /// tool answers, when the call's arguments, read by name, make the
     /// condition hold (always, without one).
     Tool(String, Expr, Option<Expr>),
-    Judge(String, bool),
+    /// `judge write by critic returns false "too long"`: what a judge says
+    /// of a task's result (the judge `by` an agent, or any), with its
+    /// reason. Several lines for one judge are its answers in turn, the last
+    /// one again and again.
+    Judge(String, Option<String>, bool, Option<String>),
     /// `task write when lead.name == "Ana" returns "..."`: what the task
     /// does, when what stands where it runs makes the condition hold.
     Task(String, Vec<ScriptAttempt>, Option<Expr>),

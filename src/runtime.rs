@@ -150,6 +150,17 @@ fn money(agent: &AgentDecl, input: u64, output: u64) -> Value {
     }
 }
 
+/// What a judge says is wrong, on one line and short: it is told to the
+/// agent that wrote the result.
+fn reason_line(w: &str) -> String {
+    let one = w.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() > 300 {
+        format!("{}...", one.chars().take(300).collect::<String>())
+    } else {
+        one
+    }
+}
+
 /// A name for a run that no other run has: the time, the process, and a
 /// count within the process.
 fn new_run_id() -> String {
@@ -267,6 +278,9 @@ impl Host for Guard<'_> {
     }
     fn judge(&mut self, a: &AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
         self.inner.judge(a, t, p, o)
+    }
+    fn judge_why(&mut self, a: &AgentDecl, t: &str, p: &str, o: &Value) -> Option<(bool, String)> {
+        self.inner.judge_why(a, t, p, o)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
         self.inner.handler(c)
@@ -634,6 +648,9 @@ pub struct Hole {
     pub agent: Option<AgentDecl>,
     /// What each `judge` of the task is asked, with this run's values.
     pub judges: Vec<String>,
+    /// Who is asked for each of them, and how many must say yes: the task's
+    /// own agent where its `judge` names none.
+    pub judge_by: Vec<(Vec<AgentDecl>, usize)>,
     /// Whether a `check` (a tool call) stands behind them too.
     pub checked: bool,
     /// The wrong result whole, and the right one the test handed in.
@@ -724,6 +741,11 @@ pub struct Runtime<'a, 'h> {
     round_reads: Vec<Vec<String>>,
     /// A judge's turn, kept until the event that records it can be written.
     judge_turns: Vec<Value>,
+    /// Where the judges being asked stand (the step and the attempt), so that
+    /// a verdict already written down is read back, not asked again.
+    judge_at: (String, u32),
+    /// The vote of the last `ensure judge by`, for the event that records it.
+    last_vote: Option<Value>,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// For each enclosing `repeat`, the results that measure its round's
@@ -801,6 +823,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             budgets: vec![],
             round_reads: vec![],
             judge_turns: vec![],
+            judge_at: (String::new(), 0),
+            last_vote: None,
             till: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
             default_turns: !file
@@ -1012,6 +1036,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             round_measures: self.round_measures.clone(),
             round_reads: self.round_reads.clone(),
             judge_turns: vec![],
+            judge_at: (String::new(), 0),
+            last_vote: None,
             skew_ms: self.skew_ms,
             frozen: self.frozen,
             no_sleep: self.no_sleep,
@@ -3766,59 +3792,174 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Ok(v) => (false, format!("the condition is {v}, not true or false")),
                 Err(m) => (false, m),
             },
-            Ensure::Judge(parts, _) => {
+            Ensure::Judge(parts, _, by, _) => {
                 let prompt = match self.text_of(parts, "what this `judge` is asked") {
                     Ok(p) => p,
                     Err(why) => return (false, why),
                 };
-                if let Some(why) = self.over_limit() {
-                    return (false, why);
-                }
-                // A judge is a model turn like another: it is paid for.
-                if let Err(why) = self.reserve() {
-                    return (false, why.to_string());
-                }
-                // A judge is a model that reads the words too: masked as the
-                // agent's own turns are, and not asked at all what the policy
-                // does not let that model have.
-                let (prompt, output, held_back) = match agent {
-                    Some(a) => {
-                        let mut masker =
-                            crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &a.name));
-                        let prompt = masker.text(&prompt);
-                        let output = masker.value(output);
-                        let deny = crate::data_policy::denied_to_model(self.file, a);
-                        let mut counts = crate::data_policy::count_in_text(&prompt, &deny);
-                        for (k, n) in crate::data_policy::count_in_value(&output, &deny) {
-                            *counts.entry(k).or_insert(0) += n;
+                // Who judges: the agent that did the task, or the ones named.
+                let judges: Vec<AgentDecl> = match by {
+                    None => agent.cloned().into_iter().collect(),
+                    Some(b) => {
+                        let mut all = vec![];
+                        for r in &b.agents {
+                            match self.bind_agent(r) {
+                                Ok(bound) => all.push(bound.agent.clone()),
+                                Err(why) => return (false, format!("judge: {why}")),
+                            }
                         }
-                        let held = if counts.is_empty() { None } else { Some(counts) };
-                        (prompt, output, held)
+                        all
                     }
-                    None => (prompt, output.clone(), None),
                 };
-                let began = Instant::now();
-                let said = match (&held_back, agent) {
-                    (None, Some(a)) => self.host.judge(a, task, &prompt, &output),
-                    _ => None,
-                };
-                let ms = began.elapsed().as_millis() as i64;
-                self.charge(0, ms);
-                // A judge's turn is a model's turn: it is written down as
-                // one, with what it cost.
-                let (input, output_tokens) = self.host.judge_tokens();
-                self.judge_turns.push(json!({
-                    "judge": true, "text": prompt, "calls": [], "ms": ms, "verdict": said,
-                    "held_back": held_back.as_ref().map(|c| c.keys().map(|k| k.word()).collect::<Vec<_>>()),
-                    "input_tokens": input, "output_tokens": output_tokens,
-                    "money": agent.map(|a| money(a, input, output_tokens)).unwrap_or(Value::Null),
-                }));
-                match said {
-                    Some(b) => (b, String::new()),
-                    None => (false, "no judge answered".into()),
+                if judges.is_empty() {
+                    return (false, "no judge answered".into());
+                }
+                let need = by.as_ref().map(|b| b.needed()).unwrap_or(1).clamp(1, judges.len());
+                let (mut yes, mut no) = (0usize, 0usize);
+                let mut votes: Vec<Value> = vec![];
+                let mut reasons: Vec<String> = vec![];
+                for (i, j) in judges.iter().enumerate() {
+                    // Decided: enough have said yes, or too many no for the
+                    // quorum to be reached. The rest are not asked, nor paid.
+                    if yes >= need || judges.len() - no < need {
+                        break;
+                    }
+                    let (said, why) = match self.ask_judge(j, i, task, &prompt, output) {
+                        Ok(s) => s,
+                        Err(why) => {
+                            // Not paid for, not asked: counts as a no.
+                            no += 1;
+                            votes.push(json!({"judge": j.name, "verdict": null}));
+                            reasons.push(why);
+                            continue;
+                        }
+                    };
+                    match said {
+                        Some(true) => {
+                            yes += 1;
+                            votes.push(json!({"judge": j.name, "verdict": true}));
+                        }
+                        Some(false) => {
+                            no += 1;
+                            votes.push(json!({"judge": j.name, "verdict": false, "why": why}));
+                            let who = if judges.len() > 1 { format!("{}: ", j.name) } else { String::new() };
+                            let line = if why.is_empty() { String::new() } else { format!("{who}{why}") };
+                            if !line.is_empty() && !reasons.contains(&line) {
+                                reasons.push(line);
+                            }
+                        }
+                        None => {
+                            no += 1;
+                            votes.push(json!({"judge": j.name, "verdict": null}));
+                            reasons.push(if judges.len() > 1 {
+                                format!("{} gave no answer", j.name)
+                            } else {
+                                "no judge answered".into()
+                            });
+                        }
+                    }
+                }
+                let ok = yes >= need;
+                if by.is_some() {
+                    self.last_vote = Some(json!({
+                        "quorum": need, "judges": judges.len(), "yes": yes, "no": no,
+                        "passed": ok, "votes": votes,
+                        "skipped": judges.iter().skip(votes.len()).map(|j| j.name.clone()).collect::<Vec<_>>(),
+                    }));
+                }
+                if ok {
+                    (true, String::new())
+                } else {
+                    (false, reasons.join("; "))
                 }
             }
         }
+    }
+
+    /// One judge's turn: asked of its model (or read back from the journal
+    /// when this very question was put at this very step), paid for in its own
+    /// name, masked and held back as that agent's policy says. Err: not asked.
+    fn ask_judge(
+        &mut self,
+        j: &AgentDecl,
+        i: usize,
+        task: &str,
+        prompt: &str,
+        output: &Value,
+    ) -> Result<(Option<bool>, String), String> {
+        let key = {
+            let n = format!("{}\u{0}{prompt}\u{0}{output}", j.name);
+            format!("{:08x}", crate::journal::key_of(&[&n]))
+        };
+        let (at, attempt) = self.judge_at.clone();
+        // Asked already, and answered: read back. No model, no cost.
+        if !at.is_empty() {
+            let back = self.journal.with(|jr| {
+                jr.events
+                    .iter()
+                    .rev()
+                    .find(|e| {
+                        e["addr"] == at.as_str()
+                            && e["kind"] == "agent.turn"
+                            && e["data"]["judge"] == true
+                            && e["data"]["key"] == key.as_str()
+                            && e["data"]["verdict"].is_boolean()
+                    })
+                    .map(|e| e["data"].clone())
+            });
+            if let Some(d) = back {
+                let again = json!({
+                    "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": 0,
+                    "verdict": d["verdict"], "why": d["why"], "replayed": true,
+                    "input_tokens": 0, "output_tokens": 0, "money": money(j, 0, 0),
+                });
+                self.judge_turns.push(again);
+                return Ok((d["verdict"].as_bool(), d["why"].as_str().unwrap_or("").to_string()));
+            }
+        }
+        let _ = attempt;
+        if let Some(why) = self.over_limit() {
+            return Err(why);
+        }
+        // A judge is a model turn like another: it is paid for.
+        if let Err(why) = self.reserve() {
+            return Err(why.to_string());
+        }
+        // A judge is a model that reads the words too: masked as its own
+        // turns are, and not asked at all what its policy does not let that
+        // model have.
+        let mut masker = crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
+        let prompt = masker.text(prompt);
+        let output = masker.value(output);
+        let deny = crate::data_policy::denied_to_model(self.file, j);
+        let mut counts = crate::data_policy::count_in_text(&prompt, &deny);
+        for (k, n) in crate::data_policy::count_in_value(&output, &deny) {
+            *counts.entry(k).or_insert(0) += n;
+        }
+        let held_back = if counts.is_empty() { None } else { Some(counts) };
+        let began = Instant::now();
+        let said = match &held_back {
+            None => self.host.judge_why(j, task, &prompt, &output),
+            Some(_) => None,
+        };
+        let ms = began.elapsed().as_millis() as i64;
+        self.charge(0, ms);
+        let (input, output_tokens) = self.host.judge_tokens();
+        // What a quarantined judge says in words is not carried to anyone:
+        // its yes or no is all that leaves it.
+        let (verdict, why) = match said {
+            Some((b, w)) => (Some(b), if j.quarantined { String::new() } else { reason_line(&w) }),
+            None => (None, String::new()),
+        };
+        self.judge_turns.push(json!({
+            "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": ms,
+            "verdict": verdict, "why": why,
+            "held_back": held_back.as_ref().map(|c| c.keys().map(|k| k.word()).collect::<Vec<_>>()),
+            "input_tokens": input, "output_tokens": output_tokens,
+            "money": money(j, input, output_tokens),
+        }));
+        let _ = i;
+        Ok((verdict, why))
     }
 
     // ---- tasks ----
@@ -4461,7 +4602,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         for en in &t.ensures {
             match en {
                 Ensure::Expr(e, _, _) => expr::reads(e, &mut bound, &mut wanted),
-                Ensure::Judge(parts, _) => expr::parts_read(parts, &mut bound, &mut wanted),
+                Ensure::Judge(parts, ..) => expr::parts_read(parts, &mut bound, &mut wanted),
             }
         }
         // A large value only the checks read (a whole table a check looks
@@ -6951,7 +7092,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if costly && !failed.is_empty() {
                 continue;
             }
+            self.judge_at = (a.to_string(), n);
+            self.last_vote = None;
             let (ok, why) = self.verdict(en, agent, &t.name, v);
+            self.judge_at = (String::new(), 0);
             self.flush_checks(a, p, n);
             for (i, turn) in std::mem::take(&mut self.judge_turns)
                 .into_iter()
@@ -6964,6 +7108,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     failed.push(why);
                 }
                 self.emit(a, p, "agent.turn", n, turn);
+            }
+            if let Some(vote) = self.last_vote.take() {
+                let mut vote = vote;
+                vote["ensure"] = json!(en.src());
+                self.emit(a, p, "judge.voted", n, vote);
             }
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
             let paid = std::mem::take(&mut self.judged);
@@ -6982,6 +7131,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         said if said.is_empty() => String::new(),
                         said => format!(" ({})", said.join(", ")),
                     },
+                    // What the judges said is wrong, for the agent to put right.
+                    Ensure::Judge(..) if !why.is_empty() => format!(" ({why})"),
                     _ => String::new(),
                 };
                 let words = self.said(en);
@@ -7273,14 +7424,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let made = self.fix_quietly(t, made);
                     self.scopes
                         .push(HashMap::from([(t.out_name.clone(), made.clone())]));
-                    let judges: Vec<String> = t
-                        .ensures
-                        .iter()
-                        .filter_map(|en| match en {
-                            Ensure::Judge(parts, _) => Some(self.render(parts)),
-                            _ => None,
-                        })
-                        .collect();
+                    let mut judges: Vec<String> = vec![];
+                    let mut judge_by: Vec<(Vec<AgentDecl>, usize)> = vec![];
+                    for en in &t.ensures {
+                        let Ensure::Judge(parts, _, by, _) = en else { continue };
+                        judges.push(self.render(parts));
+                        let named: Vec<AgentDecl> = match by {
+                            Some(b) => b
+                                .agents
+                                .iter()
+                                .filter_map(|r| self.bind_agent(r).ok().map(|x| x.agent.clone()))
+                                .collect(),
+                            None => agent.cloned().into_iter().collect(),
+                        };
+                        let need = by.as_ref().map(|b| b.needed()).unwrap_or(1);
+                        judge_by.push((named, need));
+                    }
                     self.scopes.pop();
                     let checked = t
                         .ensures
@@ -7296,6 +7455,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         task: t.name.clone(),
                         agent: agent.cloned(),
                         judges,
+                        judge_by,
                         checked,
                         made,
                         good: v.clone(),

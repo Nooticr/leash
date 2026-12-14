@@ -2092,21 +2092,25 @@ impl Host for LiveHost {
         Ok(Value::String(text.join("\n")))
     }
 
-    fn judge(
+    fn judge(&mut self, agent: &AgentDecl, task: &str, prompt: &str, output: &Value) -> Option<bool> {
+        self.judge_why(agent, task, prompt, output).map(|v| v.0)
+    }
+
+    fn judge_why(
         &mut self,
         agent: &AgentDecl,
         task: &str,
         prompt: &str,
         output: &Value,
-    ) -> Option<bool> {
+    ) -> Option<(bool, String)> {
         let question = format!(
-            "Judge this result.\n\nCriterion: {prompt}\n\nResult:\n{}\n\nCall `verdict` with pass true or false.",
+            "Judge this result.\n\nCriterion: {prompt}\n\nResult:\n{}\n\nCall `verdict` with pass true or false. When the answer is no, say in `why` in one short sentence what is wrong and what to change, so that whoever wrote the result can put it right.",
             serde_json::to_string_pretty(output).unwrap_or_default()
         );
         let tools = [ToolSpec {
             name: "verdict".into(),
             description: "Give the verdict.".into(),
-            schema: json!({"type": "object", "properties": {"pass": {"type": "boolean"}}, "required": ["pass"]}),
+            schema: json!({"type": "object", "properties": {"pass": {"type": "boolean"}, "why": {"type": "string"}}, "required": ["pass"]}),
         }];
         let turn = self
             .turn(&TurnRequest {
@@ -2130,10 +2134,10 @@ impl Host for LiveHost {
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
-        turn.calls
-            .iter()
-            .find(|c| c.name == "verdict")
-            .and_then(|c| c.args["pass"].as_bool())
+        turn.calls.iter().find(|c| c.name == "verdict").and_then(|c| {
+            let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
+            c.args["pass"].as_bool().map(|b| (b, why))
+        })
     }
 
     fn judge_tokens(&mut self) -> (u64, u64) {

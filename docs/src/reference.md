@@ -135,7 +135,7 @@ What to notice:
 | `import` | bring in a file | [import](#import) |
 | `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
-| `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
+| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N`) | [ensure](#ensure) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
@@ -295,7 +295,7 @@ These words are the language's and are never names:
 `private` `let` `run` `call` `ask` `say` `wait` `fail` `ensure` `return`
 `yield` `if` `else` `match` `for` `in` `parallel` `repeat` `until` `start`
 `await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
-`abort` `escalate` `goal` `by` `check` `judge` `none` `true` `false`
+`abort` `escalate` `goal` `by` `check` `judge` `quorum` `none` `true` `false`
 `Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
 `impl` `self` `Self` `result` `main` `not` `and`.
 
@@ -2920,7 +2920,9 @@ main(name: Text = "Louis Garnier", company: Text = "Nord") {
 ```leash
 ensure <condition> [else "<plain words>"]
 ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>"]
-ensure judge "<a criterion, said plainly>"
+ensure judge "<a criterion, said plainly>" [else "<words>"]
+ensure judge by <agent> "<a criterion>" [else "<words>"]
+ensure judge by [<agent>, <agent>, ...] [quorum N] "<a criterion>" [else "<words>"]
 ```
 
 **Meaning.** What "ready" means. Inside a task it is checked on each result;
@@ -2931,7 +2933,16 @@ fails the workflow.
 - `check` calls a tool, through the gates, on record, and reads its answer.
   It is allowed only in an `ensure` (and in a rule named by `defer … until`).
 - `judge` asks a model. It is the weakest check: only inside a task, and a
-  task cannot rest on judges alone.
+  task cannot rest on judges alone. Without `by` the agent that did the task
+  judges; with `by` another agent of the program (or a value that holds one)
+  does, under its own policy, limits and price. The judge says why it says
+  no, and the agent that wrote the result is told that reason, with the
+  `else` words.
+- `by [a, b, c] quorum 2` asks several judges, one after the other, each
+  unaware of the others; the check holds when `quorum` of them say yes (all
+  of them when `quorum` is left out) and the asking stops once that is
+  decided. The reasons of those who said no go back to the writer, and a
+  `judge.voted` event records the vote.
 - `else "…"` says the check in plain words. The agent is told it, and it is
   the reason when the check fails. Small models follow these words best.
 
@@ -3931,7 +3942,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `judge.voted`, `output.rejected`, `output.fixed`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
@@ -5318,7 +5329,8 @@ never asked for.
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
-| `judge t returns true \| false` | what the `judge` of task `t` says |
+| `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
+| `judge t by critic returns true \| false ["why"]` | what that judge says, when `ensure judge by` names several |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
 | `later <duration>` | time goes by: a timeout or a wait comes |

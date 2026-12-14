@@ -3495,7 +3495,7 @@ impl<'a> Typer<'a> {
                 let t = self.expr(e, scopes, &mut vec![], line);
                 self.boolean(&t, line, &format!("`ensure {src}`"));
             }
-            Ensure::Judge(parts, _) => self.parts(parts, scopes, line),
+            Ensure::Judge(parts, ..) => self.parts(parts, scopes, line),
         }
     }
 

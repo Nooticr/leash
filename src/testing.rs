@@ -56,6 +56,8 @@ struct TestHost<'a> {
     said: Arc<Mutex<Vec<Exchange>>>,
     /// The lines with a `when` that answered at least once.
     played: Arc<Mutex<Vec<usize>>>,
+    /// How many times each judge was asked about each task.
+    asked: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, String> {
@@ -193,6 +195,7 @@ impl Host for TestHost<'_> {
             unscripted: self.unscripted.clone(),
             said: self.said.clone(),
             played: self.played.clone(),
+            asked: self.asked.clone(),
         }))
     }
 
@@ -298,11 +301,43 @@ impl Host for TestHost<'_> {
         }
     }
 
-    fn judge(&mut self, _: &AgentDecl, task: &str, _: &str, _: &Value) -> Option<bool> {
-        self.test.steps.iter().find_map(|s| match s {
-            TestStep::Judge(n, v) if n == task => Some(*v),
-            _ => None,
-        })
+    fn judge(&mut self, agent: &AgentDecl, task: &str, p: &str, o: &Value) -> Option<bool> {
+        self.judge_why(agent, task, p, o).map(|v| v.0)
+    }
+
+    fn judge_why(&mut self, agent: &AgentDecl, task: &str, _: &str, _: &Value) -> Option<(bool, String)> {
+        let lines: Vec<(&Option<String>, bool, &Option<String>)> = self
+            .test
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                TestStep::Judge(n, by, v, why) if n == task => Some((by, *v, why)),
+                _ => None,
+            })
+            .collect();
+        // The lines that name this judge, else those that name none.
+        let named: Vec<_> = lines
+            .iter()
+            .filter(|(by, _, _)| by.as_deref() == Some(agent.name.as_str()))
+            .collect();
+        let mine: Vec<_> = if named.is_empty() {
+            lines.iter().filter(|(by, _, _)| by.is_none()).collect()
+        } else {
+            named
+        };
+        if mine.is_empty() {
+            return None;
+        }
+        // Answered in turn: the last answer stands from then on.
+        let nth = {
+            let mut asked = self.asked.lock().unwrap();
+            let n = asked.entry(format!("{task}\u{0}{}", agent.name)).or_insert(0usize);
+            let at = *n;
+            *n += 1;
+            at
+        };
+        let (_, v, why) = mine[nth.min(mine.len() - 1)];
+        Some((*v, (**why).clone().unwrap_or_default()))
     }
 
     fn handler(&mut self, call: &Call) -> Result<(), String> {
@@ -600,6 +635,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             unscripted: Arc::default(),
             said: said.clone(),
             played: played.clone(),
+            asked: Arc::default(),
         };
         let mut rt = Runtime::new(file, &mut host, journal, vec![]);
         // In a test a spawned run is put on record and not played: it is a

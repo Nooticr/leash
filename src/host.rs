@@ -257,6 +257,18 @@ pub trait Host: Send {
         prompt: &str,
         output: &Value,
     ) -> Option<bool>;
+    /// The same, with the reason a "no" is given in a few words (empty when
+    /// the judge gave none): what the agent that wrote the result is told.
+    /// A host that cannot say why leaves this as it is.
+    fn judge_why(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        prompt: &str,
+        output: &Value,
+    ) -> Option<(bool, String)> {
+        self.judge(agent, task, prompt, output).map(|b| (b, String::new()))
+    }
     /// The tokens the judge just called took, as (input, output), when the
     /// host knows them.
     fn judge_tokens(&mut self) -> (u64, u64) {

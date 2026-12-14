@@ -1996,13 +1996,30 @@ fn ask_judges(program: &leash::Program, judged: &[&leash::runtime::Hole]) -> boo
     let mut host = leash::live::LiveHost::new(&program.file);
     // Yes to all of a task's judges is what lets a result through.
     let mut times = |h: &leash::runtime::Hole, about: &serde_json::Value| -> (u32, u32) {
-        let agent = h.agent.as_ref().expect("an agent");
         let (mut yes, mut silent) = (0, 0);
         for _ in 0..ASKED {
+            // Each judge is asked, of each question; a quorum of yes holds.
             let said: Vec<Option<bool>> = h
                 .judges
                 .iter()
-                .map(|q| host.judge(agent, &h.task, q, about))
+                .enumerate()
+                .map(|(i, q)| {
+                    let fallback = (h.agent.iter().cloned().collect::<Vec<_>>(), 1);
+                    let (who, need) = h.judge_by.get(i).filter(|(w, _)| !w.is_empty()).unwrap_or(&fallback);
+                    let votes: Vec<Option<bool>> = who
+                        .iter()
+                        .map(|a| host.judge(a, &h.task, q, about))
+                        .collect();
+                    let yes = votes.iter().filter(|v| **v == Some(true)).count();
+                    let none = votes.iter().filter(|v| v.is_none()).count();
+                    if yes >= *need {
+                        Some(true)
+                    } else if yes + none >= *need && none > 0 {
+                        None
+                    } else {
+                        Some(false)
+                    }
+                })
                 .collect();
             if said.iter().any(Option::is_none) {
                 silent += 1;

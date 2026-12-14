@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 69] = [
+pub const EVENT_KINDS: [&str; 70] = [
     "memory.read",
     "memory.written",
     "knowledge.retrieved",
@@ -138,6 +138,7 @@ pub const EVENT_KINDS: [&str; 69] = [
     "output.rejected",
     "ensure.passed",
     "ensure.failed",
+    "judge.voted",
     "loop.expanded",
     "item.failed",
     "ask.waiting",
@@ -2522,7 +2523,7 @@ impl<'a> Checker<'a> {
             let mut expects = 0;
             for s in &t.steps {
                 match s {
-                    TestStep::Task(n, _, _) | TestStep::Judge(n, _) if !tasks.contains(n.as_str()) => {
+                    TestStep::Task(n, _, _) | TestStep::Judge(n, _, _, _) if !tasks.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
                     }
                     // What the engine works out itself is not said for it.
@@ -3689,7 +3690,66 @@ impl<'a> Checker<'a> {
                     self.parts(parts, scopes, line);
                 }
             }
-            Ensure::Judge(parts, _) => self.parts(parts, scopes, line),
+            Ensure::Judge(parts, _, by, words) => {
+                self.parts(parts, scopes, line);
+                if let Some(w) = words {
+                    self.parts(w, scopes, line);
+                }
+                if let Some(by) = by {
+                    self.judges(by, scopes);
+                }
+            }
+        }
+    }
+
+    /// `judge by expert`, `judge by [a, b, c] quorum 2`: each judge is an
+    /// agent of the program (or a value that holds one) that can judge, no
+    /// agent is named twice, and the quorum can be reached.
+    fn judges(&mut self, by: &JudgeBy, scopes: &Scopes) {
+        let mut seen: Vec<String> = vec![];
+        for r in &by.agents {
+            if r.handed {
+                self.held(r, scopes, "judge");
+                continue;
+            }
+            if !self.agent_given(r, scopes) {
+                continue;
+            }
+            let a = self.f.agent(&r.name).expect("declared");
+            if a.does.is_some() {
+                self.err(
+                    r.line,
+                    format!("agent `{}` is a {} model: it cannot judge a result in words", a.name, "media"),
+                );
+            }
+            if a.required() > 0 && r.args.is_empty() {
+                self.err(
+                    r.line,
+                    format!(
+                        "judge `{}` takes inputs and nothing here gives them: write `{}`",
+                        a.name,
+                        a.signature()
+                    ),
+                );
+            }
+            if seen.contains(&r.name) {
+                self.err(r.line, format!("`{}` is named twice among the judges: a judge has one vote", r.name));
+            }
+            seen.push(r.name.clone());
+        }
+        if by.listed && by.agents.len() < 2 {
+            self.err(by.line, "a list of judges has two at least: for one, write `judge by expert \"...\"`".into());
+        }
+        match by.quorum {
+            Some(_) if !by.listed => self.err(
+                by.line,
+                "`quorum` is for a list of judges: `judge by [expert, critic] quorum 2 \"...\"`".into(),
+            ),
+            Some(q) if q as usize > by.agents.len() => self.err(
+                by.line,
+                format!("`quorum {q}` of {} judge(s): the quorum cannot be more than the judges", by.agents.len()),
+            ),
+            _ => {}
         }
     }
 

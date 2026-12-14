@@ -2472,11 +2472,51 @@ list, `text_candidates`. It costs N times the task, plus a turn.
 ensure leads.len >= n                                          // a pure computation
 ensure check fetch_page(url: fact.source).contains(fact.quote) // the engine calls the tool
 ensure judge "the note promises nothing"                       // a model judges
+ensure judge by expert "the note promises nothing"             // another agent judges
+ensure judge by [expert, critic, checker] quorum 2 "..."       // several do
 ```
 
 `judge` is the weakest: a task cannot rest on it alone, and it exists only
 inside a task. `check` is a tool call like any other: gates apply to it and the
 call is written to the journal. It belongs only in an `ensure`.
+
+**Who judges.** `ensure judge "…"` asks the agent that did the task. `ensure
+judge by expert "…"` asks `expert` instead: any agent of the program, written
+as `by:` writes it (`expert`, `expert(kind)`), or a value that holds one
+(`by: desk.worker` reads `judge by desk.worker`). The usual use is a small
+cheap agent that writes and a larger one that judges, with the small one's
+`on fail { retry 2  escalate to expert }` handing the task over when the judge
+keeps saying no. The judge agent is a model like any other: its policy
+(`mask`, `deny`), limits, egress, `price` and the day's budget apply to its
+turn, not the writer's, and its cost is its own. A turn is journaled under the
+judge's name (`agent.turn` with `judge: true` and `agent`). An agent may judge
+its own work (`by` naming the writer is the old form said out); an agent of a
+media kind (`does:`) cannot judge. A `quarantined` agent may judge, but only its
+yes or no leaves it: the words of its reason are not carried back.
+
+**A "no" says why.** A judge answers with a verdict and, for a no, one short
+sentence on what to change (`verdict(pass, why)`). The agent that wrote the
+result is told that sentence on its next attempt, with the `else "…"` words
+when the check has them, and it is in the journal (`ensure.failed`, `why`).
+`ensure judge "…" else "…"` is accepted for the same reason as any `ensure`.
+
+**A quorum.** `judge by [expert, critic, checker] quorum 2 "…"` asks several
+agents (two at least, none twice) and holds when `quorum` of them say yes. The
+quorum is from 1 to the number of judges; left out, **all of them must say
+yes**. `quorum` goes only with a list. The judges are asked **one after
+another** and never see each other's verdicts (the runtime has no parallel
+mechanism for model turns inside a check): the asking stops as soon as the
+outcome is decided, either the yes needed are in or too many have said no for
+the quorum to be reached, and a judge not asked is not paid for. A judge that
+gives no answer, or whose model cannot be asked (a limit, a denied kind of
+data), counts as a no. When the check fails, the writer is told the reasons of
+the judges that said no (`critic: it never says when`), the same sentence once,
+and the `else` words. One `judge.voted` event per such check says who voted
+how, the quorum, who was left out and whether it passed; each asked judge's
+turn is its own `agent.turn`. A turn already on the journal for the same
+judge, the same question and the same result at the same step is read back,
+never asked again, so a resumed or replayed run calls no model and `leash
+audit` finds nothing missing.
 
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
@@ -2656,7 +2696,8 @@ computation tells an answer from a sentence beside the point: `judge` is
 there for that. A judge is a model too, and one that cannot say no is no
 check. `leash test --holes ask` puts to each judge, for real, the wrong
 results it alone stands against and the right one its test hands in, three
-times each (§9). Say a criterion plainly and in the positive ("the reply
+times each (§9); a judge named with `by` (one agent or a quorum) is asked
+as it is in a run. Say a criterion plainly and in the positive ("the reply
 answers this memo", not "the note promises nothing"), and measure it: what
 was measured here, on models run on this machine, is in §14.
 
@@ -5252,10 +5293,13 @@ task write returns "a short draft"
 task apply when step == "translate" && previous(out) == "short" returns "court"
 tool fetch_page when url.contains("acme") returns "Acme makes anvils."
 tool fetch_page returns "Some other page."
-``` A `judge` has one answer
-for the whole test; a task with a `judge` and no such line fails there ("no
-judge answered"). `expect event` takes the journal's names: `task.done`,
-`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
+``` A `judge` is
+scripted with `judge t returns true | false ["why"]`, and by judge with `judge
+t by critic returns false "too long"`: a line that names a judge answers for it,
+a line that names none for every judge of the task. Several lines for one judge
+are its answers in turn, the last one for every question after; a task with a
+`judge` and no such line fails there ("no judge answered"). `expect event` takes the journal's names: `task.done`,
+`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
@@ -7051,8 +7095,8 @@ What the files rest on:
   no. Six other ways of asking were tried and none is better on every
   model, so the question is as it was. `leash test --holes ask` measures
   the judge a program has. A judge is asked through the task's own
-  agent: to have a stronger model judge, the way is a task of its own,
-  `by:` another agent, that answers yes or no.
+  agent unless `ensure judge by <agent>` names another: a stronger model can
+  judge what a small one writes, and say why it says no (§5).
 - **What a test says the checks let through** is four kinds of wrong
   result, for texts only, against the checks of a task. Five examples
   (`agents`, `company`, `outline`, `outreach`, `triage`) show other parts

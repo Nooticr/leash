@@ -838,6 +838,9 @@ impl<'s> Parser<'s> {
     fn is_kw(&self, s: &str) -> bool {
         matches!(self.peek(), Tok::Ident(x) if x == s)
     }
+    fn is_kw_at(&self, n: usize, s: &str) -> bool {
+        matches!(self.peek_n(n), Tok::Ident(x) if x == s)
+    }
     fn eat_kw(&mut self, s: &str) -> bool {
         let hit = self.is_kw(s);
         if hit {
@@ -2266,9 +2269,12 @@ impl<'s> Parser<'s> {
         }
         if self.is_kw("ensure") {
             let mut en = self.ensure()?;
+            if matches!(&en, Ensure::Judge(_, _, Some(_), _)) {
+                return self.err("a house rule is judged by the agent it is written for: leave out `by`");
+            }
             match &mut en {
                 Ensure::Expr(_, src, _) => *src = format!("{origin}: {src}"),
-                Ensure::Judge(_, text) => *text = format!("{origin}: {text}"),
+                Ensure::Judge(_, text, ..) => *text = format!("{origin}: {text}"),
             }
             h.checks.push(HouseCheck { ensure: en, origin: origin.to_string(), line });
             return Ok(true);
@@ -2808,13 +2814,19 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Tool(n, self.expr()?, when));
             } else if self.eat_kw("judge") {
                 let n = self.ident()?;
+                let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
                 self.expect_kw("returns")?;
                 let v = match self.ident()?.as_str() {
                     "true" => true,
                     "false" => false,
                     _ => return self.err("a judge returns `true` or `false`"),
                 };
-                t.steps.push(TestStep::Judge(n, v));
+                let why = if matches!(self.peek(), Tok::Str(_)) {
+                    Some(plain(&self.raw_string()?))
+                } else {
+                    None
+                };
+                t.steps.push(TestStep::Judge(n, by, v, why));
             } else if self.eat_kw("task") {
                 let n = self.ident()?;
                 let when = if self.eat_kw("when") {
@@ -7445,10 +7457,49 @@ impl<'s> Parser<'s> {
     fn ensure(&mut self) -> PResult<Ensure> {
         let line = self.line();
         self.expect_kw("ensure")?;
-        if self.is_kw("judge") && matches!(self.peek_n(1), Tok::Str(_)) {
+        let by = self.is_kw("judge") && self.is_kw_at(1, "by");
+        if self.is_kw("judge") && (by || matches!(self.peek_n(1), Tok::Str(_))) {
             self.bump();
+            let judge = if by {
+                self.bump();
+                let jline = self.line();
+                let listed = self.eat_sym("[");
+                let mut agents = vec![self.agent_ref()?];
+                if listed {
+                    while self.eat_sym(",") {
+                        if self.is_sym("]") {
+                            break;
+                        }
+                        agents.push(self.agent_ref()?);
+                    }
+                    self.expect_sym("]")?;
+                }
+                let quorum = if self.eat_kw("quorum") {
+                    match self.bump() {
+                        Tok::Int(n) if n >= 1 => Some(n as u32),
+                        _ => return self.err("`quorum` is followed by a whole number from 1: how many judges must say yes"),
+                    }
+                } else {
+                    None
+                };
+                Some(JudgeBy { agents, quorum, listed, line: jline })
+            } else {
+                None
+            };
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return self.err("`ensure judge` is followed by what the judge is asked, in quotes: `ensure judge by expert \"the reply is polite\"`");
+            }
             let s = self.raw_string()?;
-            return Ok(Ensure::Judge(self.parts(&s, line)?, plain(&s)));
+            // What the agent that wrote the result is told besides the
+            // judge's own reason.
+            let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+                self.bump();
+                let raw = self.raw_string()?;
+                Some(self.parts(&raw, line)?)
+            } else {
+                None
+            };
+            return Ok(Ensure::Judge(self.parts(&s, line)?, plain(&s), judge, says));
         }
         let (e, src) = self.expr_src()?;
         // In plain words, for the agent that must meet it and the person

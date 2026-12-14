@@ -275,8 +275,8 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   no. Six other ways of asking were tried and none is better on every
   model, so the question is as it was. `leash test --holes ask` measures
   the judge a program has. A judge is asked through the task's own
-  agent: to have a stronger model judge, the way is a task of its own,
-  `by:` another agent, that answers yes or no.
+  agent unless `ensure judge by <agent>` names another: a stronger model can
+  judge what a small one writes, and say why it says no ([§5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)).
 - **What a test says the checks let through** is four kinds of wrong
   result, for texts only, against the checks of a task. Five examples
   (`agents`, `company`, `outline`, `outreach`, `triage`) show other parts

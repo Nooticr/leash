@@ -1055,6 +1055,15 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             return out.0;
         }
+        // `ensure judge by expert`, `judge write by critic returns ...`.
+        "by" if words(this_line).contains(&"judge") => {
+            agents(f, &mut out);
+            return out.0;
+        }
+        "judge" if !in_test => {
+            out.add("by", KEYWORD, "another agent judges");
+            return out.0;
+        }
         "notify" | "as" | "by" => {
             roles(f, &mut out);
             return out.0;

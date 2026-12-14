@@ -1426,7 +1426,10 @@ impl<'f> Taint<'f> {
         let mut bound = vec![t.out_name.clone()];
         for en in &t.ensures {
             match en {
-                Ensure::Judge(parts, _) => {
+                Ensure::Judge(parts, _, _, words) => {
+                    if let Some(words) = words {
+                        self.reads(words, &mut read);
+                    }
                     self.reads(parts, &mut read);
                     crate::expr::parts_read(parts, &mut bound, &mut named);
                 }

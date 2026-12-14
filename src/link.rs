@@ -127,6 +127,16 @@ impl Linker {
         }
     }
 
+    fn judges(&mut self, t: &mut Task) {
+        for en in &mut t.ensures {
+            if let Ensure::Judge(_, _, Some(by), _) = en {
+                for r in &mut by.agents {
+                    self.agent(r);
+                }
+            }
+        }
+    }
+
     fn body(&mut self, b: &mut Body) {
         for r in &mut b.agents {
             self.agent(r);
@@ -149,6 +159,7 @@ impl Linker {
                     if let Some(acts) = &mut t.on_fail {
                         self.actions(acts);
                     }
+                    self.judges(t);
                 }
                 Step::Workflow(w) => {
                     for p in w.params.iter_mut().filter(|p| p.ty == Type::Agent) {

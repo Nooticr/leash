@@ -1,0 +1,135 @@
+// A small agent writes, a bigger one judges and says why it says no. The
+// small agent is told the reason on its next try; after two tries the task
+// goes up to the expert, who does it as well as judges it.
+//
+//   leash test   examples/judge      # the whole loop, with no model
+//   leash check  examples/judge
+//   leash doctor examples/judge
+//   leash run    examples/judge product="a hand-thrown ceramic mug"
+//
+// `ensure judge "..."` asks the agent that wrote the result (as before).
+// `ensure judge by expert "..."` asks another agent of the program instead.
+// `ensure judge by [a, b, c] quorum 2 "..."` asks several, one after the
+// other, each without seeing the others; the check holds when two say yes.
+
+use roles { owner }
+
+// The small, cheap one that does the everyday writing. Past two refusals
+// the task goes up to `expert`.
+agent writer {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  system:   "You write short product copy, in plain words."
+  on fail { retry 2  escalate to expert  notify owner "No copy got past the judge"  abort }
+}
+
+// The larger model: it judges, and it is where a task goes that the small
+// one could not do.
+agent expert {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  system:   "You are a strict editor. When you say no, you say in one sentence what to change."
+  on fail { retry 1  notify owner "The expert gave no verdict"  abort }
+}
+
+agent critic {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  system:   "You read replies to customers as the customer would."
+  on fail { retry 1  notify owner "The critic gave no verdict"  abort }
+}
+
+agent checker {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You check that a reply says what happens, and when."
+  on fail { retry 1  notify owner "The checker gave no verdict"  abort }
+}
+
+workflow main(
+  product: Text = "a hand-thrown ceramic mug",
+  case:    Text = "Order 4412 arrived broken."
+) -> Text {
+  agents: [writer]
+  on fail { notify owner "The copy for {product} was stopped"  abort }
+
+  // The writer is judged by the expert. A "no" comes back with its reason,
+  // and the writer is told it, with the words after `else`.
+  copy: Text = task describe {
+    goal: "Write two sentences of copy for {product}."
+    ensure copy.words <= 40   else "at most forty words"
+    ensure judge by expert "the copy is warm, and promises nothing {product} cannot do"
+      else "warmer, and no promise"
+  }
+
+  // Three judges, two yes are enough: the third is not asked once the
+  // first two agree, and not paid for. The reasons of those who said no
+  // go back to the writer.
+  reply: Text = task refund {
+    by:   writer
+    goal: "Write a short reply to this customer: {case}. Offer a refund and say when it arrives."
+    ensure reply.words <= 60    else "at most sixty words"
+    ensure judge by [expert, critic, checker] quorum 2
+      "the reply offers the refund and says when it arrives" else "say what happens, and when"
+  }
+
+  ensure copy.exists
+  return "{copy}\n\n{reply}"
+}
+
+test "a no comes with its reason, and the second try passes" {
+  run main() as owner
+  task describe returns "Buy now, it will change your life!"
+    then returns "A mug thrown by hand, warm to hold. Each one a little different."
+  judge describe by expert returns false "too pushy: it promises what a mug cannot do"
+  judge describe by expert returns true
+  task refund returns "We are sorry. Your refund is sent today and arrives in three days."
+  judge refund by expert returns true
+  judge refund by critic returns true
+  expect done
+  expect event ensure.failed in describe
+  expect event ensure.passed in describe
+  expect event judge.voted in describe
+}
+
+test "two judges of three are enough, and the third is not asked" {
+  run main() as owner
+  task describe returns "A mug thrown by hand, warm to hold."
+  judge describe by expert returns true
+  task refund returns "Your refund arrives in three days."
+  judge refund by expert returns true
+  judge refund by critic returns true
+  judge refund by checker returns false "never asked"
+  expect done
+  expect result.contains("three days")
+}
+
+test "one judge of three is not enough, and the reasons go back" {
+  run main() as owner
+  task describe returns "A mug thrown by hand, warm to hold."
+  judge describe by expert returns true
+  task refund returns "We are sorry for the trouble."
+    then returns "We refund you today; it arrives in three days."
+  judge refund by expert returns true
+  judge refund by critic returns false "it never says when the refund arrives"
+  judge refund by critic returns true
+  judge refund by checker returns false "no date for the refund"
+  judge refund by checker returns true
+  expect done
+  expect event task.attempt_failed in refund
+}
+
+test "after two refusals the expert writes it" {
+  run main() as owner
+  task describe returns "Buy it!" then returns "Buy it now!" then returns "Buy it today!"
+    then returns "A mug thrown by hand, warm to hold."
+  judge describe by expert returns false "pushy"
+  judge describe by expert returns false "still pushy"
+  judge describe by expert returns false "pushy again"
+  judge describe by expert returns true
+  task refund returns "Your refund arrives in three days."
+  judge refund by expert returns true
+  judge refund by critic returns true
+  expect done
+  expect event task.attempt_failed in describe
+}

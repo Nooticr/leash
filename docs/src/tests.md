@@ -167,10 +167,13 @@ task write returns "a short draft"
 task apply when step == "translate" && previous(out) == "short" returns "court"
 tool fetch_page when url.contains("acme") returns "Acme makes anvils."
 tool fetch_page returns "Some other page."
-``` A `judge` has one answer
-for the whole test; a task with a `judge` and no such line fails there ("no
-judge answered"). `expect event` takes the journal's names: `task.done`,
-`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
+``` A `judge` is
+scripted with `judge t returns true | false ["why"]`, and by judge with `judge
+t by critic returns false "too long"`: a line that names a judge answers for it,
+a line that names none for every judge of the task. Several lines for one judge
+are its answers in turn, the last one for every question after; a task with a
+`judge` and no such line fails there ("no judge answered"). `expect event` takes the journal's names: `task.done`,
+`task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
