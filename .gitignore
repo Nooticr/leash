@@ -13,3 +13,4 @@ __pycache__/
 site/spec.md
 site/llms-full.txt
 site/src/__pycache__/
+_site/

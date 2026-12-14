@@ -42,31 +42,12 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
-      # The book quotes the specification; this takes it from SPEC.md as it is now.
-      - name: Fill the book from SPEC.md
-        run: python3 docs/sync-spec.py
+      - name: Install pandoc
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq pandoc
 
-      - name: Build the book
-        run: mdbook build docs
-
-      - name: Check its links
-        run: python3 docs/check-links.py docs/book .
-
-      # The landing page renders docs/src/reference.md with pandoc, and writes the
-      # Markdown copies agents read (llms.txt, llms-full.txt, md/, spec.md).
-      - name: Build the landing page and its Markdown copies
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq pandoc
-          python3 site/src/build.py
-
-      - name: Assemble the site
-        run: |
-          mkdir -p _site/docs
-          cp -r site/. _site/
-          rm -rf _site/src
-          cp -r docs/book/. _site/docs/
-          cp install.sh install.ps1 _site/
-          touch _site/.nojekyll
+      # The book, the landing page and its Markdown copies, the installers.
+      - name: Build the site
+        run: scripts/build-site.sh
 
       - uses: actions/upload-pages-artifact@v3
         with:

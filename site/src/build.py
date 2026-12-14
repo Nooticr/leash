@@ -28,7 +28,7 @@ OUT = str(HERE.parent / "index.html")
 INSTALL = "curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh"
 
 CHEV = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>'
-LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="var(--coral)"/><path d="M7 21 C 11 9, 15 25, 19 13 S 25 14, 26 11" fill="none" stroke="var(--on-coral)" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="1 5.2"/><circle cx="25.5" cy="11" r="3" fill="var(--on-coral)"/></svg>'
+LOGO = '<svg viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="var(--coral)"/><path d="M140 120 V 352 H 268" fill="none" stroke="#fff8ee" stroke-width="60" stroke-linecap="round" stroke-linejoin="round"/><circle cx="344" cy="352" r="54" fill="none" stroke="#fff8ee" stroke-width="36"/></svg>'
 
 def nav_html():
     o = []
@@ -80,7 +80,8 @@ def page():
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT@0,9..144,400..700,0..100;1,9..144,400..600,0..100&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="icon" href="logo.png">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="logo.png" type="image/png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body id="top">
