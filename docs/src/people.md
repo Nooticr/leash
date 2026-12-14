@@ -93,6 +93,7 @@ policy {
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
   limit rounds 5000                                      // a `repeat until` with no `up to`
+  limit tool_call mail.send to 40 per hour                // over a window, a key, an agent: below
   limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
   limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
@@ -121,7 +122,8 @@ policy {
 `ensure` and `rule` judge a result. The policy frames behaviour: it is written
 once, at the level of the file, and stands over every workflow and every task
 of every run, whatever they say. A program has one policy; files that are
-imported add their lines to it.
+imported add their lines to it. What holds for one agent alone is a `policy
+for` that agent (below).
 
 - **`tools verified only`**: the compiler refuses the program while one of the
   tools it lets in is not verified, and names each with what it lacks. A tool

@@ -1,0 +1,159 @@
+// What each agent of a company may do, who must say yes, and how much, over time.
+//
+// The care agent drafts and takes notes: it may not send mail, and it may not
+// refund. The billing agent refunds: never past what its policy allows, never
+// to the same customer too often, never outside working hours, and only with
+// two different people saying yes, neither of them the clerk who began the run.
+// `leash check` prints what each agent may do with each tool:
+//
+//   leash check examples/agent-policies
+//   leash policy show examples/agent-policies
+//   leash test  examples/agent-policies
+//   leash run   examples/agent-policies refund order=A-1 customer=ana cents=3000 --as clerk --who ana --journal run.jsonl
+//   leash answer run.jsonl <ask-id> approve --as finance --who dana
+//   leash answer run.jsonl <ask-id> approve --as owner --who omar
+
+use roles { owner, finance, clerk }
+
+agent care {
+  provider: http
+  url: "http://agent.invalid"
+  price { input: "1.00" output: "2.00" currency: USD }
+}
+
+agent billing {
+  provider: http
+  url: "http://agent.invalid"
+  price { input: "1.00" output: "2.00" currency: USD }
+}
+
+// Starts from billing: it has billing's policy, and its own on top.
+agent billing_trainee from billing { }
+
+api crm {
+  url: CRM_URL
+  tool find(email: Text) -> Text  get "/contacts/{email}"  "Find a contact."
+  tool note(email: Text, text: Text) -> Text  post "/contacts/{email}/notes"  "Add a note to a contact."
+}
+
+api mail {
+  url: MAIL_URL
+  tool draft(to: Text, text: Text) -> Text  post "/drafts"  "Write a draft. Nothing is sent."
+  tool send(to: Text, text: Text) -> Text  post "/mail"  "Send a message."
+}
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, customer: Text, cents: Int) -> Text  once post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+// For every agent.
+policy {
+  limit tool_call mail.send to 40 per hour
+  limit tool_call mail.draft to 2 per hour per customer(to)
+}
+
+// The care agent drafts, and notes; nothing else, not even `calc`.
+policy for care {
+  allow tools [crm.find, crm.note, mail.draft]
+  limit tool_call crm.* to 30 per hour
+  limit money "5.00" USD per day
+}
+
+// The billing agent refunds. Two people say yes, neither the one who began
+// the run; at most 500.00 to one customer in 30 days; only on working days.
+policy for billing {
+  allow tools [crm.find, shop.refund]
+  approve tool_call shop.refund by finance, not starter, quorum 2 of [finance, owner]
+  limit total shop.refund.cents to 50000 per 30d per customer(customer)
+  gate tool_call shop.refund { require business_hours("Europe/Berlin") }
+}
+
+policy for billing_trainee {
+  deny tools crm.find
+}
+
+workflow reply(email: Text) -> Text {
+  agent: care
+  access { run: [owner, clerk]  decide: [owner] }
+  task draft -> text: Text {
+    goal:     "Look up {email} and write a short draft reply."
+    tools:    [find, draft]
+    requires: [draft]
+    ensure text.exists
+  }
+  return text
+}
+
+workflow refund(order: Text, customer: Text, cents: Int) -> Text {
+  agent: billing
+  access { run: [owner, clerk]  decide: [owner, finance] }
+  task settle -> said: Text {
+    goal:     "Refund order {order} of {customer}: {cents} cents. Then say what was done."
+    tools:    [refund]
+    requires: [refund]
+    ensure said.contains(order)
+  }
+  return said
+}
+
+// The engine's own `call` is under the program's policy: three drafts to the
+// same customer in an hour are one too many.
+workflow drafts(to: Text, times: Int) -> Text {
+  access { run: [owner, clerk]  decide: [owner] }
+  for i in range(1, times) {
+    call draft(to: to, text: "Hello") -> done: Text
+  }
+  return "drafted"
+}
+
+test "the care agent drafts: its policy is on the journal" {
+  run reply(email: "ana@example.com") as clerk
+  task draft calls find(email: "ana@example.com") calls draft(to: "ana@example.com", text: "Hi Ana") returns "Hi Ana"
+  tool find returns "Ana"
+  tool draft returns "ok"
+  expect done
+  expect event policy.applied
+}
+
+test "a refund waits for two people, and not for the clerk who began it" {
+  clock "2026-03-02T10:00:00Z"
+  run refund(order: "A-1", customer: "ana", cents: 3000) as clerk who ana
+  task settle calls refund(order: "A-1", customer: "ana", cents: 3000) returns "refunded A-1"
+  tool refund returns "ok"
+  answer settle with approve as finance who dana
+  answer settle with approve as owner who omar
+  expect done
+  expect event limit.window
+}
+
+test "outside working hours, the refund is not made" {
+  clock "2026-03-01T10:00:00Z"
+  run refund(order: "A-2", customer: "ana", cents: 3000) as clerk
+  task settle calls refund(order: "A-2", customer: "ana", cents: 3000) returns "refunded A-2"
+  expect failed
+  expect event gate.blocked
+}
+
+test "a customer is refunded at most 500.00 in 30 days" {
+  clock "2026-03-02T10:00:00Z"
+  run refund(order: "A-3", customer: "bo", cents: 60000) as clerk
+  task settle calls refund(order: "A-3", customer: "bo", cents: 60000) returns "refunded A-3"
+  expect failed
+  expect event gate.blocked
+}
+
+test "two drafts to one customer an hour, not three" {
+  clock "2026-03-02T10:00:00Z"
+  run drafts(to: "ana@example.com", times: 3) as clerk
+  tool draft returns "ok"
+  expect failed
+  expect event gate.blocked
+}
+
+test "two drafts are fine" {
+  clock "2026-03-02T10:00:00Z"
+  run drafts(to: "ana@example.com", times: 2) as clerk
+  tool draft returns "ok"
+  expect done
+}

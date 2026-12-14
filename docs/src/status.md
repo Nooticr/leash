@@ -60,6 +60,20 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   tasks, and a gate that reads what a journal does not hold is left unsettled
   ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
+- **Policy for agents, windows and people** ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). A person is a name the
+  caller gives (`--who`): the engine tells people apart by it and does not
+  prove who they are; that is what stands in front of `leash serve`. A
+  window is a fixed slice of time, not a sliding one, so a burst across a
+  boundary can be twice the limit; a judge's turn is paid for in a run's
+  money and is not counted in a window; `business_hours` knows no holidays
+  and is for the policy's gates only. The compiler follows an agent to
+  where it is named, handed, chosen or escalated to; an agent behind an
+  expression it cannot see through is every agent of the program. A line of
+  a `policy for` that asks a person (`approve`) does not stand in for the
+  program's own `approve` where the rule about text from outside asks for
+  one ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)). Two limits over windows that both hold a call count it on both
+  or on neither; a person's no, or a rule's `never`, comes after them, and
+  the count is not given back.
 
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`

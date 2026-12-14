@@ -34,7 +34,7 @@ leash: a workflow language for agents
                                          and roles, the signals between them, schedules, questions to
                                          people and the rules the owner may adjust
   leash run    [program] [workflow] [name=value ...]
-                [--as ROLE] [--input JSON] [--context JSON]
+                [--as ROLE] [--who NAME] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
                 [--stream yes|thinking] the models' answers as they come, on the error output
@@ -47,7 +47,7 @@ leash: a workflow language for agents
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
-                --as ROLE [--value JSON]
+                --as ROLE [--who NAME] [--value JSON]
                 [--always] [--when COND] [--program DIR]
                                          `approve --always`: yes, and from now on calls like it go
                                          alone (`reject --always`: never), as far as the rule lets
@@ -124,6 +124,8 @@ leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash policy show <program>            what each agent may do with each tool: the program's policy and the
+                                         `policy for` of each agent, auto / notify / ask / never
   leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
@@ -151,7 +153,8 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `leash plan <program>` | the plan, its addresses and its fingerprint |
 | `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
-| `leash answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
+| `leash answer <journal> <ask> <answer> --as <role> [--who <name>]` | a person's answer to a waiting question; `--who` names the person, for a policy that separates duties |
+| `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `leash status <journal>` | where a run stands, who is awaited, what it cost |
 | `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; `--verify` exits 1 on the first line edited, removed or added, or on a signature that does not verify |

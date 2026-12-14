@@ -114,6 +114,8 @@ test "a note that is too long goes up to the owner" {
 
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
+  answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
+  clock "2026-03-02T10:00:00Z"                      // the run's clock stands here when it begins
   later 49h                                         // time goes by, if nobody answers
   cancel as owner "wrong customer"                  // the run is told to stop, where it waits
 

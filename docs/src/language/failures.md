@@ -287,6 +287,11 @@ handler's error is an event (`handler.failed`).
 - an `eval live` with no `judge` or no `score`, a judge that is not an agent
   of the program, a workflow that does not exist, a share not above 0% and up
   to 100%, a score named twice;
+- a task offered a tool that the `policy for` an agent denies, where that agent
+  may perform it ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *Policy for one agent*); a `policy for` an agent that does
+  not exist; a `quorum` of fewer than two people, or a `by` role outside it;
+  a limit `per` a key the tool does not take; a `business_hours` outside a
+  gate of the policy, or a time zone that does not exist;
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;

@@ -95,6 +95,7 @@ What to notice:
 | `agent` | declare an agent; `agent:` names the one a workflow uses | [agent](#agent) |
 | `agents` | several agents for one workflow | [Workflow settings](#workflow-settings) |
 | `answer` | a task setting (`answer: [calc]`); a test or eval line | [Task settings](#task-settings), [test](#test) |
+| `allow` | in a `policy for` an agent: the only tools it may use | [Policy for one agent](#policy-for-one-agent) |
 | `anyway` | `note x = v anyway`: write over another run's write | [note](#note) |
 | `api` | a set of tools that are plain HTTP requests | [api](#api) |
 | `approve` | in a policy: a person says yes to each call | [policy](#policy) |
@@ -127,6 +128,7 @@ What to notice:
 | `gate` | a condition every matching tool call must meet | [gate](#gate) |
 | `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
 | `handlers` | the application's own hooks, reached by POST | [handlers](#handlers) |
+| `deny` | in a `policy for` an agent: tools it may not use | [Policy for one agent](#policy-for-one-agent) |
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
 | `import` | bring in a file | [import](#import) |
@@ -150,7 +152,9 @@ What to notice:
 | `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
-| `policy` | what holds for every run | [policy](#policy) |
+| `per` | a window or a key of a limit: `per hour`, `per customer(to)` | [Limits over time and by key](#limits-over-time-and-by-key) |
+| `policy` | what holds for every run; `policy for <agent>` for one agent | [policy](#policy), [Policy for one agent](#policy-for-one-agent) |
+| `quorum` | in an `approve`: this many different people must say yes | [Separation of duties](#separation-of-duties) |
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
@@ -4107,6 +4111,233 @@ test "a small refund goes alone" {
 
 [SPEC §8, Rules the owner can adjust](https://github.com/nooticr/leash/blob/main/SPEC.md#rules-the-owner-can-adjust)
 
+### Policy for one agent
+
+```leash
+policy for <agent> {
+  allow tools [<pattern>, ...]
+  deny tools <pattern>, ...
+  approve tool_call <pattern> by <role> ...
+  gate tool_call <pattern> { require <condition> }
+  limit ...
+  rule <name> for <pattern> { ... }
+}
+```
+
+**Meaning.** What holds for one agent, on top of the program's own `policy`.
+The effective rule for a call is both together, the strictest of each; a
+policy for an agent can only tighten. It holds for the agent and for every
+agent that starts from it (`agent b from a`): `b` has `a`'s policy and its
+own, and a limit in `a`'s block is one counter they share.
+
+| Line | Meaning |
+|---|---|
+| `allow tools [crm.find, mail.draft]` | every tool it does not name is `never` for this agent (the engine's `calc` is `leash.calc`). Several lines each hold |
+| `deny tools mail.send, shop.*` | `never`; a `deny` beats an `allow` |
+| `approve`, `gate`, `limit`, `rule` | as in the program's policy, for this agent's calls and turns. `limit` takes `per`, see [Limits over time and by key](#limits-over-time-and-by-key) |
+
+The compiler follows every agent a task may be performed by (the one it
+names, every agent an `Agent` value may hold, every agent an `escalate to`
+may hand the task up to) and refuses a task offered a tool that one of them
+is denied. `leash check` prints the matrix of what each agent may do with each
+tool, `auto`, `notify`, `ask finance`, or `never`; `leash policy show
+<program>` prints it always. A call by an agent with a policy writes
+`policy.applied` on the journal, read back when the run is played again.
+
+**Example.**
+
+```leash
+use roles { owner, finance }
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_0_5b
+}
+
+agent billing {
+  provider: local
+  model:    hub::text::qwen_0_5b
+}
+
+api crm {
+  url: "https://crm.example/api"
+  tool find(email: Text) -> Text get "/contacts/{email}" "Find a contact."
+}
+
+api mail {
+  url: "https://mail.example/api"
+  tool draft(to: Text, text: Text) -> Text post "/drafts" "Write a draft."
+  tool send(to: Text, text: Text) -> Text post "/mail" "Send a message."
+}
+
+policy {
+  limit tool_call mail.send to 40 per hour
+}
+
+policy for care {
+  allow tools [crm.find, mail.draft]
+}
+
+policy for billing {
+  deny tools mail.send
+  approve tool_call crm.find by finance
+}
+
+main(email: Text = "ana@example.com") {
+  agent: care
+  on fail { retry 1  notify owner "No draft for {email}"  abort }
+  text: Text = task draft {
+    goal:  "Find {email} and write a draft"
+    tools: [find, draft]
+    ensure text.exists
+  }
+  return text
+}
+```
+
+[SPEC §8, Policy for one agent](https://github.com/nooticr/leash/blob/main/SPEC.md#policy-for-one-agent)
+
+### Limits over time and by key
+
+```leash
+policy {
+  limit tool_call <pattern> to <N> per <window> [per <name>(<input>)] [for <agent>]
+  limit total <set>.<tool>.<input> to <N> per <window> [per <name>(<input>)]
+  limit money "<amount>" <CURRENCY> per <window> [for <agent>]
+  limit turns <N> per <window>
+}
+```
+
+`<window>` is `hour`, `day`, `week`, `month`, or a duration: `30d`, `12h`.
+
+**Meaning.** A limit over a fixed slice of time, counted for every run of the
+program together, and, with `per name(input)`, for each value of one input
+of the call (`per customer(to)`). Without `per` it is for the run, as ever;
+`limit money ... per day` with no agent is the program's day, as ever.
+
+| Line | Meaning |
+|---|---|
+| `limit tool_call mail.send to 40 per hour` | at most 40 calls an hour |
+| `limit tool_call mail.send to 3 per day per customer(to)` | at most 3 to each address a day (`to` is an input of the call; `customer` is its name) |
+| `limit total shop.refund.cents to 50000 per 30d per customer(customer_id)` | at most 500.00 refunded to one customer in 30 days |
+| `limit money "300.00" USD per month for support` | what `support` (and the agents that start from it) spends; each needs a `price` |
+| `limit turns 200 per hour` | model turns an hour |
+
+An hour begins on the hour, a day at 00:00 UTC, a week on Monday, a month on
+the first; `30d` blocks are counted from 1970-01-01. The counters live on the
+board, changed in one transaction. The moment is read from the clock once per
+call and written on the journal with the decision (`limit.window`); a call
+weighed again, and a run played again, read that line and neither the clock nor
+the board. A call is counted by its key: made again after a refused attempt
+or a crash it counts once. A limit hit is refused like any limit: `the policy
+allows 3 call(s) to mail.send per day for each customer(to): ...`, a
+`gate.blocked`, and the task fails on it without a retry. A test sets the
+clock with `clock "2026-03-02T10:00:00Z"`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer {
+  provider: local
+  model:    hub::text::qwen_0_5b
+  price { input: "0.10" output: "0.40" currency: USD }
+}
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, customer: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order."
+}
+
+policy {
+  limit tool_call shop.refund to 5 per hour
+  limit total shop.refund.cents to 50000 per 30d per customer(customer)
+  limit money "300.00" USD per month for writer
+  limit turns 200 per hour
+}
+
+main(order: Text = "A-17") {
+  agent: writer
+  on fail { retry 1  notify owner "No refund for {order}"  abort }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for customer ana, 1500 cents, with refund"
+    tools: [refund]
+    ensure receipt.exists
+  }
+  return receipt
+}
+```
+
+[SPEC §8, Limits over time and by key](https://github.com/nooticr/leash/blob/main/SPEC.md#limits-over-time-and-by-key)
+
+### Separation of duties
+
+```leash
+policy {
+  approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [timeout <duration>]
+  gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"]) }
+}
+```
+
+**Meaning.** Who may say yes, and who may not.
+
+| Line | Meaning |
+|---|---|
+| `by finance, not starter` | the person who started the run cannot say yes to its calls |
+| `quorum 2 of [finance, owner]` | two different people, each of one of those roles, must say yes; the engine asks one question for each |
+| `business_hours("Europe/Berlin")` | true on a weekday, in that zone, from 09:00 up to 17:00 (or the hours given); read from the clock the journal holds for this call, so a run played again gets the same answer. No holidays |
+
+A person is named with `--who NAME` when a run is started
+(`leash run --as clerk --who ana`) and when a question is answered (`leash
+answer RUN ID approve --as finance --who dana`); the server's `POST /runs`
+and `POST /runs/{id}/answers` take `"who"`, and a test writes `run main() as
+clerk who ana` and `answer settle with approve as finance who dana`. Without
+a name the person is the role. A yes that the policy does not take (the
+starter's, or a second yes from one person) is refused where it is given,
+with the reason, and the engine reads the journal again before it goes on.
+
+**Example.**
+
+```leash
+use roles { owner, finance, clerk }
+
+agent desk { provider: http  url: "http://agent.invalid" }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+policy {
+  approve tool_call shop.refund by finance, not starter, quorum 2 of [finance, owner] timeout 4h
+  gate tool_call shop.refund { require business_hours("Europe/Berlin") }
+}
+
+main(order: Text = "A-17") {
+  agent: desk
+  access { run: [owner, clerk]  decide: [owner, finance] }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for 1500 cents with refund"
+    tools: [refund]
+    ensure receipt.exists
+  }
+  return receipt
+}
+
+test "two people, neither the starter" {
+  clock "2026-03-02T10:00:00Z"
+  run main() as clerk who ana
+  task pay calls refund(order: "A-17", cents: 1500) returns "refunded"
+  tool refund returns "ok"
+  answer pay with approve as finance who dana
+  answer pay with approve as owner who omar
+  expect done
+}
+```
+
+[SPEC §8, Separation of duties](https://github.com/nooticr/leash/blob/main/SPEC.md#separation-of-duties-who-may-say-yes)
+
 ## Teams, signals and work over time
 
 ### signal
@@ -5230,7 +5461,8 @@ no program, `leash run` uses the current directory.
 | `leash plan <program> [--workflow NAME]` | the plan, before anything runs |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |
 | `leash status <RUN.jsonl> [program] [--watch yes]` | the state of a run |
-| `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--value JSON]` | answers a run's question |
+| `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--who NAME] [--value JSON]` | answers a run's question; `--who` names the person (`run` takes it too: who started the run) |
+| `leash policy show <program>` | what each agent may do with each tool: the program's policy and each `policy for` |
 | `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on |
 | `leash rules <program> [--runs DIR]` | the rules the owner can adjust: the code, what is set now, the history |
 | `leash rules <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, within the bounds in the code |

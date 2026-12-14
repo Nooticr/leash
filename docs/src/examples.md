@@ -17,6 +17,7 @@ plays the tests each one carries, with no model and no network.
 | [`examples/inbox`](https://github.com/nooticr/leash/tree/main/examples/inbox/) | a mailbox whose mail cannot reach a tool that acts: untrusted text, `acts`, `require`, `limit total` |
 | [`examples/refund-rules`](https://github.com/nooticr/leash/tree/main/examples/refund-rules/) | refunds an agent may give alone, with word, after a yes, or never: rules the owner moves while the program runs, within the bounds in the code |
 | [`examples/house-rules`](https://github.com/nooticr/leash/tree/main/examples/house-rules/) | a care desk whose agent holds every reply to rules written once: German only, no promised date, an AI disclosure, moderation, a token limit |
+| [`examples/agent-policies`](https://github.com/nooticr/leash/tree/main/examples/agent-policies/) | what each agent may do and how much, over time: `policy for` an agent, limits per hour and per customer, a refund that needs two people and not the one who began the run, and business hours |
 | [`examples/small`](https://github.com/nooticr/leash/tree/main/examples/small/) | a workflow written for the smallest models |
 | [`examples/triage`](https://github.com/nooticr/leash/tree/main/examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
 | [`examples/outline`](https://github.com/nooticr/leash/tree/main/examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |

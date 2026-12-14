@@ -357,6 +357,9 @@ agent backed from small {               // its own `on fail`: the base's is not 
 - The base is an agent like any other (the first workflow `agent:` names it
   as usual); what it is not is a template with holes: it has to be a whole
   agent, with a `provider`.
+- A `policy for` the base ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *Policy for one agent*) holds for the new agent
+  too, and the new agent's own block adds to it: policy can only be added, never
+  taken off by starting from another agent.
 
 #### House rules: what every task of an agent must respect
 

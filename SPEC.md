@@ -413,6 +413,9 @@ agent backed from small {               // its own `on fail`: the base's is not 
 - The base is an agent like any other (the first workflow `agent:` names it
   as usual); what it is not is a template with holes: it has to be a whole
   agent, with a `provider`.
+- A `policy for` the base (§8, *Policy for one agent*) holds for the new agent
+  too, and the new agent's own block adds to it: policy can only be added, never
+  taken off by starting from another agent.
 
 ### House rules: what every task of an agent must respect
 
@@ -3697,6 +3700,7 @@ policy {
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
   limit rounds 5000                                      // a `repeat until` with no `up to`
+  limit tool_call mail.send to 40 per hour                // over a window, a key, an agent: below
   limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
   limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
@@ -3725,7 +3729,8 @@ policy {
 `ensure` and `rule` judge a result. The policy frames behaviour: it is written
 once, at the level of the file, and stands over every workflow and every task
 of every run, whatever they say. A program has one policy; files that are
-imported add their lines to it.
+imported add their lines to it. What holds for one agent alone is a `policy
+for` that agent (below).
 
 - **`tools verified only`**: the compiler refuses the program while one of the
   tools it lets in is not verified, and names each with what it lacks. A tool
@@ -3968,6 +3973,176 @@ differently, or a run would have been stopped by a limit; 0 when none would.
 - *Runs on other versions.* A journal from an earlier version of the program is
   put to the program given, whatever plan it was played on: the point is to ask
   what the policy as it is now would have done.
+### Policy for one agent
+
+The policy above holds for every agent. A company also says "the care bot may
+draft and never send; the finance bot may refund up to a sum". That is a
+`policy for` an agent, written beside the program's own:
+
+```
+policy for support {
+  allow tools [crm.find_contact, crm.add_note, mail.draft, leash.calc]  // anything else: never
+  limit tool_call crm.* to 30 per hour
+  limit money "5.00" USD per day
+  rule mail_out for mail.draft { ask owner when to.contains("@vip.example")  auto otherwise }
+}
+
+policy for billing {
+  deny  tools mail.send, crm.add_note
+  approve tool_call shop.refund by finance, not starter
+  gate tool_call shop.refund { require business_hours("Europe/Berlin") }
+}
+```
+
+- *What a block holds.* `allow tools [..]` (a list of tools, or `set.*`) makes
+  every tool it does not name `never` for the agent; `deny tools a, b.*`
+  makes the tools it names `never`; `approve`, `gate`, `limit` (calls, totals,
+  turns, money) and adjustable `rule`s are written as in the program's
+  policy, and hold for the calls and the model turns of this agent. A
+  `policy for support` may be written more than once, in any file; its lines
+  add up.
+- *Composition: strictest wins.* The effective rule for a call is the
+  program's policy and the policy of the agent making the call, together: the
+  call goes out only if every `allow`, `deny`, `rule`, `approve`, `gate` and
+  limit of both lets it, as in *The strictest wins* above. A policy for an
+  agent can only tighten what the program's says; it has no way to loosen it.
+  Several `allow tools` lines each hold (a tool must be in all of them), and a
+  `deny` beats an `allow`. A rule of an agent's block is adjustable like any
+  rule (`leash rules`, `owner may change`), and speaks of that agent's calls
+  alone; rule names are one list for the program.
+- *Agents that start from another.* A policy attaches to a named agent and to
+  every agent that starts from it (`agent b from a`, §2): `b` has `a`'s
+  policy and its own, strictest of both. A limit written in `a`'s block is one
+  counter that `a` and the agents that start from it share, so deriving an
+  agent never opens a second allowance. What is on `b`'s block does not hold
+  for `a`.
+- *Compile time.* The compiler follows every agent a task may be performed
+  by, as it does for `on fail` (§2, *Resting on its `on fail`*): the agent it
+  names or is bound to, every agent an `Agent` value may be (a task or a person
+  that chooses may choose any), and every agent an `escalate to` in the task's,
+  its agent's or its workflows' `on fail` may hand the task up to. A task
+  offered a tool (in `tools:`, `requires:` or `answer:`) that the policy of one
+  of those agents denies is refused, naming the task, the tool, the agent and
+  the line. The engine's own `calc` is offered to every task that has not said
+  otherwise: an agent whose `allow tools` does not name `leash.calc` is not
+  offered it. A `policy for` an agent that does not exist, a tool that does not
+  exist, an undeclared role are refused as the program's own are.
+- *What it prints.* `leash check` prints, after `ok`, the matrix of what each
+  agent may do with each tool when the program has any `policy for`; `leash
+  policy show <program>` prints it always, with the lines of each block. A cell
+  is the strictest of the program's policy and the agent's: `auto`, `notify`,
+  `ask finance` (`ask finance+owner` for a quorum), or `never`. Where a rule's
+  arms depend on the call it shows `loosest..strictest`.
+- *The journal.* A call by an agent that has a policy is written as
+  `policy.applied` `{agent, tool, level, rule, key}` before it is weighed: the
+  level it was held to (`never` with the line that says so, `ask roles`, or
+  `auto`). The rules of its block write `rule.applied` as any rule does, with
+  the agent. A call weighed again after a crash, a run played again, and `leash
+  audit` read these lines; none reads the policy's setting live. A call a policy
+  refuses is a `gate.blocked`, and fails the task as a shut gate does.
+
+### Limits over time and by key
+
+A `limit` on calls, totals, turns and money holds for one run, or, with
+`per`, for a window of time and a key, counted for every run of the program
+together:
+
+```
+policy {
+  limit tool_call mail.send to 40 per hour
+  limit tool_call mail.send to 3 per day per customer(to)         // `to`: an input of the call
+  limit total shop.refund.cents to 50000 per 30d per customer(customer_id)
+  limit money "300.00" USD per month for support                  // what `support` spends
+  limit turns 200 per hour
+}
+```
+
+- *The window.* `per hour`, `per day`, `per week`, `per month` or a
+  duration (`per 30d`, `per 12h`). A window is a fixed slice of time, the
+  same for every run and every process: an hour begins on the hour, a day at
+  00:00 UTC (as `limit money ... per day` has always done), a week on Monday,
+  a month on the first, and `30d` blocks are counted from 1970-01-01 UTC. Its
+  counter starts again when the window changes. Without `per`, the limit is
+  for the run, as before.
+- *The key.* `per customer(to)` keeps a count for each value the expression
+  gives, read from the call's inputs as a `require` reads them (`to`,
+  `order.customer`, `email.lower`); `customer` is a name for the reader of the
+  program. A call that does not give it, or gives something the expression
+  cannot read, is counted under one shared name: what cannot be told apart is
+  not let through. `limit total` adds up one whole-number input as before, but
+  now per window and key. A limit on turns or money has no key.
+- *`for`.* `limit money "300.00" USD per month for support` counts only what
+  agent `support` and the agents that start from it spend (a `policy for
+  support` block holds the same line without the `for`). Every agent
+  concerned must have a `price` in that currency. `per run` is still the
+  default, and `limit money "20.00" USD per day` with no agent is the one
+  limit for the program's day, as before. A judge's turn is paid for in a
+  run's money, and is not counted against a window.
+- *Counted on the board.* The counters live on the board beside the journals
+  (§8, *What outlives a run*), in a section of their own, and are changed in
+  one transaction: two runs on one board cannot both take the last call. The
+  moment the window is worked out from is read from the clock once per call,
+  and written, with what the counter stood at and the decision, as a journal
+  line `limit.window` `{limit, line, subject, start, ends, now, used, adds,
+  most, ok, key}`. A call weighed again after a crash, or a run played again,
+  reads that line: it reads neither the clock nor the board, and nothing is
+  counted twice. A call is counted when it passes the limits (a person's no to
+  it afterwards does not give the count back), by its key (§8, *the policy*):
+  made again after a refused attempt it is the same call. With no board (an
+  `Engine` that was not given one) a window is counted over that run's own
+  journal alone.
+- *A limit hit* behaves as the limits above: the call is refused to the agent
+  or the `call` step fails with `the policy allows N ... per window: M so far,
+  and this call would make M+1 (the window began ...)`, written as a
+  `gate.blocked`; a limit that is reached is not tried again, and the task
+  fails on it as on a shut gate. Turns and money are looked at before each
+  model turn: a turn begun is not cut, and money is known only once a turn is
+  over, so a window of money can be passed by the turns under way. If the
+  board cannot be read or written, the call is refused rather than let through
+  uncounted.
+- *Tests* play windows on the clock a `clock "2026-03-02T10:00:00Z"` line sets
+  (§9), the same for every run of the test.
+
+### Separation of duties: who may say yes
+
+An `approve` names who says yes. It can also say who may not, and how many:
+
+```
+policy {
+  approve tool_call shop.refund by finance, not starter, timeout 4h
+  approve tool_call shop.close_account quorum 2 of [finance, owner]
+  gate tool_call mail.send { require business_hours("Europe/Berlin") }
+}
+```
+
+- *`not starter`.* The person who started the run cannot say yes to its
+  calls. A person is named, when a run is started and when a question is
+  answered, with `--who NAME` (`leash run ... --as clerk --who ana`, `leash
+  answer ... --as finance --who dana`; `"who"` in the server's `POST /runs`
+  and `POST /runs/{id}/answers`; `as finance who dana` in a test). Without a
+  name the person is the role: two answers `--as finance` are one person, and a
+  run started `--as finance` is not approved by `--as finance`. The name
+  is the program's to trust: what holds a person to it (a token, a login) is
+  the server's, in front of these routes. Someone may still say no to a run they
+  started.
+- *`quorum N of [roles]`.* N different people, each of one of the roles, must
+  say yes to the very call. The engine asks one question for each, one after
+  another (`id#1`, `id#2`), and a person who has said yes to one is not
+  taken for the next. A no from anyone ends it as a no always does. With
+  `by role` as well, the role must be one of the quorum's.
+- *Where it is held.* The question carries what separates the duties, and the
+  answer is refused where it is given, with the reason (`leash answer`, the
+  server, a test): "ana began this run and may not approve its call". The
+  engine reads it again from the journal when it goes on, and a yes that
+  should not have been taken ends the task. `timeout` is for each question.
+  The compiler refuses a role that is not declared.
+- *The clock.* `business_hours("Europe/Berlin")` in a gate's `require` (the
+  program's or an agent's) is true on a weekday, in that IANA time zone, from
+  09:00 up to 17:00; `business_hours("Europe/Berlin", "08:00", "18:00")` says
+  the hours. It reads the moment the engine took for this very call, written on
+  the journal as `clock.read` and read back when the call is weighed again:
+  the answer is the same whenever and wherever the run is played again. It
+  knows no holidays. It is only for the policy's gates.
 
 ### A team: several workflows, one goal
 
@@ -4398,6 +4573,8 @@ test "a note that is too long goes up to the owner" {
 
   answer write with provide "Hello Louis Garnier"   // what the person answers
   answer ok with approve
+  answer ok with approve as finance who dana        // a named person of a role (§8, *Separation of duties*)
+  clock "2026-03-02T10:00:00Z"                      // the run's clock stands here when it begins
   later 49h                                         // time goes by, if nobody answers
   cancel as owner "wrong customer"                  // the run is told to stop, where it waits
 
@@ -4802,6 +4979,11 @@ read.
 - an `eval live` with no `judge` or no `score`, a judge that is not an agent
   of the program, a workflow that does not exist, a share not above 0% and up
   to 100%, a score named twice;
+- a task offered a tool that the `policy for` an agent denies, where that agent
+  may perform it (§8, *Policy for one agent*); a `policy for` an agent that does
+  not exist; a `quorum` of fewer than two people, or a `by` role outside it;
+  a limit `per` a key the tool does not take; a `business_hours` outside a
+  gate of the policy, or a time zone that does not exist;
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
@@ -6007,6 +6189,20 @@ What the files rest on:
   tasks, and a gate that reads what a journal does not hold is left unsettled
   (§8). `eval live` scores finished runs with one yes or no per criterion; no
   score is a number, and a run that is not in the share is never scored (§9).
+- **Policy for agents, windows and people** (§8). A person is a name the
+  caller gives (`--who`): the engine tells people apart by it and does not
+  prove who they are; that is what stands in front of `leash serve`. A
+  window is a fixed slice of time, not a sliding one, so a burst across a
+  boundary can be twice the limit; a judge's turn is paid for in a run's
+  money and is not counted in a window; `business_hours` knows no holidays
+  and is for the policy's gates only. The compiler follows an agent to
+  where it is named, handed, chosen or escalated to; an agent behind an
+  expression it cannot see through is every agent of the program. A line of
+  a `policy for` that asks a person (`approve`) does not stand in for the
+  program's own `approve` where the rule about text from outside asks for
+  one (§3). Two limits over windows that both hold a call count it on both
+  or on neither; a person's no, or a rule's `never`, comes after them, and
+  the count is not given back.
 
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
