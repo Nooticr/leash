@@ -320,7 +320,7 @@ eval, `worked_out` in a task's checks, and `failure`, `source`,
 
 ### Modules, public and private
 
-```leash
+```leash,fragment
 public <declaration>
 private <declaration>
 <module>::<path>::<name>
@@ -369,7 +369,7 @@ main {
 
 ### import
 
-```leash
+```leash,fragment
 import "<file>.leash"
 import "<file>" as <name>
 import "<file>" as <name>(<input>: <type>, ...)
@@ -393,7 +393,7 @@ An import stays inside the program's directory.
 Write one warm sentence to {name}, who just joined {company}.
 ```
 
-```leash
+```leash,fragment
 import "prompts/welcome.md" as welcome(name: Text, company: Text)
 
 agent writer { provider: local  model: hub::text::qwen_0_5b }
@@ -418,7 +418,7 @@ heavier is a task or a tool.
 
 ### Literals
 
-```leash
+```leash,fragment
 42   -7                         // Int: whole numbers only
 "text with {value} inside"      // Text
 """
@@ -468,7 +468,7 @@ main {
 
 ### Text and interpolation
 
-```leash
+```leash,fragment
 "... {<expression>} ..."
 "\{ a brace \}"
 ```
@@ -496,7 +496,7 @@ main(name: Text = "Ana", note: Text? = none) {
 
 ### Text of several lines
 
-```leash
+```leash,fragment
 """
   <line>
   <line>
@@ -561,7 +561,7 @@ main(a: Int = 7, b: Int = 2, note: Text? = none) {
 
 ### Optional values
 
-```leash
+```leash,fragment
 <value> ?? <fallback>
 <value>?.<field>
 <value>?.<method>(...)
@@ -605,7 +605,7 @@ main {
 
 ### Lambdas
 
-```leash
+```leash,fragment
 <list>.<method>(<name> => <expression>)
 <list>.<method>((<a>, <b>) => <expression>)
 <list>.<method>(<name> => { let <x> = ...  <value> })
@@ -634,7 +634,7 @@ main {
 
 ### if and match as values
 
-```leash
+```leash,fragment
 if <condition> { <value> } else { <value> }
 if <condition> { <value> } else if <condition> { <value> } else { <value> }
 match <value> {
@@ -969,7 +969,7 @@ main(site: Url = "https://nord.example/about", count: Int = 2, sure: Bool = true
 
 ### type
 
-```leash
+```leash,fragment
 type <Name> { <field>: <type>, <field>: <type>? , ... }
 type <Name><<T>> { <field>: <type>, ... }
 ```
@@ -997,7 +997,7 @@ main {
 
 ### Choice types
 
-```leash
+```leash,fragment
 type <Name> = "<word>" | "<word>" | ...
 ```
 
@@ -1025,7 +1025,7 @@ main(category: Text = "bug") {
 
 ### Tuples
 
-```leash
+```leash,fragment
 (<value>, <value>, ...)
 let (<name>, <name>) = <tuple>
 <tuple>.0
@@ -1056,7 +1056,7 @@ main {
 
 ### enum
 
-```leash
+```leash,fragment
 enum <Name> {
   <Shape>(<part>: <type>, ...)
   <Shape>
@@ -1095,7 +1095,7 @@ main {
 
 ### Generics
 
-```leash
+```leash,fragment
 type <Name><T> { ... }
 enum <Name><T, E> { ... }
 fn <name><T>(<input>: T) -> <type> = ...
@@ -1131,7 +1131,7 @@ main {
 
 ### Field descriptions
 
-```leash
+```leash,fragment
 type <Name> {
   <field>: <type>,   /// <what it holds>
   /// <what it holds>
@@ -1169,7 +1169,7 @@ main(text: Text = "Invoice F-2027-001, total 1,060.50") {
 
 ### fn
 
-```leash
+```leash,fragment
 fn <name>(<input>: <type> [= <default>], ...) -> <type> {
   let <name> = <value>
   ...
@@ -1210,7 +1210,7 @@ main {
 
 ### rule
 
-```leash
+```leash,fragment
 rule <name>(<input>: <type>, ...) = <condition>
 ```
 
@@ -1243,7 +1243,7 @@ main(name: Text = "Ana") {
 
 ### impl
 
-```leash
+```leash,fragment
 impl <Type> {
   fn <name>(self, <input>: <type>, ...) -> <type> = <value>
 }
@@ -1282,7 +1282,7 @@ main {
 
 ### trait
 
-```leash
+```leash,fragment
 trait <Name> {
   fn <name>(self) -> <type>
   fn <name>(self) -> <type> = <value>
@@ -1323,7 +1323,7 @@ main {
 
 ### agent
 
-```leash
+```leash,fragment
 agent <name>[(<input>: <type> [= <default>], ...)] [from <base>] {
   provider: <provider>
   model:    "<model id>" | hub::<kind>::<name> | <model name> | <input>
@@ -1427,7 +1427,7 @@ main(text: Text = "a long text") {
 
 ### Agent inputs
 
-```leash
+```leash,fragment
 agent <name>(<input>: <type> [= <default>], ...) { ... }
 agent: <name>(<value>, <input>: <value>)
 by: <name>(<value>)
@@ -1460,7 +1460,7 @@ main(company: Text = "Atelier Nord") {
 
 ### from
 
-```leash
+```leash,fragment
 agent <name> from <base> { <setting>: <value>  ... }
 agent <name>(<more input>: <type>) from <base> { ... }
 ```
@@ -1501,7 +1501,7 @@ main(mail: Text = "Where is my parcel?") {
 
 ### skill
 
-```leash
+```leash,fragment
 skill <name> from "<folder>"
 
 agent <name> {
@@ -1553,7 +1553,7 @@ with native tool calls and with `tool_calls: json`.
 (`skills/refunds/SKILL.md`, `skills/refunds/references/windows.md`,
 `skills/shipping/SKILL.md`):
 
-```leash
+```leash,fragment
 use roles { owner }
 
 skill refunds  from "skills/refunds"
@@ -1592,7 +1592,7 @@ test "it loads the refund skill and a file of it" {
 
 ### House rules
 
-```leash
+```leash,fragment
 rules <name> {
   persona { role: "<text>"  voice: "<text>"  language: <code> }
   ensure <condition over out> [else "<words>"]
@@ -1661,7 +1661,7 @@ test "the disclosure is added, the promise refused" {
 
 ### Model settings
 
-```leash
+```leash,fragment
 agent <name> {
   temperature: <0 to 2>      top_p: <0 to 1>
   stop: ["<words>", ...]     seed: <whole number>
@@ -1697,7 +1697,7 @@ main(text: Text = "a long text") {
 
 ### Models by name
 
-```leash
+```leash,fragment
 let <name> = await hub::<kind>::<catalogue name>
 let <name> = await hub::<kind>("<owner>/<repo>", "<file part>"[, "<second file>"])
 agent <name> { provider: local  model: <name> }
@@ -1735,7 +1735,7 @@ main(name: Text = "Ana") {
 
 ### Several agents
 
-```leash
+```leash,fragment
 agents: [<agent>, <agent>(<values>), ...]
 ```
 
@@ -1769,7 +1769,7 @@ main(company: Text = "Nord") {
 
 ### An agent as a value
 
-```leash
+```leash,fragment
 workflow <name>(<input>: Agent [= <agent>]) -> <type> { agent: <input> ... }
 let <name> = <agent>(<values>)
 <agent> == <agent>
@@ -1812,7 +1812,7 @@ main(note: Text = "Welcome aboard.", who: Agent = junior) {
 
 ### Remote agents
 
-```leash
+```leash,fragment
 agent <name>[(<input>: <type>)] {
   provider: remote
   url:      <VARIABLE> | "<address>"
@@ -1860,7 +1860,7 @@ main(company: Text = "Nord") {
 
 ### quarantined
 
-```leash
+```leash,fragment
 agent <name> { ... quarantined }
 ```
 
@@ -1913,7 +1913,7 @@ test "the reader answers in the program's words" {
 
 ### Models that hear, speak and draw
 
-```leash
+```leash,fragment
 agent <name> { provider: local  model: hub::speech_to_text::<name> }
 agent <name> { provider: local  model: hub::text_to_speech::<name>  voice: "<voice>" }
 agent <name> { provider: local  model: hub::text_to_image::<name>   size: "<w>x<h>" }
@@ -1960,7 +1960,7 @@ main(memo: Audio = "memo.wav") {
 
 ### tools
 
-```leash
+```leash,fragment
 tools <name> {
   url: "<address of an MCP server>" | <VARIABLE>
   [key: <VARIABLE>]
@@ -2004,7 +2004,7 @@ main(company: Text = "Nord") {
 
 ### Tool contracts
 
-```leash
+```leash,fragment
 tool <name>(<input>: <type>, ...) [-> <type>] [<marks>] [<request>] "<description>"
   [require <condition> else "<words>"]
   [fails <status or "words"> as <kind or ok>]
@@ -2060,7 +2060,7 @@ main(site: Text = "https://nord.example/about") {
 
 ### api
 
-```leash
+```leash,fragment
 api <name> {
   url: "<base address>" | <VARIABLE>
   [key: <VARIABLE>]
@@ -2111,7 +2111,7 @@ main(email: Text = "ana@nord.example") {
 
 ### require
 
-```leash
+```leash,fragment
 tool <name>(<input>: <type>, ...) ... "<description>"
   require <condition over the inputs> else "<words>"
 ```
@@ -2144,7 +2144,7 @@ main {
 
 ### fails
 
-```leash
+```leash,fragment
 tool <name>(...) ... "<description>"
   fails <HTTP status> as <kind | ok>
   fails "<words>" as <kind | ok>
@@ -2178,7 +2178,7 @@ main {
 
 ### untrusted, acts and reads
 
-```leash
+```leash,fragment
 type <Name> { <field>: Text untrusted, ... }
 workflow <name>(<input>: Text untrusted) -> <type> { ... }
 tool <name>(...) -> Text untrusted "<description>"
@@ -2233,7 +2233,7 @@ main(mail: Mail = Mail { id: "m1", from: "ana@nord.example", body: "Refund me" }
 
 ### egress
 
-```leash
+```leash,fragment
 policy {
   egress allow [<host>, "*.<domain>", ...]
   egress deny private
@@ -2305,7 +2305,7 @@ test "an address of the machine's own network is refused" {
 
 ### pii, secret and spotlight
 
-```leash
+```leash,fragment
 type Customer { email: Text pii(email), iban: Text pii(iban), memo: Text untrusted spotlight delimit }
 workflow <name>(<input>: Text pii) -> <type> { ... }
 workflow <name>(<input>: Text untrusted spotlight datamark) -> <type> { ... }
@@ -2380,7 +2380,7 @@ main(id: Text = "t1") {
 
 ### use tools
 
-```leash
+```leash,fragment
 use tools { <tool>, ... }
 ```
 
@@ -2422,7 +2422,7 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 
 ### moderation and injection_scan
 
-```leash
+```leash,fragment
 use tools { moderate, injection_scan }
 
 moderation     { url: <address | VARIABLE>  key: <VARIABLE>  [protocol: openai | json]  [model: "<id>"] }
@@ -2479,7 +2479,7 @@ test "a clean ticket is answered" {
 
 ### Programs of the machine
 
-```leash
+```leash,fragment
 tools <name> { allow: [<program>, ...]  [root: "<folder>"]  [timeout: <duration>] }
 ```
 
@@ -2505,7 +2505,7 @@ main {
 
 ### handlers
 
-```leash
+```leash,fragment
 handlers <name> { url: "<address>" | <VARIABLE>  use: [<handler>, ...] }
 ```
 
@@ -2538,7 +2538,7 @@ main {
 
 ### workflow
 
-```leash
+```leash,fragment
 workflow <name>(<input>: <type> [untrusted] [= <default>], ...) -> <type> {
   <settings and hooks>
   <steps>
@@ -2569,7 +2569,7 @@ workflow total(prices: List<Int> = [120, 80], discount: Int = 0) -> Int {
 
 ### main
 
-```leash
+```leash,fragment
 main { <steps> }
 main(<input>: <type> [= <default>], ...) { <steps> }
 main(<input>: <type>, ...) -> <type> { <steps> }
@@ -2593,7 +2593,7 @@ main(name: Text = "world", times: Int = 2) {
 
 ### Workflow settings
 
-```leash
+```leash,fragment
 label: "<name shown to people>"
 agent: <agent>
 agents: [<agent>, ...]
@@ -2646,7 +2646,7 @@ workflow digest(topic: Text = "the week") -> Text {
 
 ### Nested workflow
 
-```leash
+```leash,fragment
 workflow <name>(<input>: <type> = <value>, ...) -> <output>: <type> {
   ...
 }
@@ -2683,7 +2683,7 @@ main(draft: Text = "A long first draft of the note.") {
 
 ### Task at the top of a file
 
-```leash
+```leash,fragment
 task <name>(<input>: <type>, ...) -> <result>: <type> {
   goal: "..."
   ensure ...
@@ -2723,7 +2723,7 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
 
 ### task
 
-```leash
+```leash,fragment
 task <name> -> <result>: <type> {
   goal: "<what to do, with {values}>"
   [<setting>: <value>]
@@ -2852,7 +2852,7 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 
 ### Short tasks
 
-```leash
+```leash,fragment
 let <name> = task "<goal>"
 let <name>: <type> = task "<goal>"
 let <name> = task "<goal>" { <settings, ensure ...> }
@@ -2888,7 +2888,7 @@ main(report: Text = "Sales 120, costs 80, staff 4.") {
 
 ### explore and pick
 
-```leash
+```leash,fragment
 task <name> -> <result>: <type> {
   goal:    "..."
   explore: <2 to 8>
@@ -2926,7 +2926,7 @@ main(name: Text = "Louis Garnier", company: Text = "Nord") {
 
 ### best of
 
-```leash
+```leash,fragment
 task <name> -> <result>: <type> {
   goal: "..."
   best of <2 to 8> by <agent> "<what makes one better>"
@@ -2948,6 +2948,8 @@ a tool, take an `answer` from one, or also `explore`.
 **Example.**
 
 ```leash
+use roles { owner }
+
 agent junior { provider: local  model: hub::text::qwen_1_5b
   on fail { retry 1  escalate to expert  notify owner "no line passed"  abort } }
 agent expert { provider: anthropic  model: "claude-opus-5-5" }
@@ -2967,7 +2969,7 @@ main(product: Text = "a ceramic mug") {
 
 ### ensure
 
-```leash
+```leash,fragment
 ensure <condition> [else "<plain words>"]
 ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>"]
 ensure judge "<a criterion, said plainly>" [else "<words>"]
@@ -3047,7 +3049,7 @@ main(company: Text = "nord.example") {
 
 ### let
 
-```leash
+```leash,fragment
 let <name> = <value>
 let <name>: <type> = <value>
 let (<name>, <name>) = <tuple>
@@ -3076,7 +3078,7 @@ main(row: Text = "bug") {
 
 ### say
 
-```leash
+```leash,fragment
 say "<text with {values}>"
 say <value>
 ```
@@ -3099,7 +3101,7 @@ main(n: Int = 3) {
 
 ### call
 
-```leash
+```leash,fragment
 call <tool>(<input>: <value>, ...) -> <name>: <type>
 ```
 
@@ -3125,7 +3127,7 @@ main(quantity: Int = 3, unit_cents: Int = 250) {
 
 ### run
 
-```leash
+```leash,fragment
 run <workflow>(<value>, <input>: <value>, ...) -> <name>
 ```
 
@@ -3153,7 +3155,7 @@ main {
 
 ### start and await
 
-```leash
+```leash,fragment
 start <workflow>(<values>) -> <job>
 <steps that go on at the same time>
 await <job> -> <name>
@@ -3184,7 +3186,7 @@ main(company: Text = "Nord") {
 
 ### spawn
 
-```leash
+```leash,fragment
 spawn <workflow>(<values>) -> <id>
 ```
 
@@ -3211,7 +3213,7 @@ main(note: Text = "done for today") {
 
 ### ask
 
-```leash
+```leash,fragment
 ask <role> -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
@@ -3252,7 +3254,7 @@ main(draft: Text = "Welcome aboard!") {
 
 ### if
 
-```leash
+```leash,fragment
 if <condition> { <steps> }
 if <condition> { <steps> } else if <condition> { <steps> } else { <steps> }
 <name> = if <condition> { <steps>  yield <value> } else { <steps>  yield <value> }
@@ -3287,7 +3289,7 @@ main(count: Int = 12) {
 
 ### match
 
-```leash
+```leash,fragment
 [<name> =] match <value> {
   <pattern> => { <steps>  [yield <value>] }
   ...
@@ -3324,7 +3326,7 @@ main {
 
 ### for
 
-```leash
+```leash,fragment
 [<name> =] for <item> in <list> [parallel <N>] [isolated as <lost> [with kind]] {
   <steps>
   yield <value>
@@ -3372,7 +3374,7 @@ main(names: List<Text> = ["Ana", "Louis", "Mia"]) {
 
 ### repeat
 
-```leash
+```leash,fragment
 [<name> =] repeat up to <N> until <condition> { <steps>  yield <value> }
 [<name> =] repeat until <condition> { <steps>  yield <value> }
 ```
@@ -3417,7 +3419,7 @@ main(text: Text = "A first draft that is a good deal too long for its purpose.")
 
 ### previous and round
 
-```leash
+```leash,fragment
 previous(<name>)
 round
 ```
@@ -3451,7 +3453,7 @@ main(text: Text = "Leash runs agents.", steps: List<Text> = ["Translate to Frenc
 
 ### parallel
 
-```leash
+```leash,fragment
 parallel {
   <task | workflow | run | ask>
   ...
@@ -3486,7 +3488,7 @@ main(text: Text = "Nord makes anvils and ships them to forty countries.") {
 
 ### wait
 
-```leash
+```leash,fragment
 wait <duration>
 ```
 
@@ -3514,7 +3516,7 @@ main(customer: Text = "Ana") {
 
 ### wait for signal
 
-```leash
+```leash,fragment
 wait for signal <signal> [where <condition>] timeout <duration> -> <name>
 ```
 
@@ -3542,7 +3544,7 @@ main(tid: Text = "t-17") {
 
 ### follow
 
-```leash
+```leash,fragment
 follow <tool>(<input>: <value>, ...) -> <name>: <type> every <duration> for <duration> until <condition>
   [wake on <signal> as <value name> [where <condition>]] [{ <steps> }]
 ```
@@ -3578,7 +3580,7 @@ main(id: Int = 42) {
 
 ### emit
 
-```leash
+```leash,fragment
 emit <signal>(<value>)
 ```
 
@@ -3612,7 +3614,7 @@ main(day: Text = "Monday", signups: Int = 120) {
 
 ### post
 
-```leash
+```leash,fragment
 post <metric> = <value>
 post <metric> += <value>
 ```
@@ -3641,7 +3643,7 @@ main(count: Int = 12) {
 
 ### note
 
-```leash
+```leash,fragment
 note <name> = <value> [anyway]
 note <name> += <value>
 ```
@@ -3676,7 +3678,7 @@ workflow desk() -> Text {
 
 ### Queue steps: add, defer, close
 
-```leash
+```leash,fragment
 add <queue> <item> ["<reason>"]
 defer <queue> <item> until <YYYY-MM-DD | moment | rule(<values>)> ["<reason>"]
 defer <queue> <item> for <duration> ["<reason>"]
@@ -3740,7 +3742,7 @@ workflow desk(scan: List<Fix> = []) -> Text {
 
 ### fail
 
-```leash
+```leash,fragment
 fail "<reason with {values}>"
 ```
 
@@ -3761,7 +3763,7 @@ main(count: Int = 5) {
 
 ### return and yield
 
-```leash
+```leash,fragment
 return <value>
 return task "<goal>"
 yield <value>
@@ -3790,7 +3792,7 @@ main(names: List<Text> = ["ana", "louis"]) {
 
 ### on fail
 
-```leash
+```leash,fragment
 on fail {
   [retry <N>]
   [escalate to <agent>] ...
@@ -3838,7 +3840,7 @@ main(name: Text = "Ana") {
 
 ### Failure kinds
 
-```leash
+```leash,fragment
 on fail transient { retry 3 backoff 2s }
 on fail auth { ask <role> "<message>" { retry | abort } }
 on fail quota { wait 1h  retry }
@@ -3904,7 +3906,7 @@ main(email: Text = "ana@nord.example") {
 
 ### escalate to
 
-```leash
+```leash,fragment
 on fail { [retry <N>]  escalate to <agent>[(<values>)]  ...  notify <role> "..."  abort }
 ```
 
@@ -3978,7 +3980,7 @@ main {
 
 ### before and after
 
-```leash
+```leash,fragment
 before <task | workflow> { <actions> }
 after <task | workflow> { <actions> }
 ```
@@ -4006,7 +4008,7 @@ main(name: Text = "Ana") {
 
 ### on event
 
-```leash
+```leash,fragment
 on event <event name> { <actions> }
 ```
 
@@ -4036,7 +4038,7 @@ main(name: Text = "Ana") {
 
 ### on error, on finalize, on cancel
 
-```leash
+```leash,fragment
 on error    { <actions> }
 on finalize { <actions> }
 on cancel   { <log | notify | call> }
@@ -4074,7 +4076,7 @@ main {
 
 ### gate
 
-```leash
+```leash,fragment
 gate tool_call <set>.<tool or *> { require <condition> }
 ```
 
@@ -4115,7 +4117,7 @@ main(to: Text = "ana@nord.example") {
 
 ### use roles and use context
 
-```leash
+```leash,fragment
 use roles { <role>, ... }
 use context { <name>, ... }
 ```
@@ -4142,7 +4144,7 @@ main {
 
 ### access
 
-```leash
+```leash,fragment
 access {
   run:    [<role>, ...]
   watch:  [<role>, ...]
@@ -4176,7 +4178,7 @@ main {
 
 ### autonomy
 
-```leash
+```leash,fragment
 autonomy: auto | notify | ask
 ```
 
@@ -4210,7 +4212,7 @@ main(name: Text = "Ana") {
 
 ### policy
 
-```leash
+```leash,fragment
 policy {
   approve tool_call <pattern> by <role> [timeout <duration>]
   gate tool_call <pattern> { require <condition> }
@@ -4324,7 +4326,7 @@ main(order: Text = "A-17") {
 
 ### Rules the owner can adjust
 
-```leash
+```leash,fragment
 policy {
   rule <name> for <pattern> {
     <level> when <condition>
@@ -4427,7 +4429,7 @@ test "a small refund goes alone" {
 
 ### Policy for one agent
 
-```leash
+```leash,fragment
 policy for <agent> {
   allow tools [<pattern>, ...]
   deny tools <pattern>, ...
@@ -4513,7 +4515,7 @@ main(email: Text = "ana@example.com") {
 
 ### Limits over time and by key
 
-```leash
+```leash,fragment
 policy {
   limit tool_call <pattern> to <N> per <window> [per <name>(<input>)] [for <agent>]
   limit total <set>.<tool>.<input> to <N> per <window> [per <name>(<input>)]
@@ -4587,7 +4589,7 @@ main(order: Text = "A-17") {
 
 ### Separation of duties
 
-```leash
+```leash,fragment
 policy {
   approve tool_call <pattern> by <role> [, not starter] [, quorum <N> of [<role>, ...]] [timeout <duration>]
   gate tool_call <pattern> { require business_hours("<zone>"[, "<from>", "<to>"]) }
@@ -4654,7 +4656,7 @@ test "two people, neither the starter" {
 
 ### Data in flight
 
-```leash
+```leash,fragment
 policy {
   mask <kinds> before model [as tokens]
   deny <kinds> to model <* | agent | local>
@@ -4737,7 +4739,7 @@ test "the model reads a placeholder and the file gets the address" {
 
 ### signal
 
-```leash
+```leash,fragment
 signal <name>: <type>
 ```
 
@@ -4766,7 +4768,7 @@ workflow celebrate(spike: Spike) -> Text {
 
 ### on signal
 
-```leash
+```leash,fragment
 on signal <signal> as <role> [gather <duration>] [at most <N> per hour] [skip <name> when <condition>]
 ```
 
@@ -4800,7 +4802,7 @@ workflow triage(batch: List<Review>) -> Text {
 
 ### team
 
-```leash
+```leash,fragment
 team {
   goal: "<what the team works towards>"
   metric <name>: <Int | Text | Bool> = <start value>
@@ -4869,7 +4871,7 @@ workspace shop {
 
 ### public (a member's interface)
 
-```leash
+```leash,fragment
 public type <Name> { ... }
 public signal <name>: <type>
 ```
@@ -4961,7 +4963,7 @@ leash serve examples/org        # all members in one process: runs in runs/<memb
 
 ### schedule
 
-```leash
+```leash,fragment
 schedule cron "<min hour day month weekday>" [zone "<IANA zone>"] as <role> [with (<input>: <value>, ...)] [overlap allow]
 schedule every <duration> as <role> [with (...)]
 schedule at "<YYYY-MM-DDTHH:MM>" [zone "<zone>"] as <role>
@@ -4993,7 +4995,7 @@ workflow digest(topic: Text = "the week") -> Text {
 
 ### watch
 
-```leash
+```leash,fragment
 watch <name>: <type> in <tool>(<inputs>) every <duration> as <role> by <key> [changed] [from now | from start] emit <signal>(<value>)
 ```
 
@@ -5029,7 +5031,7 @@ workflow thank(review: Review) -> Text {
 
 ### notes
 
-```leash
+```leash,fragment
 notes {
   <name>: <type> [untrusted] = <start value>
   ...
@@ -5063,7 +5065,7 @@ workflow tally(found: Int = 3) -> Text {
 
 ### queue
 
-```leash
+```leash,fragment
 queue <name>: <record type> by <field>
 ```
 
@@ -5091,7 +5093,7 @@ main(store: Text = "north") {
 
 ### memory
 
-```leash
+```leash,fragment
 memory <name>: <record type> by <field> {
   keep <duration>
   redact <emails | phones | cards | ibans | ssns>, … after <duration>
@@ -5168,7 +5170,7 @@ test "a customer is remembered" {
 
 ### knowledge
 
-```leash
+```leash,fragment
 knowledge <name> {
   from:  "<path or glob, from this file's folder>"     // files of the program
   index: bm25
@@ -5239,7 +5241,7 @@ test "an answer cites what it was given" {
 
 ### session
 
-```leash
+```leash,fragment
 session <name> by <key> {
   window <N> turns
   keep <duration>
@@ -5295,7 +5297,7 @@ test "the turn is kept" {
 
 ### rubric
 
-```leash
+```leash,fragment
 rubric <name> {
   "<a criterion>"
   must "<a criterion>"
@@ -5342,7 +5344,7 @@ workflow main(product: Text = "a mug") -> Text {
 
 ### lessons
 
-```leash
+```leash,fragment
 lessons <name> {
   window <N>
   keep <duration>
@@ -5395,7 +5397,7 @@ test "a refusal is kept" {
 
 ### tenant
 
-```leash
+```leash,fragment
 tenant Shop {
   name:               Text
   voice:              Text
@@ -5427,11 +5429,12 @@ tenant` (it is always counted on the tenant's board).
 **Example.**
 
 ```leash
+use roles { owner }
+
 tenant Shop { name: Text  refund_limit_cents: Int = 5000 }
 
 workflow main(cents: Int) -> Text {
-  if cents > tenant.refund_limit_cents { return "{tenant.name}: the owner decides" }
-  return "refunded"
+  return if cents > tenant.refund_limit_cents { "{tenant.name}: the owner decides" } else { "refunded" }
 }
 
 test "acme" {
@@ -5445,7 +5448,7 @@ test "acme" {
 
 ### on ready
 
-```leash
+```leash,fragment
 on ready <queue> as <role>
 ```
 
@@ -5476,7 +5479,7 @@ workflow desk() -> Text {
 
 ### expose
 
-```leash
+```leash,fragment
 expose "<path>" as <role> {
   [describe: "<what it does>"]
   key: <VARIABLE> | open: yes
@@ -5526,7 +5529,7 @@ workflow main(goal: Text, seller: Text = "Atelier Nord") -> Text {
 
 ### test
 
-```leash
+```leash,fragment
 test "<name>" {
   run <workflow>(<input>: <value>, ...) [as <role>]
   <test lines>
@@ -5662,7 +5665,7 @@ test "with no reply in three days, the run goes on" {
 
 ### eval
 
-```leash
+```leash,fragment
 eval "<title>" {
   cases from "<file.json>" | cases [<value>, ...]
   run <workflow>(<input>: case.<field>, ...) as <role>
@@ -5707,7 +5710,7 @@ eval "the note names the person" {
 
 ### against
 
-```leash
+```leash,fragment
 eval "<title>" {
   against <Agent input>: [<agent>, <agent>, ...]
   ...
@@ -5750,7 +5753,7 @@ eval "which model writes the note" {
 
 ### Eval templates
 
-```leash
+```leash,fragment
 eval <name>(<input>: <type> [= <default>], ...) { ... }
 eval "<title>" = <name>(<values>)
 ```
@@ -5793,7 +5796,7 @@ eval "on the big model, five rounds" = notes(big, rounds: 5)
 
 ### eval live
 
-```leash
+```leash,fragment
 eval live "<title>" sample <N>% {
   [workflow <name>]
   judge <agent>
@@ -5849,7 +5852,7 @@ and, for a misspelt name, the closest one. The full list is in
 
 A task written out says what "ready" means.
 
-```leash
+```leash,fails
 agent writer { provider: local  model: hub::text::qwen_0_5b }
 
 main(name: Text = "Ana") {
@@ -5861,6 +5864,11 @@ main(name: Text = "Ana") {
 }
 ```
 
+```text
+main.leash:5: task `draft` has no `ensure`: nothing says what "ready" means
+       5 |   task draft -> note: Text {
+```
+
 The compiler says:
 `task draft has no ensure: nothing says what "ready" means`. Fix: add `ensure note.contains(name)`, or write the short form
 `let note = task "A welcome note for {name}"`.
@@ -5869,7 +5877,7 @@ The compiler says:
 
 A `judge` is a model; a task needs at least one check the engine computes.
 
-```leash
+```leash,fails
 agent writer { provider: local  model: hub::text::qwen_0_5b }
 
 main(name: Text = "Ana") {
@@ -5882,19 +5890,29 @@ main(name: Text = "Ana") {
 }
 ```
 
+```text
+main.leash:5: task `draft` rests on `judge` alone: add a check the runtime computes itself
+       5 |   task draft -> note: Text {
+```
+
 Fix: add a computed check beside it, such as `ensure note.words <= 40`.
 
 ### A task with no agent
 
 With several agents, or one that takes inputs, a task must know whose it is.
 
-```leash
+```leash,fails
 agent a { provider: local  model: hub::text::qwen_0_5b }
 agent b { provider: local  model: hub::text::qwen3_4b }
 
 main(name: Text = "Ana") {
   return task "A welcome note for {name}"
 }
+```
+
+```text
+main.leash:5: task `answer` has no agent: add `by: name`, or `agent: name` on a workflow above
+       5 |   return task "A welcome note for {name}"
 ```
 
 Fix: `agent: a` in the workflow, or `by: a` in the task.
@@ -5905,7 +5923,7 @@ It reads private data and untrusted text, and is offered a tool that reaches
 the network, even one that only reads (a search is a request, and what it asks
 is a message): an injected instruction could send what it read out.
 
-```leash
+```leash,fails
 use roles { owner }
 
 agent writer { provider: http  url: "http://agent.invalid" }
@@ -5931,6 +5949,11 @@ main(id: Text = "t1") {
 }
 ```
 
+```text
+main.leash:17: task `write` reads private data (the field `email` of `Ticket`, marked private) and untrusted text (the field `body` of `Ticket`, marked untrusted), and is offered `crm.search` (it reaches api.crm.example). Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call crm.search by <role>` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs
+      17 |   said: Text = task write {
+```
+
 The compiler says: `task write reads private data (…) and untrusted text (…),
 and is offered crm.search (it reaches api.crm.example)`. Fix: `approve tool_call
 crm.search by owner` in the `policy`, or give the tool to a task that reads only
@@ -5940,7 +5963,7 @@ one of the two.
 
 No failure is silent: an `on fail` must `notify` or `ask` someone.
 
-```leash
+```leash,fails
 use roles { owner }
 
 agent writer { provider: local  model: hub::text::qwen_0_5b }
@@ -5952,13 +5975,18 @@ main(name: Text = "Ana") {
 }
 ```
 
+```text
+main.leash:7: `on fail` must `notify` or `ask` someone: no failure is silent
+       7 |   on fail { retry 2  abort }
+```
+
 Fix: `on fail { retry 2  notify owner "No note for {name}"  abort }`.
 
 ### on fail actions out of order
 
 The order is `retry`, `escalate to`, `notify`, then one `ask` or `abort`.
 
-```leash
+```leash,fails
 use roles { owner }
 
 agent writer { provider: local  model: hub::text::qwen_0_5b }
@@ -5970,6 +5998,11 @@ main(name: Text = "Ana") {
 }
 ```
 
+```text
+main.leash:7: `on fail` is played in this order: `retry`, then `escalate to`, then `notify`, then one `ask` or `abort`: `retry` is out of place
+       7 |   on fail { notify owner "failed"  retry 2  abort }
+```
+
 Fix: `on fail { retry 2  notify owner "failed"  abort }`.
 
 ### notify used as a step
@@ -5977,7 +6010,7 @@ Fix: `on fail { retry 2  notify owner "failed"  abort }`.
 `notify` is an action of a hook or an `on fail`, not a step. A step that
 tells someone is `say` (for whoever follows the run) or an `ask`.
 
-```leash
+```leash,fails
 use roles { owner }
 
 main {
@@ -5985,11 +6018,16 @@ main {
 }
 ```
 
+```text
+main.leash:4: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `notify`
+       4 |   notify owner "Done"
+```
+
 Fix: `after workflow { notify owner "Done" }`.
 
 ### A field that does not exist
 
-```leash
+```leash,fails
 type Lead { name: Text, size: Int }
 
 main {
@@ -5998,34 +6036,49 @@ main {
 }
 ```
 
+```text
+main.leash:5: Lead has no field `sight` (it has: name, size)
+       5 |   say "{lead.sight}"
+```
+
 The compiler says: `Lead has no field sight (it has: name, size)`.
 
 ### A method from another language
 
 `.length`, `.size` and `.count` are `.len` in Leash.
 
-```leash
+```leash,fails
 main(names: List<Text> = ["a"]) {
   say "{names.length}"
 }
+```
+
+```text
+main.leash:2: a List<Text> has no `.length` (did you mean `len`?)
+       2 |   say "{names.length}"
 ```
 
 The compiler says: `a List<Text> has no .length (did you mean len?)`.
 
 ### An optional value read as if it were there
 
-```leash
+```leash,fails
 main(note: Text? = none) {
   let n = note.len
   say "{n}"
 }
 ```
 
+```text
+main.leash:2: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
+       2 |   let n = note.len
+```
+
 Fix: `note?.len ?? 0`, or read it inside `if note != none { ... }`.
 
 ### A word that is not one of the choices
 
-```leash
+```leash,fails
 type Kind = "billing" | "bug"
 
 main(kind: Kind = "bug") {
@@ -6033,11 +6086,16 @@ main(kind: Kind = "bug") {
 }
 ```
 
+```text
+main.leash:4: "bugg" is not a Kind: it is one of "billing", "bug"
+       4 |   if kind == "bugg" { say "bug" }
+```
+
 The compiler says: `"bugg" is not a Kind: it is one of "billing", "bug"`.
 
 ### A match that leaves a value out
 
-```leash
+```leash,fails
 type Kind = "billing" | "bug" | "question"
 
 main(kind: Kind = "bug") {
@@ -6049,15 +6107,25 @@ main(kind: Kind = "bug") {
 }
 ```
 
+```text
+main.leash:4: this `match` on a Kind leaves out "question": give each an arm, or end with `_ => ...` for the rest
+       4 |   let cost = match kind {
+```
+
 Fix: add `"question" => 5`, or end with `_ => 5`.
 
 ### An if that gives a value with no else
 
-```leash
+```leash,fails
 main(n: Int = 3) {
   let size = if n > 2 { "big" }
   say size
 }
+```
+
+```text
+main.leash:2: an `if` that gives a value has an `else`: there is a value either way
+       2 |   let size = if n > 2 { "big" }
 ```
 
 Fix: `if n > 2 { "big" } else { "small" }`.
@@ -6066,11 +6134,16 @@ Fix: `if n > 2 { "big" } else { "small" }`.
 
 Numbers are whole. Hold amounts in cents.
 
-```leash
+```leash,fails
 main {
   let price = 2.50
   say "{price}"
 }
+```
+
+```text
+main.leash:2: `2.50`: decimal numbers are not part of the language: use whole numbers
+       2 |   let price = 2.50
 ```
 
 Fix: `let price_cents = 250`, and show it with `price_cents.to_money`.
@@ -6079,11 +6152,16 @@ Fix: `let price_cents = 250`, and show it with `price_cents.to_money`.
 
 There is no `while`.
 
-```leash
+```leash,fails
 main {
   let n = 0
   while n < 3 { say "{n}" }
 }
+```
+
+```text
+main.leash:3: expected a step (`task`, `call`, `let`, `say`, `run`, `ask`, `for`, `if`, `repeat`, `parallel`, `ensure`, `return`, ...), found `while`
+       3 |   while n < 3 { say "{n}" }
 ```
 
 Fix: `for i in range(1, 3) { ... }`, or `repeat until …` over a value carried
@@ -6093,11 +6171,16 @@ with `previous(...)`.
 
 The order of the text is the order of the run.
 
-```leash
+```leash,fails
 main {
   say "{total}"
   let total = 3
 }
+```
+
+```text
+main.leash:2: `total` is read before anything produces it (did you mean `today`?)
+       2 |   say "{total}"
 ```
 
 Fix: move the `let` above the `say`.
@@ -6106,7 +6189,7 @@ Fix: move the `let` above the `say`.
 
 A name is given once in a workflow.
 
-```leash
+```leash,fails
 main {
   let x = 1
   let x = 2
@@ -6114,22 +6197,32 @@ main {
 }
 ```
 
+```text
+main.leash:3: `x` is already defined in this workflow
+       3 |   let x = 2
+```
+
 Fix: give the second value another name.
 
 ### A step after return
 
-```leash
+```leash,fails
 main {
   return "done"
   say "too late"
 }
 ```
 
+```text
+main.leash:2: `return` ends the workflow: the steps after it would never be played
+       2 |   return "done"
+```
+
 Fix: put the `say` before the `return`.
 
 ### A start that is never awaited
 
-```leash
+```leash,fails
 workflow helper(x: Text) -> Text { return x }
 
 main {
@@ -6138,14 +6231,24 @@ main {
 }
 ```
 
+```text
+main.leash:4: `start helper(...) -> job` is never awaited before the block hands something out: write `await job -> name` first
+       4 |   start helper("a") -> job
+```
+
 Fix: `await job -> out` before the `return`, in the same block.
 
 ### A workflow with no result type
 
-```leash
+```leash,fails
 workflow greet(name: Text) {
   return name
 }
+```
+
+```text
+main.leash:1: workflow `greet` says what it returns, between its inputs and its `{`: `workflow greet(...) -> Text { ... }` (a `Text`, an `Int`, a type of the program). `main { ... }` needs no type: it returns what it returns
+       1 | workflow greet(name: Text) {
 ```
 
 Fix: `workflow greet(name: Text) -> Text { ... }`. Only `main` may leave
@@ -6155,12 +6258,17 @@ the type out.
 
 A `label` is fixed text.
 
-```leash
+```leash,fails
 use roles { owner }
 
 main(name: Text = "Ana") {
   ask owner -> ok: Approval { label: "Send to {name}?" }
 }
+```
+
+```text
+main.leash:4: a label is plain text: it cannot hold `{...}` (put values in `goal` or `show`)
+       4 |   ask owner -> ok: Approval { label: "Send to {name}?" }
 ```
 
 Fix: `ask owner -> ok: Approval { label: "Send this note?"  show: name }`.
@@ -6169,10 +6277,15 @@ Fix: `ask owner -> ok: Approval { label: "Send this note?"  show: name }`.
 
 `key:` takes the NAME of a variable, never the key itself.
 
-```leash
+```leash,fails
 agent writer { provider: anthropic  model: "a-model"  key: "sk-123" }
 
 main { return "x" }
+```
+
+```text
+main.leash:1: expected a name, found a string
+       1 | agent writer { provider: anthropic  model: "a-model"  key: "sk-123" }
 ```
 
 Fix: `key: ANTHROPIC_API_KEY`, and put the key in the environment or in a
@@ -6180,7 +6293,7 @@ Fix: `key: ANTHROPIC_API_KEY`, and put the key in the environment or in a
 
 ### A tool that is not declared
 
-```leash
+```leash,fails
 agent writer { provider: local  model: hub::text::qwen_0_5b }
 
 main(name: Text = "Ana") {
@@ -6194,11 +6307,16 @@ main(name: Text = "Ana") {
 }
 ```
 
+```text
+main.leash:5: tool `search` is not declared (`tools name { use: [search] }`)
+       5 |   task draft -> note: Text {
+```
+
 Fix: declare it, for example `tools web { url: "https://…/mcp"  use: [search] }`.
 
 ### Untrusted text given to a tool that acts
 
-```leash
+```leash,fails
 agent reader { provider: local  model: hub::text::qwen_0_5b }
 
 type Mail { from: Text, body: Text untrusted }
@@ -6217,16 +6335,26 @@ main(mail: Mail = Mail { from: "a@b.c", body: "hi" }) {
 }
 ```
 
+```text
+main.leash:14: `call reply` acts, and its input `text` is untrusted text: the result `text` of task `text`, which read the field `body` of `Mail`, marked untrusted. Text someone outside the program wrote must not choose what a tool that acts is given: narrow it to a choice type, pick it among the program's own values, say why it is safe with `.vouch("...")`, or have a person approve each call (`approve tool_call shop.reply by <role>` in the `policy`)
+      14 |   call reply(to: mail.from, text: text) -> sent: Text
+```
+
 Fix: narrow the text to a choice type, pick the reply among the program's
 own texts, `.vouch("why it is safe")`, or have a person approve each call in
 the policy (see [untrusted, acts and reads](#untrusted-acts-and-reads)).
 
 ### An fn with a capital letter
 
-```leash
+```leash,fails
 fn Double(n: Int) -> Int = n * 2
 
 main { say "{Double(2)}" }
+```
+
+```text
+main.leash:1: fn `Double`: an `fn` begins with a small letter; a capital begins a type or the shape of an enum
+       1 | fn Double(n: Int) -> Int = n * 2
 ```
 
 Fix: `fn double(n: Int) -> Int = n * 2`. Capitals begin types and enum

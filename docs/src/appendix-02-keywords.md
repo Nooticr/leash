@@ -1,3 +1,233 @@
 # B. Keywords
 
-*This page is being written.*
+This appendix lists the words of the Leash language. They come in three
+kinds:
+
+- **Reserved words** say something to the language wherever they stand.
+  They are never the name of a value, a function, a type or an agent.
+- **Words of one place** mean something only where a form expects them
+  (`to` in `limit … to 20`, `note` at the start of a step) and are plain
+  names anywhere else.
+- **Names the engine gives**, such as `today` and `result`, are values that
+  are there without being declared.
+
+Each word links to the chapter that explains it. The
+[Reference](appendix-01-reference.md#every-keyword) gives each its exact form.
+
+## Reserved words
+
+Do not use these as names. Today the compiler enforces this only for the
+built-in types (a `type Text { … }` is refused: `` `Text` is a type of the
+language ``). A `let`, an input, an `fn`, an `agent` or a `workflow` named
+`if` or `true` is accepted, and is then not read as you would expect: after
+`let true = 5`, `"{true}"` is still `"true"`. Treat every word below as
+taken.
+
+### Declarations
+
+| Word | What it does | Chapter |
+|---|---|---|
+| `workflow` | declares a workflow: inputs, a typed result, steps | [Declaring a workflow](ch04-01-declaring.md) |
+| `main` | the workflow started when none is named | [Hello, world!](ch01-02-hello-world.md) |
+| `task` | work done by an agent, with a typed result | [Tasks](ch06-01-tasks.md) |
+| `agent` | declares an agent; `agent:` names the one a workflow uses | [Declaring an agent](ch05-01-declaring.md) |
+| `type` | declares a record, or a choice of a few words | [Records](ch07-01-records.md) |
+| `enum` | declares a type that is one of several shapes | [Choices and `enum`](ch07-02-enums.md) |
+| `fn` | declares a pure function | [Functions](ch03-03-functions.md) |
+| `rule` | a named condition; in a policy, how far an agent acts alone | [`ensure`](ch06-02-ensure.md), [Autonomy rules](ch09-03-autonomy.md) |
+| `trait` | what several types can do | [Generics, traits and methods](ch07-04-traits.md) |
+| `impl` | the methods of a type | [Generics, traits and methods](ch07-04-traits.md) |
+| `self` | inside an `impl`, the value a method is asked of | [Generics, traits and methods](ch07-04-traits.md) |
+| `Self` | inside an `impl` or a `trait`, the type itself | [Generics, traits and methods](ch07-04-traits.md) |
+| `tools` | declares a tool server; a task's list of tools | [Declaring tools](ch08-01-declaring.md) |
+| `api` | declares tools that are plain HTTP requests | [Declaring tools](ch08-01-declaring.md) |
+| `handlers` | the application's own hooks, reached by POST | [Declaring tools](ch08-01-declaring.md) |
+| `signal` | declares something that can happen, with a type | [Signals](ch11-01-signals.md) |
+| `policy` | what holds for every run: approvals, gates, limits | [Approvals and gates](ch09-02-approvals.md) |
+| `team` | a goal, figures and targets shared by workflows | [Shared figures and team rules](ch11-04-figures.md) |
+| `test` | plays a run with scripted agents and people | [Tests](ch14-01-tests.md) |
+| `use` | declares roles, context values, the engine's tools | [Roles and `ask`](ch09-01-ask.md) |
+| `import` | brings in a file | [Files and modules](ch13-01-files.md) |
+| `public`, `private` | who may reach a declaration of a module | [Files and modules](ch13-01-files.md) |
+| `expose` | puts a workflow at a path of the server | [Serving](ch15-02-serving.md) |
+| `access` | who may start, watch and answer a workflow | [Roles and `ask`](ch09-01-ask.md) |
+
+### Steps
+
+| Word | What it does | Chapter |
+|---|---|---|
+| `let` | gives a value a name | [Values and `let`](ch03-01-values.md) |
+| `say` | a line for whoever follows the run | [The plan](ch04-02-the-plan.md) |
+| `call` | the engine calls a tool itself | [Declaring tools](ch08-01-declaring.md) |
+| `run` | plays another workflow and waits for it; in a test, the run to play | [Calling workflows](ch04-03-calling.md) |
+| `start` | begins a workflow beside what follows | [Calling workflows](ch04-03-calling.md) |
+| `await` | waits for a workflow begun with `start` | [Calling workflows](ch04-03-calling.md) |
+| `spawn` | begins a separate run and goes on | [Calling workflows](ch04-03-calling.md) |
+| `ask` | a question to a person | [Roles and `ask`](ch09-01-ask.md) |
+| `wait` | waits for a while, or for a signal | [Waiting](ch11-02-waiting.md) |
+| `emit` | says that a signal happened | [Signals](ch11-01-signals.md) |
+| `post` | sets or adds to a team metric | [Shared figures and team rules](ch11-04-figures.md) |
+| `fail` | stops the workflow, failed, with a reason | [`on fail`](ch10-01-on-fail.md) |
+| `ensure` | a condition a result must meet | [`ensure`](ch06-02-ensure.md) |
+| `return` | what the workflow hands back | [The plan](ch04-02-the-plan.md) |
+| `yield` | the value a block or a loop's round hands out | [Control flow](ch03-05-control-flow.md) |
+
+### Control flow
+
+| Word | What it does | Chapter |
+|---|---|---|
+| `if`, `else` | a branch, or one of two values | [Control flow](ch03-05-control-flow.md) |
+| `match` | chooses by pattern, as a step or a value | [`match` and patterns](ch07-03-match.md) |
+| `for`, `in` | a loop over a list | [Control flow](ch03-05-control-flow.md) |
+| `parallel` | steps side by side; `for … parallel N` | [Control flow](ch03-05-control-flow.md) |
+| `repeat`, `until` | a loop that ends on a condition | [Control flow](ch03-05-control-flow.md) |
+
+### Failures and hooks
+
+| Word | What it does | Chapter |
+|---|---|---|
+| `on` | begins a hook: `on fail`, `on error`, `on signal`, `on event`… | [`on fail`](ch10-01-on-fail.md) |
+| `notify` | tells a role, in a hook or `on fail` | [`on fail`](ch10-01-on-fail.md) |
+| `retry` | tries a failed task again | [`on fail`](ch10-01-on-fail.md) |
+| `abort` | stops the run, in `on fail` or an `ask`'s choices | [`on fail`](ch10-01-on-fail.md) |
+| `escalate` | `escalate to`: hands a failed task to another agent | [`on fail`](ch10-01-on-fail.md) |
+
+### Tasks and checks
+
+| Word | What it does | Chapter |
+|---|---|---|
+| `goal` | what a task asks; what a team works towards | [Tasks](ch06-01-tasks.md) |
+| `by` | the agent of one task; the key of a queue or a watch | [Tasks](ch06-01-tasks.md) |
+| `check` | inside `ensure`: the engine calls a tool to check | [`ensure`](ch06-02-ensure.md) |
+| `judge` | inside `ensure`: a model judges | [Judges](ch06-03-judges.md) |
+| `quorum` | how many judges, or how many people, must say yes | [Judges](ch06-03-judges.md), [Approvals and gates](ch09-02-approvals.md) |
+| `rubric` | named criteria, each judged on its own | [Judges](ch06-03-judges.md) |
+
+### Values and types
+
+| Word | What it is | Page |
+|---|---|---|
+| `none` | no value, for an optional type | [Optional values](std/optional.md) |
+| `true`, `false` | the two `Bool` values | [Bool](std/bool.md) |
+| `Text` | the type of texts | [Text](std/text.md) |
+| `Int` | the type of whole numbers | [Int and Float](std/numbers.md) |
+| `Bool` | the type of `true` and `false` | [Bool](std/bool.md) |
+| `List` | `List<T>`, the type of lists | [List](std/list.md) |
+| `Url`, `Audio`, `Image` | an address, a recording, a picture | [Approval and other built-in types](std/builtin-types.md) |
+| `Approval` | a person's yes, from an `ask` | [Approval and other built-in types](std/builtin-types.md#approval) |
+| `result` | in a test or an eval, what the run handed back | [Tests](ch14-01-tests.md) |
+| `not`, `and` | reserved, and not operators: write `!` and `&&` | [Operators](appendix-03-operators.md) |
+
+`Agent` is a built-in type too ([Approval and other built-in
+types](std/builtin-types.md#agent)), but it is not on the reserved list.
+
+## Words of one place
+
+These mean something where a form expects them, and are plain names
+anywhere else: a value may be called `note` or `limit`.
+
+### Workflows, tasks and agents
+
+| Word | Where, and what it does | Chapter |
+|---|---|---|
+| `agents` | a workflow's setting: several agents for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
+| `budget` | credits and time for one workflow | [Declaring a workflow](ch04-01-declaring.md) |
+| `system` | an agent's or a task's own instructions | [Declaring an agent](ch05-01-declaring.md) |
+| `from` | an agent that starts from another | [Variants, fallbacks and agent values](ch05-03-variants.md) |
+| `persona` | role, voice and language of an agent; the language is checked | [Declaring an agent](ch05-01-declaring.md) |
+| `rules`, `forbid`, `disclose` | house rules attached to an agent: what must not hold, words added to every text | [Declaring an agent](ch05-01-declaring.md) |
+| `skill`, `skills` | a folder with a SKILL.md, and the skills an agent may load | [Declaring an agent](ch05-01-declaring.md) |
+| `quarantined` | an agent that reads untrusted text and answers only in the program's words | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `reads` | what a task is given to read; a tool that only reads | [Tasks](ch06-01-tasks.md) |
+| `answer` | a task setting (`answer: [calc]`); in a test, a person's answer | [Tasks](ch06-01-tasks.md), [Tests](ch14-01-tests.md) |
+| `best` | `best of N`: candidates, and another agent picks one | [Best of N, lessons and learning](ch06-04-learning.md) |
+| `explore`, `pick` | a task that explores, and the step that picks | [Best of N, lessons and learning](ch06-04-learning.md) |
+| `learns`, `lessons`, `teaches` | what was refused before, kept and shown to a task | [Best of N, lessons and learning](ch06-04-learning.md) |
+| `sample` | a judge that looks at a share of the results | [Judges](ch06-03-judges.md) |
+| `with` | what a judge is shown besides the text | [Judges](ch06-03-judges.md) |
+| `cascade` | judges asked one after another | [Judges](ch06-03-judges.md) |
+| `isolated` | `for … isolated as`: a loop whose items fail alone | [Control flow](ch03-05-control-flow.md) |
+| `previous`, `round` | what a name was the round before; the round's number | [Control flow](ch03-05-control-flow.md) |
+
+### Tools and data
+
+| Word | Where, and what it does | Chapter |
+|---|---|---|
+| `tool` | a tool contract inside `tools` or `api` | [Declaring tools](ch08-01-declaring.md) |
+| `require` | a condition on a tool call's arguments | [Declaring tools](ch08-01-declaring.md) |
+| `fails` | in a tool contract: how a failure is classed | [Kinds of failure](ch10-02-kinds.md) |
+| `untrusted` | text written by someone outside the program | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `acts` | a tool that changes something | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `spotlight` | marks the text from outside in what a model reads | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+| `pii`, `secret` | after a type: it holds personal data, a secret | [Protecting data](ch08-03-data.md) |
+| `mask`, `allow`, `deny` | in a policy: what a model or tool may have of the data | [Protecting data](ch08-03-data.md) |
+| `egress` | in a policy: the hosts the engine may speak to | [Protecting data](ch08-03-data.md) |
+| `moderation`, `injection_scan` | where the engine's screens ask | [Untrusted text and acting tools](ch08-02-untrusted.md) |
+
+### People, policy and approvals
+
+| Word | Where, and what it does | Chapter |
+|---|---|---|
+| `label`, `show` | the question an `ask` puts, and what it shows | [Roles and `ask`](ch09-01-ask.md) |
+| `provide` | in an `ask` or `on fail`: a person supplies the value | [Roles and `ask`](ch09-01-ask.md) |
+| `timeout`, `then` | how long an `ask` or a wait lasts, and what happens after | [Roles and `ask`](ch09-01-ask.md) |
+| `approve`, `reject` | in a policy: a person says yes to each call; in a test, the answers | [Approvals and gates](ch09-02-approvals.md) |
+| `gate` | a condition every matching tool call must meet | [Approvals and gates](ch09-02-approvals.md) |
+| `limit`, `to`, `per`, `total` | a ceiling on calls, money, tokens or rounds, by window or key | [Approvals and gates](ch09-02-approvals.md) |
+| `starter` | `not starter`: the person who started the run may not approve | [Approvals and gates](ch09-02-approvals.md) |
+| `keep`, `redact`, `after` | how long journals and notes are kept; what is scrubbed | [Approvals and gates](ch09-02-approvals.md) |
+| `autonomy` | `auto`, `notify` or `ask` before a task runs | [Autonomy rules](ch09-03-autonomy.md) |
+| `auto` | acts alone | [Autonomy rules](ch09-03-autonomy.md) |
+| `never`, `always`, `may change`, `propose rule`, `because`, `when` | rules the owner can adjust, and proposals to change them | [Autonomy rules](ch09-03-autonomy.md) |
+| `before`, `after` | hooks played before or after each task | [`on fail`](ch10-01-on-fail.md) |
+| `backoff` | in `on fail`: wait before each retry, doubled | [`on fail`](ch10-01-on-fail.md) |
+
+### Teams, signals and work over time
+
+| Word | Where, and what it does | Chapter |
+|---|---|---|
+| `where` | `wait for signal … where`: only signals that match | [Waiting](ch11-02-waiting.md) |
+| `follow`, `every` | calls a tool again and again until a condition holds | [Waiting](ch11-02-waiting.md) |
+| `watch`, `changed` | looks at a tool on a clock and emits what is new | [Watchers and follow-ups](ch11-03-watchers.md) |
+| `schedule` | begins a workflow on a clock | [Watchers and follow-ups](ch11-03-watchers.md) |
+| `gather`, `skip` | on a signal: wait and take several at once; pass some over | [Signals](ch11-01-signals.md) |
+| `metric`, `target` | a figure the team reads and moves | [Shared figures and team rules](ch11-04-figures.md) |
+| `workspace` | several programs that work as one organisation | [Workspaces and the organisation](ch13-02-workspaces.md) |
+| `memory`, `remembers` | what the program remembers of each subject | [Memory and sessions](ch12-01-memory.md) |
+| `session` | the last turns of each conversation | [Memory and sessions](ch12-01-memory.md) |
+| `knowledge`, `knows` | text the program holds, found before a model is asked | [Knowledge](ch12-02-knowledge.md) |
+| `notes`, `note`, `anyway` | values kept between runs, and a write over another run's | [Notes and carried work](ch12-03-notes.md) |
+| `queue`, `add`, `defer`, `close`, `ready` | work carried between runs | [Notes and carried work](ch12-03-notes.md) |
+| `tenant`, `quota` | the client businesses one program serves | [Tenants](ch15-04-tenants.md) |
+
+### Tests and evals
+
+| Word | Where, and what it does | Chapter |
+|---|---|---|
+| `expect` | what a test checks at the end | [Tests](ch14-01-tests.md) |
+| `returns` | what a scripted task, tool or judge answers | [Tests](ch14-01-tests.md) |
+| `given` | a context value, metric or note as the run begins | [Tests](ch14-01-tests.md) |
+| `later` | time goes by in a test | [Tests](ch14-01-tests.md) |
+| `cancel` | the run is told to stop | [Tests](ch14-01-tests.md) |
+| `eval`, `cases`, `times`, `against` | measures how often real models get it right | [Evals](ch14-02-evals.md) |
+
+## Names the engine gives
+
+These are values, not keywords: they are there without being declared, in
+the places listed.
+
+| Name | Is | Where |
+|---|---|---|
+| `today` | the day the run began, `YYYY-MM-DD` | anywhere in a workflow ([Time and durations](std/time.md#the-day-the-run-began-today-and-started)) |
+| `started` | the moment the run began | anywhere in a workflow |
+| `round` | the round of a `repeat`, from 1 | inside a `repeat` |
+| `result` | what the run handed back | in a test's `expect`, an eval |
+| `case` | the case being played | in an eval |
+| `worked_out` | what a task's tools answered | in a task's checks |
+| `failure`, `source`, `failed_tool`, `failure_status`, `failure_reason` | what failed, and why | in an `on fail` message ([Kinds of failure](ch10-02-kinds.md)) |
+| `tenant` | the profile of the client business the run is for | in a program that declares tenants |
+
+The functions of the language (`range`, `min`, `max`, `json_at`…) are not
+keywords either; they are listed in [Built-in functions](std/functions.md).
+`range`, `min` and `max` cannot be the name of an `fn`; the others give way
+to a program's own `fn` of the same name.

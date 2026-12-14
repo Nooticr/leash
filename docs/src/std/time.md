@@ -1,3 +1,205 @@
 # Time and durations
 
-*This page is being written.*
+A workflow deals with time in two ways. It reads and computes **dates**: an
+invoice is due thirty days after it was sent, a reply is late, a report
+covers last week. And it **waits**: three days for a customer's reply,
+forty-eight hours for an approval, an hour before trying a tool again. Leash
+keeps the two apart. A date is a value, written as a text. A duration is not
+a value at all: it is part of the steps and settings that wait.
+
+There is no `Time`, `Date` or `Duration` type, and no clock a program can
+read in the middle of a run. This page explains why, and what to use.
+
+## Dates are texts written YYYY-MM-DD
+
+A date is a `Text` in the form `YYYY-MM-DD`: `"2027-03-30"`. That form reads
+the same in every country, is what JSON and most APIs exchange, and is what a
+model hands in when its result type says so. The methods that work on dates
+take and give texts of that form:
+
+| Method or function | Gives |
+|---|---|
+| [`d.is_date`](text.md#is_dateself---bool) | whether `d` is a real date written `YYYY-MM-DD` |
+| [`t.to_date`](text.md#to_dateself---text), [`date_in(t)`](functions.md#date_intext-text---text) | the first date a text writes, however written, as `YYYY-MM-DD`, or `none` |
+| [`d.add_days(n)`](text.md#add_daysself-days-int---text), [`add_days(d, n)`](functions.md#add_daysdate-text-days-int---text) | the date `n` days later (earlier, below zero) |
+| [`a.days_until(b)`](text.md#days_untilself-other-text---int), [`days_between(a, b)`](functions.md#days_betweenfrom-text-to-text---int) | the days from `a` to `b`, below zero when `b` comes first |
+| [`d.weekday`](text.md#weekdayself---text), [`weekday(d)`](functions.md#weekdaydate-text---text) | `"Monday"` … `"Sunday"` |
+
+The calendar is the Gregorian one, leap years included, for any year.
+
+```leash
+fn due(sent: Text, terms_days: Int) -> Text {
+  sent.add_days(terms_days)
+}
+
+fn days_late(sent: Text, terms_days: Int, paid: Text) -> Int {
+  due(sent, terms_days).days_until(paid).max(0)
+}
+
+main(email: Text = "Invoice sent on 28 February 2027, payment within 30 days.") {
+  let sent = email.to_date ?? today
+  say "due {due(sent, 30)}, a {due(sent, 30).weekday()}"
+}
+
+test "due dates cross months" {
+  run main()
+  expect due("2027-02-28", 30) == "2027-03-30"
+  expect days_late("2027-02-28", 30, "2027-04-05") == 6
+  expect days_late("2027-02-28", 30, "2027-03-01") == 0
+}
+```
+
+```bash
+$ leash run . --quiet yes
+due 2027-03-30, a Tuesday
+```
+
+### Comparing dates
+
+Texts cannot be ordered with `<` or `>`: only numbers can. To ask whether
+one date comes before another, count the days between them:
+`a.days_until(b) > 0` is "`a` comes before `b`". Two dates are the same day
+when they are `==`.
+
+```leash
+fn before(a: Text, b: Text) -> Bool {
+  a.days_until(b) > 0
+}
+
+main {
+  say "{before("2027-03-30", "2027-04-05")}"
+}
+
+test "a date before another" {
+  run main()
+  expect before("2027-03-30", "2027-04-05")
+  expect !before("2027-04-05", "2027-03-30")
+  expect !before("2027-04-05", "2027-04-05")
+}
+```
+
+```leash,fails
+main(a: Text = "2027-03-30", b: Text = "2027-04-05") {
+  let first = a < b
+  say "{first}"
+}
+```
+
+```text
+main.leash:2: the left of `<` is a Text, where an Int is expected
+```
+
+### Dates that are not dates
+
+`add_days`, `days_until`, `weekday` and their functions stop the run when a
+date is not written `YYYY-MM-DD` or does not exist (`"2027-02-30"`), with
+`` `add_days`: "2027-02-30" is not a date written YYYY-MM-DD ``. Check a date
+from outside with `is_date` first, or read it with `to_date`, which gives
+`none` instead of stopping. One exception: `weekday` written without
+brackets (`d.weekday`) gives `none` for a text that is not a date; write
+`d.weekday()` where that must not pass unseen.
+
+## The day the run began: `today` and `started`
+
+Two names are always there:
+
+- `today` is the day the run began, `YYYY-MM-DD`, in UTC.
+- `started` is the moment it began, `YYYY-MM-DDTHH:MM:SSZ`, in UTC.
+
+Both are read from the first line of the run's journal, so they are the
+same every time the run is played or resumed, on whichever machine and
+whichever day. That is what makes a run replayable; it also means `today`
+does **not** move while a run waits. A run that began on Monday and waited
+three days still reads Monday's date. To work with the day a step is reached,
+start the work that needs it as a new run (with `spawn`, a `schedule`, or a
+signal) after the wait.
+
+`started` is not a date written `YYYY-MM-DD`: `started.to_date` is `none`.
+Use `today` for the day.
+
+```leash
+workflow stamp() -> Bool {
+  say "began on {today}, a {today.weekday()}, at {started}"
+  return today.is_date && started.starts_with(today) && started.len == 20
+}
+
+test "today is a date, started a moment" {
+  run stamp()
+  expect result == true
+}
+```
+
+There is no clock to read in the middle of a run, and no time zone but UTC.
+A time of day that matters to a business (opening hours, a cut-off) is an
+input, a context value, or something a tool answers.
+
+## Durations
+
+A duration is a whole number and a unit, written together:
+
+| Written | Means |
+|---|---|
+| `30s` | thirty seconds |
+| `10m` | ten minutes |
+| `48h` | forty-eight hours |
+| `3d` | three days |
+
+There is no `w` for weeks or `ms` for milliseconds: a week is `7d`. A
+duration is not a value. It cannot be named with `let`, added, or passed to a
+function:
+
+```leash,fails
+main {
+  let delay = 5m
+  say "{delay}"
+}
+```
+
+```text
+main.leash:2: expected a value, found 5m
+```
+
+It is written where a step or a setting waits or keeps something:
+
+| Where | Example | Chapter |
+|---|---|---|
+| `wait` | `wait 3d` | [Waiting](../ch11-02-waiting.md) |
+| `wait for signal … timeout` | `wait for signal replied timeout 3d -> r` | [Waiting](../ch11-02-waiting.md) |
+| an `ask`'s `timeout` | `timeout 48h then notify admin "…"` | [Roles and `ask`](../ch09-01-ask.md) |
+| `follow … every … for` | `every 30m for 2d` | [Waiting](../ch11-02-waiting.md) |
+| `on fail` | `retry 3 backoff 2s`, `wait 1h` | [`on fail`](../ch10-01-on-fail.md) |
+| `schedule every`, `watch … every` | `schedule every 6h as owner` | [Watchers and follow-ups](../ch11-03-watchers.md) |
+| `on signal … gather` | `gather 2m` | [Signals](../ch11-01-signals.md) |
+| `defer … for` | `defer q item for 1d` | [Notes and carried work](../ch12-03-notes.md) |
+| a workflow's `budget` | `budget { credits: 20  time: 10m }` | [Declaring a workflow](../ch04-01-declaring.md) |
+| a tool's or remote agent's `timeout:` | `timeout: 30s` | [Declaring tools](../ch08-01-declaring.md) |
+| a policy's `approve … timeout`, `limit … per`, `keep`, `redact … after` | `keep journals 90d` | [Approvals and gates](../ch09-02-approvals.md) |
+| a test's `later` | `later 3d` | [Tests](../ch14-01-tests.md) |
+
+A waiting run costs nothing: the engine writes down where it stopped and
+comes back when the time is up, whether the process was restarted or not.
+In a test, `later <duration>` makes the time pass at once.
+
+```leash
+use roles { owner }
+
+workflow remind(due: Text) -> Text {
+  wait 3d
+  let late = due.days_until(today) > 0
+  return if late { "late" } else { "on time" }
+}
+
+test "three days go by in a test at once" {
+  run remind(due: "2000-01-01") as owner
+  later 3d
+  expect done
+  expect result == "late"
+}
+```
+
+## See also
+
+- [Text: dates written in a text](text.md#dates-written-in-a-text) for each
+  date method in detail.
+- [Built-in functions](functions.md#dates) for the same as functions.
+- [Waiting](../ch11-02-waiting.md) for runs that wait days.
