@@ -1,0 +1,72 @@
+# The site: https://nooticr.github.io/leash
+#
+#   /              the landing page (site/index.html)
+#   /docs/         the book (docs/, built with mdBook)
+#   /install.sh    the installers, served as they are in the repository
+#   /install.ps1
+#
+# Settings -> Pages -> Source must be "GitHub Actions".
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  MDBOOK_VERSION: "0.4.52"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+
+      - name: Install mdBook
+        run: |
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # The book quotes the specification; this takes it from SPEC.md as it is now.
+      - name: Fill the book from SPEC.md
+        run: python3 docs/sync-spec.py
+
+      - name: Build the book
+        run: mdbook build docs
+
+      - name: Check its links
+        run: python3 docs/check-links.py docs/book .
+
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/docs
+          cp -r site/. _site/
+          cp -r docs/book/. _site/docs/
+          cp install.sh install.ps1 _site/
+          touch _site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

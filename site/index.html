@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- A placeholder landing page: the final design is chosen separately. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leash: a programming language for agent workflows</title>
+<meta name="description" content="Leash is a programming language for agent workflows. The engine holds the order of the work and decides when a task is done. The agent never does.">
+<link rel="icon" href="logo.png">
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 18px/1.55 system-ui, sans-serif; max-width: 42rem; margin: 0 auto; padding: 3rem 1.25rem; }
+  img { width: 96px; height: 96px; }
+  h1 { margin: .5rem 0 0; font-size: 2.4rem; }
+  p.tag { margin-top: .25rem; font-size: 1.15rem; }
+  pre { padding: 1rem; overflow-x: auto; border: 1px solid; border-radius: 6px; font-size: .85rem; }
+  nav a { margin-right: 1.25rem; }
+  footer { margin-top: 3rem; font-size: .85rem; opacity: .75; }
+</style>
+</head>
+<body>
+<main>
+  <img src="logo.png" alt="Leash logo">
+  <h1>Leash</h1>
+  <p class="tag">A programming language for agent workflows. The engine holds the order of the work and decides when a task is done. The agent never does.</p>
+
+  <h2>Install</h2>
+  <p>Linux and macOS:</p>
+  <pre>curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh</pre>
+  <p>Windows (PowerShell):</p>
+  <pre>irm https://nooticr.github.io/leash/install.ps1 | iex</pre>
+
+  <nav>
+    <a href="docs/">Documentation</a>
+    <a href="docs/first-workflow.html">A first workflow</a>
+    <a href="https://github.com/nooticr/leash">GitHub</a>
+  </nav>
+
+  <footer>Licensed under Apache-2.0 or MIT, at your option.</footer>
+</main>
+</body>
+</html>
