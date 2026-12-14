@@ -27,7 +27,7 @@ const USAGE: &str = "leash: a workflow language for agents
   leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
   leash new    --workspace <dir>         an organization to start from: a workspace of two members
                                          that talk by a signal, with their tests
-  leash org    <workspace> [--format text|mermaid|json]
+  leash org    <workspace> [--format text|mermaid|json] [--transport URL]
                                          how the whole organization works: its members, their agents
                                          and roles, the signals between them, schedules, questions to
                                          people and the rules the owner may adjust
@@ -78,6 +78,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
+               [--transport nats://host:4222]
+                                         a member of a workspace served alone, on a machine of its own:
+                                         the signals it says are published from its journals to NATS
+                                         JetStream and the ones it hears are taken from there, each
+                                         once in effect (`LEASH_TRANSPORT` says the same)
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -110,10 +115,11 @@ const USAGE: &str = "leash: a workflow language for agents
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
-  leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
+  leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR] [--transport URL]
                                          say from outside that something happened: it begins what
                                          listens and wakes the runs waiting for it (given a workspace,
-                                         in every member that listens)
+                                         in every member that listens; with --transport, published
+                                         to the log for members on other machines)
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
@@ -541,15 +547,84 @@ fn load_workspace(path: &str) -> Result<leash::workspace::Workspace, String> {
     })
 }
 
+/// The transport the command line names, if any: `--transport`, or the
+/// variable `LEASH_TRANSPORT` (which keeps a password out of the process list).
+fn transport_of(
+    flags: &HashMap<String, String>,
+) -> Result<Option<std::sync::Arc<dyn leash::transport::Transport>>, String> {
+    let spec = flags
+        .get("transport")
+        .cloned()
+        .or_else(|| std::env::var("LEASH_TRANSPORT").ok().filter(|v| !v.is_empty()));
+    spec.map(|s| leash::transport::open(&s)).transpose()
+}
+
+/// Which members are up, as they say it over the transport: one line each.
+fn presence_lines(
+    t: &dyn leash::transport::Transport,
+    ws: &leash::workspace::Workspace,
+) -> Result<(Vec<String>, Vec<serde_json::Value>), String> {
+    let names: Vec<String> = ws
+        .members
+        .iter()
+        .filter(|m| !m.is_library())
+        .map(|m| m.name.clone())
+        .collect();
+    let up = t.presence(ws.name(), &names)?;
+    let mut lines = vec![];
+    let mut json = vec![];
+    for n in &names {
+        match up.iter().find(|p| &p.member == n) {
+            Some(p) => {
+                let i = &p.info;
+                lines.push(format!(
+                    "  {n:<12} up    leash {}  plan {}  {}  pid {}",
+                    i["version"].as_str().unwrap_or("?"),
+                    i["plan"].as_str().map(|p| &p[..12.min(p.len())]).unwrap_or("?"),
+                    i["host"].as_str().filter(|h| !h.is_empty()).unwrap_or("-"),
+                    i["pid"]
+                ));
+                json.push(serde_json::json!({"member": n, "up": true, "info": i}));
+            }
+            None => {
+                lines.push(format!("  {n:<12} down"));
+                json.push(serde_json::json!({"member": n, "up": false}));
+            }
+        }
+    }
+    Ok((lines, json))
+}
+
 fn cmd_org(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let ws = load_workspace(path)?;
+    let presence = match transport_of(flags)? {
+        Some(t) => {
+            let (lines, json) = presence_lines(t.as_ref(), &ws)?;
+            Some((t.describe(), lines, json))
+        }
+        None => None,
+    };
     match flags.get("format").map(String::as_str).unwrap_or("text") {
-        "text" => print!("{}", leash::org::text(&ws)),
+        "text" => {
+            print!("{}", leash::org::text(&ws));
+            if let Some((at, lines, _)) = &presence {
+                println!("\nmembers up, over {at}:");
+                for l in lines {
+                    println!("{l}");
+                }
+            }
+        }
         "mermaid" => print!("{}", leash::org::mermaid(&ws)),
-        "json" => println!(
-            "{}",
-            serde_json::to_string_pretty(&leash::org::json(&ws)).unwrap_or_default()
-        ),
+        "json" => {
+            let mut org = leash::org::json(&ws);
+            if let Some((at, _, json)) = presence {
+                org["presence"] = serde_json::json!({"transport": at, "members": json});
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&org).unwrap_or_default()
+            )
+        }
         other => {
             return Err(format!(
                 "--format takes `text`, `mermaid` or `json`, not `{other}`"
@@ -1267,6 +1342,31 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
             return Err(format!(
                 "role `{by}` is not one of the roles of a member that hears `{signal}`"
             ));
+        }
+        // Over a transport the members may be anywhere: the signal goes to the
+        // log, held to the type the first member that hears it declares, and
+        // each takes it from there under the one id.
+        if let Some(t) = transport_of(flags)? {
+            let first = hearers[0];
+            leash::inbox::signal_for(&first.program.file, signal, &value, &id, by, 0)?;
+            t.prepare(ws.name())?;
+            let id = format!("outside:{id}");
+            let env = leash::transport::Envelope {
+                id: id.clone(),
+                signal: signal.to_string(),
+                value: value.clone(),
+                at: leash::inbox::now_ms(),
+                member: "outside".into(),
+                run: by.clone(),
+                step: "emit".into(),
+            };
+            t.publish(&leash::transport::subject_of(ws.name(), signal), &id, &env.to_bytes())?;
+            println!(
+                "signal {signal} ({id}) published to {}; the members that hear it ({}) take it from there",
+                t.describe(),
+                hearers.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")
+            );
+            return Ok(0);
         }
         for m in hearers {
             println!("{}:", m.name);
@@ -3703,7 +3803,7 @@ fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i3
     let stream = flags
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
-    leash::serve::serve_workspace(ws, runs, &format!("{host}:{port}"), stream)?;
+    leash::serve::serve_workspace_over(ws, runs, &format!("{host}:{port}"), stream, transport_of(flags)?)?;
     Ok(0)
 }
 
@@ -3730,6 +3830,24 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     let stream = flags
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    // A member in a process of its own talks to the others over a transport.
+    if let Some(transport) = transport_of(flags)? {
+        let (workspace, member) = leash::workspace::membership(path)?.ok_or_else(|| {
+            format!("--transport is for a member of a workspace, and {path} is listed by none (a `workspace.leash` above it lists its members)")
+        })?;
+        leash::serve::serve_member(
+            program,
+            runs,
+            &format!("{host}:{port}"),
+            stream,
+            &member,
+            leash::serve::Remote {
+                transport,
+                workspace,
+            },
+        )?;
+        return Ok(0);
+    }
     leash::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream)?;
     Ok(0)
 }

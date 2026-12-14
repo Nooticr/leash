@@ -3506,7 +3506,10 @@ emit <signal>(<value>)
 first input, and every run waiting for that signal whose `where` fits takes
 it. The one that emits does not know who listens and does not wait. The
 value is checked against the signal's type. A ring of signals that would
-emit itself again is refused.
+emit itself again is refused. Between the members of a workspace that run on
+different machines the signal goes through a transport chosen at deployment
+(`leash serve <member> --transport nats://host:4222`); the program does not
+change.
 
 **Example.**
 

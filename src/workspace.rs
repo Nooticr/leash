@@ -169,6 +169,15 @@ fn around(root: &Path) -> Result<Option<(Layout, String)>, String> {
     Ok(None)
 }
 
+/// The workspace a program folder is a member of, and the name it goes by
+/// there: what a member served alone needs to know to talk to the others.
+pub fn membership(path: &str) -> Result<Option<(String, String)>, String> {
+    let root = Path::new(path)
+        .canonicalize()
+        .map_err(|e| format!("{path}: {e}"))?;
+    Ok(around(&root)?.map(|(layout, me)| (layout.decl.name, me)))
+}
+
 /// Where the members a program may `use` are.
 struct Where {
     workspace: String,

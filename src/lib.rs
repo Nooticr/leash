@@ -69,6 +69,8 @@ pub mod testing;
 pub mod tools;
 pub mod tools_lock;
 pub mod trace;
+pub mod transport;
+pub mod nats;
 pub mod travel;
 pub mod types;
 pub mod unchecked;

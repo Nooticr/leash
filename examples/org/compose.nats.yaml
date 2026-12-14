@@ -1,0 +1,55 @@
+# The shop as three processes, one for each employee, talking through NATS
+# JetStream: what each says leaves its journal for the stream, what each hears
+# is taken from it, once in effect. Nothing in the programs changes.
+#
+#   docker build -t leash .                       # the engine, from the repository root
+#   docker compose -f examples/org/compose.nats.yaml up
+#   docker compose -f examples/org/compose.nats.yaml run --rm care \
+#       emit /org order_placed --as support --transport nats://nats:4222 \
+#       --value '{"id":"o-1","customer":{"name":"Ann","email":"ann@example.com"},"cents":4200}'
+#   docker compose -f examples/org/compose.nats.yaml run --rm care org /org --transport nats://nats:4222
+#
+# Each member keeps its own folder of runs (a volume): a run lives in the
+# member's folder, which has to survive a restart. Members hold `ANTHROPIC_API_KEY`
+# and the payments address as they would served alone. NATS has no TLS or
+# credentials here: keep it on this private network.
+
+x-member: &member
+  image: leash
+  environment:
+    LEASH_TOKEN: ${LEASH_TOKEN:?set a token the server's own routes ask for}
+    LEASH_TRANSPORT: nats://nats:4222
+    ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    PAYMENTS_URL: ${PAYMENTS_URL:-}
+  depends_on: [nats]
+  restart: unless-stopped
+
+services:
+  nats:
+    image: nats:2-alpine
+    command: ["-js", "-sd", "/data"]        # JetStream, kept on a volume
+    volumes: ["nats:/data"]
+
+  care:
+    <<: *member
+    command: ["serve", "/org/employees/care", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
+    volumes: ["./:/org:ro", "care:/runs"]
+    ports: ["7701:7700"]
+
+  finance:
+    <<: *member
+    command: ["serve", "/org/employees/finance", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
+    volumes: ["./:/org:ro", "finance:/runs"]
+    ports: ["7702:7700"]
+
+  shipping:
+    <<: *member
+    command: ["serve", "/org/employees/shipping", "--host", "0.0.0.0", "--port", "7700", "--runs", "/runs"]
+    volumes: ["./:/org:ro", "shipping:/runs"]
+    ports: ["7703:7700"]
+
+volumes:
+  nats:
+  care:
+  finance:
+  shipping:

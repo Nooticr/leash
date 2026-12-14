@@ -29,7 +29,7 @@ leash: a workflow language for agents
   leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
   leash new    --workspace <dir>         an organization to start from: a workspace of two members
                                          that talk by a signal, with their tests
-  leash org    <workspace> [--format text|mermaid|json]
+  leash org    <workspace> [--format text|mermaid|json] [--transport URL]
                                          how the whole organization works: its members, their agents
                                          and roles, the signals between them, schedules, questions to
                                          people and the rules the owner may adjust
@@ -80,6 +80,11 @@ leash: a workflow language for agents
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
+               [--transport nats://host:4222]
+                                         a member of a workspace served alone, on a machine of its own:
+                                         the signals it says are published from its journals to NATS
+                                         JetStream and the ones it hears are taken from there, each
+                                         once in effect (`LEASH_TRANSPORT` says the same)
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -113,10 +118,11 @@ leash: a workflow language for agents
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
-  leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
+  leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR] [--transport URL]
                                          say from outside that something happened: it begins what
                                          listens and wakes the runs waiting for it (given a workspace,
-                                         in every member that listens)
+                                         in every member that listens; with --transport, published
+                                         to the log for members on other machines)
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
@@ -146,6 +152,7 @@ over both.
 <program> is a .leash file, or a directory holding a main.leash. `check`, `test`, `org`,
 `serve` and `emit` also take a workspace: a directory holding a workspace.leash, whose
 members are programs; `serve` runs them all in one process, each with its own folder of runs.
+`serve <member> --transport nats://host:4222` runs one member alone, its signals going through NATS.
 Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 ```
 
@@ -170,10 +177,10 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
 | `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
-| `leash serve <program-or-workspace>` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |
+| `leash serve <program-or-workspace> [--transport URL]` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |
 | `leash schedule <program>` | when each schedule fires next |
 | `leash team <program>` | the team's goal and figures |
-| `leash emit <program> <signal> --as <role>` | a signal from outside |
+| `leash emit <program-or-workspace> <signal> --as <role> [--transport URL]` | a signal from outside (with a transport, published to the log for members on other machines) |
 | `leash new --workspace <dir>` | an organization to start from: a workspace of two members that talk by a signal, with their tests |
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents and roles, the signals between them, schedules, questions to people, adjustable rules |
 | `leash migrate <program> <journal> [--as ROLE] [--dry-run yes]` | carries a parked run over to the program as it is now, when what it waits for is in it and compatible (a run otherwise finishes on the version it began on, kept beside its journal) |

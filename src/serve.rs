@@ -16,6 +16,7 @@
 
 use crate::ast::{Expose, Workflow};
 use crate::endpoint::{self, Incoming};
+use crate::transport::{self, Transport};
 use crate::{Engine, Outcome, Program};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -64,6 +65,31 @@ struct Server {
     /// The signals this program has a workflow that begins on, or a run that
     /// waits for: what another member's emit is worth handing over for.
     hears: HashSet<String>,
+    /// Over a transport, signals between members cross machines: what this
+    /// member says is published from its journals, and what it hears is taken
+    /// from durable consumers. None: members of one process hand signals over
+    /// by a call.
+    remote: Option<RemoteState>,
+}
+
+/// What a member that talks over a transport holds.
+struct RemoteState {
+    transport: Arc<dyn Transport>,
+    workspace: String,
+    records: crate::transport::Records,
+    /// Told when a run has said a signal, so that it is published at once and
+    /// not at the next look.
+    publish_now: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    /// How many signals each consumer has taken, for the member's account.
+    taken: AtomicU64,
+}
+
+/// A workspace's transport: where signals between members go when the members
+/// do not share a process.
+#[derive(Clone)]
+pub struct Remote {
+    pub transport: Arc<dyn Transport>,
+    pub workspace: String,
 }
 
 /// The program a run is played on: the newest, which the server holds, or
@@ -145,11 +171,57 @@ pub fn serve_streaming(
         loopback,
         String::new(),
         Arc::new(std::sync::OnceLock::new()),
+        None,
     )?;
     println!(
         "leash: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
         server.program.file.workflows.len(),
         &server.program.plan[..12],
+        if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
+            ""
+        } else {
+            "  (no LEASH_TOKEN: open to anyone who can reach it)"
+        }
+    );
+    start_member(&server, addr);
+    for stream in listener.incoming().flatten() {
+        let server = server.clone();
+        std::thread::spawn(move || {
+            let _ = handle(&server, stream);
+        });
+    }
+    Ok(())
+}
+
+/// One member of a workspace, served alone, in a process of its own (a
+/// machine, a container): what it says reaches the others through the
+/// transport, and what they say reaches it the same way. Its runs, journals,
+/// inbox and board are what they are for a program served alone.
+pub fn serve_member(
+    program: Program,
+    runs: &str,
+    addr: &str,
+    stream: bool,
+    member: &str,
+    remote: Remote,
+) -> Result<(), String> {
+    let (token, loopback) = guard(addr, &[&program])?;
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let server = build(
+        program,
+        runs,
+        stream,
+        token,
+        loopback,
+        member.to_string(),
+        Arc::new(std::sync::OnceLock::new()),
+        Some(remote),
+    )?;
+    println!(
+        "leash: serving member `{member}` of workspace {} on http://{addr}  plan {}  runs in {runs}  signals over {}{}",
+        server.remote.as_ref().map(|r| r.workspace.as_str()).unwrap_or(""),
+        &server.program.plan[..12],
+        server.remote.as_ref().map(|r| r.transport.describe()).unwrap_or_default(),
         if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
             ""
         } else {
@@ -180,6 +252,18 @@ pub fn serve_workspace(
     addr: &str,
     stream: bool,
 ) -> Result<(), String> {
+    serve_workspace_over(ws, runs, addr, stream, None)
+}
+
+/// The same, with the members talking through a transport and not by a call
+/// (every member still in this process: to try the way several would talk).
+pub fn serve_workspace_over(
+    ws: crate::workspace::Workspace,
+    runs: &str,
+    addr: &str,
+    stream: bool,
+    transport: Option<Arc<dyn Transport>>,
+) -> Result<(), String> {
     let (token, loopback) = {
         let programs: Vec<&Program> = ws.members.iter().map(|m| &m.program).collect();
         guard(addr, &programs)?
@@ -202,6 +286,10 @@ pub fn serve_workspace(
             loopback,
             m.name.clone(),
             peers.clone(),
+            transport.as_ref().map(|t| Remote {
+                transport: t.clone(),
+                workspace: name.clone(),
+            }),
         )?;
         built.push((m.name, server));
     }
@@ -416,6 +504,7 @@ fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), St
 
 /// One program, ready to be served: its endpoints' keys read, its folder of
 /// runs made.
+#[allow(clippy::too_many_arguments)]
 fn build(
     program: Program,
     runs: &str,
@@ -424,6 +513,7 @@ fn build(
     loopback: bool,
     me: String,
     peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+    remote: Option<Remote>,
 ) -> Result<Arc<Server>, String> {
     crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     // An endpoint's key is read once, here: a server that cannot check its
@@ -466,6 +556,13 @@ fn build(
         me,
         peers,
         hears,
+        remote: remote.map(|r| RemoteState {
+            transport: r.transport,
+            workspace: r.workspace,
+            records: transport::Records::open(std::path::Path::new(runs)),
+            publish_now: Mutex::new(None),
+            taken: AtomicU64::new(0),
+        }),
     }))
 }
 
@@ -482,7 +579,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         println!(
             "leash: {tag}`{}` is exposed at http://{addr}{}{} as {}{}",
             w.name,
-            if server.me.is_empty() {
+            if server.me.is_empty() || server.peers.get().is_none() {
                 String::new()
             } else {
                 format!("/members/{}", server.me)
@@ -502,6 +599,9 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         );
     }
     resume_unfinished(server);
+    if server.remote.is_some() {
+        start_remote(server);
+    }
     // Runs that go on under an earlier version of the program: said once.
     for row in crate::versions::list(
         std::path::Path::new(&server.runs),
@@ -1063,6 +1163,25 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, req: Request) -> std:
             }
             respond(&stream, 200, &json!({"schedules": list}))
         }
+        // Over a transport: where it stands (`leash org --transport` reads who is up).
+        ("GET", ["transport"]) => match &server.remote {
+            None => respond(
+                &stream,
+                200,
+                &json!({"transport": null, "note": "this member hands signals over in its own process"}),
+            ),
+            Some(r) => respond(
+                &stream,
+                200,
+                &json!({
+                    "transport": r.transport.describe(), "workspace": r.workspace,
+                    "member": server.me, "version": transport::VERSION,
+                    "published": r.records.published(), "taken": r.taken.load(Ordering::SeqCst),
+                    "dead_letters": r.records.dead(),
+                    "hears": heard(&server.program).into_iter().map(|(s, how)| json!({"signal": s, "how": how})).collect::<Vec<_>>(),
+                }),
+            ),
+        },
         ("GET", ["workflows"]) => {
             let list: Vec<Value> = server
                 .program
@@ -1693,6 +1812,11 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     })
                     // What this run emits wakes the runs that wait for it.
                     .on_signal(move |sig| {
+                        if let Some(r) = &told.remote {
+                            if let Some(tx) = r.publish_now.lock().unwrap().as_ref() {
+                                let _ = tx.send(());
+                            }
+                        }
                         for p in crate::inbox::waiting_for(std::path::Path::new(&told.runs), sig) {
                             if let Some(run) = p.file_stem().and_then(|s| s.to_str()) {
                                 spawn_run(&told, run.to_string(), None);
@@ -1737,6 +1861,10 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
 /// journal.
 fn hand_over(server: &Arc<Server>, sig: &crate::inbox::Signal) -> Result<Vec<Value>, String> {
     let mut out = vec![];
+    // Over a transport the signal is published from the journal, later.
+    if server.remote.is_some() {
+        return Ok(out);
+    }
     let Some(peers) = server.peers.get() else {
         return Ok(out);
     };
@@ -1749,42 +1877,242 @@ fn hand_over(server: &Arc<Server>, sig: &crate::inbox::Signal) -> Result<Vec<Val
         if *name == server.me || !other.hears.contains(&sig.name) {
             continue;
         }
-        let id = format!("{}:{}", server.me, sig.id);
-        let got = crate::receive_signal_at(
-            &other.program,
-            std::path::Path::new(&other.runs),
+        out.extend(deliver(
+            other,
+            &server.me,
             &sig.name,
             &sig.value,
-            &format!("{}:{}", server.me, sig.by),
-            Some(&id),
+            &format!("{}:{}", server.me, sig.id),
+            &sig.by,
+            &step,
             sig.at,
-        )
-        .map_err(|m| format!("member `{name}`: {m}"))?;
-        for path in &got.waiting {
-            if let Some(run) = path.file_stem().and_then(|s| s.to_str()) {
-                spawn_run(other, run.to_string(), None);
-                out.push(json!({"member": name, "woke": run}));
-            }
-        }
-        for r in &got.begun {
-            let origin = json!({"signal": sig.name, "member": server.me, "run": sig.by, "step": step});
-            begin(
-                other,
-                &r.id,
-                &r.workflow,
-                r.inputs.clone(),
-                json!({}),
-                &r.role,
-                origin,
-            )
-            .map_err(|m| format!("member `{name}`: {m}"))?;
-            out.push(json!({"member": name, "workflow": r.workflow, "run": r.id}));
-        }
-        for w in &got.gathered {
-            out.push(json!({"member": name, "workflow": w, "gathered": true}));
-        }
+        )?);
     }
     Ok(out)
+}
+
+/// A signal another member said, taken by this one: kept in its inbox under
+/// `id`, each workflow that listens begins a run under an id made from it,
+/// and the runs that wait for it are played. Done twice for one id, it does
+/// nothing the second time that the first did not already do. Answers what it
+/// began or woke.
+#[allow(clippy::too_many_arguments)]
+fn deliver(
+    to: &Arc<Server>,
+    from: &str,
+    signal: &str,
+    value: &Value,
+    id: &str,
+    run: &str,
+    step: &str,
+    at: u64,
+) -> Result<Vec<Value>, String> {
+    let mut out = vec![];
+    let name = &to.me;
+    let got = crate::receive_signal_at(
+        &to.program,
+        std::path::Path::new(&to.runs),
+        signal,
+        value,
+        &format!("{from}:{run}"),
+        Some(id),
+        at,
+    )
+    .map_err(|m| format!("member `{name}`: {m}"))?;
+    for path in &got.waiting {
+        if let Some(run) = path.file_stem().and_then(|s| s.to_str()) {
+            spawn_run(to, run.to_string(), None);
+            out.push(json!({"member": name, "woke": run}));
+        }
+    }
+    for r in &got.begun {
+        let origin = json!({"signal": signal, "member": from, "run": run, "step": step});
+        begin(
+            to,
+            &r.id,
+            &r.workflow,
+            r.inputs.clone(),
+            json!({}),
+            &r.role,
+            origin,
+        )
+        .map_err(|m| format!("member `{name}`: {m}"))?;
+        out.push(json!({"member": name, "workflow": r.workflow, "run": r.id}));
+    }
+    for w in &got.gathered {
+        out.push(json!({"member": name, "workflow": w, "gathered": true}));
+    }
+    Ok(out)
+}
+
+/// What a member that talks over a transport does besides what a member
+/// does: publishes what its journals say, takes what the others say, and
+/// says it is up. Each of the three goes on after a failure of the wire: the
+/// journals and the inbox are what is kept, the wire is retried.
+fn start_remote(server: &Arc<Server>) {
+    let me = server.me.clone();
+    let boot = server.clone();
+    std::thread::spawn(move || {
+        let r = boot.remote.as_ref().unwrap();
+        let mut said = String::new();
+        // The stream is made by whichever member is first: all ask for the same.
+        while let Err(m) = r.transport.prepare(&r.workspace) {
+            if m != said {
+                eprintln!("leash: [{me}] the transport is not ready: {m}");
+                said = m;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        eprintln!(
+            "leash: [{me}] on {} as a member of {}",
+            r.transport.describe(),
+            r.workspace
+        );
+        // Taking: one durable consumer for each signal this member hears.
+        for (signal, _) in heard(&boot.program) {
+            let server = boot.clone();
+            std::thread::spawn(move || consume(&server, &signal));
+        }
+        // Publishing.
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        *r.publish_now.lock().unwrap() = Some(tx);
+        let server = boot.clone();
+        std::thread::spawn(move || publish(&server, rx));
+        // Saying it is up.
+        let server = boot.clone();
+        std::thread::spawn(move || beats(&server));
+    });
+}
+
+/// The signals a program hears that it has a declaration for, with how.
+fn heard(program: &Program) -> Vec<(String, &'static str)> {
+    let mut seen = HashSet::new();
+    crate::workspace::facts(&program.file)
+        .hears
+        .into_iter()
+        .filter(|h| program.file.signal(&h.signal).is_some())
+        .filter(|h| seen.insert(h.signal.clone()))
+        .map(|h| (h.signal, h.how))
+        .collect()
+}
+
+/// Whether what this member says of a signal is for others to hear: it is
+/// `public`, or one it took from another member.
+fn for_others(program: &Program, signal: &str) -> bool {
+    program.file.public.iter().any(|p| p == signal)
+        || program
+            .file
+            .borrowed
+            .iter()
+            .any(|b| b.signal && b.name == signal)
+}
+
+fn publish(server: &Arc<Server>, wake: std::sync::mpsc::Receiver<()>) {
+    let r = server.remote.as_ref().unwrap();
+    let mut said = String::new();
+    loop {
+        let wanted = |s: &str| for_others(&server.program, s);
+        match r.records.publish_all(
+            r.transport.as_ref(),
+            &r.workspace,
+            &server.me,
+            std::path::Path::new(&server.runs),
+            &wanted,
+        ) {
+            Ok(n) => {
+                said.clear();
+                if n > 0 {
+                    eprintln!("leash: [{}] published {n} signal(s)", server.me);
+                }
+            }
+            Err(m) => {
+                if m != said {
+                    eprintln!("leash: [{}] {m}; it is tried again", server.me);
+                    said = m;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+        // At once when a run says something; at the latest in a second, which
+        // also finds what a process of another kind (`leash run`) wrote.
+        let _ = wake.recv_timeout(Duration::from_secs(1));
+    }
+}
+
+fn consume(server: &Arc<Server>, signal: &str) {
+    let r = server.remote.as_ref().unwrap();
+    let durable = transport::durable_of(&server.me, signal);
+    let filter = transport::subject_of(&r.workspace, signal);
+    let mut said = String::new();
+    loop {
+        let mut consumer = match r.transport.consumer(&r.workspace, &durable, &filter) {
+            Ok(c) => c,
+            Err(m) => {
+                if m != said {
+                    eprintln!("leash: [{}] cannot listen for `{signal}`: {m}", server.me);
+                    said = m;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+        };
+        loop {
+            let take = |env: &transport::Envelope| take_remote(server, env);
+            match transport::pump(
+                consumer.as_mut(),
+                Duration::from_secs(1),
+                r.transport.as_ref(),
+                &r.records,
+                &r.workspace,
+                &server.me,
+                &take,
+            ) {
+                Ok(true) => {
+                    r.taken.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(false) => {}
+                Err(m) => {
+                    eprintln!("leash: [{}] listening for `{signal}`: {m}", server.me);
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        }
+    }
+}
+
+/// One signal off the wire, taken: held to the declared type first, then kept,
+/// begun and woken (`deliver`), under the id it came with.
+fn take_remote(server: &Arc<Server>, env: &transport::Envelope) -> transport::Taken {
+    use transport::Refusal;
+    let by = format!("{}:{}", env.member, env.run);
+    crate::inbox::signal_for(&server.program.file, &env.signal, &env.value, &env.id, &by, env.at)
+        .map_err(Refusal::Dead)?;
+    deliver(
+        server,
+        &env.member,
+        &env.signal,
+        &env.value,
+        &env.id,
+        &env.run,
+        &env.step,
+        env.at,
+    )
+    .map_err(Refusal::Retry)
+}
+
+fn beats(server: &Arc<Server>) {
+    let r = server.remote.as_ref().unwrap();
+    loop {
+        let info = transport::presence_info(
+            &server.me,
+            &server.program.plan,
+            server.program.file.workflows.len(),
+        );
+        if let Err(m) = r.transport.beat(&r.workspace, &server.me, &info) {
+            eprintln!("leash: [{}] cannot say it is up: {m}", server.me);
+        }
+        std::thread::sleep(transport::BEAT_EVERY);
+    }
 }
 
 /// Streams the journal as it grows, one event per line, until the run ends

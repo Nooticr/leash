@@ -503,7 +503,7 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   `leash emit <workspace> <signal> --as ROLE` tells every member that hears
   it, each in its own folder (the runs it begins are processes of their own, as
   for a program: what those emit reaches their own member's listeners, and
-  crosses to another member only in `leash serve`, which holds them all).
+  crosses to another member only in `leash serve`, which holds them all, or over a transport, below).
 - **Scaffold.** `leash new --workspace <dir>` writes a workspace of two
   members, a writer that says `draft_ready` and an editor that begins on it,
   with a test each that needs no model.
@@ -517,6 +517,138 @@ What an organization cannot do, on purpose: no member calls another's workflow,
 no member reads another's notes, queues or figures, and nothing passes between
 members but a signal. A signal is not a message from one agent to another: it
 says that something happened, to whoever listens.
+
+<!-- spec:end -->
+
+<!-- spec:begin "Across machines: NATS" level=3 -->
+
+### Across machines: NATS
+
+`leash serve <workspace>` holds every member in one process. To run each
+employee on a machine of its own, serve each **member** alone and give them a
+**transport**, the thing that carries a signal between processes. Nothing is
+written in a program for it: a member's code, its `public` interface and its
+tests are what they were, and a program that does not ask for a transport
+hands signals over exactly as before. The transport is deployment.
+
+```
+nats-server -js                                        # NATS with JetStream, somewhere all can reach
+leash serve shop/employees/care     --transport nats://nats:4222 --port 7701 --runs /runs/care
+leash serve shop/employees/finance  --transport nats://nats:4222 --port 7702 --runs /runs/finance
+leash serve shop/employees/shipping --transport nats://nats:4222 --port 7703 --runs /runs/shipping
+leash emit  shop order_placed --as support --transport nats://nats:4222 --value '{…}'
+leash org   shop --transport nats://nats:4222          # …and which members are up
+```
+
+`examples/org/compose.nats.yaml` is the same as a docker-compose file: a
+`nats` service and one container for each member of `examples/org`.
+
+- **Where it is said.** `--transport URL` on `serve`, `emit` and `org`, or the
+  variable `LEASH_TRANSPORT` (so that a password stays out of the process list).
+  `nats://[user:pass@|token@]host[:4222][,host2]` is NATS JetStream; the first
+  address that answers is used and the connection is made again when it goes.
+  `memory://name` is a log in memory, shared by the members of one process (for
+  a test, or to try a workspace over the same path as several machines). TLS
+  and JWT credentials are not spoken yet: run the server on a private network,
+  or behind a proxy that ends TLS. A member served alone must be listed by a
+  `workspace.leash` above it: that is where it takes its workspace's name, and
+  its name in it. `leash serve <workspace> --transport URL` serves every member
+  in one process but with signals going through the transport as well, which is
+  how to try the way several would talk.
+- **Subjects.** A signal travels on `leash.<workspace>.signal.<name>`, in one
+  stream, `LEASH_<workspace>`, that keeps messages 7 days (as long as an inbox
+  does). What a member refuses goes to `leash.<workspace>.dead.<name>`. The
+  declarations in the compiler-checked interfaces remain the authority: a name
+  that no member `public`ly declares is on no one's `use` list and is heard by
+  none.
+- **Outbox: the journal is the source of truth.** An `emit` is written on the
+  run's journal (`signal.emitted`) as it always was, before anything leaves the
+  process. A publisher in each served member reads the journals of its folder
+  for those lines (each second, and at once when a run says something) and
+  publishes each signal that is `public` in this member, or that it took with
+  `use` from another, under the message id `<member>:<run>-<step>` (the header
+  `Nats-Msg-Id`): the same id the run keeps the signal in its own inbox under.
+  JetStream deduplicates by that id (the stream's window is 24 hours), so
+  publishing is idempotent. What has been published is written, after the log
+  has answered, in `<runs>/transport/published.jsonl` (fsynced), not on the
+  journal, which is chained and written by its own run alone. A process killed
+  between the publication and the mark publishes it again, under the same id.
+  A run played again from its journal publishes nothing, because the publisher
+  reads lines and never plays a run; neither does a journal copied to another
+  machine whose mark file is missing do harm: the receiver below takes an id
+  once. A signal emitted by a run of `leash run` or `leash emit`, in a process
+  of its own, is published too: the journals are the outbox, whoever wrote them.
+- **Taking: at least once in, once in effect.** For each signal it hears
+  (`on signal`, `wait for signal`, `wake on`) a member has one **durable
+  consumer** on the stream, named `<member>-<signal>`, with explicit
+  acknowledgements, that has what it missed while it was down (the first time
+  it exists it is given everything the stream holds). A single consumer serves
+  both the workflows that begin on the signal and the runs parked on it: what a
+  delivery does is `receive_signal`, which does each part under the message's
+  id, so that none is done twice. In the order it is done: the signal is held
+  to the type the member declares for it; it is kept in the inbox, a file named
+  by the id (that file is the record that the id was taken); each workflow that
+  listens begins a run under an id made from the signal's id (a run that exists
+  is not begun again); each parked run it fits is played. **Only then is the
+  message acknowledged.** A message delivered again (the acknowledgement was
+  lost, the process was killed after the record and before the ack, JetStream
+  redelivers after 30 seconds) finds the inbox file, the journals and the
+  parked runs as they were and does nothing a second time. A delivery that
+  could not be completed (the disk, a begin that failed) is refused with
+  `nak` and a growing delay, and is dead-lettered after 8 offers.
+- **Early arrivals** are as in one process: the inbox keeps the signal 7 days
+  with the moment its sender said it happened (`at`, the sender's clock), a run
+  takes the signals that arrived from the moment it began to the end of its
+  wait, and one that comes while the run still waits for something else is
+  there for the next wait. A message for a run that is not parked is not lost
+  and not offered to any other. (Between machines `at` is read on the
+  receiver's clock against the run's own: keep clocks within seconds, as for
+  `timeout`.)
+- **A signal that is not what it says.** The receiving member holds the payload
+  to the type its own program declares for that signal, which is the sender's
+  declaration (`use` brings the declaration, not a copy). A payload that is
+  not that type, one that is not a message, or a signal the member has no
+  declaration of, begins nothing and wakes nothing: it is written to
+  `<runs>/transport/dead-letters.jsonl` (id, subject, reason, the payload, the
+  attempts), published on the dead subject, and acknowledged, so that it is not
+  offered again and not recorded twice. `GET /transport` gives the count.
+- **Figures stay with the member.** A team's figures (`post x += 1`, `post x
+  = v`) are on the board of the member that posts them, in its own folder; they
+  are not on the transport. This is the design of an organization already:
+  "no member reads another's notes, queues or figures; nothing passes between
+  members but a signal". A shared counter between employees would be exactly a
+  channel that bypasses the typed, journaled signal, and over a network it
+  would need a compare-and-set loop (a JetStream key-value bucket with
+  revisions) whose retries are not in any journal, so that replay could not
+  tell what a run had seen. Two members that must agree on a number agree
+  through a signal that carries it. A member runs in one process: two copies
+  of one member on one folder share its board as two `leash serve` on one
+  folder always did, and on two folders they are two members.
+- **Who is up.** Each member says it is up every 5 seconds, in a key-value
+  bucket (`leash_<workspace>_presence`, whose entries last 20 seconds), with
+  its Leash version, the plan it serves, its host and process. `leash org
+  <workspace> --transport URL` (and `"presence"` in its json) shows each member
+  `up` with those, or `down`. `GET /transport` of a member says what it
+  publishes, hears, has taken and has refused.
+- **Signal loops** are refused by the compiler for the workspace as before
+  (`leash check <workspace>` follows the ring through the members' interfaces);
+  the transport adds no way to say a signal that no member declared: a
+  publisher publishes only what its member says that is `public` or taken with
+  `use`, and a message that is anything else on a subject a member hears is
+  dead-lettered.
+- **From outside.** `leash emit <workspace> <signal> --as ROLE --transport URL`
+  publishes a signal from outside to the stream (held to the declared type
+  first, under the id `outside:<id>`: `--id` makes a retry the same message);
+  every member that hears it takes it as above, wherever it runs. `POST
+  /signals` of a member served alone tells that member only.
+- **What it does not do.** It does not start a member that is down, or move a
+  run to another machine: a run lives in its member's folder, which has to
+  survive (a volume). It does not make an emit in a run's own member wait for
+  the others: `emit` returns when the signal is in the journal and the member's
+  own listeners have begun, as it always did, and the other members hear it a
+  moment later. The journal of the emitting run no longer says what a signal
+  began in another member (`to`): the receiver says where each run came from
+  (`leash status`: "signal order_paid, from member finance").
 
 <!-- spec:end -->
 
