@@ -3787,6 +3787,11 @@ impl<'a> Typer<'a> {
                     if let Some(b) = &f.bind {
                         bind(scopes, b, made, yielded_mix);
                     }
+                    // The items set aside: where each was, and why.
+                    if let Some(b) = &f.isolated {
+                        let aside = Type::List(Box::new(Type::Tuple(vec![Type::Int, Type::Text])));
+                        bind(scopes, b, Some(aside), None);
+                    }
                 }
                 Step::If(i) => {
                     let cond = self.expr(&i.cond, scopes, &mut vec![], i.line);

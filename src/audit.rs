@@ -24,6 +24,9 @@ struct Walker<'a> {
     /// Keys of the events, for the checks that are told apart by line.
     keys: HashSet<String>,
     loops: HashMap<String, usize>,
+    /// (loop address, block number, item): an item of an `isolated` loop
+    /// that failed and was set aside. What it owed is not owed any more.
+    set_aside: HashSet<(String, u64, usize)>,
     /// (address, block number) -> the branch an `if` took.
     branches: HashMap<(String, u64), String>,
     /// (address, block number) -> for each round played, whether its condition was met.
@@ -38,6 +41,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         at: HashMap::new(),
         keys: HashSet::new(),
         loops: HashMap::new(),
+        set_aside: HashSet::new(),
         branches: HashMap::new(),
         rounds: HashMap::new(),
         expected: HashSet::new(),
@@ -64,6 +68,13 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         }
         let at_line = (addr.clone(), ev["data"]["seq"].as_u64().unwrap_or(0));
         match kind.as_str() {
+            "item.failed" => {
+                w.set_aside.insert((
+                    ev["addr"].as_str().unwrap_or("").to_string(),
+                    ev["data"]["seq"].as_u64().unwrap_or(0),
+                    ev["data"]["item"].as_u64().unwrap_or(0) as usize,
+                ));
+            }
             "branch.taken" => {
                 w.branches.insert(
                     at_line,
@@ -239,12 +250,32 @@ impl Walker<'_> {
                             // the loop started, and the loop ends with the last.
                             let mut end = after;
                             for i in 0..count {
+                                let aside = self.set_aside.contains(&(
+                                    format!("{addr}{idx}"),
+                                    f.seq as u64,
+                                    i,
+                                ));
+                                // An item set aside owes nothing more: what it
+                                // did before it failed stays in the plan (it is
+                                // on record), what it did not do is not owed.
+                                let kept = (
+                                    self.audit.planned,
+                                    self.audit.done,
+                                    self.audit.problems.len(),
+                                    self.audit.remaining.len(),
+                                );
                                 end = end.max(self.steps(
                                     &f.steps,
                                     addr,
                                     &format!("{idx}[{i}]"),
                                     after,
                                 ));
+                                if aside {
+                                    self.audit.planned = kept.0;
+                                    self.audit.done = kept.1;
+                                    self.audit.problems.truncate(kept.2);
+                                    self.audit.remaining.truncate(kept.3);
+                                }
                             }
                             after = end;
                         }

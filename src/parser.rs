@@ -4263,11 +4263,14 @@ impl<'s> Parser<'s> {
             let Tok::Dur(time) = self.bump() else {
                 unreachable!("checked just above")
             };
-            // An hour at most: a process is not kept asleep for days. What
-            // must happen later is what `schedule` is for.
-            if !crate::expr::duration_ms(&time).is_some_and(|ms| ms <= 3_600_000) {
+            // Up to an hour a process sleeps through it. Longer, the run is
+            // parked on the journal until the moment comes (`wait 3d`), and
+            // whoever plays runs again (`spina serve`, `spina run`) picks it up.
+            if !crate::expr::duration_ms(&time)
+                .is_some_and(|ms| (0..=90 * 86_400_000).contains(&ms))
+            {
                 return Err(format!(
-                    "line {line}: `wait` takes up to an hour (30s, 5m, 1h); for later than that, give the workflow a `schedule`"
+                    "line {line}: `wait` takes up to 90 days (30s, 5m, 1h, 3d); for something that recurs, give the workflow a `schedule`"
                 ));
             }
             Ok(Step::Wait(Wait {
@@ -4646,6 +4649,18 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        // `isolated as skipped`: an item that fails is set aside, and the
+        // loop says which, under the name written here.
+        let isolated = if self.eat_kw("isolated") {
+            if !self.eat_kw("as") {
+                return Err(format!(
+                    "line {line}: `isolated` says where the failed items go: `isolated as skipped`"
+                ));
+            }
+            Some(self.ident()?)
+        } else {
+            None
+        };
         let mut steps = self.block(n)?;
         let apart: Vec<Step> = parts
             .into_iter()
@@ -4666,6 +4681,7 @@ impl<'s> Parser<'s> {
             var,
             iter,
             parallel,
+            isolated,
             steps,
             line,
             seq,
@@ -4703,6 +4719,7 @@ impl<'s> Parser<'s> {
             var: index,
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
             parallel: Some(count),
+            isolated: None,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),

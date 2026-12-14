@@ -87,7 +87,7 @@ Five steps need no agent:
 | `let name = value` | gives a name to a value |
 | `call tool(name: value) -> out: Type` | the engine calls a tool itself, with no model in between; what the tool answers is held to the type |
 | `say "text {x}"` | a line for whoever follows the run; on record, said once |
-| `wait 30s` | nothing happens for that long (an hour at most); a run killed while it waits waits only what is left |
+| `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment (§6) |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
 A program is a directory with an entry file, `main.spina`. Every `.spina` file
@@ -2207,7 +2207,50 @@ contacts = for lead in leads parallel 5 {
 With `parallel N`, up to N items really run at the same time. Results are
 gathered in the order of the list, whatever order they finish in. An item
 waiting for a person does not hold the others back; a failure stops the loop:
-no new item is begun.
+no new item is begun, unless the loop is `isolated` (below).
+
+### Items that fail alone: `isolated as`
+
+A mailbox of fourteen emails should not stop at the fifth because one reply
+never got past its checks, or because the owner said no to one refund.
+`isolated as name` after the loop's list (and its `parallel N`, when it has
+one) makes each item a run of its own as far as failure goes:
+
+```
+let handled = for t in open parallel 4 isolated as lost {
+  task reply -> text: Text { … on fail { retry 2  notify owner "{t.id} is left for a person"  abort } }
+  yield text
+}
+let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, reason)
+```
+
+- An item that fails (a task out of attempts, a person's no to an `ask` or
+  an `autonomy: ask` task, a `fail "..."`, a workflow's `ensure` that does not
+  hold) is **set aside**: what it had yielded is dropped, the other items go
+  on, and a `parallel` loop does not stop beginning new ones. Each item's own
+  `on fail` still plays first, so the people it names are told as before.
+- The loop gives `handled` what the items that did not fail yielded, in the
+  order of the list, and `lost` (a `List<(Int, Text)>`) the position of each
+  one that did, **numbered from 1 as `.at(n)` takes it**, with its reason. The
+  name after `as` is required: a loop that sets items aside says where they
+  go, and `spina analyze` says when nothing reads it.
+- It is on record and told: one `item.failed` in the journal for each, and one
+  `notify.sent` to those who decide (the run's starter where nobody is named)
+  saying how many of the items failed and why. A run that set items aside
+  is `done`: its audit does not owe what a set-aside item did not do (the
+  `item.failed` says why). A loop where every item was set aside gives an
+  empty `handled` and a `lost` as long as the list.
+- What is the run's and not the item's is not set aside: a `limit turns` or
+  `limit money` reached, a workflow's spent credits or time, a run told to
+  stop. The run fails (or stops) there, as it would without `isolated`.
+- A run killed in the middle goes on as any other: the items that had failed
+  fail again from the journal without a call to a model, and are written once.
+- An item waiting on a person is not failed: as in any loop, it waits, and a
+  `parallel` loop's other items go on.
+
+Without `isolated` nothing changes: the first failure ends the loop and the
+run, as above. (`compare/care` uses it: one email's failure is reported under
+"Not answered yet", the thirteen others are answered.)
 
 ```
 verdict = if contacts.len > 10 {
@@ -2423,6 +2466,33 @@ spawn archive(note) -> child       // a run of its own; this one does not wait
 From the command line, `spina run … --journal run.jsonl --background yes`
 begins a run and returns at once; `spina status run.jsonl` follows it. Over
 HTTP a run is always begun that way: `POST /runs` answers with its id.
+
+### Waiting for days: `wait 3d`
+
+```
+task write_to_customer -> note: Text { … }
+wait 3d                                // a reply has three days
+task follow_up -> reminder: Text { goal: "Follow up on: {note}" … }
+```
+
+A `wait` of an hour or less is slept through by the process that plays the
+run. A longer one (up to 90 days) is **parked**: the moment it ends is written
+to the journal (`wait.started`, with `until`), the run says `waiting`, nothing
+is held in memory and no process sleeps. When the moment has passed, whoever
+plays the run again goes on from there: `spina serve` looks at its waiting
+runs every thirty seconds, `spina run <program> --journal run.jsonl` does it
+by hand, and a restart changes nothing. Played before its moment, the run
+parks again, asking no one and calling no model. What came before the `wait`
+is read back from the journal, not done again; `on finalize` and `on error`
+do not play, since the run has not ended; a run told to stop while parked is
+wound up as when it waits on a person (§11).
+
+`spina status` and `GET /runs/{id}` give `"state": "waiting"` with an empty
+`pending` and `"wakes_at"` (milliseconds since 1970) for the earliest parked
+moment. In a test, `later 3d` brings the moment on, as it does a question's
+`timeout` (§9). For something that recurs, a `schedule` (below) begins a run
+of its own; a parked `wait` is for the run that is already there, with the
+customer, the order or the draft it holds.
 
 ### Starting on its own: `schedule`
 
@@ -3466,6 +3536,46 @@ looking at it again changes nothing. What it spent is counted from its journal,
 so a budget holds across pauses. Reading or answering a run that does
 not exist does not create it.
 
+### A run as a trace
+
+```
+spina trace runs/r1.jsonl                          # OTLP/JSON on the output
+spina trace runs/r1.jsonl --out r1.otlp.json
+spina trace runs/r1.jsonl --to http://localhost:4318 --service support-desk
+spina run . --journal runs/r1.jsonl --trace http://localhost:4318
+```
+
+The journal says when every step began and ended, what each model turn
+cost and what failed; `spina trace` writes it as the spans an OpenTelemetry
+collector takes (OTLP over HTTP, JSON; `OTEL_EXPORTER_OTLP_HEADERS` adds
+headers, as for any exporter), so that a run is read in Jaeger, Grafana
+Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
+
+| Span | From | Attributes |
+|---|---|---|
+| `run <workflow>` | the whole run | `spina.run.id`, `spina.run.status` (`done`, `failed`, `cancelled`, `waiting`), `gen_ai.usage.input_tokens` and `output_tokens` summed |
+| `workflow <name>` | a workflow, nested under its parent | `spina.addr`; the events below |
+| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `spina.item` (`[2]`, the third item of a loop) |
+| `attempt N` | each attempt of a task | the reason it was refused, as the span's error |
+| `chat <model>` | each model turn, a judge's too | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `spina.cache_read_tokens`, `spina.money`, `spina.replayed` |
+| `execute_tool <tool>` | each tool call, `ensure`'s checks too | `gen_ai.tool.name`; an error when the tool failed |
+| `ask <role>` | a question to a person, from asked to answered | `spina.ask.message`, `spina.ask.answer`, `spina.ask.by`: how long people take is the span's length |
+| `wait <time>` | a `wait`, parked or not | |
+
+A task, a workflow or the run that failed has status error with the reason;
+a refused check, a notification, a blocked tool, a set-aside item
+(`spina.item.failed`) and a branch taken are events on the span they
+happened in. A step still open (a run waiting on a person, a process
+killed) ends where the journal does and is marked `spina.open`. The
+resource carries `service.name`, and `service.version`: the first twelve
+characters of the program's fingerprint, so that a trace says which version
+of the program played it. Span and trace ids are made from the run's id and
+the events' keys, so exporting a journal again gives the same trace.
+
+What a model was sent and what it answered is not exported: a trace goes to
+other systems than the journal does. The prompts are in the journal and in
+`spina explain`.
+
 ### Going back: a run's history, and a run forked from it
 
 ```
@@ -3702,11 +3812,13 @@ that holds the certificate.
 | `spina prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `spina models` | the catalogue: the models a program can name, by what they do |
 | `spina explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
+| `spina trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `spina migrate` | carries a waiting run over to a changed program |
 | `spina run`, `serve` | real agents; refuse to start if a key is missing |
 | `spina run … --background yes` | begins the run and returns at once |
+| `spina run … --trace URL` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does) |
 | `spina run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
 | `spina schedule` | when each scheduled workflow begins next |
 | `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
@@ -4176,6 +4288,21 @@ What the files rest on:
   APIs; a local model in JSON mode and the models that hear, speak or draw
   answer whole. A turn read back from the journal after a crash is not
   streamed again.
+- **`isolated`** sets an item aside when it fails; it cannot tell an item's
+  failure from a failure every item will meet (a service that is down fails
+  each item in turn, and the run is `done` with them all in `lost`; the owner
+  is told how many). The run's own limits are not set aside. What an item
+  had yielded before it failed is dropped with it. An item set aside is
+  not tried again by a resume.
+- **A parked `wait`** goes on when something plays the run again: `spina
+  serve` within half a minute of the moment, or `spina run` by hand. A
+  run played by nothing waits past its moment. `wait` is not a calendar:
+  90 days at most, no time of day, and the moment is counted from when the
+  step first ran.
+- **A trace** (`spina trace`) is made from the journal when asked, not
+  while the run goes: a run that is still going is exported as it stands,
+  with its open steps marked, and exported again it gives the same ids, which
+  a collector may keep twice. It carries no prompt and no answer of a model.
 - **A fork** is a new run of the same program; a fork of a run played with
   another version of the program is refused like any resume. A forked run
   asks the model again whatever comes after the point it went back to:

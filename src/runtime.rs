@@ -2065,6 +2065,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if self.journal.recorded(&a, "wait.done", 0).is_none() {
                         self.stop_here()?;
                         let long = expr::duration_ms(&w.time).unwrap_or(0) as u64;
+                        // Past an hour no process is kept asleep: the run is
+                        // parked, with the moment it goes on on record.
+                        let parked = long > 3_600_000;
                         // The moment it ends is written down when it begins:
                         // a run killed while it waits waits only what is left.
                         self.emit(
@@ -2072,7 +2075,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             &p,
                             "wait.started",
                             0,
-                            json!({"for": w.time, "until": now_ms() + self.skew_ms + long, "def": w.def}),
+                            json!({"for": w.time, "until": now_ms() + self.skew_ms + long, "def": w.def, "parked": parked}),
                         );
                         let until = self
                             .journal
@@ -2080,6 +2083,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .and_then(|e| e["data"]["until"].as_u64())
                             .unwrap_or(0);
                         let left = until.saturating_sub(now_ms() + self.skew_ms);
+                        if parked && left > 0 {
+                            return Err(Stop::Waiting);
+                        }
                         if !self.no_sleep {
                             // In short stretches, saying each time that the
                             // run is still being played.
@@ -2532,8 +2538,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         path,
                         "loop.expanded",
                         f.seq as u32,
-                        json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": f.parallel}),
+                        json!({"seq": f.seq, "def": f.def, "over": f.var, "count": items.len(), "parallel": f.parallel, "isolated": f.isolated.is_some()}),
                     );
+                    let count = items.len();
                     // Side by side for real when the host can be in several
                     // places at once; one after the other when it cannot.
                     let width = (f.parallel.unwrap_or(1).max(1) as usize).min(items.len());
@@ -2551,10 +2558,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     }
                     self.yields.push(vec![]);
                     let mut waiting = false;
+                    // `isolated`: the items that failed and were set aside.
+                    let mut aside: Vec<(usize, String)> = vec![];
+                    let isolated = f.isolated.is_some();
                     if !forks.is_empty() {
                         let next = AtomicUsize::new(0);
                         let stop = AtomicBool::new(false);
                         let cancelled = AtomicBool::new(false);
+                        let run_wide = AtomicBool::new(false);
                         type Slot = Mutex<Option<(R<Flow>, Vec<Value>)>>;
                         let slots: Vec<Slot> = items.iter().map(|_| Mutex::new(None)).collect();
                         let items = &items;
@@ -2562,8 +2573,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             forks.iter_mut().map(|h| self.worker(&mut **h)).collect();
                         std::thread::scope(|sc| {
                             for w in workers.iter_mut() {
-                                let (next, stop, slots, cancelled) =
-                                    (&next, &stop, &slots, &cancelled);
+                                let (next, stop, slots, cancelled, run_wide) =
+                                    (&next, &stop, &slots, &cancelled, &run_wide);
                                 sc.spawn(move || loop {
                                     let i = next.fetch_add(1, Ordering::SeqCst);
                                     if i >= items.len() || stop.load(Ordering::SeqCst) {
@@ -2576,8 +2587,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                                     w.scopes.pop();
                                     let out = w.yields.pop().unwrap_or_default();
                                     // A failure ends the loop: no new item is begun.
+                                    // Not so for an isolated loop, unless what failed
+                                    // is the run's own limit: every item after it
+                                    // would meet the same.
                                     if matches!(r, Err(Stop::Failed(_))) {
-                                        stop.store(true, Ordering::SeqCst);
+                                        if isolated && w.spent_out() {
+                                            run_wide.store(true, Ordering::SeqCst);
+                                        }
+                                        if !isolated || run_wide.load(Ordering::SeqCst) {
+                                            stop.store(true, Ordering::SeqCst);
+                                        }
                                     }
                                     if matches!(r, Err(Stop::Cancelled)) {
                                         cancelled.store(true, Ordering::SeqCst);
@@ -2593,10 +2612,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             return Err(Stop::Cancelled);
                         }
                         // Read back in the order of the list, whatever order they ended in.
-                        for slot in slots {
+                        for (i, slot) in slots.into_iter().enumerate() {
                             match slot.into_inner().unwrap_or(None) {
                                 Some((Ok(Flow::Next), out)) => {
                                     self.yields.last_mut().unwrap().extend(out)
+                                }
+                                Some((Err(Stop::Failed(why)), _))
+                                    if isolated && !run_wide.load(Ordering::SeqCst) =>
+                                {
+                                    aside.push((i, why))
                                 }
                                 Some((Err(Stop::Waiting), _)) => waiting = true,
                                 Some((other, _)) => {
@@ -2616,10 +2640,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             let mut scope = carry(&left);
                             scope.insert(f.var.clone(), item);
                             self.scopes.push(scope);
+                            let had = self.yields.last().map_or(0, |y| y.len());
                             let r = self.steps(&f.steps, addr, path, &format!("{idx}[{i}]"));
-                            left = self.scopes.pop().unwrap_or_default();
+                            let now = self.scopes.pop().unwrap_or_default();
+                            if !matches!(r, Err(Stop::Failed(_))) {
+                                left = now;
+                            }
                             match r {
                                 Ok(Flow::Next) => {}
+                                // An isolated loop sets a failed item aside, and
+                                // goes on with the next: its own yields are gone,
+                                // and the item after it reads nothing of it.
+                                Err(Stop::Failed(why)) if isolated && !self.spent_out() => {
+                                    aside.push((i, why));
+                                    self.yields.last_mut().unwrap().truncate(had);
+                                }
                                 // In a parallel loop one item waiting on a human
                                 // does not hold the others back.
                                 Err(Stop::Waiting) if f.parallel.is_some() => waiting = true,
@@ -2638,6 +2673,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         }
                     }
                     let out = self.yields.pop().unwrap();
+                    if let Some(name) = &f.isolated {
+                        self.set_aside(f, name, &format!("{addr}{idx}"), path, count, &aside);
+                    }
                     if waiting {
                         return Err(Stop::Waiting);
                     }
@@ -2680,6 +2718,69 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
         }
         Ok(Flow::Next)
+    }
+
+    /// Whether what the whole run may spend is spent (its policy's limits, a
+    /// workflow's credits or time): a failure that comes of it is the run's,
+    /// not an item's, and an isolated loop does not set it aside.
+    fn spent_out(&self) -> bool {
+        self.over_limit().is_some()
+            || self.budgets.iter().any(|b| {
+                let b = b.lock().unwrap();
+                b.credits.is_some_and(|c| b.used >= c) || b.ms.is_some_and(|m| b.used_ms >= m)
+            })
+    }
+
+    /// An `isolated` loop's end: what failed is put on record (once, by the
+    /// item), told to those who decide, and given to the program by the name
+    /// the loop was written with, as (position, reason) in the list's order.
+    fn set_aside(
+        &mut self,
+        f: &For,
+        name: &str,
+        loop_addr: &str,
+        path: &str,
+        count: usize,
+        aside: &[(usize, String)],
+    ) {
+        for (i, why) in aside {
+            self.emit(
+                loop_addr,
+                path,
+                "item.failed",
+                key_of(&[&f.seq.to_string(), &i.to_string()]),
+                json!({"seq": f.seq, "item": i, "reason": why, "of": count}),
+            );
+        }
+        if !aside.is_empty() {
+            let said: Vec<String> = aside
+                .iter()
+                .map(|(i, why)| {
+                    format!(
+                        "item {} ({})",
+                        i + 1,
+                        expr::short(&Value::from(why.clone()), 160)
+                    )
+                })
+                .collect();
+            let message = format!(
+                "{} of {count} items of `for {}` (line {}) failed and were set aside: {}",
+                aside.len(),
+                f.var,
+                f.line,
+                said.join("; ")
+            );
+            let mut roles = self.decide.last().cloned().unwrap_or_default();
+            if roles.is_empty() && !self.role.is_empty() {
+                roles.push(self.role.clone());
+            }
+            for role in roles {
+                self.note(loop_addr, path, &role, &message);
+            }
+        }
+        // Numbered from 1, as `.at(n)` takes it: `items.at(position)` is the item.
+        let list: Vec<Value> = aside.iter().map(|(i, why)| json!([i + 1, why])).collect();
+        self.bind(name, Value::Array(list));
     }
 
     /// Writes down the tool calls an `ensure` made through `check`.

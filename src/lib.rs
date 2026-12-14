@@ -45,6 +45,7 @@ pub mod server_build;
 pub mod testing;
 pub mod tools;
 pub mod tools_lock;
+pub mod trace;
 pub mod travel;
 pub mod types;
 pub mod unchecked;
@@ -1410,7 +1411,20 @@ pub fn status(journal: &str) -> Result<Value, String> {
         state.insert(addr, (s, p));
     }
     let pending: Vec<Value> = j.pending().iter().map(|e| e["data"].clone()).collect();
-    if run == "running" && !pending.is_empty() {
+    // A long `wait` parks the run on the journal: it waits for a moment, not
+    // for a person. The earliest such moment still ahead is when it goes on.
+    let wakes_at = j
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "wait.started" && e["data"]["parked"] == true)
+        .filter(|e| {
+            !j.events
+                .iter()
+                .any(|d| d["kind"] == "wait.done" && d["addr"] == e["addr"])
+        })
+        .filter_map(|e| e["data"]["until"].as_u64())
+        .min();
+    if run == "running" && (!pending.is_empty() || wakes_at.is_some()) {
         run = "waiting";
     }
     if !held.is_null() && run != "done" && run != "failed" && run != "cancelled" {
@@ -1483,7 +1497,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
         "origin": j.events[0]["data"]["origin"],
         // Lines of the file that are not events: none, or what a crash cut.
         "unread_lines": j.unread,
-        "pending": pending, "output": output, "reason": reason,
+        "pending": pending, "wakes_at": wakes_at, "output": output, "reason": reason,
         "cancelled": cancelled, "cancelling": cancelling,
         "unchecked": unchecked,
     }))

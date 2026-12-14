@@ -857,6 +857,28 @@ fn lints(f: &ast::File, report: &mut Report) {
     for (idx, s) in srcs.iter().enumerate() {
         let Some(s) = s else { continue };
         for item in &s.items {
+            // `isolated as lost`: the items a loop set aside, and nothing
+            // reads them: failures that nobody is shown.
+            for i in item.from..item.to.min(s.toks.len()).saturating_sub(2) {
+                if let (Tok::Ident(a), Tok::Ident(b), Tok::Ident(name)) =
+                    (&s.toks[i].tok, &s.toks[i + 1].tok, &s.toks[i + 2].tok)
+                {
+                    if a == "isolated"
+                        && b == "as"
+                        && !name.starts_with('_')
+                        && s.uses(name, item.from, item.to) == 1
+                    {
+                        let (n, cols) = word_at(idx, s, &s.toks[i + 2]);
+                        out.push((
+                            n,
+                            cols,
+                            Severity::Warning,
+                            "unused",
+                            format!("`{name}` lists the items this loop set aside, and nothing reads it: a failure nobody is shown"),
+                        ));
+                    }
+                }
+            }
             for i in item.from..item.to.min(s.toks.len()).saturating_sub(2) {
                 let (Tok::Ident(kw), Tok::Ident(name)) = (&s.toks[i].tok, &s.toks[i + 1].tok)
                 else {

@@ -596,7 +596,10 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
   let skipped = listed.threads.filter(t => t.alreadyAnswered).map(t => t.threadId)
   let open = listed.threads.filter(t => !t.alreadyAnswered)
 
-  let handled = for t in open parallel 4 {
+  // An email that cannot be handled after its attempts (a reply the checks
+  // keep refusing, a person's no to an `Approval`) is set aside in `lost`,
+  // told to the owner, and reported: it does not stop the other thirteen.
+  let handled = for t in open parallel 4 isolated as lost {
     let message = t.customerMessage
     let tid = t.threadId
 
@@ -868,8 +871,9 @@ main(only: Text = "", on: Text = "2026-12-14", brain: Agent = care) -> Summary {
     yield result
   }
 
-  let all = handled + skipped.map(s => Handled { thread: s, tag: "", action: "skip", category: "", urgency: "", order: "", amount: "", reply: "", defers: false, suspicious: false, refused: "", summary: "", waiting: 0 })
-  return Summary { report: report_of(box, handled, skipped), handled: all }
+  let unhandled = lost.map((i, why) => Handled { thread: open.at(i).threadId, tag: "", action: "failed", category: "", urgency: "", order: "", amount: "", reply: "", defers: false, suspicious: false, refused: why.first_words(30), summary: "", waiting: open.at(i).waitingMinutes })
+  let all = handled + unhandled + skipped.map(s => Handled { thread: s, tag: "", action: "skip", category: "", urgency: "", order: "", amount: "", reply: "", defers: false, suspicious: false, refused: "", summary: "", waiting: 0 })
+  return Summary { report: report_of(box, handled + unhandled, skipped), handled: all }
 }
 
 // Each email alone, against what the template says should happen to it

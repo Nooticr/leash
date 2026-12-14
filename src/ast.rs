@@ -1028,6 +1028,9 @@ pub struct For {
     pub var: String,
     pub iter: Expr,
     pub parallel: Option<i64>,
+    /// `isolated as name`: an item that fails is set aside instead of
+    /// failing the loop; `name` is given the list of (position, reason).
+    pub isolated: Option<String>,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,

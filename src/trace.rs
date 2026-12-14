@@ -1,0 +1,637 @@
+//! A run read as a trace: the journal, written as OpenTelemetry spans.
+//!
+//! The journal already holds what an observability backend wants: when each
+//! workflow, task, attempt, model turn, tool call, question to a person and
+//! `wait` began and ended, what each cost, and what failed and why. This turns
+//! it into the OTLP/JSON a collector takes (`POST /v1/traces`), with the
+//! attribute names of OpenTelemetry's generative-AI conventions
+//! (`gen_ai.operation.name`, `gen_ai.usage.input_tokens`, `gen_ai.tool.name`...)
+//! where one exists and `spina.*` where none does.
+//!
+//! It reads a journal and nothing else: no program, no model, no network
+//! unless `--to` is given. Ids come from the run's id and the events' own
+//! keys, so the same journal exported twice gives the same trace. What a model
+//! was sent and what it answered is not exported: a trace goes to another
+//! system than the journal does.
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+
+/// One span, before it is written.
+struct Span {
+    id: String,
+    parent: Option<String>,
+    name: String,
+    /// OTLP's `kind`: 1 internal, 3 client.
+    kind: u8,
+    start: u64,
+    end: Option<u64>,
+    attrs: Vec<(String, Value)>,
+    events: Vec<(u64, String, Vec<(String, Value)>)>,
+    error: Option<String>,
+}
+
+fn hex(parts: &[&str], bytes: usize) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p.as_bytes());
+        h.update([0]);
+    }
+    h.finalize()
+        .iter()
+        .take(bytes)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The events of a journal; a last line a crash left half written is not one.
+pub fn read(journal: &str) -> Result<Vec<Value>, String> {
+    let text = std::fs::read_to_string(journal).map_err(|e| format!("{journal}: {e}"))?;
+    let whole = text.rfind('\n').map(|i| &text[..i + 1]).unwrap_or("");
+    whole
+        .lines()
+        .enumerate()
+        .map(|(i, l)| {
+            serde_json::from_str(l)
+                .map_err(|e| format!("{journal}: line {} is not an event ({e})", i + 1))
+        })
+        .collect()
+}
+
+/// The address a step's parent has: `1.2.3[1]` is a step of `1.2`.
+fn parent_addr(addr: &str) -> Option<String> {
+    let bare = addr.split('[').next().unwrap_or(addr);
+    bare.rsplit_once('.').map(|(up, _)| up.to_string())
+}
+
+/// What a path calls a step: `main/reply[1]` is `reply`.
+fn name_of(path: &str) -> String {
+    let last = path.rsplit('/').next().unwrap_or(path);
+    last.split('[').next().unwrap_or(last).to_string()
+}
+
+fn attempt_of(ev: &Value) -> u32 {
+    // The key is `addr|kind|n|ordinal`; for a turn, n is its attempt.
+    ev["k"]
+        .as_str()
+        .and_then(|k| k.split('|').nth(2))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Builds the spans of a run.
+struct Tracer {
+    trace: String,
+    spans: Vec<Span>,
+    run: usize,
+    /// address -> its workflow's span
+    workflows: HashMap<String, usize>,
+    /// address -> its task's span
+    tasks: HashMap<String, usize>,
+    /// (address, attempt) -> the attempt's span; the open one of an address
+    attempts: HashMap<(String, u32), usize>,
+    open_attempt: HashMap<String, usize>,
+    /// (address, tool) -> calls not yet answered
+    calls: HashMap<(String, String), Vec<usize>>,
+    /// ask id -> span
+    asks: HashMap<String, usize>,
+    /// span -> the address its question was put at
+    ask_addrs: HashMap<usize, String>,
+    /// address -> its `wait`'s span
+    waits: HashMap<String, usize>,
+    /// address -> the model it was told to use
+    models: HashMap<String, String>,
+    last_ts: u64,
+}
+
+impl Tracer {
+    fn span(
+        &mut self,
+        key: &[&str],
+        parent: Option<usize>,
+        name: String,
+        kind: u8,
+        start: u64,
+    ) -> usize {
+        let id = hex(&[&[self.trace.as_str()], key].concat(), 8);
+        let parent = parent.map(|p| self.spans[p].id.clone());
+        self.spans.push(Span {
+            id,
+            parent,
+            name,
+            kind,
+            start,
+            end: None,
+            attrs: vec![],
+            events: vec![],
+            error: None,
+        });
+        self.spans.len() - 1
+    }
+
+    fn attr(&mut self, s: usize, key: &str, v: impl Into<Value>) {
+        let v = v.into();
+        if !v.is_null() {
+            self.spans[s].attrs.push((key.to_string(), v));
+        }
+    }
+
+    /// The span that holds what happened at an address: the attempt in
+    /// progress, the task, the nearest workflow above, the run.
+    fn owner(&self, addr: &str) -> usize {
+        if let Some(&a) = self.open_attempt.get(addr) {
+            return a;
+        }
+        if let Some(&t) = self.tasks.get(addr) {
+            return t;
+        }
+        self.workflow_above(addr)
+    }
+
+    fn workflow_above(&self, addr: &str) -> usize {
+        let mut at = Some(addr.to_string());
+        while let Some(a) = at {
+            if let Some(&w) = self.workflows.get(&a) {
+                return w;
+            }
+            at = parent_addr(&a);
+        }
+        self.run
+    }
+
+    fn close(&mut self, s: usize, ts: u64) {
+        if self.spans[s].end.is_none() {
+            self.spans[s].end = Some(ts.max(self.spans[s].start));
+        }
+    }
+
+    fn event(&mut self, s: usize, ts: u64, name: &str, attrs: Vec<(&str, Value)>) {
+        self.spans[s].events.push((
+            ts,
+            name.to_string(),
+            attrs
+                .into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        ));
+    }
+}
+
+/// The trace of a run, as an OTLP/JSON `ExportTraceServiceRequest`.
+/// `service` names the service the spans come from.
+pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
+    let first = events.first().ok_or("no run here: the journal is empty")?;
+    let started = events.iter().find(|e| e["kind"] == "run.started");
+    let run_id = started
+        .and_then(|e| e["data"]["id"].as_str())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            format!(
+                "{}{}",
+                first["plan"].as_str().unwrap_or(""),
+                first["ts"].as_u64().unwrap_or(0)
+            )
+        });
+    let workflow = started
+        .and_then(|e| e["data"]["workflow"].as_str())
+        .unwrap_or("run")
+        .to_string();
+    let t0 = first["ts"].as_u64().unwrap_or(0);
+    let mut t = Tracer {
+        trace: hex(&[&run_id], 16),
+        spans: vec![],
+        run: 0,
+        workflows: HashMap::new(),
+        tasks: HashMap::new(),
+        attempts: HashMap::new(),
+        open_attempt: HashMap::new(),
+        calls: HashMap::new(),
+        asks: HashMap::new(),
+        ask_addrs: HashMap::new(),
+        waits: HashMap::new(),
+        models: HashMap::new(),
+        last_ts: t0,
+    };
+    let root = t.span(&["run"], None, format!("run {workflow}"), 1, t0);
+    t.run = root;
+    t.attr(root, "spina.run.id", run_id.clone());
+    t.attr(root, "spina.workflow", workflow.clone());
+    if let Some(e) = started {
+        t.attr(root, "spina.run.role", e["data"]["by"].clone());
+    }
+    let (mut turns, mut tokens_in, mut tokens_out) = (0i64, 0i64, 0i64);
+
+    for ev in events {
+        let kind = ev["kind"].as_str().unwrap_or("");
+        let addr = ev["addr"].as_str().unwrap_or("");
+        let path = ev["path"].as_str().unwrap_or("");
+        let ts = ev["ts"].as_u64().unwrap_or(t.last_ts);
+        let d = &ev["data"];
+        t.last_ts = t.last_ts.max(ts);
+        match kind {
+            "workflow.started" => {
+                let parent = if addr == "1" {
+                    t.run
+                } else {
+                    t.workflow_above(&parent_addr(addr).unwrap_or_default())
+                };
+                let name = name_of(path);
+                let s = t.span(
+                    &["workflow", addr],
+                    Some(parent),
+                    format!("workflow {name}"),
+                    1,
+                    ts,
+                );
+                t.attr(s, "spina.addr", addr);
+                t.attr(s, "spina.label", d["label"].clone());
+                t.workflows.insert(addr.to_string(), s);
+            }
+            "workflow.done" | "workflow.failed" | "workflow.cancelled" => {
+                if let Some(&s) = t.workflows.get(addr) {
+                    t.close(s, ts);
+                    if kind == "workflow.failed" {
+                        t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                    }
+                    if kind == "workflow.cancelled" {
+                        t.spans[s].error = Some("cancelled".into());
+                    }
+                }
+            }
+            "task.started" => {
+                let attempt = d["attempt"].as_u64().unwrap_or(1) as u32;
+                let task = match t.tasks.get(addr) {
+                    Some(&s) => s,
+                    None => {
+                        let parent = t.workflow_above(&parent_addr(addr).unwrap_or_default());
+                        let s = t.span(
+                            &["task", addr],
+                            Some(parent),
+                            format!("invoke_agent {}", name_of(path)),
+                            1,
+                            ts,
+                        );
+                        t.attr(s, "gen_ai.operation.name", "invoke_agent");
+                        t.attr(s, "gen_ai.agent.name", d["agent"].clone());
+                        t.attr(s, "spina.task", name_of(path));
+                        t.attr(s, "spina.addr", addr);
+                        // Inside a loop: which item it is (`[2]` is the third).
+                        if let Some(i) = addr.find('[') {
+                            t.attr(s, "spina.item", &addr[i..]);
+                        }
+                        t.tasks.insert(addr.to_string(), s);
+                        s
+                    }
+                };
+                if let Some(m) = d["model"].as_str().filter(|m| !m.is_empty()) {
+                    t.models.insert(addr.to_string(), m.to_string());
+                    t.attr(task, "gen_ai.request.model", m);
+                }
+                let at = t.span(
+                    &["attempt", addr, &attempt.to_string(), &ts.to_string()],
+                    Some(task),
+                    format!("attempt {attempt}"),
+                    1,
+                    ts,
+                );
+                t.attr(at, "spina.attempt", attempt as i64);
+                t.attempts.insert((addr.to_string(), attempt), at);
+                t.open_attempt.insert(addr.to_string(), at);
+            }
+            "task.attempt_failed" | "task.attempt_interrupted" => {
+                if let Some(at) = t.open_attempt.remove(addr) {
+                    t.close(at, ts);
+                    t.spans[at].error = Some(match kind {
+                        "task.attempt_interrupted" => "the process died during this attempt".into(),
+                        _ => d["reason"].as_str().unwrap_or("failed").to_string(),
+                    });
+                }
+            }
+            "task.done" | "task.failed" => {
+                if let Some(at) = t.open_attempt.remove(addr) {
+                    t.close(at, ts);
+                    if kind == "task.failed" {
+                        t.spans[at].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                    }
+                }
+                if let Some(&s) = t.tasks.get(addr) {
+                    t.close(s, ts);
+                    if kind == "task.done" {
+                        t.attr(s, "spina.attempts", d["attempt"].clone());
+                    } else {
+                        t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+                    }
+                }
+            }
+            "agent.turn" => {
+                let ms = d["ms"].as_u64().unwrap_or(0);
+                let attempt = attempt_of(ev);
+                let parent = t
+                    .attempts
+                    .get(&(addr.to_string(), attempt))
+                    .copied()
+                    .unwrap_or_else(|| t.owner(addr));
+                let model = t.models.get(addr).cloned().unwrap_or_default();
+                let name = if d["judge"] == true { "judge" } else { "chat" };
+                let n = d["turn"].as_u64().unwrap_or(0).to_string();
+                let s = t.span(
+                    &[
+                        "turn",
+                        addr,
+                        &attempt.to_string(),
+                        &n,
+                        kind,
+                        &ev["k"].to_string(),
+                    ],
+                    Some(parent),
+                    if model.is_empty() {
+                        name.to_string()
+                    } else {
+                        format!("{name} {model}")
+                    },
+                    3,
+                    ts.saturating_sub(ms),
+                );
+                t.attr(s, "gen_ai.operation.name", "chat");
+                t.attr(s, "gen_ai.request.model", model);
+                t.attr(s, "gen_ai.usage.input_tokens", d["input_tokens"].clone());
+                t.attr(s, "gen_ai.usage.output_tokens", d["output_tokens"].clone());
+                t.attr(s, "spina.cache_read_tokens", d["cache_read"].clone());
+                t.attr(s, "spina.cache_write_tokens", d["cache_write"].clone());
+                if !d["money"].is_null() {
+                    t.attr(s, "spina.money", d["money"].to_string());
+                }
+                if d["replayed"] == true {
+                    t.attr(s, "spina.replayed", true);
+                }
+                if d["judge"] == true {
+                    t.attr(s, "spina.judge", true);
+                }
+                t.close(s, ts);
+                turns += 1;
+                tokens_in += d["input_tokens"].as_i64().unwrap_or(0);
+                tokens_out += d["output_tokens"].as_i64().unwrap_or(0);
+            }
+            "tool.called" => {
+                let tool = d["tool"].as_str().unwrap_or("").to_string();
+                let parent = t.owner(addr);
+                let n = t
+                    .calls
+                    .get(&(addr.to_string(), tool.clone()))
+                    .map_or(0, |v| v.len());
+                let s = t.span(
+                    &["tool", addr, &tool, &ev["k"].to_string(), &n.to_string()],
+                    Some(parent),
+                    format!("execute_tool {tool}"),
+                    3,
+                    ts,
+                );
+                t.attr(s, "gen_ai.operation.name", "execute_tool");
+                t.attr(s, "gen_ai.tool.name", tool.clone());
+                t.attr(s, "spina.by", d["by"].clone());
+                t.calls.entry((addr.to_string(), tool)).or_default().push(s);
+            }
+            "tool.returned" => {
+                let tool = d["tool"].as_str().unwrap_or("").to_string();
+                let open = t.calls.entry((addr.to_string(), tool)).or_default();
+                if !open.is_empty() {
+                    let s = open.remove(0);
+                    t.close(s, ts);
+                    if d["ok"] == false {
+                        t.spans[s].error = Some(d["result"].as_str().unwrap_or("failed").into());
+                    }
+                }
+            }
+            "tool.denied" | "gate.blocked" | "output.rejected" | "ensure.failed"
+            | "notify.sent" | "item.failed" | "budget.exceeded" | "handler.failed"
+            | "run.spawned" | "branch.taken" => {
+                let s = t.owner(addr);
+                let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
+                    "notify.sent" => (
+                        "spina.notify",
+                        vec![
+                            ("spina.to", d["to"].clone()),
+                            ("spina.message", d["message"].clone()),
+                        ],
+                    ),
+                    "ensure.failed" => (
+                        "spina.ensure.failed",
+                        vec![("spina.ensure", d["ensure"].clone())],
+                    ),
+                    "item.failed" => (
+                        "spina.item.failed",
+                        vec![
+                            ("spina.item", json!(d["item"].as_u64().unwrap_or(0) + 1)),
+                            ("spina.reason", d["reason"].clone()),
+                        ],
+                    ),
+                    "branch.taken" => ("spina.branch", vec![("spina.taken", d["taken"].clone())]),
+                    _ => (
+                        match kind {
+                            "tool.denied" => "spina.tool.denied",
+                            "gate.blocked" => "spina.gate.blocked",
+                            "output.rejected" => "spina.output.rejected",
+                            "budget.exceeded" => "spina.budget.exceeded",
+                            "handler.failed" => "spina.handler.failed",
+                            _ => "spina.run.spawned",
+                        },
+                        vec![
+                            ("spina.reason", d["reason"].clone()),
+                            ("spina.tool", d["tool"].clone()),
+                            ("spina.child", d["child"].clone()),
+                        ],
+                    ),
+                };
+                t.event(s, ts, name, attrs);
+            }
+            "ask.waiting" => {
+                let id = d["id"].as_str().unwrap_or("").to_string();
+                let parent = t.owner(addr);
+                let roles: Vec<&str> = d["roles"]
+                    .as_array()
+                    .map(|r| r.iter().filter_map(|x| x.as_str()).collect())
+                    .unwrap_or_default();
+                let s = t.span(
+                    &["ask", &id],
+                    Some(parent),
+                    format!("ask {}", roles.join(",")),
+                    1,
+                    ts,
+                );
+                t.attr(s, "spina.ask.id", id.clone());
+                t.attr(s, "spina.ask.roles", roles.join(","));
+                t.attr(s, "spina.ask.message", d["message"].clone());
+                t.asks.insert(id, s);
+                t.ask_addrs.insert(s, addr.to_string());
+            }
+            "ask.answered" => {
+                if let Some(&s) = d["id"].as_str().and_then(|i| t.asks.get(i)) {
+                    t.close(s, ts);
+                    t.attr(s, "spina.ask.answer", d["answer"].clone());
+                    t.attr(s, "spina.ask.by", d["by"].clone());
+                }
+            }
+            "ask.timeout" | "ask.rejected" => {
+                // The question of this address that is still open.
+                let open: Vec<usize> = t
+                    .asks
+                    .values()
+                    .copied()
+                    .filter(|&s| {
+                        t.spans[s].end.is_none() && t.ask_addrs.get(&s).is_some_and(|a| a == addr)
+                    })
+                    .collect();
+                for s in open {
+                    t.close(s, ts);
+                    t.attr(
+                        s,
+                        "spina.ask.answer",
+                        if kind == "ask.timeout" {
+                            "timeout"
+                        } else {
+                            "rejected"
+                        },
+                    );
+                }
+            }
+            "wait.started" => {
+                let parent = t.owner(addr);
+                let s = t.span(
+                    &["wait", addr],
+                    Some(parent),
+                    format!("wait {}", d["for"].as_str().unwrap_or("")),
+                    1,
+                    ts,
+                );
+                t.waits.insert(addr.to_string(), s);
+            }
+            "wait.done" => {
+                if let Some(&s) = t.waits.get(addr) {
+                    t.close(s, ts);
+                }
+            }
+            "run.done" => {
+                t.close(root, ts);
+                t.attr(root, "spina.run.status", "done");
+            }
+            "run.failed" => {
+                t.close(root, ts);
+                t.attr(root, "spina.run.status", "failed");
+                t.spans[root].error = Some(d["reason"].as_str().unwrap_or("failed").into());
+            }
+            "run.cancelled" => {
+                t.close(root, ts);
+                t.attr(root, "spina.run.status", "cancelled");
+                t.spans[root].error = Some(format!(
+                    "cancelled by {}: {}",
+                    d["by"].as_str().unwrap_or(""),
+                    d["reason"].as_str().unwrap_or("")
+                ));
+            }
+            _ => {}
+        }
+    }
+    if t.spans[root].end.is_none() {
+        t.attr(root, "spina.run.status", "waiting");
+    }
+    t.attr(root, "spina.turns", turns);
+    t.attr(root, "gen_ai.usage.input_tokens", tokens_in);
+    t.attr(root, "gen_ai.usage.output_tokens", tokens_out);
+
+    // What is still open (a run waiting on a person, a process killed) ends
+    // where the journal does, and says so.
+    let end = t.last_ts;
+    for s in &mut t.spans {
+        if s.end.is_none() {
+            s.end = Some(end.max(s.start));
+            s.attrs.push(("spina.open".into(), json!(true)));
+        }
+    }
+    let plan = first["plan"].as_str().unwrap_or("");
+    let spans: Vec<Value> = t
+        .spans
+        .iter()
+        .map(|s| {
+            let mut v = json!({
+                "traceId": t.trace,
+                "spanId": s.id,
+                "name": s.name,
+                "kind": s.kind,
+                "startTimeUnixNano": (s.start * 1_000_000).to_string(),
+                "endTimeUnixNano": (s.end.unwrap_or(s.start) * 1_000_000).to_string(),
+                "attributes": attrs(&s.attrs),
+                "events": s.events.iter().map(|(ts, name, a)| json!({
+                    "timeUnixNano": (ts * 1_000_000).to_string(),
+                    "name": name,
+                    "attributes": attrs(a),
+                })).collect::<Vec<_>>(),
+                "status": match &s.error {
+                    Some(m) => json!({"code": 2, "message": m}),
+                    None => json!({"code": 1}),
+                },
+            });
+            if let Some(p) = &s.parent {
+                v["parentSpanId"] = json!(p);
+            }
+            v
+        })
+        .collect();
+    Ok(json!({"resourceSpans": [{
+        "resource": {"attributes": attrs(&[
+            ("service.name".to_string(), json!(service)),
+            ("service.version".to_string(), json!(plan.chars().take(12).collect::<String>())),
+            ("spina.workflow".to_string(), json!(workflow)),
+            ("spina.run.id".to_string(), json!(run_id)),
+        ])},
+        "scopeSpans": [{
+            "scope": {"name": "spina", "version": env!("CARGO_PKG_VERSION")},
+            "spans": spans,
+        }],
+    }]}))
+}
+
+/// OTLP's `AnyValue` for each attribute.
+fn attrs(list: &[(String, Value)]) -> Vec<Value> {
+    list.iter()
+        .map(|(k, v)| {
+            let value = match v {
+                Value::String(s) => json!({"stringValue": s}),
+                Value::Bool(b) => json!({"boolValue": b}),
+                Value::Number(n) if n.is_i64() || n.is_u64() => {
+                    json!({"intValue": n.to_string()})
+                }
+                Value::Number(n) => json!({"doubleValue": n.as_f64()}),
+                other => json!({"stringValue": other.to_string()}),
+            };
+            json!({"key": k, "value": value})
+        })
+        .collect()
+}
+
+/// Sends a trace to a collector's OTLP/HTTP endpoint (`http://host:4318`, or
+/// the full `…/v1/traces`). Headers come from `OTEL_EXPORTER_OTLP_HEADERS`
+/// (`name=value,name=value`), as for any OpenTelemetry exporter.
+pub fn send(trace: &Value, to: &str) -> Result<(), String> {
+    let url = if to.trim_end_matches('/').ends_with("/v1/traces") {
+        to.to_string()
+    } else {
+        format!("{}/v1/traces", to.trim_end_matches('/'))
+    };
+    let mut req = ureq::post(&url)
+        .timeout(std::time::Duration::from_secs(30))
+        .set("content-type", "application/json");
+    if let Ok(headers) = std::env::var("OTEL_EXPORTER_OTLP_HEADERS") {
+        for h in headers.split(',') {
+            if let Some((k, v)) = h.split_once('=') {
+                req = req.set(k.trim(), v.trim());
+            }
+        }
+    }
+    match req.send_string(&trace.to_string()) {
+        Ok(_) => Ok(()),
+        Err(ureq::Error::Status(code, _)) => Err(format!("{url} answered {code}")),
+        Err(e) => Err(format!("{url}: {e}")),
+    }
+}

@@ -79,7 +79,7 @@ fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 43] = [
+pub const EVENT_KINDS: [&str; 44] = [
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -114,6 +114,7 @@ pub const EVENT_KINDS: [&str; 43] = [
     "ensure.passed",
     "ensure.failed",
     "loop.expanded",
+    "item.failed",
     "ask.waiting",
     "ask.answered",
     "ask.done",
@@ -1760,6 +1761,7 @@ impl<'a> Checker<'a> {
                 }
                 Step::For(f) => {
                     out.extend(f.bind.clone());
+                    out.extend(f.isolated.clone());
                     out.insert(f.var.clone());
                 }
                 Step::If(i) => out.extend(i.bind.clone()),
@@ -3054,6 +3056,9 @@ impl<'a> Checker<'a> {
                         );
                     }
                     if let Some(b) = &f.bind {
+                        self.bind(scopes, b, f.line);
+                    }
+                    if let Some(b) = &f.isolated {
                         self.bind(scopes, b, f.line);
                     }
                 }

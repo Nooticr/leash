@@ -156,3 +156,27 @@ test "the clause the model names says what is allowed, where the model chose not
   expect done
   expect result.handled.all(h => h.action == "cancel" && h.tag == "cancellation" && h.reply.starts_with("Hola, Lucía:") && h.reply.contains("cancelación del pedido 1063"))
 }
+
+test "an email that cannot be handled is set aside, reported, and the others are answered" {
+  run main() as owner
+  tool mailbox_status returns box()
+  tool list_kb returns kb()
+  tool read_policy returns policy_doc()
+  tool get_brand_playbook returns book()
+  tool list_store_products returns shop()
+  tool care_list_threads returns Threads { threads: [
+    Thread { threadId: "th-6", from: "a@example.com", subject: "s", customerMessage: "How long does delivery to Lyon take? Eve", waitingMinutes: 600, alreadyAnswered: false },
+    Thread { threadId: "th-7", from: "b@example.com", subject: "s", customerMessage: "How long does delivery to Nice take? Marc", waitingMinutes: 600, alreadyAnswered: false }] }
+  tool send_support_reply returns ok()
+  task read_thread returns said("before_buying")
+  // The first email's reply is refused by the checks on all three attempts.
+  task draft_reply when tid == "th-6" returns { reply: "Your candle should reach you within a week.", defers: false }
+  task draft_reply returns { reply: "Delivery in France takes 2 to 4 working days from dispatch.", defers: false }
+  expect done
+  expect event item.failed in main
+  expect event notify.sent
+  expect result.handled.len == 2
+  expect result.handled.any(h => h.thread == "th-7" && h.action == "reply")
+  expect result.handled.any(h => h.thread == "th-6" && h.action == "failed")
+  expect result.report.contains("### Not answered yet\n- th-6:")
+}

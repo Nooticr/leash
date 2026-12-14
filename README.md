@@ -751,6 +751,21 @@ spawn celebrate(Spike { day: day, signups: count }) -> child   // a run of its o
 run welcome(name, company: "Atelier Nord") -> note             // values in order, or by name
 ```
 
+**A run every morning on a mailbox** (SPEC §6, §11,
+[`examples/desk`](examples/desk/main.spina)). Three things a production
+workflow asks that are not about the model: items that fail alone, timers of
+days, and a trace.
+
+```
+let handled = for t in open parallel 4 isolated as lost { ... }   // one email's failure does not stop the others
+let report  = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, reason), told to those who decide
+wait 3d                                                           // the run is parked on its journal, not a process asleep
+```
+
+```
+spina trace run.jsonl --to http://localhost:4318 --service support-desk   # the run as OpenTelemetry spans
+```
+
 **Teams** (SPEC §8, [`examples/company`](examples/company/main.spina)). Several
 workflows work towards one goal. One says what happened, others begin because
 of it, and all read and move the same figures. Agents never talk to each other.
@@ -830,6 +845,7 @@ missing.
 | `spina cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `spina status <journal>` | where a run stands, who is awaited, what it cost |
 | `spina audit <program> <journal>` | whether the whole plan was played |
+| `spina trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `spina run --trace URL` sends it when the run ends |
 | `spina history <journal>` | the points a run can go back to: each step that ended, each question, each round |
 | `spina fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
 | `spina serve <program>` | the HTTP server, which also fires schedules; `--stream yes` sends the models' answers on the owner's feed as they come |

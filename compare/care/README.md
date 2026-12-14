@@ -120,9 +120,14 @@ would close that.
 1. **A rejected `Approval` fails the whole run.** In a loop over a mailbox,
    one refund the owner turns down would stop every other email. The
    program asks for a value instead (`"approve" | "decline"`), which keeps a
-   no to its own email; Nooticr's approval queue behaves that way. An
-   `Approval` in a loop's item should fail the item, or a rejection should
-   be a value the program reads.
+   no to its own email; Nooticr's approval queue behaves that way. The
+   language has since gained `for ... isolated as lost` (SPEC §6): an item
+   that fails, a rejected `Approval` or a reply the checks refuse three
+   times, is set aside and reported, and the other emails go on. The loop
+   here uses it (the test "an email that cannot be handled is set aside"),
+   and the report lists such an email under "Not answered yet". The
+   decline-as-a-value stays: it is what lets the owner's no be a decision
+   in the report rather than a failure.
 2. **A check's values are shown to the model.** `traced(reply, sources)`
    wrote the whole of `sources` into the list of checks the model reads. One
    handoff note took an order date from there, unlabelled, and called it the

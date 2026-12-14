@@ -155,8 +155,14 @@ pub fn serve_streaming(
             }
             // A run held back by a changed tool is looked at again too: it
             // goes on by itself once a person has locked the tools again.
-            let waiting = crate::status(&path.to_string_lossy())
-                .is_ok_and(|s| s["state"] == "waiting" || s["state"] == "held");
+            // One parked on a `wait` is looked at when its moment comes.
+            let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+            let waiting = crate::status(&path.to_string_lossy()).is_ok_and(|s| {
+                let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
+                (s["state"] == "waiting"
+                    && (open || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
+                    || s["state"] == "held"
+            });
             if waiting {
                 spawn_run(&sweeper, id, None);
             }

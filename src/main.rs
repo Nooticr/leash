@@ -50,6 +50,10 @@ const USAGE: &str = "spina: a workflow language for agents
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
   spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes]
   spina history <RUN.jsonl>              the points of a run one can go back to
+  spina trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
+                                         the run as OpenTelemetry spans (OTLP/JSON): printed, written,
+                                         or sent to a collector. `spina run --trace URL` sends it
+                                         when the run ends
   spina fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
                                          step's result changed; `spina run --journal NEW.jsonl` plays it on
@@ -201,6 +205,7 @@ fn real_main() -> i32 {
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2]),
         Some("history") if pos.len() == 2 => cmd_history(&pos[1]),
+        Some("trace") if pos.len() == 2 => cmd_trace(&pos[1], &flags),
         Some("fork") if pos.len() == 3 => cmd_fork(&pos[1], &pos[2], &flags),
         Some("doctor") if pos.len() == 2 => cmd_doctor(&pos[1]),
         Some("prepare") if pos.len() == 2 => {
@@ -328,6 +333,34 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
         println!("{:<28} {state}", s.full);
     }
     Ok(if bad == 0 { 0 } else { 1 })
+}
+
+/// A run as OpenTelemetry spans: printed, written to a file, or sent to a collector.
+fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let service = flags.get("service").map(String::as_str).unwrap_or("spina");
+    let trace = spina::trace::otlp(&spina::trace::read(journal)?, service)?;
+    if let Some(to) = flags.get("to") {
+        spina::trace::send(&trace, to)?;
+        let n = trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
+            .as_array()
+            .map_or(0, |s| s.len());
+        println!("{n} span(s) sent to {to}");
+    }
+    match flags.get("out") {
+        Some(file) => std::fs::write(
+            file,
+            serde_json::to_string_pretty(&trace).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("{file}: {e}"))?,
+        None if !flags.contains_key("to") => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&trace).map_err(|e| e.to_string())?
+            )
+        }
+        None => {}
+    }
+    Ok(0)
 }
 
 fn cmd_history(journal: &str) -> Result<i32, String> {
@@ -1591,6 +1624,18 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             s.finish();
         }
         let run = run?;
+        // A run that has ended is sent to the collector named: a trace of a
+        // run still waiting on a person is sent when it ends.
+        if let (Some(to), Some(j)) = (flags.get("trace"), journal.as_deref()) {
+            if !matches!(run.outcome, Outcome::Waiting) {
+                let sent = spina::trace::read(j)
+                    .and_then(|ev| spina::trace::otlp(&ev, "spina"))
+                    .and_then(|t| spina::trace::send(&t, to));
+                if let Err(e) = sent {
+                    eprintln!("the trace was not sent: {e}");
+                }
+            }
+        }
         if tree {
             let code = told_in_tree(
                 &program,
@@ -1648,6 +1693,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     _ => Ok(0),
                 }
             }
+            Outcome::Waiting
+                if run.pending.is_empty() && parked_until(journal.as_deref()).is_some() =>
+            {
+                println!("-- waiting: {}", timer_said(journal.as_deref()));
+                Ok(2)
+            }
             Outcome::Waiting => {
                 println!("-- waiting for a human");
                 for ev in &run.pending {
@@ -1666,6 +1717,26 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 Ok(3)
             }
         };
+    }
+}
+
+/// What a run parked on a `wait` says: until when, and what goes on with it.
+fn parked_until(journal: Option<&str>) -> Option<i64> {
+    journal
+        .and_then(|j| spina::status(j).ok())
+        .and_then(|s| s["wakes_at"].as_i64())
+}
+
+fn timer_said(journal: Option<&str>) -> String {
+    match parked_until(journal) {
+        Some(ms) => format!(
+            "a `wait` until {}; `spina serve` goes on with it then, or play it again with `spina run <program> --journal {}`",
+            chrono::DateTime::from_timestamp_millis(ms)
+                .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
+                .unwrap_or_default(),
+            journal.unwrap_or("RUN.jsonl")
+        ),
+        None => "nothing to answer, and nothing to wake it: it was not picked up".into(),
     }
 }
 
@@ -1753,6 +1824,10 @@ fn told_in_tree(
             handlers();
             kept("kept");
             Ok(Some(3))
+        }
+        Outcome::Waiting if run.pending.is_empty() && parked_until(journal).is_some() => {
+            println!("{DIM}waiting:{OFF} {}", timer_said(journal));
+            Ok(Some(2))
         }
         Outcome::Waiting => {
             let Some(j) = journal else {

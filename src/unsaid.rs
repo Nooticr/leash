@@ -102,18 +102,29 @@ fn steps(
             Step::For(f) => {
                 flush(depth, notes, out);
                 out.push(format!(
-                    "{pad}for {} in …{}",
+                    "{pad}for {} in …{}{}",
                     f.var,
                     f.parallel
                         .map(|n| format!(" parallel {n}"))
+                        .unwrap_or_default(),
+                    f.isolated
+                        .as_ref()
+                        .map(|n| format!(" isolated as {n}"))
                         .unwrap_or_default()
                 ));
-                match f.parallel {
-                    Some(n) => {
+                match (f.parallel, &f.isolated) {
+                    (Some(n), Some(name)) => {
+                        out.push(format!("{pad}    up to {n} items at a time; what they yield is kept in the order of the list,"));
+                        out.push(format!("{pad}    whichever ends first; an item that fails is set aside, the others go on, and `{name}` lists (position, reason)"));
+                    }
+                    (None, Some(name)) => out.push(format!(
+                        "{pad}    one item after the other; an item that fails is set aside, the others go on, and `{name}` lists (position, reason)"
+                    )),
+                    (Some(n), None) => {
                         out.push(format!("{pad}    up to {n} items at a time; what they yield is kept in the order of the list,"));
                         out.push(format!("{pad}    whichever ends first; once an item fails, no new one begins and the loop fails"));
                     }
-                    None => out.push(format!(
+                    (None, None) => out.push(format!(
                         "{pad}    one item after the other, in the order of the list; once an item fails, the loop fails"
                     )),
                 }
