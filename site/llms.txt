@@ -1,0 +1,30 @@
+# Leash
+
+> Leash (Leashlang) is a programming language for agent workflows. The program is the plan: the engine holds the order of the work and decides when a task is done; the agent (a language model) does the work inside each step. Runs are journaled, resumable and auditable.
+
+Everything an agent needs to write correct Leash programs is in [llms-full.txt](https://nooticr.github.io/leash/llms-full.txt). Each part is also available on its own:
+
+## Guide
+
+- [Install](https://nooticr.github.io/leash/md/install.md): Get the leash command on your PATH. The one-line installer is planned. Today you build from the repository.
+- [Quick start](https://nooticr.github.io/leash/md/quick-start.md): Make a program, test it, run it, answer a question it asks, and check that every step was played.
+- [Agents and models](https://nooticr.github.io/leash/md/agents.md): An agent is a model behind a provider. It does the work inside a step. It cannot choose the next step or declare itself done.
+- [Tasks and ensure](https://nooticr.github.io/leash/md/tasks.md): A task is done when its checks pass. The agent's word does not count.
+- [Tools](https://nooticr.github.io/leash/md/tools.md): A tool comes from an MCP server or a plain HTTP API. It is written like a function: what it takes, what it answers, and the words the agent is told about it.
+- [Workflows](https://nooticr.github.io/leash/md/workflows.md): The order of the text is the order of execution. Loops, branches and nested workflows are all on the plan before anything runs.
+- [Turing complete, and its limits](https://nooticr.github.io/leash/md/limits.md): Leash can compute anything a machine can. What a run may spend is bounded anyway, and each limit says so when it is reached.
+- [People and approvals](https://nooticr.github.io/leash/md/people.md): A person can be a step, a gate in front of a tool call, or the owner of a failure. The run waits without holding a process.
+- [Teams and signals](https://nooticr.github.io/leash/md/teams.md): Several workflows work towards one goal. One says what happened, others begin because of it. Agents never talk to each other.
+- [What outlives a run](https://nooticr.github.io/leash/md/outlive.md): A run reads its inputs and its journal. Two things carry across runs: a workflow's notes, and work that was not finished.
+- [Failures](https://nooticr.github.io/leash/md/failures.md): A failure retries, then notifies or asks a declared role. The compiler refuses an on fail that tells nobody.
+- [Tests and evals](https://nooticr.github.io/leash/md/tests.md): A test plays a whole run with no model and no network. An eval plays it on real models and counts how often they get it right.
+- [Running and deploying](https://nooticr.github.io/leash/md/running.md): A run is its journal. The same command resumes it, a server runs many of them, and a parked run finishes on the version of the program it began on.
+- [CLI reference](https://nooticr.github.io/leash/md/cli.md): Every command of leash help. A program is a .leash file, or a directory holding a main.leash.
+
+## Reference
+
+- [Specification](https://nooticr.github.io/leash/spec.md): the full specification, SPEC.md
+
+## Optional
+
+- [Source and examples](https://github.com/nooticr/leash): the repository; `examples/` holds complete programs
