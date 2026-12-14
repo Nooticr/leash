@@ -949,7 +949,7 @@ the catalogue, with the size of each and the repository it comes from:
 
 | Path | What the model does | Served by | To begin with |
 |---|---|---|---|
-| `hub::text::…` | answers in words | llama.cpp's `llama-server` | `qwen_0_5b` (491 MB), `smollm_360m`, `qwen3_0_6b`, `gemma_1b`, `llama_1b`, up to `qwen3_4b` |
+| `hub::text::…` | answers in words | llama.cpp's `llama-server` | `qwen_0_5b` (491 MB), `smollm_360m`, `qwen3_0_6b`, `gemma_1b`, `llama_1b`, `phi4_mini`, `gemma4_e2b`, up to `qwen3_4b`, `gemma4_e4b`; and, for a machine with the memory, `gemma4_12b` (7.1 GB) and `phi4` (9.1 GB) |
 | `hub::speech_to_text::…` | writes down what a recording says | whisper.cpp's `whisper-server` | `whisper_tiny` (78 MB), `whisper_base`, `whisper_small`, each also `_en` |
 | `hub::text_to_speech::…` | reads a text aloud | llama.cpp's `llama-server` | `tiny_voca` (26 MB), `kokoro`, `soprano` |
 | `hub::text_to_image::…` | draws what a text describes | stable-diffusion.cpp's `sd-server` | `sdxs` (683 MB), `sd_turbo`, `sd_1_5` |
@@ -1038,7 +1038,7 @@ and how far it is.
 | | |
 |---|---|
 | `spina prepare <program>` | builds the servers and fetches the models now, so that the first run does not wait (and so that a machine can go offline after); `--rebuild yes` builds the servers again |
-| `spina doctor <program>` | says for each model whether its server is on the machine, built by the engine (which version, for what), or yet to be built |
+| `spina doctor <program>` | says for each model whether its server is on the machine, built by the engine (which version, for what), or yet to be built; and when the machine has an AWS Neuron device its servers do not use |
 | `SPINA_SERVERS` | where built servers and the engine's tools are kept, instead of `~/.cache/spina/servers` |
 | `SPINA_BUILD` | `off`: never build, a missing server is an error that says what to install; `latest`: the sources of the day, not the version the engine names |
 | `SPINA_GPU` | `off` for the processor whatever the machine has; `cuda`, `vulkan` or `metal` to ask for one |
@@ -1061,6 +1061,75 @@ agent here {
 `{model}` and `{port}` (and `{with}`); the agent's own is the last word,
 then what the catalogue says of the model, then the way of its kind. A text
 model is spoken to one JSON object a turn, the reply held to its shape.
+
+**Each family's own ways are the server's to know.** A text model is sent
+the agent's `system` text as a system message, and its server's chat
+template puts it where the model reads it. Gemma 4, Phi-4 and Phi-4 mini
+have a system role of their own; Gemma 3 has none, and its template puts
+the system's words at the head of the first user turn; a template that
+reads no system message at all (Phi-3 mini's, as its GGUF file holds it)
+has them put there by `llama-server` itself. Gemma 3's template also
+refuses a conversation whose turns do not alternate: the engine's always
+do (system, then user and model in turn, ending on the user).
+
+**Thinking.** Qwen3 and Gemma 4 can think before they answer. A server that
+is not OpenAI's own is told through the model's chat template
+(`chat_template_kwargs: {"enable_thinking": …}`): `thinking: off` keeps the
+thinking out, any level lets it in, and no `thinking` leaves the server's
+default, which for `llama-server` is to let a model think when its template
+can. Thinking costs time on a processor (Qwen3 1.7B, a sorting turn: 44
+seconds with it, 10 without), so a small local model is usually best
+`thinking: off`. Phi-4, Phi-4 mini and Gemma 3 do not think, and the
+setting changes nothing for them; models that think on every call (Phi-4
+reasoning, DeepSeek R1's distillations) think whatever it says. Where a
+server leaves the thinking in the answer (vLLM with no reasoning parser, a
+server of its own), the engine reads the object after it: Qwen3's
+`<think>…</think>`, Gemma 4's `<|channel>thought…<channel|>`.
+
+### On AWS Inferentia
+
+llama.cpp does not use an Inferentia chip: on an `inf2` instance a
+`provider: local` model runs on the processor (an `inf2.xlarge` has four),
+and `spina doctor` says so when it finds a Neuron device (`/dev/neuron0`).
+The chip is reached through AWS's Neuron SDK and a server built on it,
+vLLM for Neuron (or optimum-neuron's), which speaks the OpenAI protocol.
+That server is started once and kept running, apart from the program: it
+loads a compiled model onto the chip, which takes minutes (and compiling
+one that is not compiled yet, much longer), so it is not something to start
+and stop with every run as `provider: local` does. The agent names its
+address:
+
+```
+agent small {
+  provider:   openai
+  url:        "http://127.0.0.1:8000/v1"
+  model:      "Qwen/Qwen3-4B"          // the name the server serves it under
+  tool_calls: json
+  thinking:   off
+  max_tokens: 1024
+}
+```
+
+- **Which models.** AWS keeps models compiled for Neuron ahead of time
+  (`aws-neuron/optimum-neuron-cache` on the hub; `num_cores: 2` is an
+  `inf2.xlarge`): Qwen3 (0.6B to 8B), Qwen2.5, Llama 3, Granite 3.1,
+  SmolLM3, Phi-3 mini. Gemma is not among them; community builds of Gemma 4
+  E2B and E4B for `inf2.xlarge` exist, each with a server of its own, and
+  are unproven.
+- **What the engine does not need from the server.** A server that takes
+  `response_format` and ignores it is asked in words, as one that refuses
+  it is: the model is shown the shape and the object is read from its
+  answer. `chat_template_kwargs` is honoured by vLLM and harmlessly ignored
+  by a server that does not know it.
+- **What it does need.** `model` is the name the server serves (vLLM
+  answers 404 for any other). A model compiled for Neuron has a fixed
+  length (often 2048 or 4096 tokens, the prompt and the answer together),
+  and a request longer than that is refused with an error: give
+  `max_tokens`, keep `max_turns` low, and give a task little to read.
+  Some servers answer only a short reply when `max_tokens` is not given
+  (256 tokens): a result cut short says so, and is not read.
+- The server is ready when `GET /v1/models` answers. A request made while
+  it is still loading is asked again a few times, then fails the attempt.
 
 ### Models that hear, speak and draw
 

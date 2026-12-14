@@ -660,6 +660,25 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
                 .unwrap_or_default()
         );
     }
+    // An accelerator llama.cpp cannot use: said, so that nobody takes a
+    // model run on the processor for one run on it.
+    let neuron = spina::server_build::neuron_devices();
+    let on_cpu: Vec<&str> = program
+        .file
+        .agents
+        .iter()
+        .filter(|a| {
+            a.provider == "local"
+                && a.does.unwrap_or(spina::catalogue::Kind::Text) == spina::catalogue::Kind::Text
+        })
+        .map(|a| a.name.as_str())
+        .collect();
+    if neuron > 0 && !on_cpu.is_empty() {
+        println!(
+            "note: this machine has {neuron} AWS Neuron device(s) (Inferentia or Trainium), which llama.cpp does not use: {} run(s) on the processor. To run on the accelerator, serve the model with vLLM for Neuron and name its address: `provider: openai url: \"http://127.0.0.1:8000/v1\" tool_calls: json` (SPEC.md, \"On AWS Inferentia\")",
+            on_cpu.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+        );
+    }
     for e in program.file.tools.iter().chain(&program.file.handler_sets) {
         if e.builtin {
             println!("{:<24} the engine's own: {}", e.name, e.names.join(", "));

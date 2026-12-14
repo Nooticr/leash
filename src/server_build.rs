@@ -310,6 +310,25 @@ pub fn gpu() -> Gpu {
     Gpu::None
 }
 
+/// The AWS Inferentia or Trainium devices of this machine (`/dev/neuron0`,
+/// …): none of the servers built here can use them. llama.cpp runs on
+/// such a machine's processor alone; the accelerator is reached through
+/// AWS's Neuron SDK and a server of its own (vLLM for Neuron), which an
+/// agent names by its address.
+pub fn neuron_devices() -> usize {
+    std::fs::read_dir("/dev")
+        .map(|d| {
+            d.flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    name.strip_prefix("neuron")
+                        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// Whether the machine has a C++ compiler and something to drive it.
 fn compiler_here() -> bool {
     if cfg!(target_os = "macos") {

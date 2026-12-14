@@ -643,7 +643,8 @@ agent here { provider: local  model: hub::text::qwen_0_5b }
 
 **Models by name, and not only words** (SPEC §3, [`examples/studio`](examples/studio/main.spina)).
 A model is named from a small catalogue of open models that run on a laptop
-(`spina models` lists it; an editor offers it after `hub::`), or written
+(Qwen, Gemma 3 and 4, Phi-3 and Phi-4, Llama 3.2, SmolLM2; `spina models`
+lists it; an editor offers it after `hub::`), or written
 out for any other model of Hugging Face. The path says what the model does:
 answer in words, write down a recording, read a text aloud, draw.
 
@@ -668,7 +669,9 @@ none: llama.cpp, whisper.cpp, stable-diffusion.cpp (`spina doctor` says
 which a program needs and where each stands; `spina prepare` builds and
 fetches ahead of the first run). A
 hosted service that speaks the same API is an `openai` agent with `does:
-speech_to_text`.
+speech_to_text`. An accelerator llama.cpp does not use, such as AWS
+Inferentia, is reached through the server built for it (vLLM for Neuron),
+named by its address (SPEC §3, "On AWS Inferentia").
 
 **Tools the engine brings** (SPEC §3). Exact arithmetic, word and character
 counts, cutting a text to a length, finding a word: things a small model gets

@@ -1000,7 +1000,7 @@ impl LiveHost {
         let (fresh, held) = prompt_tokens(&v);
         let mut turn = Turn {
             raw: msg.clone(),
-            text: msg["content"].as_str().unwrap_or("").to_string(),
+            text: answer_of(msg["content"].as_str().unwrap_or("")).to_string(),
             input_tokens: fresh,
             cache_read: held,
             output_tokens: v["usage"]["completion_tokens"].as_u64().unwrap_or(0),
@@ -1233,10 +1233,12 @@ impl LiveHost {
         if v["choices"][0]["finish_reason"] == "length" {
             return Err(cut_short(a));
         }
-        let text = v["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        // What the model said, without what it thought first: a server
+        // that does not take the thinking apart (vLLM without a reasoning
+        // parser, a server of its own on an accelerator) leaves it in the
+        // answer, where a brace of the thinking would be read as the object.
+        let text =
+            answer_of(v["choices"][0]["message"]["content"].as_str().unwrap_or("")).to_string();
         let (fresh, held) = prompt_tokens(&v);
         let mut turn = Turn {
             raw: v["choices"][0]["message"].clone(),
@@ -1992,6 +1994,23 @@ fn thinks_by_budget(model: &str) -> bool {
     ["claude-3", "-4-0", "-4-1", "-4-5", "sonnet-4-2", "opus-4-2"]
         .iter()
         .any(|old| model.contains(old))
+}
+
+/// An answer without the thinking a server left in it: Qwen3's and
+/// DeepSeek's `<think>…</think>` (or only its end, where the template
+/// opened it), Gemma 4's `<|channel>thought…<channel|>`. Thinking cut off
+/// before its end is left as it is: there is no answer after it to take.
+pub fn answer_of(content: &str) -> &str {
+    if let Some(at) = content.find("</think>") {
+        return content[at + "</think>".len()..].trim_start();
+    }
+    if let Some(open) = content.find("<|channel>") {
+        if let Some(close) = content[open..].find("<channel|>") {
+            let after = &content[open + close + "<channel|>".len()..];
+            return after.trim_start();
+        }
+    }
+    content
 }
 
 /// The Claude models that think on every call: they refuse a request that

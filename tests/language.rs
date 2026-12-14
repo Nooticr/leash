@@ -13559,6 +13559,152 @@ eval "on the small one" {{
     );
 }
 
+/// A server that takes `response_format` without honouring it (the small
+/// servers written for one accelerator, a vLLM built without guided
+/// decoding) answers in words, and a model that thinks leaves its thinking
+/// in the answer where no parser takes it apart: Qwen3's `<think>`, Gemma
+/// 4's thought channel, each with braces of its own. The object is read
+/// from what the model said after it thought.
+#[test]
+fn a_server_that_ignores_the_shape_and_leaves_the_thinking_in_is_still_read() {
+    let (url, seen) = model_server(vec![
+        said("<think>\nThe shape is {\"fact\": {...}}; a quote is needed.\n</think>\n\nHere it is:\n```json\n{\"fact\": {\"text\": \"a fact\", \"quote\": \"a quote\"}}\n```"),
+        said("<|channel>thought\nOne sentence, {fact.text} first.<channel|>{\"note\": \"a short note\"}"),
+    ]);
+    let p = accepted(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "tool_calls: json thinking: medium"),
+    );
+    let j = scratch("ignored-shape.jsonl");
+    let r = Engine::live(&p)
+        .journal(&j)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(
+        matches!(r.outcome, Outcome::Done(ref v) if v == "a short note"),
+        "{:?}",
+        r.outcome
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "one turn a task");
+    // Not refused, the strictest way of asking is the one settled on.
+    assert_eq!(seen[0]["response_format"]["type"], "json_schema");
+    assert_eq!(seen[1]["response_format"]["type"], "json_schema");
+    assert_eq!(seen[0]["chat_template_kwargs"]["enable_thinking"], true);
+    // Thinking cut off before its end is left as it is.
+    assert_eq!(spina::live::answer_of("<think>no end"), "<think>no end");
+    assert_eq!(
+        spina::live::answer_of("plain {\"a\": 1}"),
+        "plain {\"a\": 1}"
+    );
+    // Qwen3's template may open the thinking itself: only its end is said.
+    assert_eq!(
+        spina::live::answer_of("hm {x}\n</think>\n{\"a\": 1}"),
+        "{\"a\": 1}"
+    );
+}
+
+/// Gemma 3's chat template refuses a conversation whose turns do not
+/// alternate user, model, user (it raises, and llama.cpp's server answers
+/// an error). A turn with no object in it, an invented tool, the result:
+/// each request is still the system's words, then user and assistant in
+/// turn, ending on the user.
+#[test]
+fn the_turns_of_a_json_conversation_alternate_as_strict_templates_demand() {
+    let (url, seen) = model_server(vec![
+        said("Let me think about which fact to give."),
+        said(r#"{"tool": "google", "args": {"query": "x"}}"#),
+        said(r#"{"fact": {"text": "a fact", "quote": "a quote"}}"#),
+        said(r#"{"note": "a short note"}"#),
+    ]);
+    let p = accepted(
+        &LOCAL
+            .replace("URL", &url)
+            .replace("MODE", "tool_calls: json"),
+    );
+    let r = Engine::live(&p)
+        .journal(&scratch("alternate.jsonl"))
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    for request in seen.iter() {
+        let roles: Vec<&str> = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles[0], "system", "{roles:?}");
+        for (i, role) in roles[1..].iter().enumerate() {
+            let want = if i % 2 == 0 { "user" } else { "assistant" };
+            assert_eq!(*role, want, "{roles:?}");
+        }
+        assert_eq!(roles.last(), Some(&"user"), "{roles:?}");
+    }
+    assert_eq!(seen[2]["messages"].as_array().unwrap().len(), 6);
+}
+
+/// A model on this machine is told through its chat template whether it
+/// may think, as a server of the same kind elsewhere is: llama.cpp's
+/// server lets Qwen3 and Gemma 4 think unless told not to.
+#[test]
+fn a_local_model_is_told_through_its_template_whether_to_think() {
+    // A stand-in for llama.cpp's server that answers what it was told.
+    let fake = r#"
+import json, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, body):
+        b = json.dumps(body).encode()
+        self.send_response(200); self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self): self.reply({"data": [{"id": "m"}]})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        told = body.get("chat_template_kwargs", {}).get("enable_thinking")
+        note = json.dumps({"note": "thinking " + json.dumps(told)})
+        self.reply({"choices": [{"message": {"role": "assistant", "content": note}}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 4}})
+HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+"#;
+    for (thinking, said) in [
+        ("thinking: off", "thinking false"),
+        ("thinking: low", "thinking true"),
+        ("", "thinking null"),
+    ] {
+        let dir = project(
+            "local-thinking",
+            &[("serve.py", fake), ("tiny.gguf", "not a model")],
+        );
+        let src = format!(
+            r#"
+agent small {{ provider: local model: "{dir}/tiny.gguf" serve: "python3 {dir}/serve.py {{port}}" max_turns: 2 {thinking} }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 then notify owner "x" then abort }}
+  note: Text = task t {{ goal: "Say whether you think" ensure note.contains("thinking") }}
+  ensure note.exists
+  return note
+}}"#
+        );
+        let p = accepted(&src);
+        let r = Engine::live(&p)
+            .journal(&scratch(&format!("local-thinking-{}.jsonl", said.len())))
+            .run(None, &json!({}), &json!({}), "owner")
+            .unwrap();
+        assert!(
+            matches!(r.outcome, Outcome::Done(ref v) if v == said),
+            "{thinking}: {:?}",
+            r.outcome
+        );
+    }
+}
+
 /// A tool's answer in a test can depend on what it was asked.
 #[test]
 fn a_test_answers_a_tool_by_what_it_was_asked() {
