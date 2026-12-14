@@ -213,7 +213,7 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
                 step.busy_ms += d["ms"].as_u64().unwrap_or(0);
                 if is_judge {
                     step.judge_turns += 1;
-                    let reason = d["reason"].as_str().unwrap_or("").to_string();
+                    let reason = d["reason"].as_str().or(d["why"].as_str()).unwrap_or("").to_string();
                     judged.push((d["verdict"].as_bool(), reason));
                 }
             }
