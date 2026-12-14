@@ -19,14 +19,36 @@ STATIONS = [
     ("audit", "Audit", "was the plan played?", "#audit", (1075, 392), "Audit: the proof that every step was played. Go to the audit."),
 ]
 
-def figure(cls="", owner=False):
-    if owner:
-        return ('<g class="bob"><circle class="fig-head" cx="0" cy="-40" r="9"/><circle class="fig-eye" cx="3" cy="-41" r="1.6"/>'
-                '<path class="owner-coat" d="M-11 -30 h22 l4 30 h-30 z"/>'
-                '<g class="hand"><path d="M9 -24 L26 -46" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/><circle cx="27" cy="-48" r="4" class="fig-head"/></g></g>')
-    return ('<g class="bob %s"><line x1="0" y1="-48" x2="0" y2="-41" stroke="var(--coral)" stroke-width="2"/><circle cx="0" cy="-50" r="2.6" class="fig-coat"/>'
-            '<rect class="fig-head" x="-8" y="-42" width="16" height="13" rx="5"/><circle class="fig-eye" cx="-3" cy="-36" r="1.7"/><circle class="fig-eye" cx="3.2" cy="-36" r="1.7"/>'
-            '<path class="fig-coat" d="M-9 -27 h18 l3 22 h-24 z"/><rect x="-8" y="-5" width="5" height="6" rx="2" class="fig-body"/><rect x="3" y="-5" width="5" height="6" rx="2" class="fig-body"/></g>' % cls)
+def droid(state="ok", chip=False):
+    """A small hovering droid on a tether. state: ok (teal eye) or refused (coral eye)."""
+    o = ['<g class="droid %s" transform="scale(1.2)">' % state,
+         '<ellipse class="d-shadow" cx="0" cy="1" rx="14" ry="3.2"/>',
+         '<path class="d-tether" d="M-8 -17 C -16 -12, -17 -5, -13 0"/>',
+         '<g class="d-float"><g class="d-tilt">',
+         '<ellipse class="d-thrust" cx="0" cy="-9" rx="8" ry="2.6"/>',
+         '<path class="d-body" d="M-10.5 -31 h21 a4 4 0 0 1 4 4.6 l-2.2 12.4 a6 6 0 0 1 -5.9 5 h-12.8 a6 6 0 0 1 -5.9 -5 l-2.2 -12.4 a4 4 0 0 1 4 -4.6 z"/>',
+         '<path class="d-shine" d="M-9 -28 h6 l-1.6 12 h-3 z"/>',
+         '<rect class="d-chest" x="-4.5" y="-24" width="9" height="3" rx="1.5"/>',
+         '<line class="d-ant" x1="0" y1="-53" x2="0" y2="-59"/><circle class="d-tip" cx="0" cy="-60.5" r="2.4"/>',
+         '<rect class="d-head" x="-14" y="-54" width="28" height="21" rx="10"/>',
+         '<rect class="d-visor" x="-10.5" y="-49" width="21" height="10.5" rx="5.25"/>',
+         '<rect class="d-eye" x="-6.5" y="-45.6" width="13" height="3.8" rx="1.9"/>',
+         '</g></g>']
+    o.append('</g>')
+    if chip:
+        o.append('<g class="d-chip" transform="translate(0 30)"><rect id="chipA-bg" x="-50" y="-13" width="100" height="24" rx="12"/><text id="chipA" x="0" y="3.5" text-anchor="middle"></text></g>')
+    return "".join(o)
+
+def person():
+    """The owner: a person holding a tablet with an approve button."""
+    return ('<g class="person">'
+            '<ellipse class="d-shadow" cx="0" cy="1" rx="17" ry="3.4"/>'
+            '<path class="p-body" d="M-17 0 v-11 a17 15 0 0 1 34 0 v11 z"/>'
+            '<path class="p-collar" d="M-6 -25 l6 7 l6 -7"/>'
+            '<circle class="p-head" cx="0" cy="-37" r="10"/>'
+            '<path class="p-hair" d="M-10.2 -38 a10.2 10.2 0 0 1 20.4 -1.6 c-5 -1 -9 -4 -11 -7.5 c-2 3 -5 6 -9.4 9.1 z"/>'
+            '<g class="p-tab" transform="translate(10 -21) rotate(-14)"><rect x="0" y="-1" width="15" height="19" rx="3"/><rect class="p-ok" x="3" y="9" width="9" height="5" rx="2.5"/></g>'
+            '</g>')
 
 def hero_svg():
     random.seed(11)
@@ -35,7 +57,7 @@ def hero_svg():
     o = []
     o.append('<svg viewBox="0 0 1200 540" role="group" aria-labelledby="scene-t scene-d" xmlns="http://www.w3.org/2000/svg">')
     o.append('<title id="scene-t">A leash runs along a fixed path through five stations</title>')
-    o.append('<desc id="scene-d">Agent, task, ensure, ask owner, audit. Small agent figures walk the line. One stands at the ensure gate where a check failed, and a person at the next station is asked to approve.</desc>')
+    o.append('<desc id="scene-d">Agent, task, ensure, ask owner, audit. Small hovering droids, each on a tether, move along the line. One stands at the ensure gate where a check failed, and a person at the next station is asked to approve.</desc>')
     # stars
     for i in range(46):
         x = random.uniform(10, 1190); y = random.uniform(8, 190)
@@ -70,10 +92,10 @@ def hero_svg():
     o.append('<g aria-hidden="true"><line class="gate-arm" x1="%d" y1="%d" x2="%d" y2="%d" stroke-width="9"/><line x1="%d" y1="%d" x2="%d" y2="%d" stroke="var(--coral)" stroke-width="9" stroke-dasharray="7 7"/></g>' % (gx - 14, gy + 4, gx - 14, gy - 50, gx - 14, gy + 4, gx - 14, gy - 50))
     # owner at ask station
     ax, ay = STATIONS[3][4]
-    o.append('<g aria-hidden="true" transform="translate(%d %d)">%s<g transform="translate(30 -52)"><rect class="bubble bubble-ok" x="0" y="-18" width="92" height="26" rx="13"/><text class="bubble-ok-t" x="46" y="0" text-anchor="middle">approve ✓</text></g></g>' % (ax + 42, ay + 2, figure(owner=True)))
+    o.append('<g aria-hidden="true" transform="translate(%d %d)">%s<g transform="translate(26 -58)"><rect class="bubble bubble-ok" x="0" y="-18" width="92" height="26" rx="13"/><text class="bubble-ok-t" x="46" y="0" text-anchor="middle">approve ✓</text></g></g>' % (ax + 44, ay + 4, person()))
     # walkers
-    o.append('<g id="walkA" aria-hidden="true">%s</g>' % figure())
-    o.append('<g id="walkB" aria-hidden="true">%s<g transform="translate(-10 -78)"><rect class="bubble" x="-176" y="-18" width="176" height="30" rx="14"/><text class="bubble-t" x="-88" y="2" text-anchor="middle">✗ note.words &lt;= 40</text></g></g>' % figure())
+    o.append('<g id="walkA" aria-hidden="true">%s</g>' % droid("ok", chip=True))
+    o.append('<g id="walkB" aria-hidden="true">%s<g transform="translate(-14 -86)"><g class="b-bubble"><rect class="bubble" x="-176" y="-18" width="176" height="30" rx="14"/><text class="bubble-t" x="-88" y="2" text-anchor="middle">✗ note.words &lt;= 40</text></g></g></g>' % droid("refused"))
     o.append('</svg>')
     return "".join(o)
 

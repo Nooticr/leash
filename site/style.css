@@ -26,15 +26,16 @@
   --moon: #f6efe3;
   --glow: rgba(255,107,74,.16);
   --ok: #7ad6a4;
+  --droid: #f4efe6; --droid-2: #c9cfdc; --droid-edge: rgba(15,26,46,.0); --visor: #0b1424; --eye: #5eead4; --eye-bad: #ff6b4a; --person: #f4efe6; --skin: #e8b996; --hair: #2a3550;
   --shadow: 0 10px 30px rgba(0,0,0,.35);
   --f-title: "Fraunces", "Iowan Old Style", Georgia, serif;
   --f-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) { color-scheme: light; --ground:#fbf6ec; --ground-2:#f4ecdc; --panel:#fffaf0; --panel-2:#f6eedd; --line:#dccfb5; --ink:#0f1a2e; --ink-2:#34405a; --ink-3:#59647c; --coral:#d9421f; --coral-ink:#b8330f; --on-coral:#fff8ee; --code-bg:#0f1a2e; --code-ink:#f1ebdd; --star:#0f1a2e; --hill-1:#e4dcc9; --hill-2:#ccc9c4; --hill-3:#a9b4c9; --moon:#ff6b4a; --glow:rgba(217,66,31,.12); --ok:#1f7a4d; --shadow:0 10px 30px rgba(15,26,46,.12); }
+  :root:not([data-theme="dark"]) { color-scheme: light; --ground:#fbf6ec; --ground-2:#f4ecdc; --panel:#fffaf0; --panel-2:#f6eedd; --line:#dccfb5; --ink:#0f1a2e; --ink-2:#34405a; --ink-3:#59647c; --coral:#d9421f; --coral-ink:#b8330f; --on-coral:#fff8ee; --code-bg:#0f1a2e; --code-ink:#f1ebdd; --star:#0f1a2e; --hill-1:#e4dcc9; --hill-2:#ccc9c4; --hill-3:#a9b4c9; --moon:#ff6b4a; --glow:rgba(217,66,31,.12); --ok:#1f7a4d; --droid:#ffffff; --droid-2:#d9dde6; --droid-edge:#0f1a2e; --visor:#0f1a2e; --eye:#14b8a6; --eye-bad:#d9421f; --person:#ffffff; --skin:#e0a985; --hair:#0f1a2e; --shadow:0 10px 30px rgba(15,26,46,.12); }
 }
-:root[data-theme="light"] { color-scheme: light; --ground:#fbf6ec; --ground-2:#f4ecdc; --panel:#fffaf0; --panel-2:#f6eedd; --line:#dccfb5; --ink:#0f1a2e; --ink-2:#34405a; --ink-3:#59647c; --coral:#d9421f; --coral-ink:#b8330f; --on-coral:#fff8ee; --code-bg:#0f1a2e; --code-ink:#f1ebdd; --star:#0f1a2e; --hill-1:#e4dcc9; --hill-2:#ccc9c4; --hill-3:#a9b4c9; --moon:#ff6b4a; --glow:rgba(217,66,31,.12); --ok:#1f7a4d; --shadow:0 10px 30px rgba(15,26,46,.12); }
+:root[data-theme="light"] { color-scheme: light; --ground:#fbf6ec; --ground-2:#f4ecdc; --panel:#fffaf0; --panel-2:#f6eedd; --line:#dccfb5; --ink:#0f1a2e; --ink-2:#34405a; --ink-3:#59647c; --coral:#d9421f; --coral-ink:#b8330f; --on-coral:#fff8ee; --code-bg:#0f1a2e; --code-ink:#f1ebdd; --star:#0f1a2e; --hill-1:#e4dcc9; --hill-2:#ccc9c4; --hill-3:#a9b4c9; --moon:#ff6b4a; --glow:rgba(217,66,31,.12); --ok:#1f7a4d; --droid:#ffffff; --droid-2:#d9dde6; --droid-edge:#0f1a2e; --visor:#0f1a2e; --eye:#14b8a6; --eye-bad:#d9421f; --person:#ffffff; --skin:#e0a985; --hair:#0f1a2e; --shadow:0 10px 30px rgba(15,26,46,.12); }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 132px; -webkit-text-size-adjust: 100%; }
@@ -319,3 +320,42 @@ footer.site p { margin: 0; max-width: 46rem; }
 .tablewrap tr:last-child td { border-bottom: 0; }
 .chapter h4 { font: 600 1.1rem/1.3 var(--f-title); margin: 1.6em 0 .5em; }
 .chapter h4 .anchor { color: inherit; text-decoration: none; }
+
+/* ---------- hero: droids ---------- */
+.d-shadow { fill: #000; opacity: .28; }
+.d-tether { fill: none; stroke: var(--coral); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1.5 3.5; }
+.d-thrust { fill: var(--eye); opacity: .45; filter: blur(2.5px); }
+.droid.refused .d-thrust { fill: var(--eye-bad); }
+.d-body, .d-head { fill: var(--droid); stroke: var(--droid-edge); stroke-width: 1.6; }
+.d-shine { fill: #fff; opacity: .55; }
+.d-chest { fill: var(--droid-2); }
+.droid.ok .d-chest { fill: var(--eye); opacity: .8; }
+.droid.refused .d-chest { fill: var(--eye-bad); opacity: .85; }
+.d-ant { stroke: var(--droid-2); stroke-width: 2; stroke-linecap: round; }
+.d-tip { fill: var(--coral); }
+.d-visor { fill: var(--visor); }
+.d-eye { fill: var(--eye); filter: drop-shadow(0 0 3px var(--eye)); transform-box: fill-box; transform-origin: center; animation: blink 4.6s infinite; }
+.droid.refused .d-eye { fill: var(--eye-bad); filter: drop-shadow(0 0 3px var(--eye-bad)); animation: blink 3.1s infinite, refuse 1.4s ease-in-out infinite; }
+.d-float { animation: hover 2.4s ease-in-out infinite; }
+.d-tilt { transform-box: fill-box; transform-origin: center bottom; transition: transform .35s ease; }
+.moving .d-tilt { transform: rotate(7deg); }
+.d-tip { animation: tip 1.8s ease-in-out infinite; }
+.d-chip rect { fill: var(--ground); stroke: var(--eye); stroke-width: 1.6; }
+.d-chip text { font: 600 13px var(--f-mono); fill: var(--ink); }
+.d-chip { opacity: 0; transition: opacity .3s ease; }
+.d-chip.on { opacity: 1; }
+.b-bubble { animation: hover 2.4s ease-in-out infinite; }
+.p-body { fill: var(--person); stroke: var(--droid-edge); stroke-width: 1.6; }
+.p-collar { fill: none; stroke: var(--coral); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.p-head { fill: var(--skin); }
+.p-hair { fill: var(--hair); }
+.p-tab rect:first-child { fill: var(--visor); stroke: var(--droid-2); stroke-width: 1.2; }
+.p-ok { fill: var(--ok); animation: tip 1.8s ease-in-out infinite; }
+@keyframes hover { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-3.5px); } }
+@keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+@keyframes refuse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes tip { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+.rope { animation: flow 1.4s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -14; } }
+@media (prefers-reduced-motion: reduce) { .d-eye, .d-float, .d-tip, .p-ok, .b-bubble, .rope { animation: none !important; } .d-tilt { transition: none; } }
+@media (max-width: 759px) { .d-chip { display: none; } }

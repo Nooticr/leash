@@ -241,22 +241,33 @@
     var gateB = st.ensure - 46;
     put(wB, gateB, 0);
     var stops = [st.agent, st.task, st.ensure, st.ask, st.audit];
+    var says = ['model ready', 'working on it', '\u2713 4 checks pass', 'owner said yes', '\u2713 plan played'];
+    var chip = wA.querySelector('.d-chip'), chipT = document.getElementById('chipA'), chipBg = document.getElementById('chipA-bg');
+    function say(i) {
+      if (!chip) return;
+      if (i < 0) { chip.classList.remove('on'); return; }
+      chipT.textContent = says[i];
+      var w = (chipT.getComputedTextLength ? chipT.getComputedTextLength() : says[i].length * 8) + 24;
+      chipBg.setAttribute('x', (-w / 2).toFixed(1)); chipBg.setAttribute('width', w.toFixed(1));
+      chip.classList.add('on');
+    }
     var pos = Math.max(0, st.agent - 160);
-    function staticPose() { put(wA, st.task - 6, 0); put(wB, gateB, 0); }
+    function staticPose() { put(wA, st.ask, 0); put(wB, gateB, 0); wA.classList.remove('moving'); say(3); }
     var raf = null, last = 0, pause = 0, visible = true;
     function frame(ts) {
       raf = requestAnimationFrame(frame);
       if (!last) last = ts;
       var dt = Math.min(0.05, (ts - last) / 1000); last = ts;
-      if (pause > 0) { pause -= dt; }
+      if (pause > 0) { pause -= dt; if (pause <= 0) { say(-1); wA.classList.add('moving'); } }
       else {
         var before = pos; pos += 62 * dt;
-        for (var i = 0; i < stops.length; i++) if (before < stops[i] && pos >= stops[i]) { pause = 1.1; pos = stops[i]; break; }
+        wA.classList.add('moving');
+        for (var i = 0; i < stops.length; i++) if (before < stops[i] && pos >= stops[i]) { pause = 1.6; pos = stops[i]; say(i); wA.classList.remove('moving'); break; }
         if (pos >= L) { pos = Math.max(0, st.agent - 160); wA.style.opacity = 0; }
         else wA.style.opacity = Math.min(1, (pos - Math.max(0, st.agent - 160)) / 40 + 0.0);
       }
       put(wA, pos, 0);
-      put(wB, gateB + Math.sin(ts / 700) * 7, 0);
+      put(wB, gateB + Math.sin(ts / 700) * 5, 0);
     }
     function start() { if (!raf && !reduce.matches && visible) { last = 0; raf = requestAnimationFrame(frame); } }
     function stop() { if (raf) { cancelAnimationFrame(raf); raf = null; } }
