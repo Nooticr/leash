@@ -23,6 +23,7 @@ Everything an agent needs to write correct Leash programs is in [llms-full.txt](
 
 ## Reference
 
+- [Syntax reference](https://nooticr.github.io/leash/md/reference.md): every construct of the language, its meaning, and a checked example
 - [Specification](https://nooticr.github.io/leash/spec.md): the full specification, SPEC.md
 
 ## Optional
