@@ -6,8 +6,8 @@
 #
 # It downloads the archive of your system from the latest GitHub release,
 # checks it against the release's SHA256SUMS, and puts `leash` in
-# ${LEASH_HOME:-$HOME/.leash}/bin. It changes nothing else, and it changes
-# your shell profile only when asked (-y).
+# ${LEASH_HOME:-$HOME/.leash}/bin. It also adds that folder to your PATH in
+# your shell profile, unless told not to (--no-modify-path).
 #
 # Environment:
 #   LEASH_HOME          where Leash goes (default: $HOME/.leash)
@@ -33,9 +33,10 @@ The Leash installer
 Usage: install.sh [options]
 
 Options:
-  -y, --modify-path   add Leash to your PATH in your shell profile
-                      (without it, the line to add is only printed)
-  --uninstall         remove Leash (and the lines --modify-path added)
+  --no-modify-path    leave your shell profile alone; only print the line
+                      that puts Leash on your PATH
+  -y, --modify-path   add Leash to your PATH (the default; kept for scripts)
+  --uninstall         remove Leash (and the PATH lines it added)
   --allow-root        run as root (refused otherwise)
   -h, --help          this text
 
@@ -46,16 +47,17 @@ Environment:
   LEASH_TARGET        the platform to fetch, instead of the one detected
 
 Through a pipe, options follow `sh -s --`:
-  curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh -s -- -y
+  curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh -s -- --no-modify-path
 USAGE
 }
 
-MODIFY_PATH=no
+MODIFY_PATH=yes
 UNINSTALL=no
 ALLOW_ROOT=no
 while [ $# -gt 0 ]; do
     case "$1" in
         -y | --modify-path) MODIFY_PATH=yes ;;
+        --no-modify-path) MODIFY_PATH=no ;;
         --uninstall) UNINSTALL=yes ;;
         --allow-root) ALLOW_ROOT=yes ;;
         -h | --help) usage; exit 0 ;;
@@ -264,7 +266,7 @@ case ":${PATH}:" in
             say "to use it, add $BIN_DIR to your PATH. For this terminal:"
             say "    export PATH=\"$BIN_DIR:\$PATH\""
             say "For every terminal, add that line to your shell profile, or run this"
-            say "installer again with -y and it will do that for you."
+            say "installer again without --no-modify-path and it will do that for you."
         fi
         ;;
 esac

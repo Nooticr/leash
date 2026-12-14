@@ -112,15 +112,22 @@ grep -q 'checksum ok' "$work/plain.out" || fail "the checksum was not reported"
 [ -f "$work/plain/leash/env" ] || fail "no env file"
 ok "installs and runs: $ver"
 
-# It is not silent about PATH, and does not touch the profile unasked.
-grep -q 'export PATH=' "$work/plain.out" || fail "no PATH instructions"
-[ ! -e "$work/plain/home/.profile" ] || fail "profile changed without -y"
-ok "prints PATH instructions and leaves the profile alone"
+# By default it puts Leash on PATH through the shell profile.
+grep -q "leash/env" "$work/plain/home/.profile" || fail "the default install did not add the PATH line"
+grep -q 'added Leash to the PATH' "$work/plain.out" || fail "the PATH change was not reported"
+ok "adds Leash to the PATH by default"
 
 # A new version over an old one.
 # shellcheck disable=SC2086
 run_install plain "$good_url" $allow || fail "reinstall over an existing install failed"
 ok "installs over an existing install"
+
+# --- --no-modify-path leaves the profile alone -------------------------------
+# shellcheck disable=SC2086
+run_install keep "$good_url" --no-modify-path $allow || fail "install --no-modify-path failed"
+grep -q 'export PATH=' "$work/keep.out" || fail "no PATH instructions with --no-modify-path"
+[ ! -e "$work/keep/home/.profile" ] || fail "profile changed with --no-modify-path"
+ok "--no-modify-path prints PATH instructions and leaves the profile alone"
 
 # --- -y adds one line, once -------------------------------------------------
 # shellcheck disable=SC2086

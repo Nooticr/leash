@@ -7,11 +7,11 @@
 # %USERPROFILE%\.leash\bin). It changes your PATH only when asked.
 #
 # Piped to iex there are no arguments, so the options are variables:
-#   $env:LEASH_MODIFY_PATH = "yes"   add the folder to your user PATH
+#   $env:LEASH_NO_MODIFY_PATH = "yes"   leave your user PATH alone (it is added by default)
 #   $env:LEASH_UNINSTALL   = "yes"   remove Leash (and the PATH entry)
 #   $env:LEASH_ALLOW_ROOT  = "yes"   run from an elevated (administrator) shell
 #   $env:LEASH_HOME, $env:LEASH_VERSION, $env:LEASH_DOWNLOAD_URL, $env:LEASH_TARGET
-# as a file, the same as switches:  .\install.ps1 -ModifyPath -Uninstall -AllowRoot -Help
+# as a file, the same as switches:  .\install.ps1 -NoModifyPath -Uninstall -AllowRoot -Help
 #
 #   LEASH_HOME          where Leash goes (default: %USERPROFILE%\.leash)
 #   LEASH_VERSION       a version, e.g. 1.0.0 (default: the latest)
@@ -36,7 +36,8 @@ The Leash installer (Windows)
   irm https://nooticr.github.io/leash/install.ps1 | iex
 
 Options (as switches of the file, or as environment variables when piped):
-  -ModifyPath   LEASH_MODIFY_PATH=yes   add Leash to your user PATH
+  -NoModifyPath LEASH_NO_MODIFY_PATH=yes leave your user PATH alone
+                                        (by default Leash is added to it)
   -Uninstall    LEASH_UNINSTALL=yes     remove Leash
   -AllowRoot    LEASH_ALLOW_ROOT=yes    run from an elevated shell (refused otherwise)
   -Help                                 this text
@@ -46,7 +47,7 @@ Environment: LEASH_HOME, LEASH_VERSION, LEASH_DOWNLOAD_URL, LEASH_TARGET
         return
     }
 
-    $modify = Flag '-ModifyPath' 'LEASH_MODIFY_PATH'
+    $modify = -not (Flag '-NoModifyPath' 'LEASH_NO_MODIFY_PATH')
     $uninstall = Flag '-Uninstall' 'LEASH_UNINSTALL'
     $allowRoot = Flag '-AllowRoot' 'LEASH_ALLOW_ROOT'
 
@@ -154,8 +155,8 @@ Environment: LEASH_HOME, LEASH_VERSION, LEASH_DOWNLOAD_URL, LEASH_TARGET
     } else {
         Say "to use it, add $binDir to your PATH. For this terminal:"
         Say "    `$env:Path = `"$binDir;`$env:Path`""
-        Say 'For every terminal, run this installer again with $env:LEASH_MODIFY_PATH = "yes"'
-        Say 'set first, and it will do that for you.'
+        Say 'For every terminal, run this installer again without LEASH_NO_MODIFY_PATH'
+        Say 'and it will do that for you.'
     }
     Say 'try:  leash new hello; cd hello; leash run'
 }

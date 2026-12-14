@@ -9,17 +9,19 @@ curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh 
 The script finds your system (Linux or macOS, x86_64 or aarch64), downloads the
 matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its
 SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`.
-It then says how to put that folder on your `PATH`. It changes your shell
-profile only if you ask it to, with `-y`:
+It also puts that folder on your `PATH`, through your shell profile, so `leash`
+works in every new terminal; in the terminal you installed from, run
+`. ~/.leash/env` or open a new one. To leave your profile alone:
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh -s -- -y
+curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh -s -- --no-modify-path
 ```
 
 | Option or variable | Meaning |
 |---|---|
-| `-y`, `--modify-path` | add Leash to your `PATH` in `~/.profile` (and in `~/.bashrc` and `~/.zshenv` if you have them) |
-| `--uninstall` | remove `leash`, and the lines `-y` added |
+| (default) | add Leash to your `PATH` in `~/.profile` (and in `~/.bashrc` and `~/.zshenv` if you have them) |
+| `--no-modify-path` | leave the profile alone; only print the line to add |
+| `--uninstall` | remove `leash`, and the PATH lines the installer added |
 | `--allow-root` | the script refuses to run as root unless told so |
 | `--help` | what it does |
 | `LEASH_HOME` | where Leash goes (default `~/.leash`) |
@@ -41,9 +43,9 @@ In PowerShell:
 irm https://nooticr.github.io/leash/install.ps1 | iex
 ```
 
-The same steps, into `%USERPROFILE%\.leash\bin`. A piped script has no
-arguments, so its options are variables: set `$env:LEASH_MODIFY_PATH = "yes"`
-first to add the folder to your user `PATH`, `$env:LEASH_UNINSTALL = "yes"` to
+The same steps, into `%USERPROFILE%\.leash\bin`, which it adds to your user
+`PATH`. A piped script has no arguments, so its options are variables: set
+`$env:LEASH_NO_MODIFY_PATH = "yes"` first to leave your `PATH` alone, `$env:LEASH_UNINSTALL = "yes"` to
 remove Leash, `$env:LEASH_ALLOW_ROOT = "yes"` to allow an elevated shell.
 `LEASH_HOME`, `LEASH_VERSION` and `LEASH_DOWNLOAD_URL` work as above.
 

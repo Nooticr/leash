@@ -4,7 +4,7 @@ Get the `leash` command on your PATH: one line on Linux, or a build from the rep
 
 ### The installer
 
-The script finds your system, downloads the matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`. With `-y` it also adds that folder to your `PATH`.
+The script finds your system, downloads the matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`. It also adds that folder to your `PATH` (pass `--no-modify-path` to skip); in the terminal you installed from, run `. ~/.leash/env` or open a new one.
 
 ```sh
 curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh

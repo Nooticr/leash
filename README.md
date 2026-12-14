@@ -39,8 +39,8 @@ irm https://nooticr.github.io/leash/install.ps1 | iex
 
 The script downloads the binary of your system from the
 [latest release](https://github.com/nooticr/leash/releases/latest), checks its
-SHA-256, and puts it in `~/.leash/bin`. It changes your shell profile only with
-`-y`. From source: `cargo install --path .`. See
+SHA-256, puts it in `~/.leash/bin` and adds that folder to your `PATH`
+(`--no-modify-path` to skip). From source: `cargo install --path .`. See
 [Install](https://nooticr.github.io/leash/docs/install.html) for the options.
 
 ```bash

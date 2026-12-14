@@ -9,7 +9,7 @@ def chapter(id_, title, short, lede, body):
 # ------------------------------------------------------------------ 1 install
 chapter("install", "Install", "Install", "Get the `leash` command on your PATH: one line on Linux, or a build from the repository.", [
  h3("installer", "The installer"),
- p("The script finds your system, downloads the matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`. With `-y` it also adds that folder to your `PATH`."),
+ p("The script finds your system, downloads the matching archive from the [latest release](https://github.com/nooticr/leash/releases/latest), checks its SHA-256 against the release's `SHA256SUMS`, and puts `leash` in `~/.leash/bin`. It also adds that folder to your `PATH` (pass `--no-modify-path` to skip); in the terminal you installed from, run `. ~/.leash/env` or open a new one."),
  code("shell", "bash", "curl --proto '=https' --tlsv1.2 -sSf https://nooticr.github.io/leash/install.sh | sh"),
  p("The release holds Linux x86_64 today (a static binary that runs on any distribution). macOS, Windows and Linux ARM follow; until then, build from the repository."),
  h3("from-source", "From the repository"),
