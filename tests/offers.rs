@@ -303,7 +303,7 @@ fn a_line_begins_with_the_words_of_its_place() {
     // An agent.
     let agent = offered(&dir, "  provider: anthropic", "  §\n  provider: anthropic");
     has(&agent, &["provider", "model", "key", "on", "max_turns"]);
-    lacks(&agent, &["task", "ensure", "desk"]);
+    lacks(&agent, &["task", "goal", "desk"]);
     // A task.
     let task = offered(&dir, "    ensure leads.len >= n", "    §");
     has(

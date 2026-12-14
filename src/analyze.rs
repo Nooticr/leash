@@ -373,6 +373,11 @@ fn read(path: &str) -> Report {
     if linked.is_empty() {
         linked = crate::link::link(&mut file);
     }
+    // What each agent holds its tasks to is written into them first, as the
+    // compiler does.
+    if linked.is_empty() {
+        linked = crate::house::apply(&mut file);
+    }
     let mut broke = false;
     if linked.is_empty() {
         let rules = crate::check::check(&file);
