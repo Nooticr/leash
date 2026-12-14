@@ -7,3 +7,6 @@ compare/.work/
 __pycache__/
 .leash/
 .spina/
+.target/
+/docs/book/
+/site-out/

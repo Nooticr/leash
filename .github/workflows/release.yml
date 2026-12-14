@@ -1,0 +1,137 @@
+# A release: tag `vX.Y.Z` (the version in Cargo.toml) and push the tag.
+#
+#   git tag v0.1.0 && git push origin v0.1.0
+#
+# Builds the engine for five platforms, packs each as leash-<target>.tar.gz
+# (.zip for Windows) with the binary, both licences and the README, writes
+# SHA256SUMS, and publishes a GitHub release holding them. `install.sh` and
+# `install.ps1` download exactly these files. Run by hand (workflow_dispatch),
+# it builds and uploads the archives as a workflow artifact and publishes
+# nothing.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Linux: static musl binaries, built in cross's containers, so they
+          # run on any distribution whatever its glibc. TLS is rustls with the
+          # system's certificate store read at run time (ureq `native-certs`),
+          # which musl does not change.
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cross: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cross: true }
+          - { target: x86_64-apple-darwin, os: macos-latest, cross: false }
+          - { target: aarch64-apple-darwin, os: macos-latest, cross: false }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, cross: false }
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} but Cargo.toml says version ${version}"
+            exit 1
+          fi
+
+      # What `leash --version` prints after the version (build.rs).
+      - name: Commit and date
+        shell: bash
+        run: |
+          echo "LEASH_GIT_COMMIT=$(git rev-parse --short=9 HEAD)" >> "$GITHUB_ENV"
+          echo "LEASH_BUILD_DATE=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+
+      - name: Rust target
+        if: ${{ !matrix.cross }}
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Install cross
+        if: ${{ matrix.cross }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Build (cross)
+        if: ${{ matrix.cross }}
+        run: cross build --release --locked --target ${{ matrix.target }}
+
+      - name: Build
+        if: ${{ !matrix.cross }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: The binary runs (where this machine can run it)
+        if: ${{ matrix.target != 'aarch64-unknown-linux-musl' }}
+        shell: bash
+        run: |
+          exe=target/${{ matrix.target }}/release/leash
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" --version
+          "$exe" check examples/hello
+
+      - name: Static, for the musl targets
+        if: ${{ contains(matrix.target, 'musl') }}
+        run: |
+          file target/${{ matrix.target }}/release/leash
+          file target/${{ matrix.target }}/release/leash | grep -q 'statically linked\|static-pie linked'
+
+      - name: Package
+        shell: bash
+        run: |
+          exe=target/${{ matrix.target }}/release/leash
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          scripts/package.sh "${{ matrix.target }}" "$exe" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: leash-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: publish
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: leash-*
+          merge-multiple: true
+      - name: SHA256SUMS
+        run: scripts/sums.sh dist
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "${GITHUB_REF_NAME}" in
+            *-*) flags="--prerelease" ;;
+          esac
+          # shellcheck disable=SC2086
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Leash ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag \
+            $flags

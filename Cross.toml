@@ -1,0 +1,4 @@
+# `cross` builds the Linux release binaries in containers (see
+# .github/workflows/release.yml); these are the variables that reach them.
+[build.env]
+passthrough = ["LEASH_GIT_COMMIT", "LEASH_BUILD_DATE"]

@@ -33,6 +33,42 @@ jobs:
           python-version: "3.12"
       - run: cargo test --no-fail-fast
 
+  # The installers: shellcheck and actionlint on what is shell and YAML, then
+  # install.sh end to end against a local server (scripts/test-install.sh):
+  # the binary packed as the release packs it, checked, installed, run,
+  # refused on a wrong checksum, uninstalled.
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh install.sh scripts/*.sh
+      - name: actionlint
+        if: runner.os == 'Linux'
+        run: |
+          bash <(curl -sSf https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint
+      - run: cargo build --release
+      - run: scripts/test-install.sh target/release/leash
+
+  # install.ps1 is parsed (not run) on Windows: a syntax error fails here.
+  installer-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD\install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+
   # What the engine is built from: no crate with a known vulnerability, none
   # under a licence it cannot ship, none from outside crates.io (`deny.toml`).
   supply-chain:
