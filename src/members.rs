@@ -4,8 +4,8 @@
 //! `"1 060,00 €".to_cents` is 106000, `"8 mars 2027".to_date` is
 //! "2027-03-08", `106050.to_grouped(2)` is "1,060.50", `ref.is_digits` says
 //! whether a text is only digits. Each may be written with `()` or without,
-//! as fields are (`t.is_empty` or `t.is_empty()`). A program's own method of
-//! the same name comes first.
+//! as fields are (`t.is_empty` or `t.is_empty()`). A program's method takes
+//! none of these names.
 
 use crate::ast::Type;
 use crate::math;
@@ -94,7 +94,7 @@ const MEMBERS: &[M] = &[
     M { name: "find", on: On::Text, params: &[P::Text], gives: G::MaybeInt, says: "where a text first starts in it, counted from 1, or none" },
     M { name: "count_of", on: On::Text, params: &[P::Text], gives: G::Int, says: "how many times a text is in it, without overlaps" },
     M { name: "repeat", on: On::Text, params: &[P::Int], gives: G::Text, says: "it, so many times over" },
-    M { name: "labelled", on: On::Text, params: &[P::Text], gives: G::MaybeText, says: "what follows a label on its first line that starts with it: \"Received: 2027-03-09\" for \"Received\" is \"2027-03-09\"" },
+    M { name: "labelled", on: On::Text, params: &[P::Text], gives: G::MaybeText, says: "what follows a label and its `:` (or `=`) on the first line that has them: \"Received: 2027-03-09\" for \"Received\" is \"2027-03-09\"" },
     // Dates, written YYYY-MM-DD.
     M { name: "add_days", on: On::Text, params: &[P::Int], gives: G::Text, says: "the date so many days on (back, below zero)" },
     M { name: "days_until", on: On::Text, params: &[P::Text], gives: G::Int, says: "the days from it to another date, below zero when that one comes first" },
@@ -144,6 +144,14 @@ fn find(name: &str, on: On) -> Option<&'static M> {
         .find(|m| m.name == name && m.on == on)
         .or_else(|| MEMBERS.iter().find(|m| m.name == name && m.on == On::Any))
 }
+
+/// The language's own methods that take no value and were first written
+/// as fields: each may be written with `()` or without, as the members
+/// are (`s.len` or `s.len()`).
+pub const FIELDS: [&str; 19] = [
+    "len", "words", "numbers", "lower", "upper", "trim", "lines", "paragraphs", "headings", "int",
+    "reverse", "unique", "sort", "first", "last", "sum", "host", "exists", "is",
+];
 
 /// Whether any value has a member of this name: for the checker, which
 /// knows the name before it knows the type.

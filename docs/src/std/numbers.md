@@ -117,13 +117,14 @@ test "whole division goes towards zero" {
 ```
 
 One thing to know about `-` in front of a method: a method binds tighter
-than a minus, so `-5.abs` is `-(5.abs)`, which is −5. Write `(-5).abs`.
+than a minus, so `-cents.abs` is `-(cents.abs)`, never above 0. A number
+written with its sign is one value: `-5.abs` is `(-5).abs`, which is 5.
 
 ## How methods are written
 
 A method is written after the number: `n.abs`, `cents.to_money`. One that
 takes nothing is written without brackets, or with empty ones
-(`n.abs()`), except `int`, which takes none. A literal takes
+(`n.abs()`, `n.int()`). A literal takes
 methods too: `7.padded(3)`. In the headings, `self` is the number the method
 is asked of.
 

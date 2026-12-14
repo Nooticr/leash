@@ -140,7 +140,7 @@ fn decide(r: Read, reads: List<Read>, vendors: List<Vendor>, orders: List<OrderL
   let unmatched_text = if d.po == "" { "it names no purchase order" } else if d.lines.len == 0 { "it has no lines to match with purchase order {d.po}" } else { bad.map(l => line_problem(l, d.po, cur, orders, recv)).join("; ") }
   let detail = match rule {
     "unknown_vendor" => "{d.vendor} is not in the vendor master"
-    "duplicate" => if history.len > 0 { "already paid on {history.first.paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
+    "duplicate" => if history.len > 0 { "already paid on {history.at(1).paid_on}" } else { "second copy of invoice {d.number}, received {r.received}; the first copy, received {earlier.first.or(r).received}, is the one kept" }
     "bank_details_changed" => "the invoice asks for payment to bank details other than those in the vendor master"
     "total_does_not_add_up" => "its lines add up to {cur} {computed.to_decimal(2)} but it states a total of {cur} {stated.to_decimal(2)}"
     "not_matching_order" => unmatched_text

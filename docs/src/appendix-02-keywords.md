@@ -16,12 +16,25 @@ Each word links to the chapter that explains it. The
 
 ## Reserved words
 
-Do not use these as names. Today the compiler enforces this only for the
-built-in types (a `type Text { … }` is refused: `` `Text` is a type of the
-language ``). A `let`, an input, an `fn`, an `agent` or a `workflow` named
-`if` or `true` is accepted, and is then not read as you would expect: after
-`let true = 5`, `"{true}"` is still `"true"`. Treat every word below as
-taken.
+Do not use these as names. The compiler refuses the ones a value or a step
+could be read as:
+
+- `true`, `false`, `none`, `self`, `Self`, `if`, `else`, `match`, `for`,
+  `in`, `let`, `fn`, `return`, `yield`, `not` and `and` never name anything
+  a program declares: a value, an input, an `fn`, an agent or a workflow
+  (`let if = 1` is refused: `` `if` is a reserved word of the language, and
+  cannot name a value ``);
+- the words that begin a step (`task`, `run`, `call`, `ask`, `say`, `wait`,
+  `fail`, `ensure`, `emit`, `spawn`, `await`, `repeat`, `until`, `workflow`,
+  `agent`) never name a value, an input, an `fn` or the item of a loop. A
+  workflow or an agent may still be called `ask`, since it is named where a
+  step cannot begin (`run ask(...)`);
+- the built-in types are never the name of a type (a `type Text { … }` is
+  refused: `` `Text` is a type of the language ``).
+
+The other words below are accepted as names (a value may be called `rule` or
+`policy`), but an editor will not rename anything to one of them: treat
+every word below as taken.
 
 ### Declarations
 

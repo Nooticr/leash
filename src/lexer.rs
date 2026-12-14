@@ -139,13 +139,14 @@ pub fn lex(src: &str) -> Result<Vec<Token>, String> {
                     b'\\' => {
                         match b.get(i + 1) {
                             Some(b'n') => s.push('\n'),
+                            Some(b't') => s.push('\t'),
                             Some(b'"') => s.push('"'),
                             Some(b'\\') => s.push('\\'),
                             Some(b'{') => s.push(OPEN),
                             Some(b'}') => s.push(CLOSE),
                             _ => {
                                 return Err(format!(
-                                    "line {line}: unknown escape in string (use \\n, \\\", \\\\, \\{{ or \\}})"
+                                    "line {line}: unknown escape in string (use \\n, \\t, \\\", \\\\, \\{{ or \\}})"
                                 ))
                             }
                         }

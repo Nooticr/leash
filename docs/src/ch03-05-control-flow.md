@@ -380,7 +380,7 @@ main(lines: List<Line> = [Line { item: "blue mug", quantity: 3, unit_cents: 1250
     let cents = line.quantity * line.unit_cents
     yield cents
   }
-  say "line totals: {totals}, in all {(totals.sum ?? 0).to_money}"
+  say "line totals: {totals}, in all {totals.sum.to_money}"
   return "ok"
 }
 ```

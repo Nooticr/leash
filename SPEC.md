@@ -198,9 +198,11 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
   an `fn` with no inputs, `fn vat_percent() -> Int = 20` (§5).
 - `task name(inputs) -> result: Type { ... }` is a task written once and run by
   name, `run welcome(name, company) -> note`, from any workflow. Its agent is
-  the one of the workflow that runs it, unless it says `by:` itself; its
-  failure policy is its own `on fail`, else its agent's, else that workflow's.
-  The compiler checks each place it is run. Without an agent and a policy of
+  the one of the workflow that runs it, unless it says `by:` itself (in a
+  program with one agent that takes nothing, that agent when nobody is
+  named); its failure policy is its own `on fail`, else its agent's, else
+  that workflow's, else the engine's own (§11), as for a task written in a
+  workflow. The compiler checks each place it is run. Without an agent and a policy of
   its own, it is not the first workflow of a run: not from the command line,
   a test or a `spawn`.
 - `main(inputs) -> Type { ... }` is `workflow main`, which `leash run` plays.
@@ -278,7 +280,7 @@ let plan = task """
   """
 ```
 
-**Words that are the language's.** No name is one of these: `workflow`
+**Words that are the language's.** These are taken: `workflow`
 `task` `agent` `type` `enum` `fn` `rule` `tools` `api` `handlers` `signal`
 `policy` `team` `test` `use` `import` `public` `private` `let` `run` `call`
 `ask` `say` `wait` `fail` `ensure` `return` `yield` `if` `else` `match`
@@ -286,7 +288,13 @@ let plan = task """
 `post` `expose` `access` `on` `notify` `retry` `abort` `escalate` `goal`
 `by` `check` `judge` `none` `true` `false` `Text` `Int` `Bool` `Url`
 `Audio` `Image` `List` `Approval` `trait` `impl` `self` `Self` `result`
-`main` `not` `and`. Other words say something in one place only (`to`,
+`main` `not` `and` `quorum` `rubric`. The compiler refuses those a value or a
+step could be read as (§10): `true` `false` `none` `self` `Self` `if` `else`
+`match` `for` `in` `let` `fn` `return` `yield` `not` `and` name nothing a
+program declares, and the words that begin a step name no value, input,
+`fn` or item of a loop. The others are accepted as names where a declaration
+cannot stand (`let rule = …`), but an editor renames nothing to any of them.
+Other words say something in one place only (`to`,
 `note` `notes` `queue` `add` `defer` `close` `ready` `anyway` `limit`,
 `then`, `returns`, `label`, `system`...) and are names anywhere else.
 
@@ -749,7 +757,8 @@ workflow main(company: Text) -> Text {
 - **Named where an agent works** (`agent:`, `agents:`, `by:`,
   `escalate to`), a value is named alone, by its name or its path
   (`desk.worker`, `judges.first`): it comes with what it was given where
-  it was made. A value that holds an agent is not named like an agent of
+  it was made. `judges.first` or `.last` of a list with none stops the run
+  there, as `.at(n)` past the end does. A value that holds an agent is not named like an agent of
   the program.
 - **Read as text**, it is its name: `"{judge}"`.
 - **Compared**, two agents are the same when they are the same agent given
@@ -1450,7 +1459,7 @@ with no server behind them:
 
 | Tool | Takes | Answers |
 |---|---|---|
-| `calc` | `expression: Text`: numbers, `+ - * / %`, `^` (a whole power, -200 to 200: `(1 + 0.0045) ^ -60`), brackets; `round(x, places)` (a half away from zero), `floor`, `ceil`, `abs`, `min`, `max`, `sum(a, b, ...)`; dates written `YYYY-MM-DD` (`2027-03-30 + 15` is a date, `2027-04-05 - 2027-03-30` a number of days), `add_days`, `days_between`, `weekday` | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`), or a date, or a day's name. A division with no end is cut after twelve places and ends in `...`. A power whose exact fraction is too large to hold (`1.0045 ^ 60`, a loan's monthly payment) is held to 24 decimals, which no rounding to cents can tell apart; any other number too large to hold exactly is an error, never a rounded answer |
+| `calc` | `expression: Text`: numbers, `+ - * / %`, `^` (a whole power, -200 to 200: `(1 + 0.0045) ^ -60`), brackets; `round(x, places)` (a half away from zero), `floor`, `ceil`, `abs`, `min`, `max`, `sum(a, b, ...)`; dates written `YYYY-MM-DD` (`2027-03-30 + 15` is a date, `2027-04-05 - 2027-03-30` a number of days), `add_days`, `days_between`, `weekday` | `Text`: the result, exact, decimals included (`4.35 * 100` is `435`, `7 / 2` is `3.5`, where a program's own `/` divides whole numbers and gives 3: the tool is a model's arithmetic in decimals), or a date, or a day's name. A division with no end is cut after twelve places and ends in `...`. A power whose exact fraction is too large to hold (`1.0045 ^ 60`, a loan's monthly payment) is held to 24 decimals, which no rounding to cents can tell apart; any other number too large to hold exactly is an error, never a rounded answer |
 | `sum` | `numbers: List<Int>` | `Int` |
 | `word_count` | `text: Text` | `Int` |
 | `char_count` | `text: Text` | `Int` |
@@ -2745,7 +2754,7 @@ functions of the language do the rest:
 | `json(value)` | `Text`: any value written as JSON, a text quoted and escaped |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a path: `json_at(rates, "to_eur_per_100.USD")` is `"92"` |
 | `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>`: a CSV file's rows under its header (quoted fields read), and its header |
-| `labelled(text, label)` | `Text?`: what follows a label on the first line that starts with it: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"` |
+| `labelled(text, label)` | `Text?`: what follows a label, whole, and its `:` (or `=`) on the first line that has them: `labelled("From: a\nReceived: 2027-03-09", "Received")` is `"2027-03-09"`; `"Received by: Ana"` is not that label |
 | `read(path)` | `Text`: a file of the program's directory, read where it is needed: a text file as it is, a PDF by the text it shows, a Word `.docx` by its paragraphs. Kept to the program's directory, as the engine's file tools are |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool`: the program's files that match a pattern (`files("data/invoices/*.pdf")`), and whether one exists |
 | `T.from_csv(text)` | `List<T>`: a CSV text as records of a type, each field from the column of its name (capitals, spaces and dashes aside; other columns left out). A field is a `Text`, an `Int`, a `Bool` (yes/no, true/false), one of a few texts, or optional (an empty cell, or no column, is none). A cell that is not what its field is stops the run, naming the row and the field: `OrderLine.from_csv(read("data/orders.csv"))` |
@@ -2756,8 +2765,10 @@ cannot be taken).
 
 **`.to_*` and `.is_*`.** As in Rust, what a value turns into and what can be
 asked of it are written after it, with `()` or without when nothing is
-given (`t.is_empty` or `t.is_empty()`). A program's own method of the same
-name comes first.
+given (`t.is_empty` or `t.is_empty()`). So are all the language's methods
+that take nothing (`t.len` or `t.len()`, `xs.first` or `xs.first()`), and
+one that cannot be worked out stops the run, written either way. A
+program's method takes none of these names (§5, *Methods*).
 
 | On | Asks | Turns into |
 |---|---|---|
@@ -2796,6 +2807,8 @@ cannot begin a value is a brace without the backslash: one at the end
 (`text.contains("{")`), one before a `}` (`"{}"`, `"{ }"`), and one before a
 JSON key (`"{\"for\": \"applicants\", \"n\": {n}}"` holds `n`'s value and
 its own braces). A brace opened elsewhere and never closed is still refused.
+The other escapes are `\"`, `\\`, `\n` (a new line) and `\t` (a tab); any
+other backslash is refused.
 
 **Files.** `read_file`, for a model as for a program, reads PDFs (the text
 they show) and Word `.docx` files (their paragraphs) as it reads text. A PDF
@@ -2812,7 +2825,7 @@ say "pay {total.to_money} EUR by {due ?? "?"}"
 | On | More |
 |---|---|
 | text | `.split(", ")`, `.replace("a", "b")`, `.lines`, `.int` (the number it spells) |
-| lists | `.sort`, `.unique`, `.reverse`, `.take(n)`, `.skip(n)`, `.count(x => …)`, `a + b` (end to end) |
+| lists | `.sort` (of numbers or texts; anything else is refused: `.sort_by(x => …)` says by what), `.unique`, `.reverse`, `.take(n)`, `.skip(n)`, `.count(x => …)`, `a + b` (end to end) |
 | anything | `.or(other)`: the value, or `other` when there is none |
 
 `text.numbers` is the list of the numbers a text holds, each as its value:
@@ -2829,9 +2842,11 @@ its code printed before a refusal is no less worked out after it): a check can c
 tool worked out (`worked_out.numbers.contains(n)`). The agent is told what
 the name holds when a check reads it.
 
-`.int`, `.first`, `.last` and `.sum` give no value when there is none to give
-(a text that spells no number, an empty list): follow them with `.or(…)`
-where that can happen. `today` and `started` are the language's own names.
+`.int` (of a text), `.first` and `.last` are typed `Int?` and `T?`: a text
+may spell no number and a list may be empty, and they are held like any
+value that may be none (`lines.last ?? ""`, `.or(…)`). `.at(n)` is a `T`: a
+place out of range stops the run. `.sum` is an `Int`, 0 for an empty list; a
+sum too large stops the run. `today` and `started` are the language's own names.
 
 A value written inside `{…}` may hold a text of its own, as long as it stays
 on its line: `"note: {note ?? "none given"}"`.
@@ -3061,14 +3076,19 @@ type Line {
 A `///` comment, before a field or after it on its line, says what the field
 holds, as Rust's doc comments do. It is told to the model that fills the type
 in, beside the field (the `description` of the shape it is held to), for every
-task that hands in that type: the prompt need not list the fields again. `//`
-is a comment for people and is told to no one.
+task that hands in that type: the prompt need not list the fields again. The
+same holds in an `enum`: a `///` before a shape or after it on its line says
+what the shape means, and one before or after a value the shape carries
+says what that value holds; each is the `description` of its part of the
+shape. `//` is a comment for people and is told to no one.
 
 ### Operators
 
 From loosest to tightest: `||`; `&&`; a comparison (`==`, `!=`, `<`, `<=`,
 `>`, `>=`); `??`; `+` and `-`; `*`, `/` and `%`; `!x` and `-x`; then `.`,
-`?.` and calls. So `a ?? 0 > 3` is `(a ?? 0) > 3`. An expression holds one
+`?.` and calls. So `a ?? 0 > 3` is `(a ?? 0) > 3`, and `-cents.abs` is
+`-(cents.abs)`; a number written with its sign is one value, so `-5.abs` is
+`(-5).abs`, 5. An expression holds one
 comparison: `a < b < c` is refused; write `a < b && b < c`. `!`, `&&` and
 `||` take a `Bool` only; `not` and `and` are reserved words, not operators.
 Brackets group: `(a + b) * c`.
@@ -3092,13 +3112,10 @@ always there, and the compiler holds the line between the two:
 - what may be none is not read as if it were there: `.len`, `+`, `>`, a
   comparison with a value, or handing it where the plain type is wanted, are
   each refused, with the three ways out;
-- **`??`** gives what stands for none: `note ?? "-"`; also after `.first`,
-  `.last` and `.sum`, which have no value on an empty list (or a sum too
-  large to hold): `lines.last ?? 0`;
+- **`??`** gives what stands for none: `note ?? "-"`, `lines.last ?? 0`
+  (`.first` and `.last` are `T?`: an empty list has neither);
 - **`?.`** reads a field or a method if the value is there, and gives none if
-  it is not: `note?.upper` is a `Text?`. The compiler types `.first`, `.last`
-  and `.sum` as the plain type, so `?.` after them is refused; `??` after them
-  is what gives the value for an empty list;
+  it is not: `note?.upper` is a `Text?`, `leads.first?.name` a `Text?`;
 - **`== none`** and **`!= none`** ask. Past the question, the compiler knows:
   inside `if note != none { … }`, in the `else` of `if note == none`, after
   an `if note == none { fail "…" }` or an `ensure note != none`, to the
@@ -3111,11 +3128,14 @@ always there, and the compiler holds the line between the two:
   are the same ones: written with another value (`pick(leads, i + 1)`), or
   after one of those names was given again, it is asked again. What a
   tool answers (`check …`) is not: it may answer otherwise the next time;
-- a `match` takes it apart: `none => …` and a name for the rest.
+- a `match` takes it apart: `none => …` and a name for the rest. So it does
+  for a part of a shape or of a tuple: once an arm with no `if` has taken
+  one part as `none` and the rest whole (`Refund(a, order: none)`,
+  `(none, _)`), a later arm's name for that part is the plain type
+  (`Refund(a, order) => order.upper`).
 
-`none` shows as `none` in a text. A value that came back with no value at all
-where one was promised (`.first` of an empty list) is still what `.or(…)` is
-for.
+`none` shows as `none` in a text. `.or(…)` stands in for what `.exists`
+says is not there: none, the empty text and the empty list (`tags.or(["new"])`).
 
 ### `if` and `match` give a value
 
@@ -3169,7 +3189,7 @@ called.
 ### Several values side by side: a tuple
 
 ```
-fn best(leads: List<Lead>) -> (Lead, Int) = (leads.first, leads.first.size * 2)
+fn best(leads: List<Lead>) -> (Lead, Int) = (leads.at(1), leads.at(1).size * 2)
 
 let (lead, score) = best(leads)        // each part under a name; `_` for one not read
 let pair = (lead, score)
@@ -3258,8 +3278,10 @@ typed at both ends, free to call itself. `Self` is the type of the `impl`.
   any read of what may be none; `?.label()` asks if it is there.
 - **Its values go in order**, after the value it is called on; one with a
   default may be left out. It is not given `x => …`: that is for the
-  language's own methods, whose names (`map`, `filter`, `count`, `at`, …) a
-  program's method does not take.
+  language's own methods, whose names (`map`, `filter`, `count`, `at`,
+  `len`, `upper`, `to_cents`, `is_empty`, … : every method the language has
+  on any value) a program's method does not take, whatever its type, so
+  that `x.len` and `x.len()` are always the language's.
 - **An `impl` is for** a type or an enum of the program, or for `Text`,
   `Int`, `Bool` or `Url`. Of a type that takes types it is for every one of
   them: `impl<T> Page<T>`, not `impl Page<Lead>`. Several `impl`s of one
@@ -4150,6 +4172,13 @@ ask owner -> ok: Approval {
 Once the `timeout` has passed, what is written happens once, and the question
 stays open (or the run stops, with `abort`). The server looks at waiting runs
 every thirty seconds.
+
+An `Approval` is a gate, not a choice: a person's *reject* fails the `ask`
+(`rejected by owner`), and what follows is the `on fail`'s to say. Past the
+step the value is always a yes, so the compiler refuses it as a condition
+(`if ok { … } else { … }`, `ok && …`, `ensure ok`): the other branch would
+never be taken. A person who chooses between ways forward is asked for a
+value of a few words (`-> way: Route`).
 
 A nested workflow may narrow its parent's access, never widen it. A workflow
 that starts another with `run` cannot be started by a role the other does not
@@ -6224,6 +6253,14 @@ read.
   a subject it did not read, a field the record does not have, or
   untrusted text in a field not marked `untrusted` (§8);
 - a name read before it is produced;
+- an `Approval` read as a condition: past its `ask` it is always a yes (§8);
+- a word of the language as a name: `true`, `false`, `none`, `self`, `Self`,
+  `if`, `else`, `match`, `for`, `in`, `let`, `fn`, `return`, `yield`, `not`
+  and `and` name nothing a program declares; the words that begin a step
+  (`task`, `run`, `call`, `ask`, `say`, `wait`, `fail`, `ensure`, `emit`,
+  `spawn`, `await`, `repeat`, `until`, `workflow`, `agent`) name no value,
+  input, `fn` or item of a loop (a workflow or an agent may be called `ask`:
+  it is named where no step begins);
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that starts itself; a workflow that does not produce its output;
 - a step written after `return` (it would never be played);
@@ -7979,17 +8016,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
   (one line a round, kept for the audit), and a run resumed walks it again
   from the first round. `repeat until` has no `while` beside it, and no
   workflow may run itself.
-- **A tuple** holds two values or more, and no agent. In an arm, a part that
-  may be none is not known to be there because an arm above took `none`:
-  read it with `?.` or name the rest with a `match` of its own.
+- **A tuple** holds two values or more, and no agent.
 - **A type that holds itself** is described to a model two levels down, then
   in words.
 - **What may be none** is known to be there by the way the question was
   written: `pick(leads, 1 + 1)` is not known from a question asked of
   `pick(leads, 2)`. Two values that may both be none are not
-  compared with each other before one is settled. What `.first`, `.last`,
-  `.int`, `.sum` and `.at` give when there is nothing is not a `T?`: it is
-  met with `.or(…)`, not `??`.
+  compared with each other before one is settled.
 - **A value inside a text** holds a text of its own only on one line.
 - **Schedules** are begun by `leash serve` only, and what was due while it was
   down is not made up for. Their time limits are looked at when a run is

@@ -386,6 +386,22 @@ The `ensure` reads `.is` to say that only a question is answered by the desk
 itself. A test may write what the agent hands in either way: as Leash
 (`Refund(20, order: "A-17")`) or as JSON (`{ is: "Escalate", ... }`).
 
+As with a record's fields ([What a field is for](ch07-01-records.md)), a
+`///` before a shape or after it on its line says what the shape means, and
+one beside a value a shape carries says what that value holds. The model is
+told each, as the `description` of its part of the shape:
+
+```leash,fragment
+enum Verdict {
+  Answer(reply: Text)          /// the desk answers the question itself
+  Refund(
+    amount: Int,               /// in euros, as the customer paid
+    order: Text?
+  )
+  Escalate(to: Text, why: Text)
+}
+```
+
 ```bash
 leash explain . --test "a shape the desk does not have is refused"
 ```

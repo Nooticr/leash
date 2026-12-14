@@ -301,10 +301,10 @@ The rules, line by line:
 - An expression inside braces may hold a text of its own:
   `{note ?? "none given"}`. A value that may be none and is none is written
   `none`; `??` gives a value to write in its place.
-- Five escapes are recognised: `\{` and `\}` for literal braces, `\"` for a
-  quote, `\\` for a backslash, and `\n` for a new line. Any other
-  backslash is refused (`\t`, for instance), so a typo does not slip into a
-  goal unseen.
+- Six escapes are recognised: `\{` and `\}` for literal braces, `\"` for a
+  quote, `\\` for a backslash, `\n` for a new line and `\t` for a tab. Any
+  other backslash is refused (`\d`, for instance), so a typo does not slip
+  into a goal unseen.
 - A brace that cannot start a value is a plain brace, which makes JSON simple
   to write: a `{` followed by a quoted key, or a `{}`, is left as it is.
 

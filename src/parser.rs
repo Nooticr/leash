@@ -877,6 +877,38 @@ impl<'s> Parser<'s> {
         self.ident()
     }
 
+    /// A name a program gives to something of its own (a value, an input,
+    /// a workflow, an agent, an `fn`): never a word of the language.
+    fn binder(&mut self, what: &str) -> PResult<String> {
+        let line = self.line();
+        let name = self.ident()?;
+        let declared = what == "a workflow" || what == "an agent";
+        if crate::names::NOT_A_NAME.contains(&name.as_str())
+            || (!declared && crate::names::NOT_A_VALUE.contains(&name.as_str()))
+        {
+            return Err(format!(
+                "line {line}: `{name}` is a reserved word of the language, and cannot name {what}: give it another name (`{name}_value`, `my_{name}`)"
+            ));
+        }
+        Ok(name)
+    }
+    /// `key: ANTHROPIC_API_KEY`: the name of the variable that holds a key,
+    /// written bare. A text there is most often the key itself.
+    fn key_name(&mut self) -> PResult<String> {
+        if let Tok::Str(s) = self.peek().clone() {
+            // A variable's name is shown back; anything else may be a
+            // secret, and is not.
+            let named = !s.is_empty()
+                && s.len() <= 64
+                && s.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+            let shown = if named { s } else { "MY_API_KEY".to_string() };
+            return Err(format!(
+                "line {}: `key:` names the environment variable that holds the key, written without quotes (`key: {shown}`); the key itself is never written in a program",
+                self.line()
+            ));
+        }
+        self.ident()
+    }
     fn ident(&mut self) -> PResult<String> {
         match self.peek().clone() {
             Tok::Ident(s) => {
@@ -1799,7 +1831,7 @@ impl<'s> Parser<'s> {
     fn params(&mut self) -> PResult<Vec<Param>> {
         let mut params = vec![];
         while !self.is_sym(")") {
-            let pname = self.ident()?;
+            let pname = self.binder("an input")?;
             self.expect_sym(":")?;
             let ty = self.ty()?;
             let (untrusted, labels) = self.eat_marks()?;
@@ -1908,7 +1940,7 @@ impl<'s> Parser<'s> {
         let mut from_hub: Option<crate::catalogue::Kind> = None;
         let mut said_does: Option<crate::catalogue::Kind> = None;
         self.bump();
-        a.name = self.ident()?;
+        a.name = self.binder("an agent")?;
         // `agent writer(company: Text, tone: Text = "warm")`: what it is given.
         if self.eat_sym("(") {
             a.params = self.params()?;
@@ -2080,7 +2112,7 @@ impl<'s> Parser<'s> {
                     let what = format!("agent `{}`", a.name);
                     (a.url, a.url_var) = self.address(&what)?;
                 }
-                "key" => a.key = Some(self.ident()?),
+                "key" => a.key = Some(self.key_name()?),
                 // The text itself, or the name of an imported file.
                 "system" if matches!(self.peek(), Tok::Ident(_)) => a.system_ref = Some(self.ident()?),
                 // Values are written into it as into any text: the agent's
@@ -2419,7 +2451,7 @@ impl<'s> Parser<'s> {
             if self.setting("url")? {
                 (s.url, s.url_var) = self.address(&format!("`{which}`"))?;
             } else if self.setting("key")? {
-                s.key = Some(self.ident()?);
+                s.key = Some(self.key_name()?);
             } else if self.setting("protocol")? {
                 s.protocol = Some(self.ident()?);
             } else if self.setting("model")? {
@@ -2510,7 +2542,7 @@ impl<'s> Parser<'s> {
                 let what = format!("api `{}`", e.name);
                 (e.url, e.url_var) = self.address(&what)?;
             } else if self.setting("key")? {
-                e.key = Some(self.ident()?);
+                e.key = Some(self.key_name()?);
             } else if self.setting("header")? {
                 e.header = Some(self.string()?);
             } else if self.setting("timeout")? {
@@ -2790,7 +2822,7 @@ impl<'s> Parser<'s> {
                     }
                     e.root = Some(r)
                 }
-                "key" => e.key = Some(self.ident()?),
+                "key" => e.key = Some(self.key_name()?),
                 "use" => {
                     served = true;
                     for n in self.ident_list()? {
@@ -3541,11 +3573,16 @@ impl<'s> Parser<'s> {
         self.expect_sym("{")?;
         self.type_params = params.clone();
         let mut variants = vec![];
+        // What `///` says of a shape, under its name, and of what a shape
+        // carries, under `Shape.field`.
+        let mut docs: Vec<(String, String)> = vec![];
         while !self.is_sym("}") {
             let vline = self.line();
+            let mut said = self.docs_before();
             let vname = self.ident()?;
             let mut fields = vec![];
             if self.eat_sym("(") {
+                said.extend(self.doc_after());
                 while !self.is_sym(")") {
                     if !matches!(self.peek_n(1), Tok::Sym(":")) {
                         return Err(format!(
@@ -3553,10 +3590,15 @@ impl<'s> Parser<'s> {
                             self.line()
                         ));
                     }
+                    let mut of_field = self.docs_before();
                     let f = self.ident()?;
                     self.expect_sym(":")?;
-                    fields.push((f, self.ty()?));
+                    fields.push((f.clone(), self.ty()?));
                     self.eat_sym(",");
+                    of_field.extend(self.doc_after());
+                    if !of_field.is_empty() {
+                        docs.push((format!("{vname}.{f}"), of_field.join(" ")));
+                    }
                 }
                 self.expect_sym(")")?;
             } else if self.is_sym("{") {
@@ -3565,14 +3607,18 @@ impl<'s> Parser<'s> {
                     self.line()
                 ));
             }
+            if !self.eat_sym(",") {
+                self.eat_sym("|");
+            }
+            said.extend(self.doc_after());
+            if !said.is_empty() {
+                docs.push((vname.clone(), said.join(" ")));
+            }
             variants.push(Variant {
                 name: vname,
                 fields,
                 line: vline,
             });
-            if !self.eat_sym(",") {
-                self.eat_sym("|");
-            }
         }
         self.type_params.clear();
         self.expect_sym("}")?;
@@ -3586,7 +3632,7 @@ impl<'s> Parser<'s> {
             params,
             origin: None,
             fields: vec![],
-            docs: vec![],
+            docs,
             untrusted: vec![],
             labels: vec![],
             choices: vec![],
@@ -3665,7 +3711,11 @@ impl<'s> Parser<'s> {
     fn fn_with(&mut self, of: Option<&Type>, may_only_say: bool) -> PResult<(FnDecl, bool)> {
         let line = self.line();
         self.expect_kw("fn")?;
-        let name = self.ident()?;
+        let name = if of.is_none() {
+            self.binder("an `fn`")?
+        } else {
+            self.ident()?
+        };
         let outer = self.type_params.len();
         let generics = self.generics(true)?;
         for g in &generics {
@@ -3964,6 +4014,7 @@ impl<'s> Parser<'s> {
                 guard: None,
                 body,
                 line,
+                head: 0,
             }],
             None,
         ))
@@ -3993,7 +4044,7 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("="))
             {
                 self.bump();
-                let name = self.ident()?;
+                let name = self.binder("a value")?;
                 self.bump();
                 lets.push((name, self.expr()?));
             } else {
@@ -4067,7 +4118,7 @@ impl<'s> Parser<'s> {
                     describe(self.peek())
                 ));
             }
-            let name = self.ident()?;
+            let name = self.binder("a part of a tuple")?;
             if name != "_" && names.contains(&Some(name.clone())) {
                 return Err(format!(
                     "line {line}: `{name}` is given twice in `let (...)`"
@@ -4265,6 +4316,7 @@ impl<'s> Parser<'s> {
                 guard,
                 body,
                 line: aline,
+                head: line,
             });
             self.eat_sym(",");
         }
@@ -4347,6 +4399,7 @@ impl<'s> Parser<'s> {
                         value: Expr::Lit(Value::Bool(true)),
                     },
                     line: a.line,
+                    head: 0,
                 })
                 .collect(),
             None,
@@ -4366,6 +4419,7 @@ impl<'s> Parser<'s> {
                             value: Expr::Lit(Value::Null),
                         },
                         line: a.line,
+                        head: 0,
                     })
                     .collect()
             })
@@ -4393,6 +4447,7 @@ impl<'s> Parser<'s> {
                                 value: Expr::Var(name.clone()),
                             },
                             line: a.line,
+                            head: 0,
                         });
                         Step::Let(
                             name,
@@ -4465,6 +4520,7 @@ impl<'s> Parser<'s> {
                         value: Expr::Lit(Value::Bool(true)),
                     },
                     line: a.line,
+                    head: 0,
                 });
                 list.push(Arm {
                     pats: vec![Pattern::Wild],
@@ -4474,6 +4530,7 @@ impl<'s> Parser<'s> {
                         value: Expr::Lit(Value::Bool(false)),
                     },
                     line: a.line,
+                    head: 0,
                 });
                 Expr::Match(Box::new(Expr::Var(held.clone())), list, Some(ruled))
             };
@@ -4634,11 +4691,11 @@ impl<'s> Parser<'s> {
         let line = self.line();
         let start = self.pos;
         self.expect_kw("workflow")?;
-        let name = self.ident()?;
+        let name = self.binder("a workflow")?;
         let mut params = vec![];
         if self.eat_sym("(") {
             while !self.is_sym(")") {
-                let pname = self.ident()?;
+                let pname = self.binder("an input")?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
                 let (untrusted, labels) = self.eat_marks()?;
@@ -4818,7 +4875,7 @@ impl<'s> Parser<'s> {
             let open = self.pos;
             self.expect_sym("(")?;
             while !self.is_sym(")") {
-                let pname = self.ident()?;
+                let pname = self.binder("an input")?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
                 let (untrusted, labels) = self.eat_marks()?;
@@ -5182,7 +5239,7 @@ impl<'s> Parser<'s> {
             self.expect_sym(":")?;
             match key.as_str() {
                 "describe" => e.describe = Some(self.string()?),
-                "key" => e.key = Some(self.ident()?),
+                "key" => e.key = Some(self.key_name()?),
                 "open" => match self.ident()?.as_str() {
                     "yes" => e.open = true,
                     "no" => e.open = false,
@@ -6300,7 +6357,7 @@ impl<'s> Parser<'s> {
                 return self.step(n);
             }
             let start = self.pos;
-            let name = self.ident()?;
+            let name = self.binder("a value")?;
             let ty = if self.eat_sym(":") {
                 Some(self.ty()?)
             } else {
@@ -6364,8 +6421,15 @@ impl<'s> Parser<'s> {
         {
             let start = self.pos;
             self.bump();
-            // A text with values written into it, or any value.
-            let text = if matches!(self.peek(), Tok::Str(_)) {
+            // A text with values written into it, or any value. A text
+            // followed on its line by a method or an operator (`say
+            // "x".upper`, `say "a" + b`) is the start of a value.
+            let goes_on = self.pos + 1 < self.toks.len()
+                && self.toks[self.pos + 1].line == self.toks[self.pos].line
+                && matches!(self.peek_n(1), Tok::Sym(s) if matches!(*s,
+                    "." | "?." | "+" | "-" | "*" | "/" | "%" | "??" | "==" | "!="
+                    | "<" | ">" | "<=" | ">=" | "&&" | "||"));
+            let text = if matches!(self.peek(), Tok::Str(_)) && !goes_on {
                 let raw = self.raw_string()?;
                 self.parts(&raw, line)?
             } else {
@@ -7032,7 +7096,7 @@ impl<'s> Parser<'s> {
         let (var, parts) = if self.is_sym("(") {
             self.tuple_names()?
         } else {
-            (self.ident()?, vec![])
+            (self.binder("the item of a loop")?, vec![])
         };
         self.expect_kw("in")?;
         let mut iter = self.expr()?;
@@ -7498,9 +7562,20 @@ impl<'s> Parser<'s> {
                 }
                 self.bump();
                 self.bump();
+                let line = self.line();
                 let count = match self.bump() {
                     Tok::Int(n) if (2..=8).contains(&n) => n as u32,
-                    _ => return self.err("`best of` is followed by 2 to 8: how many candidates the task makes"),
+                    Tok::Int(n) => {
+                        return Err(format!(
+                            "line {line}: `best of {n}`: a task makes 2 to 8 candidates (`best of 3 by expert \"...\"`)"
+                        ))
+                    }
+                    other => {
+                        return Err(format!(
+                            "line {line}: `best of` is followed by how many candidates the task makes, 2 to 8 (`best of 3 by expert \"...\"`), found {}",
+                            describe(&other)
+                        ))
+                    }
                 };
                 if !self.is_kw("by") {
                     return self.err("`best of 3` says who picks: `best of 3 by expert \"what makes one better\"`");
@@ -7869,13 +7944,24 @@ impl<'s> Parser<'s> {
             return Ok(Expr::Not(Box::new(self.unary()?)));
         }
         if self.eat_sym("-") {
+            // `-5.abs` is 5: a number written with its sign is one value,
+            // and what follows the `.` is asked of it.
+            if let Tok::Int(n) = self.peek().clone() {
+                self.bump();
+                let e = Expr::Neg(Box::new(Expr::Lit(Value::from(n))));
+                return self.postfix_on(e);
+            }
             return Ok(Expr::Neg(Box::new(self.unary()?)));
         }
         self.postfix()
     }
 
     fn postfix(&mut self) -> PResult<Expr> {
-        let mut e = self.primary()?;
+        let e = self.primary()?;
+        self.postfix_on(e)
+    }
+
+    fn postfix_on(&mut self, mut e: Expr) -> PResult<Expr> {
         loop {
             // `lead?.company`: the field when there is a lead, none when
             // there is not.
@@ -7917,6 +8003,7 @@ impl<'s> Parser<'s> {
                                     value: Expr::Lit(Value::Null),
                                 },
                                 line,
+                                head: 0,
                             },
                             Arm {
                                 pats: vec![Pattern::Bind(MAYBE.into())],
@@ -7926,6 +8013,7 @@ impl<'s> Parser<'s> {
                                     value: e,
                                 },
                                 line,
+                                head: 0,
                             },
                         ],
                         None,
@@ -7941,7 +8029,7 @@ impl<'s> Parser<'s> {
                     if matches!(self.peek(), Tok::Ident(_))
                         && matches!(self.peek_n(1), Tok::Sym("=>"))
                     {
-                        let p = self.ident()?;
+                        let p = self.binder("the item of `x => ...`")?;
                         self.bump();
                         args.push(Arg::Lambda(p, self.lambda_body()?));
                     } else if matches!(self.peek(), Tok::Ident(_))
@@ -7970,6 +8058,7 @@ impl<'s> Parser<'s> {
                                 value: body,
                             },
                             line,
+                            head: 0,
                         };
                         args.push(Arg::Lambda(
                             whole.clone(),
@@ -7994,6 +8083,7 @@ impl<'s> Parser<'s> {
                         value,
                     },
                     line,
+                    head: 0,
                 };
                 e = Expr::Match(
                     Box::new(of),

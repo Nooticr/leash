@@ -74,7 +74,7 @@ pub const FUNCTIONS: &[Function] = &[
     Function { name: "json_at", params: &[("text", Text), ("path", Text)], gives: MaybeText, says: "what a JSON text holds at a path of keys and places (from 1), dot between: json_at(rates, \"to_eur_per_100.USD\") is \"92\"; a text as it is, a number or a yes/no as written, an object or a list as JSON; none if there is nothing there or the text is no JSON" },
     Function { name: "csv_rows", params: &[("text", Text)], gives: Rows, says: "the rows of a CSV text under its header, each a list of its fields (quoted fields read whole, blank lines left out)" },
     Function { name: "csv_header", params: &[("text", Text)], gives: TextList, says: "the names in the first row of a CSV text" },
-    Function { name: "labelled", params: &[("text", Text), ("label", Text)], gives: MaybeText, says: "what follows a label on the first line that starts with it: labelled(email, \"Received\") reads \"Received: 2027-03-09\" as \"2027-03-09\"; none if no line starts with it" },
+    Function { name: "labelled", params: &[("text", Text), ("label", Text)], gives: MaybeText, says: "what follows a label and its `:` (or `=`) on the first line that starts with them: labelled(email, \"Received\") reads \"Received: 2027-03-09\" as \"2027-03-09\", and not \"Received by: Ana\"; none if no line does" },
     // Files of the program's directory, read where they are needed.
     Function { name: "read", params: &[("path", Text)], gives: Text, says: "a file of the program's directory as text, given its path from there: a text file as it is, a PDF by the text it shows, a Word .docx by its paragraphs" },
     Function { name: "files", params: &[("pattern", Text)], gives: TextList, says: "the paths of the program's files that match a pattern, * for any characters: files(\"data/invoices/*\")" },
@@ -244,13 +244,11 @@ pub fn call(name: &str, args: &[Value]) -> Result<Value, String> {
             t.lines()
                 .map(str::trim_start)
                 .find_map(|l| {
-                    let rest = l.strip_prefix(label)?;
-                    let rest = rest.trim_start();
-                    let rest = rest
-                        .strip_prefix(':')
-                        .or_else(|| rest.strip_prefix('='))
-                        .unwrap_or(rest);
-                    (l.len() > label.len()).then(|| rest.trim().to_string())
+                    // The whole label, then `:` or `=`: "Received date: x"
+                    // is not labelled "Received".
+                    let rest = l.strip_prefix(label)?.trim_start();
+                    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('='))?;
+                    Some(rest.trim().to_string())
                 })
                 .map(Value::String)
                 .unwrap_or(Value::Null)

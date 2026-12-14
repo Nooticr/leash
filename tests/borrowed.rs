@@ -400,17 +400,18 @@ fn an_enum_is_one_of_its_shapes() {
 }
 
 #[test]
-fn words_that_were_names_before_still_are() {
-    // `match`, `none`, `fn` and `enum` were free to name a value: a program
-    // that did so reads as it did.
-    accepted(&program(
-        "",
-        r#"  let match = 2
-  let none = "nobody"
-  let fn = match + 1
-  let enum = "{none} {fn}"
-  ensure enum.exists"#,
-    ));
+fn words_of_the_language_name_no_value() {
+    // `match`, `none` and `fn` were once free to name a value, and `none`
+    // then read as a text: they are refused, with what to do instead.
+    // `enum` says something only where a declaration stands: still a name.
+    for (body, why) in [
+        ("  let match = 2", "`match` is a reserved word of the language"),
+        ("  let none = \"nobody\"", "`none` is a reserved word of the language"),
+        ("  let fn = 3", "`fn` is a reserved word of the language"),
+    ] {
+        refused(&program("", body), why);
+    }
+    accepted(&program("", "  let enum = \"x\"\n  ensure enum.exists"));
 }
 
 // ------------------------------------------------------------------- a run
@@ -520,7 +521,7 @@ workflow main(o: Outcome = Skipped, note: Text? = none, deep: Int = 5) -> Text {
       yield "thanked {t}"
     }
     Bounced(reason, retry: none) => { yield "bounced once: {reason}" }
-    Bounced(reason, again) => { yield "bounced {reason} {again ?? false}" }
+    Bounced(reason, again) => { yield "bounced {reason} {again}" }
     Skipped => { yield "nothing" }
   }
   let d = down(deep)
@@ -774,13 +775,13 @@ workflow main(leads: List<Lead>, i: Int = 1, word: Text? = "abc") -> Text {
   // Past an `ensure`, and past an `if` that leaves.
   ensure pick(leads, 1) != none
   let d = pick(leads, 1).name
-  if leads.first.note == none {
+  if leads.at(1).note == none {
     fail "no note"
   }
-  let e = shout(leads.first.note)
+  let e = shout(leads.at(1).note)
   // Through a value with a name of its own.
-  let f = if leads.filter(l => l.note != none && l.note.len > 2).first.note != none {
-    leads.filter(l => l.note != none && l.note.len > 2).first.note.len
+  let f = if leads.filter(l => l.note != none && l.note.len > 2).at(1).note != none {
+    leads.filter(l => l.note != none && l.note.len > 2).at(1).note.len
   } else {
     0
   }
@@ -846,7 +847,7 @@ test "nobody there" {
         // A name of its own inside is its own: another name there is
         // another value.
         (
-            "  if leads.filter(l => l.size > 1).first.note != none {\n    let w = leads.filter(x => x.size > 2).first.note.len\n  }",
+            "  if leads.filter(l => l.size > 1).at(1).note != none {\n    let w = leads.filter(x => x.size > 2).at(1).note.len\n  }",
             "`.len` is read of a Text?",
         ),
     ] {

@@ -51,7 +51,7 @@ fn line(v: Verdict) -> Text {
   match v {
     Answer(reply) => "answered in {reply.words} words"
     Refund(amount, order: none) => "refund of {amount} EUR"
-    Refund(amount, order) => "refund of {amount} EUR on order {order ?? "?"}"
+    Refund(amount, order) => "refund of {amount} EUR on order {order}"
     Escalate(to, why) => "sent to {to}: {why}"
   }
 }

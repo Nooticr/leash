@@ -147,12 +147,12 @@ main { say "{size(3)}" }
 ```
 
 ```text
-main.leash:1: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ => ...` for the rest
-       1 | fn size(waiting: Int) -> Text {
+main.leash:2: this `match` on an Int leaves out every other Int: give each an arm, or end with `_ => ...` for the rest
+       2 |   match waiting {
 1 error(s): nothing was run
 ```
 
-The message points at the line of the `fn` that holds the `match`.
+The message points at the line of the `match`.
 
 ## Taking an enum apart
 
@@ -174,7 +174,7 @@ fn line(v: Verdict) -> Text {
   match v {
     Answer(reply) => "answered in {reply.words} words"
     Refund(amount, order: none) => "refund of {amount} EUR"
-    Refund(amount, order) => "refund of {amount} EUR on order {order ?? "?"}"
+    Refund(amount, order) => "refund of {amount} EUR on order {order}"
     Escalate(to: team) => "sent to {team}"
   }
 }
@@ -199,9 +199,11 @@ sent to engineering
   pattern again: a name, `_`, a literal, another shape.
 - `Refund(amount, order: none)` gives the part `order` by name, and its
   pattern is the literal `none`: this arm takes a refund with no order.
-- `Refund(amount, order)` takes every other refund. Inside it, `order` is
-  still a `Text?`, so it is read with `??`: a part keeps its type in every
-  arm, whatever arms above it took.
+- `Refund(amount, order)` takes every other refund. The arm above took the
+  refunds whose `order` is `none` (and any `amount`), so inside this one
+  `order` is a plain `Text`, as it would be inside `if order != none`. An
+  arm with an `if` above it would not tell the compiler as much: its
+  condition may be false.
 - `Escalate(to: team)` names only the part it reads, and calls it `team`.
   The parts not named (`why`) are left alone.
 
@@ -228,8 +230,8 @@ main { say "{line(Answer("hi"))}" }
 ```
 
 ```text
-main.leash:7: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ => ...` for the rest
-       7 | fn line(v: Verdict) -> Text {
+main.leash:8: this `match` on a Verdict leaves out `Escalate`: give each an arm, or end with `_ => ...` for the rest
+       8 |   match v {
 1 error(s): nothing was run
 ```
 
@@ -297,8 +299,8 @@ main { say "{pair(true, false)}" }
 ```
 
 ```text
-main.leash:1: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ => ...` for the rest
-       1 | fn pair(a: Bool, b: Bool) -> Text {
+main.leash:2: this `match` on a (Bool, Bool) leaves out `(false, false)`: give each an arm, or end with `_ => ...` for the rest
+       2 |   match (a, b) {
 1 error(s): nothing was run
 ```
 

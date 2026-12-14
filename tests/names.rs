@@ -483,7 +483,7 @@ fn a_field_the_server_cannot_place_is_not_renamed() {
     std::fs::write(dir.join(parts), &model).unwrap();
     let both = MAIN.replace(
         "  let title = outline.title\n",
-        "  let title = outline.title\n  let ana = report::parts::Person { name: \"Ana\" }\n  let both = \"{ana.name} {sources.first.name}\"\n  ensure both.exists\n",
+        "  let title = outline.title\n  let ana = report::parts::Person { name: \"Ana\" }\n  let both = \"{ana.name} {sources.at(1).name}\"\n  ensure both.exists\n",
     );
     std::fs::write(dir.join("main.leash"), &both).unwrap();
     plays(&dir);
@@ -498,13 +498,13 @@ fn a_field_the_server_cannot_place_is_not_renamed() {
     );
     // Named apart, each is told from the other.
     let apart = both.replace(
-        "  let both = \"{ana.name} {sources.first.name}\"\n",
-        "  let hers = ana.name\n  let both = \"{hers} {sources.first.name}\"\n",
+        "  let both = \"{ana.name} {sources.at(1).name}\"\n",
+        "  let hers = ana.name\n  let both = \"{hers} {sources.at(1).name}\"\n",
     );
     std::fs::write(dir.join("main.leash"), &apart).unwrap();
     renamed(&dir, parts, "name: Text, year", 0, 0, "label");
     assert!(read(&dir, "main.leash").contains("let hers = ana.name\n"));
-    assert!(read(&dir, "main.leash").contains("{sources.first.label}"));
+    assert!(read(&dir, "main.leash").contains("{sources.at(1).label}"));
     assert!(read(&dir, parts).contains("public type Person { name: Text }"));
 
     // A value with no type named, given to nothing that says its type.

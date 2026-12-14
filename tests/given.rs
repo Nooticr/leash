@@ -1322,7 +1322,7 @@ fn a_workflow_may_rest_on_the_on_fail_of_the_agent_it_is_handed() {
     )));
     refused(
         &src(&main(
-            "let who = plain\n  let all = [strict(company), who]\n  run review(\"a draft\", all.last) -> first",
+            "let who = plain\n  let all = [strict(company), who]\n  run review(\"a draft\", all.at(2)) -> first",
         )),
         "That agent may be `plain`, named here, which has no `on fail`",
     );

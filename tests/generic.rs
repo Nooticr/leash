@@ -166,7 +166,7 @@ fn a_method_is_its_types_and_is_given_what_it_takes() {
         ),
         (
             label,
-            "  let x = leads.first.nope()",
+            "  let x = leads.at(1).nope()",
             "`.nope(...)` does not exist: the program has label, and the language all, any",
         ),
         (
@@ -176,22 +176,22 @@ fn a_method_is_its_types_and_is_given_what_it_takes() {
         ),
         (
             label,
-            "  let x = leads.first.label(1)",
+            "  let x = leads.at(1).label(1)",
             "`.label` takes 0 value(s) (nothing), got 1",
         ),
         (
             bigger,
-            "  let x = leads.first.bigger()",
+            "  let x = leads.at(1).bigger()",
             "`.bigger` is not given `than` (it takes than: Int)",
         ),
         (
             bigger,
-            "  let x = leads.first.bigger(\"a\")",
+            "  let x = leads.at(1).bigger(\"a\")",
             "`than`, given to `.bigger`, is a Text, where an Int is expected",
         ),
         (
             bigger,
-            "  let x = leads.first.bigger(y => y)",
+            "  let x = leads.at(1).bigger(y => y)",
             "`.bigger(...)` is a method of the program: it is given values, not `x => ...`",
         ),
         (
@@ -230,7 +230,7 @@ fn a_method_is_its_types_and_is_given_what_it_takes() {
             "an `impl` is for every `Result`, whatever it is given",
         ),
         (
-            "impl<T> Page<T> { fn label(self) -> Text = self.items.first.label() }",
+            "impl<T> Page<T> { fn label(self) -> Text = self.items.at(1).label() }",
             "",
             "`T` could be any type, and nothing says it has a `.label(...)`",
         ),
@@ -259,7 +259,7 @@ fn a_method_is_its_types_and_is_given_what_it_takes() {
     // of a field or of an `fn`, and give back its own type.
     accepted(&program(
         "impl Lead {\n  fn bigger(self, than: Int = 3) -> Bool = self.size > than\n  fn name(self) -> Text = \"x\"\n  fn me(self) -> Self = self\n  fn label(self) -> Text = self.name\n}\nfn label(l: Lead) -> Text = l.label()",
-        "  let x = leads.first.bigger()\n  let a = leads.first.name\n  let b = leads.first.name()\n  let c: Lead = leads.first.me().me()\n  let d = label(leads.first)",
+        "  let x = leads.at(1).bigger()\n  let a = leads.at(1).name\n  let b = leads.at(1).name()\n  let c: Lead = leads.at(1).me().me()\n  let d = label(leads.at(1))",
     ));
 }
 
@@ -364,17 +364,17 @@ fn a_trait_is_answered_whole_and_asked_only_where_it_is_said() {
         ),
         (
             lead,
-            "  let x = leads.first.describe(1)",
+            "  let x = leads.at(1).describe(1)",
             "`.describe` takes 0 value(s) (nothing), got 1",
         ),
         (
             "trait Same { fn same(self, other: Self) -> Bool }\nimpl Same for Lead { fn same(self, other: Lead) -> Bool = self.name == other.name }",
-            "  let c = leads.first.same(3)",
+            "  let c = leads.at(1).same(3)",
             "`other`, given to `.same`, is an Int, where a Lead is expected",
         ),
         (
             "trait Same { fn same(self, other: Self) -> Bool }\nimpl Same for Lead { fn same(self, other: Self) -> Bool = self.name == other.name }\nfn both<T: Same>(a: T, b: T) -> Bool = a.same(b)",
-            "  let c = both(leads.first, 3)",
+            "  let c = both(leads.at(1), 3)",
             "`both` takes one type as `T`: it is given a Lead in one place and an Int in another",
         ),
         // Written out for each type it is used with: not for types without end.
@@ -446,7 +446,7 @@ fn a_tuple_is_taken_apart_part_by_part() {
         ),
         (
             "",
-            "  let pairs = [(1, \"a\")]\n  let f = pairs.first.1\n  let k: Int = f",
+            "  let pairs = [(1, \"a\")]\n  let f = pairs.at(1).1\n  let k: Int = f",
             "`k` is said to be an Int, and is given a Text",
         ),
         (
@@ -471,7 +471,7 @@ fn a_tuple_is_taken_apart_part_by_part() {
         ),
     ]);
     accepted(&program(
-        "fn f(p: (Int, Text) = (1, \"a\"), q: (Int, Text)? = none) -> Int = p.0 + (q?.0 ?? 0)\nfn g(p: List<(Text, Int)>, q: Page<(Int, Text)>, r: Page<Page<Lead>>, s: Page<Lead?>, t: Result<List<Lead>, (Int, Text)>) -> Int = p.first.1 + q.items.first.0 + r.items.first.items.len",
+        "fn f(p: (Int, Text) = (1, \"a\"), q: (Int, Text)? = none) -> Int = p.0 + (q?.0 ?? 0)\nfn g(p: List<(Text, Int)>, q: Page<(Int, Text)>, r: Page<Page<Lead>>, s: Page<Lead?>, t: Result<List<Lead>, (Int, Text)>) -> Int = p.at(1).1 + q.items.at(1).0 + r.items.at(1).items.len",
         "  let k: Int = f()\n  let j: Int = g([(\"a\", 1)], Page { items: [(1, \"a\")] }, Page { items: [Page { items: leads }] }, Page { items: [none] }, Ok(leads))\n  let nested = ((1, \"a\"), [2, 3])\n  let deep: Text = nested.0.1",
     ));
 }
@@ -611,7 +611,7 @@ workflow main(leads: List<Lead>) -> Text {
   access { decide: [owner] }
   let page = Page { items: leads }
   let one = first(leads)
-  let (who, n) = pair(leads.first, 3)
+  let (who, n) = pair(leads.at(1), 3)
   let t = Node(Leaf(1), Node(Leaf(2), Leaf(3)))
   let c = Chain { value: 1, next: Chain { value: 2 } }
   let d = match safe_div(6, 2) {
@@ -697,7 +697,7 @@ fn kind(p: (Int, Text)) -> Text {
 
 workflow main(leads: List<Lead>) -> Text {
   access { decide: [owner] }
-  let who = leads.first
+  let who = leads.at(1)
   let c = Link(1, Link(2, Link(3, End)))
   let names = Link("a", End)
   let (l, n) = who.with(7)
@@ -747,9 +747,9 @@ workflow inner(l: Lead, label: Text) -> Text {
 
 workflow main(leads: List<Lead>) -> Text {
   access { decide: [owner] }
-  agent: a(leads.first.tone())
-  on fail { retry 1 notify owner "failed on {show(leads.first)}" abort }
-  on cancel { notify owner "stopped {leads.first.describe()}" }
+  agent: a(leads.at(1).tone())
+  on fail { retry 1 notify owner "failed on {show(leads.at(1))}" abort }
+  on cancel { notify owner "stopped {leads.at(1).describe()}" }
   let bigs = leads.filter(l => l.big())
   let shown = leads.map(l => show(l)).join(",")
   seen = for l in leads {
@@ -764,12 +764,12 @@ workflow main(leads: List<Lead>) -> Text {
     }
     yield one
   }
-  verdict = match leads.first.pair() {
-    (name, n) if leads.first.big(n - 1) => { yield "big {name}" }
+  verdict = match leads.at(1).pair() {
+    (name, n) if leads.at(1).big(n - 1) => { yield "big {name}" }
     (name, _) => { yield "small {name}" }
   }
-  run inner(leads.first, show(leads.first)) -> got
-  ask owner -> go: Approval { label: "Send?"  show: leads.first.describe() }
+  run inner(leads.at(1), show(leads.at(1))) -> got
+  ask owner -> go: Approval { label: "Send?"  show: leads.at(1).describe() }
   ensure bigs.len == leads.count(l => l.big())
   return "{shown} | {seen.join(";")} | {verdict} | {got} | {bigs.len}"
 }
@@ -804,7 +804,7 @@ type Chain { value: Int, next: Chain? }
 impl Folder {
   fn size(self) -> Int = 1 + sum(self.inside.map(f => f.size()))
 }
-fn sum(ns: List<Int>) -> Int = if ns.len == 0 { 0 } else { ns.first + sum(ns.skip(1)) }
+fn sum(ns: List<Int>) -> Int = if ns.len == 0 { 0 } else { ns.at(1) + sum(ns.skip(1)) }
 fn depth(t: Tree) -> Int = match t {
   Leaf(_) => 1
   Node(Leaf(a), Leaf(b)) => 2
@@ -975,7 +975,7 @@ impl Tree {
 public fn show<T: Describe>(x: T) -> Text = "<{x.describe()}>"
 public fn find(leads: List<Lead>, name: Text) -> Found<Lead> {
   let hits = leads.filter(l => l.name == name)
-  if hits.len > 0 { Hit(hits.first) } else { Miss("no {name}") }
+  if hits.len > 0 { Hit(hits.at(1)) } else { Miss("no {name}") }
 }
 "##;
 
@@ -1258,7 +1258,7 @@ fn the_analyzer_says_what_of_the_new_declarations_is_never_used() {
     std::fs::create_dir_all(&dir).unwrap();
     let src = program(
         "impl Lead {\n  fn label(self) -> Text = self.name\n  fn spare(self) -> Int = 1\n}\nimpl Describe for Lead { fn describe(self) -> Text = self.label() }\nfn show<T: Describe>(x: T) -> Text = x.describe()",
-        "  let s = show(leads.first)",
+        "  let s = show(leads.at(1))",
     );
     std::fs::write(dir.join("main.leash"), &src).unwrap();
     let report = leash::analyze::analyze(&dir.to_string_lossy());

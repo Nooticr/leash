@@ -237,13 +237,12 @@ main(product: Text = "a mug") {
 ```
 
 ```text
-main.leash:8: `best of` is followed by 2 to 8: how many candidates the task makes, found `by`
+main.leash:8: `best of 9`: a task makes 2 to 8 candidates (`best of 3 by expert "..."`)
        8 |     best of 9 by expert "the strongest first line for a short video about {product}"
 1 error(s): nothing was run
 ```
 
-The message reads oddly: the problem is the 9, not the `by`. A task with
-`best of` also may not `require` a tool or take an `answer` from one (each
+A task with `best of` also may not `require` a tool or take an `answer` from one (each
 candidate would call it), and may not `explore` as well.
 
 ## Lessons: what was refused before

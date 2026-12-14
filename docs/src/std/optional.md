@@ -127,10 +127,12 @@ test "?? gives the fallback for none" {
 
 ### `or(self, other: T) -> T`
 
-The value, or `other` when there is none: `note.or("")` is `note ?? ""`. On a
-text, `or` also stands in for the empty text, which `??` does not:
-`"".or("x")` is `"x"`, while `""` is never `none`. On any other value it
-stands in only for `none`.
+The value, or `other` when it is not there, as [`exists`](index.md) says:
+when it is `none`, the empty text or the empty list. `note.or("")` is
+`note ?? ""`. `or` also stands in for the empty text and the empty list,
+which `??` does not: `"".or("x")` is `"x"` and `[].or(["x"])` is `["x"]`,
+while neither is ever `none`. On any other value it stands in only for
+`none`.
 
 ```leash
 main(name: Text = "") {
@@ -284,21 +286,17 @@ test "filter_map keeps what is there" {
 }
 ```
 
-## Three that give `none` without a `?`
+## Reads that may give `none`
 
-Three reads may give `none` though their type has no `?`, because they came
-before optional types did. The compiler allows `??` after them:
-
-- [`first`](list.md#firstself---t) and [`last`](list.md#lastself---t) of an
-  empty list;
-- [`sum`](list.md#sumself---int) of a list whose total is too large.
-
-A fourth, `Text.int`, gives `none` when the text spells no number but does
-**not** allow `??`; use `to_int`, or `.int.or(0)`. And a method that takes
-nothing, written without brackets, gives `none` when it cannot be worked out
-(`"x".weekday`), where the same with brackets stops the run. When a value
-must not be missing silently, write the brackets or use a method typed with
-`?`.
+[`first`](list.md#firstself---t) and [`last`](list.md#lastself---t) of a
+list, and [`Text.int`](text.md#intself---int), are typed with a `?`: an
+empty list has no first item, and a text may spell no number. They are held
+like any other optional value: `names.first ?? "nobody"`,
+`names.first?.len`. [`at`](list.md#atself-n-int---t) is a plain `T`: a
+place out of range stops the run. [`sum`](list.md#sumself---int) is a
+plain `Int`: the empty list sums to 0, and a sum too large stops the run. A
+method that cannot be worked out (`"x".weekday`) stops the run, written
+with brackets or without: nothing goes missing silently.
 
 ## See also
 

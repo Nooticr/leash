@@ -22,7 +22,7 @@ shipping, and `main`, which uses both.
 type Line { item: Text, cents: Int }
 
 workflow total(lines: List<Line>, discount: Int = 0) -> Int {
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
   ensure sum >= discount   else "the discount is larger than the order"
   return sum - discount
 }
@@ -109,7 +109,7 @@ settings, but is used in one place only. Write it where it is used:
 type Line { item: Text, cents: Int }
 
 main(lines: List<Line>, discount: Int = 0) {
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
 
   workflow invoice(rows: List<Line> = lines, cut: Int = discount) -> text: Text {
     let due = sum - cut
@@ -186,11 +186,11 @@ before.
 type Line { item: Text, cents: Int }
 
 workflow total(lines: List<Line>) -> Int {
-  return lines.map(l => l.cents).sum ?? 0
+  return lines.map(l => l.cents).sum
 }
 
 workflow shipping(lines: List<Line>, free_from: Int = 5000) -> Int {
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
   return if sum >= free_from { 0 } else { 490 }
 }
 
@@ -341,7 +341,7 @@ task thanks(name: Text, items: Int) -> note: Text {
 }
 
 workflow total(lines: List<Line>) -> Int {
-  return lines.map(l => l.cents).sum ?? 0
+  return lines.map(l => l.cents).sum
 }
 
 main(name: Text, lines: List<Line>) {
@@ -377,12 +377,15 @@ workflow that plays it. The task borrows two things from that workflow:
 - **its failure policy**: its own `on fail` if it has one, else its agent's,
   else that of the workflow that runs it.
 
-The compiler checks both where the task is run. Take `agent:` and `on fail`
-out of `main` and it says:
+Left unsaid, both have the defaults they have everywhere else. Take
+`agent:` and `on fail` out of `main` and the program still compiles:
+`writer` is its only agent, so it does the task, and with no `on fail`
+anywhere the engine's own holds (the task is tried three times, then the run
+fails and whoever started it is told). In a program with more than one
+agent, the compiler checks where the task is run that someone does it:
 
 ```text
 main.leash:20: `run thanks`: the task has no agent: add `by: name` to it, or `agent: name` here
-main.leash:20: `run thanks`: a failure would go unheard: give the task an `on fail`, or this workflow one
 ```
 
 The program ends with a **test**, which plays `main` with no model: the

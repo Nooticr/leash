@@ -367,17 +367,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   (one line a round, kept for the audit), and a run resumed walks it again
   from the first round. `repeat until` has no `while` beside it, and no
   workflow may run itself.
-- **A tuple** holds two values or more, and no agent. In an arm, a part that
-  may be none is not known to be there because an arm above took `none`:
-  read it with `?.` or name the rest with a `match` of its own.
+- **A tuple** holds two values or more, and no agent.
 - **A type that holds itself** is described to a model two levels down, then
   in words.
 - **What may be none** is known to be there by the way the question was
   written: `pick(leads, 1 + 1)` is not known from a question asked of
   `pick(leads, 2)`. Two values that may both be none are not
-  compared with each other before one is settled. What `.first`, `.last`,
-  `.int`, `.sum` and `.at` give when there is nothing is not a `T?`: it is
-  met with `.or(…)`, not `??`.
+  compared with each other before one is settled.
 - **A value inside a text** holds a text of its own only on one line.
 - **Schedules** are begun by `leash serve` only, and what was due while it was
   down is not made up for. Their time limits are looked at when a run is

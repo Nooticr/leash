@@ -7024,7 +7024,7 @@ workflow main(csv: Text = "pear, apple ,pear,fig") -> Text {
   let big = squares.filter(s => s > 5)
   let both = kinds + ["kiwi"]
   let lines = "a\nb\nc".lines
-  let n = "42".int + min(3, 9) + max(3, 9)
+  let n = ("42".int ?? 0) + min(3, 9) + max(3, 9)
   let nothing = "".or("none")
   let size = if fruit.len > 9 { yield "many" } else if fruit.len > 3 { yield "some" } else { yield "few" }
   let p = "a-b-c".replace("-", "+")
@@ -11011,13 +11011,25 @@ public task draft(name: Text) -> note: Text {
         .expect("refused");
     assert!(errs.iter().any(|e| e.contains("`run draft`")), "{errs:?}");
 
-    // A task of its own run where no agent and no failure policy are.
+    // A task of its own run where no agent and no failure policy are
+    // written: the program's only agent does it, and the engine's own
+    // failure policy holds, as for any task.
     let mut lone = files.clone();
     let email = MODULES_EMAIL
         .replace("  agent: here\n", "")
         .replace("  on fail { notify owner \"x\"  abort }\n", "");
     lone[1] = ("workflows/email.leash", &email);
-    let errs = Program::load(&project("modules-lone", &lone))
+    let p = Program::load(&project("modules-lone", &lone))
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let failed: Vec<String> = p.test().into_iter().flat_map(|r| r.failures).collect();
+    assert!(failed.is_empty(), "{failed:?}");
+    // With two agents, someone must be named.
+    let main = MODULES_MAIN.replace(
+        "agent here {",
+        "agent there { provider: local  model: small }\nagent here {",
+    );
+    lone[0] = ("main.leash", &main);
+    let errs = Program::load(&project("modules-lone-two", &lone))
         .err()
         .expect("refused");
     assert!(
@@ -13280,25 +13292,21 @@ workflow main(d: Doc) -> Text {
 }
 
 #[test]
-fn a_program_method_comes_before_the_language_member_of_its_name() {
-    plays(
-        r#"type Money { cents: Int }
-
-impl Money {
-  fn to_money(self) -> Text = "EUR {self.cents.to_money}"
-}
-
-workflow main() -> Text {
-  let m = Money { cents: 492009 }
-  return m.to_money()
-}
-
-test "own first" {
-  run main()
-  expect result == "EUR 4,920.09"
-}
-"#,
-    );
+fn a_program_method_does_not_take_the_name_of_the_languages_own() {
+    // One rule, said where the method is declared: `x.to_money` and
+    // `x.to_money()` are always the language's, whatever `x` is.
+    for m in ["to_money", "len", "upper", "is_empty", "map"] {
+        let src = format!(
+            "type Money {{ cents: Int }}\nimpl Money {{\n  fn {m}(self) -> Text = \"x\"\n}}\nworkflow main() -> Text {{\n  return \"x\"\n}}\n"
+        );
+        match Program::parse(&src) {
+            Ok(_) => panic!("`{m}` accepted as a method's name"),
+            Err(e) => assert!(
+                e.iter().any(|x| x.contains(&format!("`.{m}(...)` is the language's own"))),
+                "{e:?}"
+            ),
+        }
+    }
 }
 
 #[test]
@@ -13386,10 +13394,10 @@ workflow main() -> Text {
   let n = 3
   let empty: List<Int> = []
   let some = [4, 5]
-  // `.first`, `.last` and `.sum` of a list that may be empty: `??` says what then.
+  // `.first` and `.last` of a list that may be empty: `??` says what then; `.sum` of none is 0.
   let a = empty.last ?? 7
   let b = some.first ?? 0
-  let c = some.sum ?? 0
+  let c = some.sum
   // A field may be named as JSON names it, a key word included.
   let waiting = { state: "waiting", "for": "applicants", requests: [n] }
   // A brace that cannot begin a value is a brace.

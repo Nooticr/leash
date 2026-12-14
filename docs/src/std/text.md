@@ -66,11 +66,8 @@ other way round. A recording never stands where a picture is wanted.
 ## How methods are written
 
 A method is written after the value, with a dot: `name.upper`. A method that
-takes nothing is written without brackets. Most of them may also be written
-with empty brackets (`t.is_empty()`), but the oldest ones may not: `len`,
-`words`, `lines`, `upper`, `lower`, `trim`, `numbers`, `paragraphs`,
-`headings`, `int`, `host` and `exists` are refused with `()`
-(`` `.len(...)` does not exist ``). Methods chain from left to right:
+takes nothing may be written with empty brackets or without: `t.len` and
+`t.len()` are the same, as are `t.is_empty` and `t.is_empty()`. Methods chain from left to right:
 `raw.trim.lower.to_words`. The headings below give each method's
 signature as Rust writes one: `self` is the text the method is asked of,
 then what it takes, then, after `->`, what it gives. `Int?` and `Text?` are
@@ -501,14 +498,12 @@ test "strip_suffix gives what comes before, or none" {
 
 What follows a label on the first line that starts with it, the way emails
 and forms write fields: `"Received: 2027-03-09"` labelled `"Received"` is
-`"2027-03-09"`. Spaces before the line are passed over. A `:` or `=` after the
-label is taken off, and so is a `:` written at the end of the label itself.
-The label is matched letter for letter, capitals included, as the beginning
-of the line, and not as a whole word: the label `"Received"` also takes the
-line `"ReceivedAt: 5"`, and gives `"At: 5"`. A colon written in the label does not
-prevent this, since it is taken off; where another field may start the same
-way, read the lines with `lines.filter_map(l => l.strip_prefix("Received: "))`. `none` when no
-line starts with it. The built-in function
+`"2027-03-09"`. Spaces before the line are passed over. The label is matched
+whole, letter for letter, capitals included: after it come spaces, if any,
+then a `:` or a `=`, which is taken off (a `:` written at the end of the
+label itself is the same one). So the label `"Received"` takes neither
+`"ReceivedAt: 5"` nor `"Received by: Ana"`. `none` when no line has the
+label. The built-in function
 [`labelled(text, label)`](functions.md#labelledtext-text-label-text---text)
 is the same.
 
@@ -522,6 +517,7 @@ test "labelled reads a field of a line" {
   expect "From: a\nReceived: 2027-03-09".labelled("Received") == "2027-03-09"
   expect "  Total = 42".labelled("Total") == "42"
   expect "From: a".labelled("Received") == none
+  expect "Received by: Ana\nReceived: 2027-03-09".labelled("Received") == "2027-03-09"
 }
 ```
 
@@ -735,17 +731,16 @@ test "to_int reads a whole number, or none" {
 }
 ```
 
-### `int(self) -> Int`
+### `int(self) -> Int?`
 
-The same reading as [`to_int`](#to_intself---int), under an older name, with
-one difference to know: the compiler types it `Int`, not `Int?`, though it
-gives none when the text spells no number. So `typed.int ?? 0` is refused
-("never none"); write `typed.int.or(0)`, or better, use `to_int`. `.int` is
-also asked of an `Int`, and gives it back.
+The same reading as [`to_int`](#to_intself---int), under an older name: an
+`Int?`, none when the text spells no number. `typed.int ?? 0` says what
+stands for none. `.int` is also asked of an `Int`, and gives it back, an
+`Int`.
 
 ```leash
 main(typed: Text = "x") {
-  say "{typed.int.or(0)}"
+  say "{typed.int ?? 0}"
 }
 
 test "int gives none when there is no number" {
@@ -977,8 +972,8 @@ test "is_date checks the calendar" {
 
 The date `days` after this one, `YYYY-MM-DD`; before it, for a number below
 zero. Months and years are crossed as the calendar does. The text must be a
-date written `YYYY-MM-DD`: called with brackets on anything else, it stops
-the run (``add_days`: "x" is not a date written YYYY-MM-DD``).
+date written `YYYY-MM-DD`: on anything else, it stops the run
+(``add_days`: "x" is not a date written YYYY-MM-DD``).
 
 ```leash
 main(invoiced: Text = "2027-03-30") {
@@ -1014,11 +1009,8 @@ test "days_until counts days" {
 
 The day of the week of the date, in English: `"Monday"`.
 
-A difference to know: written **without** brackets, `"x".weekday` gives
-`none` when the text is not a date, as a field that is not there would;
-written with them, `"x".weekday()` stops the run with the reason. The same
-holds of every method that may be written with brackets. Write the brackets where a wrong
-date must not pass unseen.
+On a text that is not a date, `"x".weekday` stops the run with the reason,
+written with brackets or without: a wrong date does not pass unseen.
 
 ```leash
 main(day: Text = "2027-04-05") {

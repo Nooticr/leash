@@ -148,6 +148,19 @@ pub enum Told {
 }
 
 thread_local! {
+    /// The records written with braces and no type (`{ name: "x" }`), by
+    /// the name the checker gives their type (`{name: Text}`): the fields
+    /// each has. Such a type stands wherever any type is wanted, as before;
+    /// what is read of it is held to the fields it has.
+    static LOOSE: std::cell::RefCell<HashMap<String, Vec<(String, Type)>>> = Default::default();
+}
+
+/// Whether a type is that of a record written with no type.
+fn loose(t: &Type) -> bool {
+    matches!(t, Type::Named(n) if n.starts_with('{'))
+}
+
+thread_local! {
     /// For an editor: each field read, kept while someone asks for them.
     static READS: std::cell::RefCell<Option<Vec<Read>>> = const { std::cell::RefCell::new(None) };
 }
@@ -604,8 +617,9 @@ fn plain(t: &Type) -> &Type {
 
 /// Can a value of this type stand where that one is expected?
 fn compatible(a: &Type, b: &Type) -> bool {
-    // What nothing has said yet stands anywhere.
-    if a.is_hole() || b.is_hole() {
+    // What nothing has said yet stands anywhere, and so does a record
+    // written with no type.
+    if a.is_hole() || b.is_hole() || loose(a) || loose(b) {
         return true;
     }
     match (plain(a), plain(b)) {
@@ -1344,6 +1358,17 @@ impl<'a> Typer<'a> {
     }
 
     fn boolean(&mut self, got: &Ty, line: usize, what: &str) {
+        // A person's no fails the `ask` (and goes to `on fail`): past it,
+        // an approval is always a yes, and a branch on it is dead.
+        if got.as_ref() == Some(&Type::Approval) {
+            self.err(
+                line,
+                format!(
+                    "{what} is an Approval, which is always a yes once its `ask` is past: a rejection fails the `ask`, and what then happens is said by `on fail`. Leave the condition out, or, to let a person choose between ways forward, ask for one of a few words (`-> way: Route`, with `type Route = \"send\" | \"hold\"`)"
+                ),
+            );
+            return;
+        }
         if let Some(g) = got {
             if *plain(g) != Type::Bool {
                 self.err(
@@ -1681,6 +1706,23 @@ impl<'a> Typer<'a> {
             };
         }
         if let Type::Named(n) = t {
+            if loose(t) {
+                let fields = LOOSE.with(|l| l.borrow().get(n).cloned()).unwrap_or_default();
+                if let Some((_, ty)) = fields.iter().find(|(f, _)| f == name) {
+                    return (!ty.is_hole()).then(|| ty.clone());
+                }
+                if name != "exists" && crate::members::typed(name, t, 0).is_none() {
+                    let known: Vec<&str> = fields.iter().map(|(f, _)| f.as_str()).collect();
+                    self.err(
+                        line,
+                        format!(
+                            "this record has no field `{name}` (it has: {})",
+                            known.join(", ")
+                        ),
+                    );
+                    return None;
+                }
+            }
             if let Some(decl) = self.decl(n).filter(|d| d.choices.is_empty()) {
                 if let Some((_, ty)) = decl.fields.iter().find(|(f, _)| f == name) {
                     return Some(ty.clone());
@@ -1709,9 +1751,31 @@ impl<'a> Typer<'a> {
                 Some(Type::List(Box::new(Type::Text)))
             }
             ("paragraphs" | "headings", Type::Text) => Some(Type::List(Box::new(Type::Text))),
-            ("int", Type::Text | Type::Int) => Some(Type::Int),
+            // The number a text spells, or none.
+            ("int", Type::Text) => Some(Type::Optional(Box::new(Type::Int))),
+            ("int", Type::Int) => Some(Type::Int),
+            // Numbers by size and texts by the alphabet; anything else
+            // has no order of its own, and says by what with `.sort_by`.
+            ("sort", Type::List(inner))
+                if !matches!(plain(inner), Type::Int | Type::Text | Type::Url)
+                    && choices_of(inner).is_none()
+                    && !inner.is_hole() =>
+            {
+                self.err(
+                    line,
+                    format!(
+                        "`.sort` puts numbers or texts in order, and this is a list of {}: say by what with `.sort_by(x => ...)`",
+                        crate::expr::type_name(inner)
+                    ),
+                );
+                None
+            }
             ("reverse" | "unique" | "sort", Type::List(_)) => Some(t.clone()),
-            ("first" | "last", Type::List(inner)) => Some((**inner).clone()),
+            // Of an empty list there is no first and no last.
+            ("first" | "last", Type::List(inner)) => Some(match **inner {
+                Type::Optional(_) => (**inner).clone(),
+                _ => Type::Optional(inner.clone()),
+            }),
             ("sum", Type::List(inner)) if **inner == Type::Int => Some(Type::Int),
             ("host", Type::Url | Type::Text) => Some(Type::Text),
             // `.is_empty`, `.to_cents`, `.abs`: the language's own members,
@@ -1896,6 +1960,30 @@ impl<'a> Typer<'a> {
                             e as *const Expr as usize,
                             format!("the list holds {} and {}", article(first), article(other)),
                         );
+                    }
+                }
+                // A list holds one kind of value: `[1, "a"]` is refused.
+                {
+                    let known: Vec<&Type> = types.iter().flatten().filter(|t| !t.is_nothing() && !t.is_hole()).collect();
+                    if let Some(first) = known.first() {
+                        let texty = |t: &Type| {
+                            matches!(plain(t), Type::Text | Type::Url | Type::Audio | Type::Image)
+                        };
+                        if let Some(other) = known.iter().find(|t| {
+                            !compatible(t, first)
+                                && !compatible(first, t)
+                                && !(texty(t) && texty(first))
+                        }) {
+                            self.err(
+                                line,
+                                format!(
+                                    "a list holds one kind of value, and this one holds {} and {}",
+                                    article(first),
+                                    article(other)
+                                ),
+                            );
+                            return None;
+                        }
                     }
                 }
                 // A list of one known kind; anything else is left to the run.
@@ -2102,12 +2190,25 @@ impl<'a> Typer<'a> {
                     return Some(Type::Named(name.clone()));
                 }
                 let mut given: Vec<String> = vec![];
+                let mut typed: Vec<(String, Ty)> = vec![];
                 let mut open = false;
                 for it in items {
                     match it {
                         StructItem::Spread(x) => match self.expr(x, scopes, locals, line) {
+                            Some(Type::Named(n)) if loose(&Type::Named(n.clone())) => {
+                                let fields = LOOSE.with(|l| l.borrow().get(&n).cloned()).unwrap_or_default();
+                                for (f, t) in fields {
+                                    typed.retain(|(g, _)| *g != f);
+                                    given.push(f.clone());
+                                    typed.push((f, Some(t)));
+                                }
+                            }
                             Some(Type::Named(n)) => match self.decl(&n) {
                                 Some(src) => {
+                                    for (f, t) in &src.fields {
+                                        typed.retain(|(g, _)| g != f);
+                                        typed.push((f.clone(), Some(t.clone())));
+                                    }
                                     // What a spread brings must fit where it
                                     // lands, unless a field written out
                                     // replaces it.
@@ -2139,6 +2240,8 @@ impl<'a> Typer<'a> {
                         StructItem::Field(fname, x) => {
                             let got = self.expr(x, scopes, locals, line);
                             given.push(fname.clone());
+                            typed.retain(|(g, _)| g != fname);
+                            typed.push((fname.clone(), got.clone()));
                             if let Some(d) = decl {
                                 match d.fields.iter().find(|(f, _)| f == fname) {
                                     Some((_, want)) => {
@@ -2167,6 +2270,24 @@ impl<'a> Typer<'a> {
                             }
                         }
                     }
+                }
+                // `{ name: "x" }`: a record of no type the program declares,
+                // whose fields are known all the same.
+                if decl.is_none() && name.is_empty() && !open {
+                    let fields: Vec<(String, Type)> = typed
+                        .into_iter()
+                        .map(|(f, t)| (f, t.unwrap_or_else(Type::hole)))
+                        .collect();
+                    let key = format!(
+                        "{{{}}}",
+                        fields
+                            .iter()
+                            .map(|(f, t)| format!("{f}: {}", type_name(t)))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    LOOSE.with(|l| l.borrow_mut().insert(key.clone(), fields));
+                    return Some(Type::Named(key));
                 }
                 let d = decl?;
                 if !open {
@@ -2225,15 +2346,6 @@ impl<'a> Typer<'a> {
                                     Some((**inner).clone())
                                 }
                             }
-                        }
-                        // The first, the last or the sum of a list that may be
-                        // empty (or whose sum is too large) is no value at all.
-                        Some(t)
-                            if matches!(l.as_ref(), Expr::Field(_, m) | Expr::Call(_, m, _)
-                                if matches!(m.as_str(), "first" | "last" | "sum")) =>
-                        {
-                            self.fits(&b, t, line, "what stands for none, after `??`,");
-                            a.clone()
                         }
                         Some(t) => {
                             self.err(
@@ -2374,9 +2486,30 @@ impl<'a> Typer<'a> {
                                 Some(Type::List(Box::new(plain(x).clone())))
                             }
                         }
-                        (Some(Type::Text | Type::Url | Type::Audio | Type::Image), _)
-                        | (_, Some(Type::Text | Type::Url | Type::Audio | Type::Image)) => {
-                            Some(Type::Text)
+                        // Texts joined; a number or anything else is written
+                        // into a text, not added to one.
+                        (
+                            Some(Type::Text | Type::Url | Type::Audio | Type::Image) | None,
+                            Some(Type::Text | Type::Url | Type::Audio | Type::Image) | None,
+                        ) if a.is_some() || b.is_some() => Some(Type::Text),
+                        (Some(x), Some(y))
+                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image)
+                                || matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image) =>
+                        {
+                            if matches!(plain(x), Type::Text | Type::Url | Type::Audio | Type::Image)
+                                && matches!(plain(y), Type::Text | Type::Url | Type::Audio | Type::Image)
+                            {
+                                return Some(Type::Text);
+                            }
+                            self.err(
+                                line,
+                                format!(
+                                    "`+` cannot add {} and {}: `+` joins two texts; write the other value into the text, `\"{{a}}{{b}}\"`",
+                                    article(x),
+                                    article(y)
+                                ),
+                            );
+                            None
                         }
                         (Some(x), Some(y)) => {
                             self.err(
@@ -2782,6 +2915,15 @@ impl<'a> Typer<'a> {
                             None => None,
                         };
                     }
+                    // `s.len()` is `s.len`: the language's methods that
+                    // take nothing are written with brackets or without.
+                    _ if args.is_empty()
+                        && crate::members::FIELDS.contains(&method.as_str())
+                        && !matches!(&of, Some(Type::Named(n))
+                            if self.decl(n).is_some_and(|d| d.fields.iter().any(|(f, _)| f == method))) =>
+                    {
+                        return self.field(&of, method, line);
+                    }
                     _ => {
                         let given: Vec<Ty> = args
                             .iter()
@@ -3161,6 +3303,11 @@ impl<'a> Typer<'a> {
         let mut lits: Vec<serde_json::Value> = vec![];
         let mut shapes: Vec<String> = vec![];
         let mut gives: Vec<Ty> = vec![];
+        // The parts an arm above took as `none`, all else taken whole
+        // (`Refund(a, order: none)`, `(none, _)`): by the shape and the
+        // part's name, or by `#` and its place in a tuple. In the arms
+        // after it, a name given that part is known to be there.
+        let mut none_taken: Vec<(String, String)> = vec![];
         let takes_whole = |p: &Pattern| match p {
             Pattern::Variant(_, parts) => parts.iter().all(|(_, sub)| sub.takes_all()),
             _ => false,
@@ -3173,6 +3320,32 @@ impl<'a> Typer<'a> {
                 .variant(n)
                 .map(|(_, v)| v.name.clone())
                 .unwrap_or_else(|| n.clone())
+        };
+        // Each part of a pattern that takes a value apart: its key, and
+        // what it is.
+        let parts_of = |p: &Pattern| -> Vec<((String, String), Pattern)> {
+            match p {
+                Pattern::Variant(n, parts) => {
+                    let shape = program.variant(n).map(|(_, v)| v);
+                    parts
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, (by, sub))| {
+                            let field = match by {
+                                Some(f) => Some(f.clone()),
+                                None => shape.and_then(|s| s.fields.get(i)).map(|(f, _)| f.clone()),
+                            }?;
+                            Some(((shape_name(n), field), sub.clone()))
+                        })
+                        .collect()
+                }
+                Pattern::Tuple(parts) => parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, sub)| (("#".to_string(), i.to_string()), sub.clone()))
+                    .collect(),
+                _ => vec![],
+            }
         };
         for (i, arm) in arms.iter().enumerate() {
             let at = if arm.line > 0 { arm.line } else { line };
@@ -3201,6 +3374,18 @@ impl<'a> Typer<'a> {
             for (k, p) in arm.pats.iter().enumerate() {
                 let mut names = vec![];
                 self.pattern(p, &left, at, &mut names);
+                // A part an arm above took as `none` is there.
+                for (key, sub) in parts_of(p) {
+                    if let (true, Pattern::Bind(x)) = (none_taken.contains(&key), &sub) {
+                        for (n, t) in names.iter_mut() {
+                            if n == x {
+                                if let Some(Type::Optional(inner)) = t.clone() {
+                                    *t = Some(*inner);
+                                }
+                            }
+                        }
+                    }
+                }
                 if k == 0 {
                     binds = names;
                 }
@@ -3223,6 +3408,17 @@ impl<'a> Typer<'a> {
             locals.truncate(before);
             if arm.guard.is_none() {
                 for p in &arm.pats {
+                    let parts = parts_of(p);
+                    let nones: Vec<&(String, String)> = parts
+                        .iter()
+                        .filter(|(_, sub)| matches!(sub, Pattern::Lit(serde_json::Value::Null)))
+                        .map(|(k, _)| k)
+                        .collect();
+                    if nones.len() == 1
+                        && parts.iter().all(|(k, sub)| k == nones[0] || sub.takes_all())
+                    {
+                        none_taken.push(nones[0].clone());
+                    }
                     match p {
                         Pattern::Wild | Pattern::Bind(_) => all_taken = true,
                         Pattern::Lit(serde_json::Value::Null) => {
@@ -3302,8 +3498,11 @@ impl<'a> Typer<'a> {
                     Some(t) => format!(" on {}", article(t)),
                     None => String::new(),
                 };
+                // Said where the `match` is written, not where the `fn`
+                // or the step that holds it begins.
+                let at = arms.first().map(|a| a.head).filter(|h| *h > 0).unwrap_or(line);
                 self.err(
-                    line,
+                    at,
                     format!(
                         "this `match`{about} leaves out {}: give each an arm, or end with `_ => ...` for the rest",
                         missing.join(", ")
@@ -3559,6 +3758,13 @@ impl<'a> Typer<'a> {
             let mut of = Self::lookup(scopes, &[], &r.name);
             for f in &r.path {
                 of = self.field(&of, f, r.line);
+            }
+            // The first or last of a list of agents: a list with none
+            // stops the run where the agent is wanted, as `.at(n)` does.
+            if of == Some(Type::Optional(Box::new(Type::Agent)))
+                && matches!(r.path.last().map(String::as_str), Some("first" | "last"))
+            {
+                of = Some(Type::Agent);
             }
             if let Some(t) = of.filter(|t| *t != Type::Agent) {
                 self.err(

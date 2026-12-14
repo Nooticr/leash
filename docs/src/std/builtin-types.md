@@ -43,8 +43,7 @@ workflow publish(post: Text) -> Text {
     label: "Publish this post?"
     show: post
   }
-  let state = if ok { "published" } else { "held" }
-  return "{state}: {post}"
+  return "published: {post}"
 }
 
 test "an approval lets the run go on" {
@@ -70,13 +69,15 @@ What the parts do:
 - `label` is the question, fixed text. `show` is the value the person is
   shown with it, here the post.
 
-The value of an `Approval` reads as a `Bool` wherever one is wanted (`if ok`,
-`ok && …`). But a person who answers *reject* does not give `false`: the
-`ask` step fails, and the run fails with `rejected by owner`, unless an
-`on fail` says what happens instead. So once the step is past, `ok` is
-`true`, and the `else` branch above is never taken. An approval is a gate,
-not a choice; to let a person choose between ways forward, ask for a value
-(`-> choice: Route`, with `Route` a type of a few words).
+A person who answers *reject* does not give `false`: the `ask` step fails,
+and the run fails with `rejected by owner`, unless an `on fail` says what
+happens instead. So once the step is past, `ok` is always a yes, and a
+condition on it would have a branch never taken: `if ok { … } else { … }`
+is refused (`` the condition of the `if` is an Approval, which is always a
+yes once its `ask` is past ``), and so is `ok` in any other condition. An
+approval is a gate, not a choice; to let a person choose between ways
+forward, ask for a value (`-> choice: Route`, with `Route` a type of a few
+words).
 
 `Approval?` is refused: a person's answer is always there once the step is
 past (`an Approval is a person's yes or no: there is always one`). An
@@ -90,8 +91,9 @@ approve --as owner` gives it to a waiting run.
 
 `Agent` is the type of an agent used as a value: handed to a workflow as an
 input, kept in a list or a record, chosen by an `if`, a task or a person. An
-agent declared with `agent senior { … }` is a value written `senior` inside a
-workflow, and `senior()` (or `senior(<what it takes>)`) in a test. Where an
+agent declared with `agent senior { … }` is a value written `senior`, in a
+workflow as in a test, wherever no value bears that name; `senior()` is the
+same, and `senior(<what it takes>)` gives it its inputs. Where an
 agent works (`agent:`, `by:`, `escalate to`), an `Agent` value may be named.
 
 ```leash
@@ -110,7 +112,7 @@ workflow describe(who: Agent = junior) -> Text {
 
 test "an agent is a value" {
   run pick(size: 5000)
-  expect result == senior()
+  expect result == senior
 }
 
 test "an agent shows as its name" {

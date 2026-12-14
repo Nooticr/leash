@@ -111,8 +111,9 @@ nothing wraps around. Rounded division is
 [Int](std/numbers.md#operators).
 
 **`!` and `-`** in front apply to what follows them, after its methods:
-`-5.abs` is `-(5.abs)`, which is −5, and `!t.is_empty` is
-`!(t.is_empty)`. Write `(-5).abs`.
+`-cents.abs` is `-(cents.abs)`, and `!t.is_empty` is `!(t.is_empty)`. A
+number written with its sign is one value: `-5.abs` is `(-5).abs`, which
+is 5.
 
 **`.`, `?.`, calls** bind tightest and read from the left:
 `name.trim.lower.to_words`. `?.` gives `none` and stops the chain when the
@@ -141,8 +142,8 @@ declaration or a step is written.
 | `,` | lists, records, inputs | between items; optional where items are on their own lines | `[1, 2]` |
 | `_` | patterns | anything, named nothing | `_ => "other"` |
 | `//` | anywhere | a comment, to the end of the line | `// in cents` |
-| `///` | before or after a field of a `type` | the field's description, told to the model that fills it in | `/// in cents` |
-| `\` | inside a text | an escape: `\n`, `\"`, `\\`, `\{`, `\}` | `"line\nnext"` |
+| `///` | before or after a field of a `type`, a shape of an `enum` or what a shape carries | the field's description, told to the model that fills it in | `/// in cents` |
+| `\` | inside a text | an escape: `\n`, `\t`, `\"`, `\\`, `\{`, `\}` | `"line\nnext"` |
 
 Durations such as `30s`, `10m`, `48h` and `3d` are written as one word, a
 number and a unit; see [Time and durations](std/time.md#durations).

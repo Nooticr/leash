@@ -332,17 +332,29 @@ fn sole_agent(file: &mut File) {
     if only.params.iter().any(|p| p.default.is_none()) {
         return;
     }
-    fn unassigned(steps: &[Step]) -> bool {
+    // A task written once and run by name takes its agent from the
+    // workflow that runs it.
+    let lent: std::collections::HashSet<String> = file
+        .workflows
+        .iter()
+        .filter(|w| {
+            w.from_task
+                && matches!(w.body.steps.first(), Some(Step::Task(t)) if t.by.is_none())
+        })
+        .map(|w| w.name.clone())
+        .collect();
+    fn unassigned(steps: &[Step], lent: &std::collections::HashSet<String>) -> bool {
         steps.iter().any(|s| match s {
             Step::Task(t) => t.by.is_none(),
+            Step::Run(r) => lent.contains(&r.target),
             // One written inside is given its agent by the workflow around.
-            Step::Workflow(w) => w.body.agents.is_empty() && unassigned(&w.body.steps),
-            _ => s.blocks().iter().any(|b| unassigned(b)),
+            Step::Workflow(w) => w.body.agents.is_empty() && unassigned(&w.body.steps, lent),
+            _ => s.blocks().iter().any(|b| unassigned(b, lent)),
         })
     }
     let (name, line) = (only.name.clone(), only.line);
     for w in &mut file.workflows {
-        if !w.from_task && w.body.agents.is_empty() && unassigned(&w.body.steps) {
+        if !w.from_task && w.body.agents.is_empty() && unassigned(&w.body.steps, &lent) {
             w.body.agent_unsaid = true;
             w.body.agents.push(AgentRef {
                 name: name.clone(),
@@ -383,9 +395,34 @@ pub fn link(file: &mut File) -> Vec<String> {
     // `let who = senior`, `[checker, senior]`, `who == senior`.
     let agents: HashSet<String> = file.agents.iter().map(|a| a.name.clone()).collect();
     let nothing = HashSet::new();
+    // In a test, as in a workflow: `expect result == senior`. A name a run
+    // gives a value to (a step's, an input's, `result`) is that value.
+    let mut run_names: HashSet<String> = ["result".to_string()].into();
+    for w in &file.workflows {
+        run_names.extend(w.params.iter().map(|p| p.name.clone()));
+        run_names.extend(w.out_name.clone());
+        bound_names(&w.body.steps, &mut run_names);
+    }
     for t in &mut file.tests {
         for (_, value) in &mut t.args {
             bare(value, &agents, &nothing, &mut vec![]);
+        }
+        for s in &mut t.steps {
+            let each = |e: &mut Expr| bare(e, &agents, &run_names, &mut vec![]);
+            match s {
+                TestStep::Expect(Expectation::Expr(e, _), _)
+                | TestStep::Given(_, e)
+                | TestStep::Signal(_, e, _)
+                | TestStep::Answer(_, _, Some(e)) => each(e),
+                TestStep::Task(_, attempts, _) => {
+                    for a in attempts {
+                        if let Some(e) = &mut a.returns {
+                            each(e);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
     }
     for a in &mut file.agents {

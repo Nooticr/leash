@@ -52,7 +52,7 @@ workflow note_for(email: Text) -> Text {
   }
 
   call find_contact(email: email) -> who: Contact
-  let first = who.name.split(" ").first
+  let first = who.name.split(" ").first ?? who.name
 
   task research -> fact: Text {
     goal:  "One fact about {who.company}, from https://{who.company}.example/about"

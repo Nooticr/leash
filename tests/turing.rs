@@ -147,7 +147,7 @@ fn ack(m: Int, n: Int) -> Int =
   else { ack(m - 1, ack(m, n - 1)) }
 fn even(n: Int) -> Bool = if n == 0 { true } else { odd(n - 1) }
 fn odd(n: Int) -> Bool = if n == 0 { false } else { even(n - 1) }
-fn sum(xs: List<Int>) -> Int = if xs.is_empty { 0 } else { xs.first + sum(xs.skip(1)) }
+fn sum(xs: List<Int>) -> Int = if xs.is_empty { 0 } else { xs.at(1) + sum(xs.skip(1)) }
 fn build(n: Int) -> List<Int> = if n == 0 { [] } else { build(n - 1) + [n] }
 
 workflow main(deep: Int = 100000, m: Int = 2, n: Int = 100) -> Text {

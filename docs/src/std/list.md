@@ -80,9 +80,8 @@ program's own `fn` and methods do not take lambdas. See
 ## How methods are written
 
 A method is written after the list: `leads.len`, `leads.filter(l => l.size > 10)`.
-One that takes nothing is written without brackets; `len`, `first`, `last`,
-`sum`, `sort`, `reverse`, `unique` and `exists` are refused with `()`, the
-others accept them (`list.is_empty()`). Methods
+One that takes nothing is written with empty brackets or without:
+`list.len` and `list.len()` are the same. Methods
 chain from left to right. In the headings, `self` is the list, `T` the type
 of its items, and `f: T => U` a lambda that takes an item and gives a `U`.
 
@@ -144,15 +143,13 @@ test "exists on a list" {
 
 ## Reading items
 
-### `first(self) -> T`
+### `first(self) -> T?`
 
-The first item, or `none` when the list is empty. Follow it with `??` to say
-what stands for none: `names.first ?? "nobody"`.
-
-A difference to know: the compiler types `first` as `T`, not `T?`, and yet
-allows `??` after it. So `names.first.len` is accepted, and on an empty list
-gives `none` where an `Int` was promised; a comparison with it then stops the
-run. Write `??` after `first` every time the list may be empty.
+The first item, or `none` when the list is empty: a `T?`, so the compiler
+holds it like any value that may be none. Follow it with `??` to say what
+stands for none (`names.first ?? "nobody"`), read it with `?.`
+(`names.first?.len`), or ask `names.first != none` first. `names.first.len`
+is refused.
 
 ```leash
 main(queue: List<Text> = []) {
@@ -166,10 +163,10 @@ test "first, or what stands for none" {
 }
 ```
 
-### `last(self) -> T`
+### `last(self) -> T?`
 
-The last item, or `none` when the list is empty. The same care as for
-[`first`](#firstself---t) applies: follow it with `??`.
+The last item, or `none` when the list is empty: a `T?`, as
+[`first`](#firstself---t) is.
 
 ```leash
 main(steps: List<Text> = ["drafted", "checked", "sent"]) {
@@ -185,8 +182,8 @@ test "last" {
 
 ### `at(self, n: Int) -> T`
 
-The item at place `n`, counting from 1. A place below 1 or past the end stops
-the run: ``.at(3)`: the list has 2 item(s), numbered from 1``. Check
+The item at place `n`, counting from 1: a `T`, never none. A place below 1 or
+past the end stops the run: ``.at(3)`: the list has 2 item(s), numbered from 1``. Check
 `n <= list.len` first when it may be out of range, or use
 [`take`](#takeself-n-int---listt) and [`skip`](#skipself-n-int---listt), which
 never stop.
@@ -265,10 +262,9 @@ test "position counts from 1" {
 
 ### `sum(self) -> Int`
 
-The items of a `List<Int>` added up. The empty list sums to 0. A sum too
-large for an `Int` is `none`, so `??` may follow `sum`
-(`totals.sum ?? 0`); it is otherwise a plain `Int`. Asked only of a list of
-numbers.
+The items of a `List<Int>` added up. The empty list sums to 0, and a sum too
+large for an `Int` stops the run, as `+` does: it is a plain `Int`, never
+`none`. Asked only of a list of numbers.
 
 ```leash
 main(cents: List<Int> = [1250, 899, 40]) {
@@ -552,8 +548,10 @@ test "zip stops at the shorter" {
 
 The items in order: numbers from the smallest, texts by the Unicode order of
 their characters, so capitals come before small letters and `"é"` after
-`"z"`. A list of anything else (records, lists, `Bool`s) is given back **as
-it was**, without a word: sort those with [`sort_by`](#sort_byself-f-t--u---listt).
+`"z"`. A list of anything else (records, lists, `Bool`s) has no order of its
+own, and `.sort` of it is refused (`` `.sort` puts numbers or texts in
+order, and this is a list of Bool: say by what with `.sort_by(x => ...)` ``):
+sort those with [`sort_by`](#sort_byself-f-t--u---listt).
 
 ```leash
 main(names: List<Text> = ["louis", "Ana", "mia"]) {
@@ -832,9 +830,9 @@ test "to_json" {
 ## Methods every value has
 
 A list also has `or` and `vouch`, described in
-[the standard library's index](index.md#methods-on-every-value). Note that
-`.or(other)` on a list stands in only for `none`, not for the empty list:
-`range(1, 0).or([1])` is `[]`.
+[the standard library's index](index.md#methods-on-every-value).
+`.or(other)` on a list stands in for `none` and for the empty list, as
+`.exists` says neither is there: `range(1, 0).or([1])` is `[1]`.
 
 ## See also
 

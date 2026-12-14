@@ -396,7 +396,7 @@ fn stack<'a>(
             }
             Task::Field(name) => {
                 let v = vals.pop().expect("a value");
-                vals.push(expr::field(&v, name));
+                vals.push(expr::field(&v, name)?);
             }
             Task::Collect(n) => {
                 let from = vals.len() - n;

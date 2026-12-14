@@ -269,7 +269,8 @@ workflow main(name: Text = "world") -> Text {
 
 **Meaning.** `//` starts a comment that runs to the end of the line. There is
 no block comment. `///` before a field of a `type`, or after it on its line,
-describes the field: the model that fills in that type is told it. See
+describes the field: the model that fills in that type is told it. The same
+holds for a shape of an `enum` and for each value a shape carries. See
 [Field descriptions](#field-descriptions).
 
 **Example.**
@@ -579,8 +580,9 @@ there (`.len`, `+`, `>`, or passing it where the plain type is wanted).
 - After `if x != none { ... }`, `ensure x != none`,
   `if x == none { fail "..." }`, or to the right of `x != none &&`, the compiler knows `x` is
   there and it reads as the plain type.
-- `.first`, `.last`, `.sum`, `.int` give none on an empty list or a text with
-  no number: follow them with `??` or `.or(...)`.
+- `.first` and `.last` are `T?` (none on an empty list), and `Text.int` is
+  an `Int?` (none on a text with no number): follow them with `??`, `?.` or
+  `.or(...)`. `.sum` is an `Int`: 0 on an empty list.
 
 Refused: `??`, `?.` or `== none` on what is never none; `T??`;
 `Approval?`.
@@ -735,7 +737,7 @@ main {
 | `json(value)` | `Text`: the value as JSON |
 | `json_at(text, path)` | `Text?`: what a JSON text holds at a dotted path |
 | `csv_rows(text)`, `csv_header(text)` | `List<List<Text>>`, `List<Text>` |
-| `labelled(text, label)` | `Text?`: what follows `Label:` on the first line that starts with it |
+| `labelled(text, label)` | `Text?`: what follows `Label:` (the whole label, then `:` or `=`) on the first line that has it |
 | `read(path)` | `Text`: a file of the program's directory (text, PDF or `.docx`) |
 | `files(pattern)`, `file_exists(path)` | `List<Text>`, `Bool` |
 | `Type.from_csv(text)` | `List<Type>`: CSV rows as records, by column name |
@@ -837,8 +839,10 @@ Lists count from 1: `.at(1)` is the first item.
 | Method | Gives |
 |---|---|
 | `.len`, `.is_empty` | `Int`, `Bool` |
-| `.first`, `.last`, `.at(n)` | the item; on an empty list `.first` and `.last` give no value, so follow them with `??` or `.or(…)` |
-| `.sum`, `.min`, `.max` | of a `List<Int>`, `Int?` |
+| `.first`, `.last` | `T?`: the item, or none on an empty list |
+| `.at(n)` | `T`: the item; a place out of range stops the run |
+| `.sum` | of a `List<Int>`, `Int`: 0 on an empty list |
+| `.min`, `.max` | of a `List<Int>`, `Int?` |
 | `.contains(x)` | `Bool` |
 | `.all(x => …)`, `.any(x => …)` | `Bool` |
 | `.filter(x => …)`, `.map(x => …)`, `.flat_map(x => […])`, `.filter_map(x => …)` | `List` |
@@ -2559,7 +2563,7 @@ leave it out).
 
 ```leash
 workflow total(prices: List<Int> = [120, 80], discount: Int = 0) -> Int {
-  let sum = prices.sum ?? 0
+  let sum = prices.sum
   ensure sum >= discount
   return sum - discount
 }
@@ -6284,7 +6288,7 @@ main { return "x" }
 ```
 
 ```text
-main.leash:1: expected a name, found a string
+main.leash:1: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
        1 | agent writer { provider: anthropic  model: "a-model"  key: "sk-123" }
 ```
 

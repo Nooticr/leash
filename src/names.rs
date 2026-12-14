@@ -17,39 +17,36 @@ use crate::types::Told;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// The methods of the language itself: no program's to rename.
-const OWN_METHODS: [&str; 17] = [
-    "pieces",
-    "section",
-    "all",
-    "any",
-    "at",
-    "contains",
-    "count",
-    "starts_with",
-    "ends_with",
-    "filter",
-    "map",
-    "join",
-    "or",
-    "replace",
-    "skip",
-    "split",
-    "take",
-];
-
 /// Words that say something to the language wherever they stand: no name
 /// is one of them. (A word that says something in one place only, such as
 /// `to`, is tried like any other: the program read again says whether it
 /// can be a name where it would be written.)
-const TAKEN: [&str; 71] = [
+pub const TAKEN: [&str; 73] = [
     "workflow", "task", "agent", "type", "enum", "fn", "rule", "tools", "api", "handlers",
     "signal", "policy", "team", "test", "use", "import", "public", "private", "let", "run", "call",
     "ask", "say", "wait", "fail", "ensure", "return", "yield", "if", "else", "match", "for", "in",
     "parallel", "repeat", "until", "start", "await", "spawn", "emit", "post", "expose", "access",
     "on", "notify", "retry", "abort", "escalate", "goal", "by", "check", "judge", "none", "true",
     "false", "Text", "Int", "Bool", "Url", "Audio", "Image", "List", "Approval", "trait", "impl",
-    "self", "Self", "result", "main", "not", "and",
+    "self", "Self", "result", "main", "not", "and", "quorum", "rubric",
+];
+
+/// The words of the language that the compiler refuses as the name of
+/// anything a program declares (a value, an input, an `fn`, an agent, a
+/// workflow): a value, or a word inside an expression.
+pub const NOT_A_NAME: [&str; 16] = [
+    "true", "false", "none", "self", "Self", "if", "else", "match", "for", "in", "let", "fn",
+    "return", "yield", "not", "and",
+];
+
+/// The words that begin a step: refused besides as the name of a value, an
+/// input, an `fn` or the item of a loop, which a step could be read as. (A
+/// workflow or an agent is named where a step cannot begin: `run ask(...)`.
+/// The rest of `TAKEN` say something only where a declaration stands, and
+/// a value may still be called `rule` or `policy`.)
+pub const NOT_A_VALUE: [&str; 15] = [
+    "task", "run", "call", "ask", "say", "wait", "fail", "ensure", "emit", "spawn", "await",
+    "repeat", "until", "workflow", "agent",
 ];
 
 /// A stretch of one line of a file: where a name is written.
@@ -2046,7 +2043,7 @@ impl Names {
                 }
             }
             Symbol::Method(whose, _) => {
-                if OWN_METHODS.contains(&new) {
+                if crate::generic::language_method(new) {
                     return Some(format!("`.{new}(...)` is the language's own"));
                 }
                 // A type has one method of a name: its own, or one a trait

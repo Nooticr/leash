@@ -315,6 +315,7 @@ fn with_texts(
         // What stands between its braces is code and is left as it is.
         let mut said = String::new();
         let mut names: Vec<String> = vec![];
+        let mut read_names: Vec<String> = vec![];
         let mut rest = text;
         while let Some(c) = rest.chars().next() {
             match c {
@@ -326,9 +327,25 @@ fn with_texts(
                 '{' => {
                     if let Some(end) = parser::closing(rest) {
                         let inner = &rest[1..end];
-                        for t in lexer::lex(inner).unwrap_or_default() {
-                            if let Tok::Ident(n) = t.tok {
-                                names.extend(n.split('.').next().map(str::to_string));
+                        let toks = lexer::lex(inner).unwrap_or_default();
+                        let items: Vec<&str> = toks
+                            .windows(2)
+                            .filter_map(|w| match (&w[0].tok, &w[1].tok) {
+                                (Tok::Ident(n), Tok::Sym("=>")) => Some(n.as_str()),
+                                _ => None,
+                            })
+                            .collect();
+                        for (k, t) in toks.iter().enumerate() {
+                            if let Tok::Ident(n) = &t.tok {
+                                let first = n.split('.').next().unwrap_or("").to_string();
+                                // A name read, not a function called, a
+                                // method asked or the item of `x => ...`.
+                                let called = matches!(toks.get(k + 1).map(|t| &t.tok), Some(Tok::Sym("(" | "=>")));
+                                let asked = k > 0 && matches!(toks[k - 1].tok, Tok::Sym("." | "?."));
+                                if !called && !asked && !items.contains(&first.as_str()) {
+                                    read_names.push(first.clone());
+                                }
+                                names.push(first);
                             }
                         }
                         said.push_str(&rest[..=end]);
@@ -344,6 +361,21 @@ fn with_texts(
                 c => said.push(c),
             }
             rest = &rest[c.len_utf8()..];
+        }
+        // A name the file reads is one it is given: it sees nothing else.
+        if let Some(unknown) = read_names.iter().find(|n| {
+            !inputs.contains(&n.as_str())
+                && !matches!(n.as_str(), "today" | "started" | "none" | "true" | "false" | "")
+                && !n.chars().next().is_some_and(char::is_uppercase)
+        }) {
+            let given = if inputs.is_empty() {
+                "nothing".to_string()
+            } else {
+                inputs.iter().map(|i| format!("`{i}`")).collect::<Vec<_>>().join(", ")
+            };
+            return Err(vec![format!(
+                "{at}: `{path}` reads `{{{unknown}}}`, and is given only {given}: a text with places for values sees what it is given and nothing else; add `{unknown}: Type` to `as {name}(...)` and give it where the text is used, or write `\\{{{unknown}\\}}` for the braces themselves"
+            )]);
         }
         if let Some(unread) = inputs.iter().find(|n| !names.iter().any(|x| x == *n)) {
             return Err(vec![format!(

@@ -58,7 +58,7 @@ workflow main(segment: Text, n: Int) -> List<Lead> {
     goal: "Find {n} people in {segment}"
     ensure leads.len >= n
   }
-  let best = leads.first
+  let best = leads.at(1)
   let line = best.label()
   post leads_kept += leads.len
   emit kept(shout(line))
@@ -175,7 +175,7 @@ fn a_value_is_offered_its_own_fields_and_methods() {
 fn a_word_says_what_follows_it() {
     let dir = scratch("words");
     assert_eq!(offered(&dir, "agent: desk", "agent: §"), ["desk"]);
-    assert_eq!(offered(&dir, "let best = leads.first", "run §"), ["main"]);
+    assert_eq!(offered(&dir, "let best = leads.at(1)", "run §"), ["main"]);
     assert_eq!(
         offered(&dir, "post leads_kept += leads.len", "post §"),
         ["leads_kept"]

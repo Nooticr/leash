@@ -641,18 +641,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                Policy::Approve(pattern, role, _, line) => {
-                    if !known(self, pattern) {
-                        self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
-                    }
-                    if !self.f.roles.contains(role) {
-                        let hint = near(role, self.f.roles.iter().map(|r| r.as_str()));
-                        self.err(
-                            *line,
-                            format!("policy: role `{role}` is not declared{hint}"),
-                        );
-                    }
-                }
+                // Its tool and its role are looked at with the duty it may
+                // carry (`policy_scope::check`), once.
+                Policy::Approve(..) => {}
                 Policy::LimitCalls(pattern, n, line) => {
                     if !known(self, pattern) {
                         self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));
@@ -3334,26 +3325,11 @@ impl<'a> Checker<'a> {
                                         ),
                                     );
                                 }
-                                // An agent it holds as a value: every agent
-                                // that may be is looked at once the whole
-                                // program is read.
-                                let leaned = match &t.by {
-                                    Some(b) => b.handed,
-                                    None => inh.agent.is_some_and(|n| self.f.agent(n).is_none()),
-                                };
-                                if t.on_fail.is_none()
-                                    && theirs.is_none()
-                                    && !inh.has_fail
-                                    && !leaned
-                                {
-                                    self.err(
-                                        r.line,
-                                        format!(
-                                            "`run {}`: a failure would go unheard: give the task an `on fail`, or this workflow one",
-                                            r.target
-                                        ),
-                                    );
-                                }
+                                // With no `on fail` on the task, its agent or
+                                // this workflow, the engine's own holds, as for
+                                // a task written in the workflow (§11); an
+                                // agent held as a value is looked at once the
+                                // whole program is read.
                             }
                             let required =
                                 target.params.iter().filter(|p| p.default.is_none()).count();
@@ -4883,6 +4859,8 @@ impl<'a> Checker<'a> {
                             );
                         }
                     }
+                    // `s.len()`: written with brackets or without.
+                    _ if args.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {}
                     // `.to_cents()`, `.clamp(0, 10)`: a member of the
                     // language's values; whether this value has it, and
                     // what it is given, is for the types to say.
@@ -4908,7 +4886,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => self.err(
                         line,
-                        format!("`.{method}(...)` does not exist{}: there is all, any, at, contains, count, starts_with, ends_with, filter, map, join, or, replace, skip, split, take, and the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...)", crate::members::hint(None, method)),
+                        format!("`.{method}(...)` does not exist{}: a text has len, words, upper, lower, trim, lines, split, replace, contains, starts_with, ends_with; a list has len, first, last, at, sum, sort, reverse, unique, contains, all, any, count, filter, map, join, take, skip; any value has or; and there are the `.to_*` and `.is_*` of texts, numbers and lists (to_int, to_cents, to_date, to_money, is_empty, is_digits, abs, clamp, ...). Those that take nothing are written with `()` or without", crate::members::hint(None, method)),
                     ),
                 }
                 self.names(o, scopes, locals, line);

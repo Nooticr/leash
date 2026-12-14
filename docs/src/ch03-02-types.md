@@ -176,7 +176,7 @@ main(prices: List<Int> = [1250, 800, 2400]) {
   let cheap = prices.filter(p => p < 1000)
   let doubled = prices.map(p => p * 2)
   say "{prices.len} prices, the first is {prices.at(1)}, the largest {prices.max ?? 0}"
-  say "cheap: {cheap}, doubled: {doubled}, sum: {prices.sum ?? 0}"
+  say "cheap: {cheap}, doubled: {doubled}, sum: {prices.sum}"
   say "{none_yet.is_empty} {(prices + [100]).len} {prices.contains(800)}"
   return prices.map(p => p.to_money).join(", ")
 }
@@ -199,8 +199,9 @@ What to notice:
   run, as a division by zero does. (The addresses of a loop's steps in a
   plan and a journal, such as `1.1[0]`, are positions of the engine's own,
   and count from 0.)
-- **`.first`, `.last`, `.max`, `.sum`** have no value on an empty list, so
-  write what stands in for none after them: `prices.max ?? 0`.
+- **`.first`, `.last`, `.min`, `.max`** have no value on an empty list: they
+  are optional (`Int?` for a `List<Int>`), so write what stands in for none
+  after them: `prices.max ?? 0`. `.sum` of an empty list is 0.
 - **`filter` and `map` take a lambda**, a small function written in place:
   `p => p < 1000` takes an item `p` and gives a value. Lambdas are only
   written as the argument of a list's method.

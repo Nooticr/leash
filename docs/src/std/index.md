@@ -55,25 +55,23 @@ test "methods chain from left to right" {
   asked of.
 - **Brackets.** A method that takes values has them in brackets, in order,
   without their names: `text.replace("a", "b")`, `n.clamp(0, 100)`. A method
-  that takes nothing is written without brackets: `text.len`, `n.abs`. Most
-  of those may also be written with empty brackets (`t.is_empty()`), but the
-  oldest ones may not (`len`, `words`, `lines`, `upper`, `lower`, `trim`,
-  `first`, `last`, `sum`, `sort`, `reverse`, `unique`, `exists`, among
-  others; each page says which). A method written without brackets that
-  cannot be worked out gives `none`, where the same with brackets stops the
-  run with the reason.
+  that takes nothing is written with empty brackets or without: `text.len`
+  and `text.len()`, `n.abs` and `n.abs()` are the same, and one that cannot
+  be worked out stops the run with the reason either way.
 - **Lambdas.** The list methods that go through each item take a lambda,
   `x => <expression>`: `leads.filter(l => l.size > 10)`. See
   [List](list.md#lambdas).
 - **Literals.** A literal takes methods like any value: `7.padded(3)`,
-  `"a,b".split(",")`. A minus in front applies after the method: `-5.abs` is
-  `-(5.abs)`; write `(-5).abs`.
+  `"a,b".split(",")`. A minus in front of a name applies after the method
+  (`-cents.abs` is `-(cents.abs)`); a number written with its sign is one
+  value (`-5.abs` is 5).
 - **Optional values.** A method cannot be asked of a value that may be
   `none`; write `?.` to ask it only when the value is there:
   `note?.len ?? 0`. See [Optional values](optional.md).
 - **A program's own methods.** An `impl` block adds methods to a program's
-  own types, and a method of the program with the same name as a built-in one
-  comes first. See [Generics, traits and methods](../ch07-04-traits.md).
+  own types. It may not take the name of a built-in method (`len`, `upper`,
+  `to_cents`, `is_empty`, …), whatever its type, so `x.len` and `x.len()`
+  are always the language's. See [Generics, traits and methods](../ch07-04-traits.md).
 
 A method that does not exist is refused before anything runs, with the
 nearest one the type has, or the name Leash uses for what another language
@@ -116,7 +114,7 @@ Six methods are asked of a value of any type.
 
 Whether there is something here: `false` for `none`, for the empty text and
 for the empty list, `true` for anything else, `0` and `false` included. It is
-written without brackets. Use it in an `ensure` that only asks that a task
+written with empty brackets or without. Use it in an `ensure` that only asks that a task
 handed in something.
 
 ```leash
@@ -136,8 +134,8 @@ test "exists" {
 
 ### `or(self, other: T) -> T`
 
-The value, or `other` when there is none: when it is `none`, and, for a
-text, when it is the empty text. An empty list is kept as it is. On a value
+The value, or `other` when it is not there, as `exists` says: when it is
+`none`, the empty text or the empty list. On a value
 of a type with `?`, the result has the plain type. See
 [Optional values](optional.md#orself-other-t---t).
 

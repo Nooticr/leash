@@ -106,7 +106,7 @@ main(name: Text = "Ana") {
 ```
 
 ```text
-main.leash:1: expected a name, found a string
+main.leash:1: `key:` names the environment variable that holds the key, written without quotes (`key: MY_API_KEY`); the key itself is never written in a program
 ```
 
 `leash doctor` lists what a program needs from the machine and what is

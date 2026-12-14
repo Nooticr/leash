@@ -106,17 +106,19 @@ fn agent_made(
     Ok(serde_json::json!({"agent": decl.name, "given": given}))
 }
 
-pub(crate) fn field(v: &Value, name: &str) -> Value {
+/// A field of a value, or a method of the language asked of it without
+/// brackets: `x.len` is `x.len()`, and stops the run where `x.len()` would.
+pub(crate) fn field(v: &Value, name: &str) -> Result<Value, String> {
     if let Value::Object(m) = v {
         if let Some(x) = m.get(name) {
-            return x.clone();
+            return Ok(x.clone());
         }
     }
     // `pair.0`: a part of a tuple, by its place.
     if let (Value::Array(parts), Ok(i)) = (v, name.parse::<usize>()) {
-        return parts.get(i).cloned().unwrap_or(Value::Null);
+        return Ok(parts.get(i).cloned().unwrap_or(Value::Null));
     }
-    match (name, v) {
+    Ok(match (name, v) {
         ("len", Value::Array(a)) => Value::from(a.len()),
         ("len", Value::String(s)) => Value::from(s.chars().count()),
         ("words", Value::String(s)) => Value::from(s.split_whitespace().count()),
@@ -171,12 +173,14 @@ pub(crate) fn field(v: &Value, name: &str) -> Value {
         // `.exists` and any comparison will say.
         ("first", Value::Array(a)) => a.first().cloned().unwrap_or(Value::Null),
         ("last", Value::Array(a)) => a.last().cloned().unwrap_or(Value::Null),
+        // The sum of an empty list is 0; one too large to hold stops the
+        // run, as `+` does.
         ("sum", Value::Array(a)) => {
             let mut total = 0i64;
             for x in a {
                 match x.as_i64().and_then(|n| total.checked_add(n)) {
                     Some(t) => total = t,
-                    None => return Value::Null,
+                    None => return Err("`.sum`: the sum is too large for an Int".into()),
                 }
             }
             Value::from(total)
@@ -195,9 +199,10 @@ pub(crate) fn field(v: &Value, name: &str) -> Value {
         // `.is_empty`, `.to_cents`, `.abs`: the language's own members.
         _ => match crate::members::call(name, v, &[]) {
             Some(Ok(x)) => x,
-            _ => Value::Null,
+            Some(Err(m)) => return Err(m),
+            None => Value::Null,
         },
-    }
+    })
 }
 
 /// `.sum_by`, `.max_by`, `.min_by` and `.sort_by`, given what each item
@@ -977,11 +982,13 @@ pub(crate) fn eval_native(
                     }
                     Value::from(n)
                 }
-                // The value, or this one when there is none.
+                // The value, or this one when it is not there, as `.exists`
+                // says: none, the empty text, the empty list.
                 ("or", [Arg::Expr(x)]) => {
                     let missing = match &recv {
                         Value::Null => true,
                         Value::String(s) => s.is_empty(),
+                        Value::Array(a) => a.is_empty(),
                         _ => false,
                     };
                     if missing {
@@ -1106,6 +1113,10 @@ pub(crate) fn eval_native(
                     }
                     match crate::members::call(method, &recv, &given) {
                         Some(r) => r?,
+                        // `x.len()` is `x.len`.
+                        None if given.is_empty() && crate::members::FIELDS.contains(&method.as_str()) => {
+                            field(&recv, method)?
+                        }
                         None => return Err(format!("unknown method `.{method}`")),
                     }
                 }
@@ -1872,13 +1883,22 @@ fn schema_named(t: &Type, f: &File, full: bool, inside: &mut Vec<String>) -> Val
                         let mut props = Map::new();
                         props.insert("is".into(), json!({"type": "string", "enum": [x.tag()]}));
                         let mut required = vec!["is".to_string()];
+                        let said = |key: &str| decl.docs.iter().find(|(d, _)| d == key).map(|(_, s)| s.clone());
                         for (n, ty) in &x.fields {
-                            props.insert(n.clone(), schema_in(ty, f, full, inside));
+                            let mut s = schema_in(ty, f, full, inside);
+                            if let (Some(d), Some(o)) = (said(&format!("{}.{n}", x.name)), s.as_object_mut()) {
+                                o.insert("description".into(), json!(d));
+                            }
+                            props.insert(n.clone(), s);
                             if !matches!(ty, Type::Optional(_)) {
                                 required.push(n.clone());
                             }
                         }
-                        json!({"type": "object", "properties": props, "required": required})
+                        let mut shape = json!({"type": "object", "properties": props, "required": required});
+                        if let Some(d) = said(&x.name) {
+                            shape["description"] = json!(d);
+                        }
+                        shape
                     })
                     .collect();
                 json!({"anyOf": shapes})

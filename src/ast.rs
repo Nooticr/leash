@@ -165,6 +165,10 @@ pub struct Arm {
     pub guard: Option<Expr>,
     pub body: Block,
     pub line: usize,
+    /// The line of the `match` the arm is of, when it is a value (0 for
+    /// the arms the parser writes itself): what is said of the whole
+    /// `match` is said there.
+    pub head: usize,
 }
 
 impl Arm {

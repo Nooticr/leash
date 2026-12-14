@@ -97,7 +97,7 @@ numbers of the smallest unit, so nothing is ever a cent short.
 type Line { item: Text, cents: Int }
 
 workflow main(lines: List<Line>, discount: Int = 0) -> Int {
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
   say "{lines.len} line(s), {sum} cents"
   ensure sum >= discount   else "the discount is larger than the order"
   return sum - discount
@@ -110,8 +110,8 @@ What changed:
   subject of [Records](ch07-01-records.md); here you only need to know that
   `l.cents` reads a field.
 - The workflow now takes a `List<Line>` with no default, and returns an `Int`.
-- `lines.map(l => l.cents).sum` adds the prices. `.sum` of an empty list has
-  no value, so `?? 0` gives `0` in that case.
+- `lines.map(l => l.cents).sum` adds the prices. `.sum` of an empty list is
+  `0`.
 - `ensure` is a condition the workflow must meet. Written among a workflow's
   steps, it is checked where it stands; if it does not hold, the workflow
   fails with the words after `else`. Inside a task, the same keyword holds a
@@ -287,7 +287,7 @@ workflow:
 type Line { item: Text, cents: Int }
 
 workflow main(lines: List<Line>, discount: Int = 0) -> Text {
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
   ensure sum >= discount   else "the discount is larger than the order"
 
   rows = for l in lines {
@@ -356,7 +356,7 @@ workflow main(lines: List<Line>, discount: Int = 0) -> Text {
   access { run: [owner, clerk]  watch: [owner, clerk]  decide: [owner] }
   on fail { retry 1  notify owner "No note for an order"  abort }
 
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
   ensure sum >= discount   else "the discount is larger than the order"
   let note = task "One friendly sentence thanking the customer for an order of {lines.len} item(s)"
   say "{lines.len} line(s), {sum} cents"

@@ -52,6 +52,17 @@ pub const LAMBDA_METHODS: [&str; 13] = [
     "partition",
 ];
 
+/// Whether a method of this name is the language's own, on some value: a
+/// program's method takes none of these names, whatever its type, so that
+/// `x.name` and `x.name()` are always the same method.
+pub fn language_method(name: &str) -> bool {
+    OWN_METHODS.contains(&name)
+        || LAMBDA_METHODS.contains(&name)
+        || crate::members::FIELDS.contains(&name)
+        || crate::members::known(name)
+        || name == "zip"
+}
+
 /// How many types one program may make from those that take types: more
 /// is a type that makes a larger one of itself without end.
 const MOST_TYPES: usize = 2000;
@@ -232,7 +243,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             ));
         }
         for m in &t.methods {
-            if OWN_METHODS.contains(&m.name.as_str()) {
+            if language_method(&m.name) {
                 errs.push(format!(
                     "line {}: `.{}(...)` is the language's own: give the method another name",
                     m.line, m.name
@@ -275,7 +286,7 @@ fn methods(file: &mut File, errs: &mut Vec<String>) {
             }
         }
         for m in &i.methods {
-            if OWN_METHODS.contains(&m.as_str()) {
+            if language_method(m) {
                 errs.push(format!(
                     "line {}: `.{m}(...)` is the language's own: give the method another name",
                     i.line

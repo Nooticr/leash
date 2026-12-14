@@ -191,7 +191,7 @@ fn a_value_picked_from_the_programs_own_is_the_programs() {
         &desk(
             r#"
   call next() -> mail: Mail
-  let to = mail.body.split(" ").first
+  let to = mail.body.split(" ").at(1)
   call send(to: to, body: "Hello") -> sent: Text
   return sent"#,
         ),

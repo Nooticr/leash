@@ -204,7 +204,7 @@ main(mail: Mail) -> Text {
   let named = held.filter(o => mail.body.contains(o.number))
 
   refunded = if wish == "refund" && !named.is_empty {
-    let order = named.first
+    let order = named.at(1)
     call refund(order: order.number, cents: order.cents) -> done: Text
     yield "refunded {order.number}"
   } else {

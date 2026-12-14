@@ -441,7 +441,7 @@ test "from_json holds the text to the type" {
 
 ### `labelled(text: Text, label: Text) -> Text?`
 
-What follows a label on the first line that starts with it:
+What follows a label and its `:` (or `=`) on the first line that has them:
 `labelled(email, "Received")` reads `"Received: 2027-03-09"` as
 `"2027-03-09"`. The same as
 [`text.labelled(label)`](text.md#labelledself-label-text---text), where its

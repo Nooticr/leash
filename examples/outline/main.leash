@@ -54,7 +54,7 @@ impl Summary for Source {
   fn line(self) -> Text = "{self.name}, {self.year}"
 }
 
-fn highest(ns: List<Int>) -> Int = if ns.len == 0 { 0 } else { max(ns.first, highest(ns.skip(1))) }
+fn highest(ns: List<Int>) -> Int = if ns.len == 0 { 0 } else { max(ns.at(1), highest(ns.skip(1))) }
 
 // Any list whose items can be said in one line: written out by the
 // compiler once for sections and once for sources.
@@ -66,10 +66,10 @@ fn first_page<T>(all: List<T>, n: Int) -> Page<T> = Page { items: all.take(n), m
 // Two values at once: the title of the largest part, and its size.
 fn widest(parts: List<Section>) -> (Text, Int) {
   if parts.len <= 1 {
-    (parts.first.title, parts.first.size())
+    (parts.at(1).title, parts.at(1).size())
   } else {
     let (title, size) = widest(parts.skip(1))
-    if parts.first.size() >= size { (parts.first.title, parts.first.size()) } else { (title, size) }
+    if parts.at(1).size() >= size { (parts.at(1).title, parts.at(1).size()) } else { (title, size) }
   }
 }
 

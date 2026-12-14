@@ -23,7 +23,7 @@ use roles { owner }
 type Line { item: Text, cents: Int }
 
 workflow main(lines: List<Line>, discount: Int = 0) -> Text {
-  let sum = lines.map(l => l.cents).sum ?? 0
+  let sum = lines.map(l => l.cents).sum
   ensure sum >= discount   else "the discount is larger than the order"
   say "{lines.len} line(s), {sum} cents"
 
