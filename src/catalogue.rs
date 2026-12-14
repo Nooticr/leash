@@ -186,7 +186,7 @@ const ONE_STEP: &str = "sd-server -m {model} --listen-port {port} --steps 1 --cf
 /// The catalogue. Every repository and file was read on the hub when the
 /// entry was written; `tests/models.rs` holds each pattern to one file of
 /// the listing it was read from.
-pub const MODELS: [Model; 25] = [
+pub const MODELS: [Model; 30] = [
     text(
         "qwen_0_5b",
         "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
@@ -258,6 +258,27 @@ pub const MODELS: [Model; 25] = [
         "Gemma 3, 4B",
     ),
     text(
+        "gemma4_e2b",
+        "unsloth/gemma-4-E2B-it-GGUF",
+        "gemma-4-E2B-it-Q4_K_M",
+        3107,
+        "Gemma 4 E2B: 2.3B at work of 5.1B; a system role, thinks when let",
+    ),
+    text(
+        "gemma4_e4b",
+        "unsloth/gemma-4-E4B-it-GGUF",
+        "gemma-4-E4B-it-Q4_K_M",
+        4977,
+        "Gemma 4 E4B: 4.5B at work of 8B; a system role, thinks when let",
+    ),
+    text(
+        "gemma4_12b",
+        "unsloth/gemma-4-12b-it-GGUF",
+        "gemma-4-12b-it-Q4_K_M",
+        7122,
+        "Gemma 4, 12B: the most able Gemma here; slow on a processor alone",
+    ),
+    text(
         "llama_1b",
         "bartowski/Llama-3.2-1B-Instruct-GGUF",
         "Q4_K_M",
@@ -277,6 +298,20 @@ pub const MODELS: [Model; 25] = [
         "q4",
         2393,
         "Phi-3 mini, 3.8B",
+    ),
+    text(
+        "phi4_mini",
+        "unsloth/Phi-4-mini-instruct-GGUF",
+        "Phi-4-mini-instruct-Q4_K_M",
+        2492,
+        "Phi-4 mini, 3.8B: Microsoft's small one; no thinking",
+    ),
+    text(
+        "phi4",
+        "microsoft/phi-4-gguf",
+        "phi-4-Q4_K.gguf",
+        9053,
+        "Phi-4, 14B: Microsoft's; slow on a processor alone",
     ),
     hears(
         "whisper_tiny",

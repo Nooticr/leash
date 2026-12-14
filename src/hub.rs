@@ -135,7 +135,7 @@ pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
 /// Of the files a pattern matches, the one it means, where it matches
 /// several: a model file (`.gguf`) before any other; then, unless the
 /// pattern asks for one, not a vision projector (`mmproj-…`, fetched apart
-/// beside the model it serves); then the file the pattern names exactly,
+/// beside the model it serves) nor a draft model (`mtp-…`); then the file the pattern names exactly,
 /// `.gguf` written or not. `Q8_0` in a repository that holds
 /// `Qwen3.5-0.8B-Q8_0.gguf` and `mmproj-Qwen3.5-0.8B-Q8_0.gguf` is the first.
 fn narrow<'a>(pattern: &str, mut found: Vec<&'a String>) -> Vec<&'a String> {
@@ -152,6 +152,11 @@ fn narrow<'a>(pattern: &str, mut found: Vec<&'a String>) -> Vec<&'a String> {
     keep(&mut found, &|n| n.ends_with(".gguf"));
     if !p.contains("mmproj") {
         keep(&mut found, &|n| !base(n).starts_with("mmproj"));
+    }
+    // Nor the small draft model some repositories keep beside the model
+    // for speculative decoding (`mtp-…`, Gemma 4's), unless asked for.
+    if !p.contains("mtp") {
+        keep(&mut found, &|n| !base(n).starts_with("mtp-"));
     }
     keep(&mut found, &|n| {
         let b = base(n);
@@ -287,13 +292,16 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::narrow;
+    use super::{matches, narrow};
 
     fn pick<'a>(pattern: &str, files: &'a [String]) -> Vec<&'a str> {
-        narrow(pattern, files.iter().collect())
-            .into_iter()
-            .map(|s| s.as_str())
-            .collect()
+        narrow(
+            pattern,
+            files.iter().filter(|f| matches(pattern, f)).collect(),
+        )
+        .into_iter()
+        .map(|s| s.as_str())
+        .collect()
     }
 
     #[test]
@@ -322,5 +330,26 @@ mod tests {
         assert_eq!(pick("Q4_K", &two).len(), 2);
         // Named exactly, one of them is.
         assert_eq!(pick("m-Q4_K_M", &two), ["m-Q4_K_M.gguf"]);
+    }
+
+    /// ggml-org's Gemma 4 repositories hold, for each quantization, the
+    /// model, its projector and a draft model for speculative decoding.
+    #[test]
+    fn a_pattern_that_matches_a_model_and_its_draft_means_the_model() {
+        let files: Vec<String> = [
+            "gemma-4-E2B-it-Q8_0.gguf",
+            "mmproj-gemma-4-E2B-it-Q8_0.gguf",
+            "mtp-gemma-4-E2B-it-Q8_0.gguf",
+            "gemma-4-E2B-it-Q4_0.gguf",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(pick("Q8_0", &files), ["gemma-4-E2B-it-Q8_0.gguf"]);
+        assert_eq!(
+            pick("gemma-4-E2B-it-Q8_0", &files),
+            ["gemma-4-E2B-it-Q8_0.gguf"]
+        );
+        // Asked for, the draft is the one.
+        assert_eq!(pick("mtp-*Q8_0*", &files), ["mtp-gemma-4-E2B-it-Q8_0.gguf"]);
     }
 }
