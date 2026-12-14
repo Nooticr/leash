@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Checks every Leash listing of the book against the compiler.
+
+A fenced block in docs/src/**/*.md is checked by its info string:
+
+    ```leash            a whole program: `leash check` must accept it
+    ```leash,fails      a whole program the compiler must refuse; the block
+                        that follows it, ```text, holds the refusal as printed
+    ```leash,fragment   part of a program, shown for its shape: not checked
+
+    python3 docs/check-listings.py [LEASH] [FILE.md ...]
+"""
+import re, subprocess, sys, tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+args = sys.argv[1:]
+leash = args.pop(0) if args and not args[0].endswith(".md") else str(ROOT / "target/release/leash")
+files = [Path(a).resolve() for a in args] or sorted((ROOT / "docs/src").rglob("*.md"))
+FENCE = re.compile(r"^```(\S*)\s*$")
+
+def blocks(text):
+    lines, i, out = text.split("\n"), 0, []
+    while i < len(lines):
+        m = FENCE.match(lines[i])
+        if m and m.group(1):
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("```"):
+                j += 1
+            out.append((m.group(1), i + 1, "\n".join(lines[i + 1:j])))
+            i = j
+        i += 1
+    return out
+
+bad = checked = 0
+for f in files:
+    bs = blocks(f.read_text())
+    for k, (info, line, body) in enumerate(bs):
+        kind = info.split(",")
+        if kind[0] != "leash" or "fragment" in kind:
+            continue
+        checked += 1
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "main.leash").write_text(body + "\n")
+            r = subprocess.run([leash, "check", d], capture_output=True, text=True)
+        said = (r.stdout + r.stderr).replace(d + "/", "").replace(d, ".")
+        where = f"{f.relative_to(ROOT)}:{line}"
+        if "fails" in kind:
+            if r.returncode == 0:
+                bad += 1; print(f"{where}: marked `fails`, but the compiler accepts it")
+                continue
+            nxt = bs[k + 1] if k + 1 < len(bs) else None
+            if not nxt or nxt[0] != "text":
+                bad += 1; print(f"{where}: a `fails` listing needs the refusal in a ```text block after it")
+                continue
+            first = next((l for l in nxt[2].split("\n") if l.strip()), "")
+            if first.strip() not in said:
+                bad += 1; print(f"{where}: the compiler says\n{said.strip()}\n  but the book shows\n{nxt[2].strip()}")
+        elif r.returncode != 0:
+            bad += 1; print(f"{where}: refused by the compiler (mark it ```leash,fragment if it is a part):\n{said.strip()}")
+print(f"{checked} listing(s) checked, {bad} wrong")
+sys.exit(1 if bad else 0)
