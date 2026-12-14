@@ -122,6 +122,14 @@ ok "adds Leash to the PATH by default"
 run_install plain "$good_url" $allow || fail "reinstall over an existing install failed"
 ok "installs over an existing install"
 
+# --- the profile gets the line even if this shell already has the folder ---
+mkdir -p "$work/onpath/home"
+HOME="$work/onpath/home" LEASH_HOME="$work/onpath/leash" LEASH_DOWNLOAD_URL="$good_url" \
+    PATH="$work/onpath/leash/bin:$PATH" sh "$root/install.sh" $allow >"$work/onpath.out" 2>&1 ||
+    fail "install with the folder already on PATH failed"
+grep -q "leash/env" "$work/onpath/home/.profile" || fail "no PATH line when the folder was already on this shell's PATH"
+ok "writes the PATH line even when this shell already has the folder"
+
 # --- --no-modify-path leaves the profile alone -------------------------------
 # shellcheck disable=SC2086
 run_install keep "$good_url" --no-modify-path $allow || fail "install --no-modify-path failed"

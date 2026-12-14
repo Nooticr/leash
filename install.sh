@@ -247,27 +247,32 @@ say "in $BIN_DIR/leash"
 
 # --- PATH -------------------------------------------------------------------
 
-case ":${PATH}:" in
-    *:"$BIN_DIR":*)
-        say "$BIN_DIR is already on your PATH"
-        ;;
-    *)
-        if [ "$MODIFY_PATH" = yes ]; then
-            line="$(source_line)"
-            profiles | while IFS= read -r f; do
-                if [ -f "$f" ] && grep -F "$line" "$f" >/dev/null 2>&1; then
-                    continue
-                fi
-                printf '\n%s\n%s\n' "$MARK" "$line" >>"$f"
-                say "added Leash to the PATH in $f"
-            done
-            say "open a new terminal, or run:  $line"
-        else
+if [ "$MODIFY_PATH" = yes ]; then
+    # The profile gets the line even when this shell already has the folder on
+    # PATH, so every new terminal has it too. Once, however often we run.
+    line="$(source_line)"
+    profiles | while IFS= read -r f; do
+        if [ -f "$f" ] && grep -F "$line" "$f" >/dev/null 2>&1; then
+            continue
+        fi
+        printf '\n%s\n%s\n' "$MARK" "$line" >>"$f"
+        say "added Leash to the PATH in $f"
+    done
+    case ":${PATH}:" in
+        *:"$BIN_DIR":*) ;;
+        *) say "open a new terminal, or run:  $line" ;;
+    esac
+else
+    case ":${PATH}:" in
+        *:"$BIN_DIR":*)
+            say "$BIN_DIR is already on your PATH"
+            ;;
+        *)
             say "to use it, add $BIN_DIR to your PATH. For this terminal:"
             say "    export PATH=\"$BIN_DIR:\$PATH\""
             say "For every terminal, add that line to your shell profile, or run this"
             say "installer again without --no-modify-path and it will do that for you."
-        fi
-        ;;
-esac
+            ;;
+    esac
+fi
 say "try:  leash new hello && cd hello && leash run"
