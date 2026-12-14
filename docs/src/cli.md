@@ -35,6 +35,9 @@ leash: a workflow language for agents
                                          people and the rules the owner may adjust
   leash run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--who NAME] [--input JSON] [--context JSON]
+                [--tenant ID]          the client business the run is for (the program's
+                                       `tenant` profile is read once and journaled); its runs
+                                       are kept in <runs>/tenants/ID, the default is none
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
                 [--stream yes|thinking] the models' answers as they come, on the error output
@@ -106,13 +109,22 @@ leash: a workflow language for agents
                                          verdict: `small model holds`, `needs the judge` or
                                          `hand to the big model`
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222]
+               [--transport nats://host:4222] [--max-runs N]
+                                         --max-runs: runs played at once, shared by the tenants in a
+                                         fair queue (a tenant with the least for its weight goes next)
                                          a member of a workspace served alone, on a machine of its own:
                                          the signals it says are published from its journals to NATS
                                          JetStream and the ones it hears are taken from there, each
                                          once in effect (`LEASH_TRANSPORT` says the same);
                                          `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
                                          _CREDS name the CA, client certificate, NKey seed, .creds file
+  leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]
+                                         the client businesses a program serves: their profiles
+                                         (`tenant` in the program, `tenants/ID.json` beside it), runs
+                                         by state, and quota used; `check` holds every profile file
+                                         to the declaration. `--tenant ID` on status, audit, answer,
+                                         cancel, scores, steps, judges, learn, memory, notes, carried,
+                                         emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -218,6 +230,7 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it; thresholds `--holds-first-try 80`, `--holds-escalation 10`, `--hand-over-escalation 50`, `--hand-over-first-try 30`, `--min-runs 5` (§9); read-only |
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
+| `leash tenants <program> [list\|show ID\|check] [--runs DIR] [--format json]` | the client businesses a program serves: profile, runs by state, quota used; `check` holds each `tenants/ID.json` to the `tenant` declaration. `--tenant ID` on `run`, `status`, `audit`, `emit`, `memory`, `steps`… reads that tenant's folder, `<runs>/tenants/ID` (§8) |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
 | `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |
 | `leash serve <program-or-workspace> [--transport URL]` | the HTTP server, which also fires schedules (a workspace: every member, in one process, each with its own folder of runs); `--stream yes` sends the models' answers on the owner's feed as they come |

@@ -179,9 +179,14 @@ POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
+GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
+GET  /tenants/{id}              one tenant
+     /tenants/{id}/…            any route above, for that tenant (or the header `X-Leash-Tenant: id`)
 ```
 
-Runs are the journals in the `--runs` directory. On start the server resumes
+Runs are the journals in the `--runs` directory (a tenant's, in `<runs>/tenants/<id>/`: a call
+under `/tenants/{id}` is answered over that folder alone, and the routes without it are the
+default tenant's). On start the server resumes
 those that were in progress, each on the version of the program it began on:
 only a run begun after the start is on the program the server holds ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs), "A
 run finishes on its own version"). An invalid launch (unknown workflow, input or

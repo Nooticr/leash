@@ -1,0 +1,5 @@
+{
+  "name": "Atelier Acme",
+  "voice": "warm and brief, first names, one emoji at most",
+  "refund_limit_cents": 8000
+}

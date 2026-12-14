@@ -170,6 +170,7 @@ What to notice:
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
+| `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
@@ -192,6 +193,7 @@ What to notice:
 | `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
 | `task` | work done by an agent | [task](#task) |
 | `team` | goal, metrics and targets shared by the workflows | [team](#team) |
+| `tenant` | the typed profile of each client business a program serves, read as `tenant.field`; in a test, which tenant the run is for | [tenant](#tenant) |
 | `test` | play a run with scripted agents and people | [test](#test) |
 | `tool` | a tool contract inside `tools` or `api` | [Tool contracts](#tool-contracts) |
 | `tools` | a tool server, or programs of the machine; a task's allowlist | [tools](#tools), [Programs of the machine](#programs-of-the-machine) |
@@ -5390,6 +5392,56 @@ test "a refusal is kept" {
 ```
 
 [SPEC §8, What a business learns](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-business-learns-from-what-is-refused-lessons)
+
+### tenant
+
+```leash
+tenant Shop {
+  name:               Text
+  voice:              Text
+  refund_limit_cents: Int  = 5000
+  zone:               Text = "Europe/Paris"
+  from tool crm.client          // optional: a tool serves the profile
+}
+
+quota {
+  runs 120 per hour
+  concurrent 3
+  weight 2
+  money "40.00" USD per day
+}
+```
+
+**Meaning.** At the top of a file: what the program must know of each client
+business (tenant) it serves, read in workflows, gates, rules and tests as
+`tenant.name`. Each run belongs to one tenant, said on its first line with the
+profile (read once as the run begins, from `tenants/<id>.json` beside the
+program or from the tool, held to the declaration, then read back from the
+journal on replay). A tenant's state is a folder, `<runs>/tenants/<id>/`;
+`default` is the runs folder itself. `quota` says what one tenant may use of
+a server and its weight in the fair queue (`leash serve --max-runs N`). In a
+test, `tenant acme` (profile from `tenants/acme.json`) or `tenant acme = Shop {
+... }` says which tenant the run is for. A windowed `limit` may say `per
+tenant` (it is always counted on the tenant's board).
+
+**Example.**
+
+```leash
+tenant Shop { name: Text  refund_limit_cents: Int = 5000 }
+
+workflow main(cents: Int) -> Text {
+  if cents > tenant.refund_limit_cents { return "{tenant.name}: the owner decides" }
+  return "refunded"
+}
+
+test "acme" {
+  tenant shop1 = Shop { name: "Acme", refund_limit_cents: 100 }
+  run main(cents: 500) as owner
+  expect done
+}
+```
+
+[SPEC §8, tenants](https://github.com/nooticr/leash/blob/main/SPEC.md#one-program-many-client-businesses-tenants)
 
 ### on ready
 

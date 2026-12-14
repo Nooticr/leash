@@ -1,0 +1,91 @@
+// One program, many client businesses.
+//
+// The same employee serves every shop that is a client. Each shop is a
+// tenant: its runs, notes, memory, board, inbox and approvals are its own,
+// kept in a folder of its own (`runs/tenants/<id>/`), and the program reads
+// what it must know of the shop from the shop's profile, typed here and given
+// by the operator in `tenants/<id>.json` (or, in production, by a tool).
+//
+//   leash check   examples/tenants                    # profiles in tenants/*.json held to `tenant`
+//   leash test    examples/tenants
+//   leash tenants examples/tenants list
+//   leash tenants examples/tenants show acme
+//   leash run examples/tenants --tenant acme order=A-1 cents=6000 --as clerk
+//   leash status --tenant acme runs/tenants/acme/RUN.jsonl
+//   leash serve examples/tenants --max-runs 4         # POST /tenants/acme/runs, GET /tenants/bolt/runs
+//
+// Nothing here names another tenant: the engine builds every path from the
+// tenant of the run, and the program has no word for a path.
+
+use roles { owner, clerk }
+
+agent desk {
+  provider: http
+  url: "http://agent.invalid"
+}
+
+// What the program must know of each client. A value with no default is
+// required: a run for a tenant whose profile lacks it is refused, saying so.
+tenant Shop {
+  name:               Text
+  voice:              Text
+  refund_limit_cents: Int  = 5000
+  zone:               Text = "Europe/Paris"
+}
+
+// What one tenant may use of the server, and its share among the others.
+quota {
+  runs 120 per hour
+  runs 1000 per day
+  concurrent 3
+  weight 1
+}
+
+workflow main(order: Text, cents: Int) -> Text {
+  agent: desk
+  access { run: [owner, clerk] }
+
+  // Kept between runs of the same tenant: another tenant has its own count.
+  notes {
+    handled: Int = 0
+  }
+
+  // This shop's limit, not the program's.
+  let done = if cents > tenant.refund_limit_cents { "the owner decides" } else { "refunded" }
+  task reply -> said: Text {
+    goal: "Write to the customer of {tenant.name} about order {order} ({done}). Voice: {tenant.voice}. Their clock is {tenant.zone}."
+    ensure said.contains(order) else "it says which order"
+    ensure said.words <= 60     else "briefly"
+  }
+  note handled += 1
+  return said
+}
+
+test "acme refunds up to its own limit, in its own voice" {
+  tenant acme
+  run main(order: "A-1", cents: 6000) as clerk
+  task reply returns "Hi Ana, order A-1 is refunded."
+  expect done
+  expect told reply "warm and brief, first names"
+  expect told reply "Europe/Paris"
+  expect handled == 1
+}
+
+test "bolt has the default limit: the same refund is not made" {
+  tenant bolt
+  run main(order: "B-1", cents: 6000) as clerk
+  task reply returns "B-1: sorry, a person will decide."
+  expect done
+  expect told reply "the owner decides"
+  expect told reply "dry and precise"
+  expect told reply "Europe/Berlin"
+}
+
+test "a profile written in the test" {
+  tenant shop9 = Shop { name: "Nine", voice: "plain", refund_limit_cents: 100 }
+  run main(order: "N-1", cents: 500) as clerk
+  task reply returns "N-1: refunded."
+  expect done
+  expect told reply "Nine"
+  expect told reply "the owner decides"
+}

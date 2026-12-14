@@ -5517,6 +5517,140 @@ What cannot be done, on purpose: no step reads the store by itself, a model
 cannot write it, and what a store keeps never changes a check, a criterion or a
 rule: the program changes only when its owner applies a proposal.
 
+### One program, many client businesses: tenants
+
+The same employee often serves many businesses. Each is a **tenant**: a run
+belongs to exactly one, from its first line to its last, and everything the
+program keeps (journals, board, notes, queues, memory, lessons, the inbox,
+versions, questions, the owner's settings of rules, samples) is that tenant's
+and no other's. A program that says nothing of tenants serves one, `default`,
+and is as it always was.
+
+```
+tenant Shop {                        // what the program must know of each client
+  name:               Text
+  voice:              Text
+  refund_limit_cents: Int  = 5000    // a default: the profile may leave it out
+  zone:               Text = "Europe/Paris"
+}
+
+quota {                              // what one tenant may use of a server
+  runs 120 per hour
+  runs 1000 per day
+  concurrent 3                       // runs of it played at once
+  weight 2                           // its share in the fair queue (1 if unsaid)
+  money "40.00" USD per day          // a `limit` of the policy, counted per tenant
+}
+
+workflow main(order: Text, cents: Int) -> Text {
+  if cents > tenant.refund_limit_cents { return "{tenant.name}: the owner decides" }
+  …  "Voice: {tenant.voice}"
+}
+```
+
+- *Identity.* A tenant id is 1 to 63 of `a-z`, `0-9`, `-` and `_`, beginning
+  with a letter or a digit: a safe identifier, checked wherever one enters (a
+  flag, a header, a path, a file name) before any path is made from it. A
+  run's tenant is said once, in the `tenant` of its first line, and never
+  changes. `leash run --tenant ID`, a call to `leash serve` for the tenant
+  (below), a signal or `emit` for it, a schedule of it, a `spawn`, `start`
+  or `emit` step of one of its runs: all are the same tenant, since all are in its
+  folder. A resumed run whose first line says another tenant than the one it is
+  asked as, or than the folder it is in, is not played; `leash audit` reports
+  a journal whose first line and folder are not one tenant.
+- *Isolation is the folder.* A tenant's state is `<runs>/tenants/<id>/`: its
+  journals, `board.json` (figures, notes, carried work, memory, sessions,
+  lessons, rule settings, sampling state, the windows of its limits),
+  `signals/`, `watch/`, versions kept, `quota.starts`, `transport/`. The engine
+  finds all of it *beside the journals*, so a path is never made from a tenant
+  in a feature: the folder is chosen once, from the id, where the run, the
+  server or the command begins, and the engine refuses a journal outside the
+  folder of the tenant it is told the run is for (`tenant `x`: its runs are kept in
+  <runs>/tenants/x/`). `default` is the runs folder itself, so a folder of runs
+  written before tenants is the default tenant's, unchanged, and nothing is
+  migrated. A program has no word for a path or for another tenant: it cannot name
+  or read one. A `limit … per hour`, `limit money … per month` and the rest of the
+  policy's windowed limits are counted on the tenant's board, so they are
+  *per tenant*; `per tenant` may be written after them to say so
+  (`limit tool_call mail.send to 40 per hour per tenant`).
+- *The profile.* `tenant Name { field: Type [= default] … }` declares what the
+  program must know of each client; the type is a record, `Name`, and
+  `tenant.field` reads it in a workflow, a gate, a rule or a test. The values
+  are the operator's: a file `tenants/<id>.json` beside the program
+  (`LEASH_TENANTS` names another folder), or, with `from tool crm.client` in
+  the declaration, the answer of a tool of the application called with
+  `{"tenant": id}` (settings live in the application's database and are read
+  through a tool). It is read once, as the run begins, held to the declaration
+  (a missing field with no default, an unknown field, a value of the wrong type
+  refuse the run, naming the tenant and the field), and written on the run's
+  first line as `profile`: a run played again reads it from there and calls
+  nothing. `leash check` holds every `tenants/*.json` to the declaration (and
+  fails if one does not hold); `leash tenants <program> check` says the same
+  for each. `default` is a tenant like another where a program declares a
+  profile: it needs `tenants/default.json`.
+- *Quotas and fairness.* `quota` names, for each tenant of a server, the runs
+  it may begin in a window (`per hour`, `day`, `week`, `month`, `30d`: windows
+  as in *Limits over time and by key*), how many of its runs are played at
+  once, its weight, and its money (a line of the policy's limits, counted
+  per tenant as above). A run begun over a quota is refused before it exists:
+  `429` on the server, with a message saying which tenant and which quota, an
+  error of `leash run`, a failed `spawn` step. The starts are counted in the
+  tenant's own `quota.starts`. `leash serve --max-runs N` plays at most N runs at
+  once, over all tenants, in a fair queue: when places are fewer than runs that
+  are ready, the next place goes to the tenant that has had the fewest for its
+  weight, the oldest run first within it, so a tenant with a hundred runs
+  waiting cannot keep another with one waiting behind them. Without
+  `--max-runs` the server plays every run at once, as it did.
+- *The command line.* `--tenant ID` on a command that reads `--runs` points it at
+  the tenant's folder: `status`, `audit`, `answer`, `cancel` (the journal
+  named must be that tenant's), `scores`, `score`, `steps`, `judges`,
+  `learn`, `memory`, `notes`, `carried`, `emit`, `tick`, `rules`, `team`,
+  `versions`, `prune`. Without it they read the default tenant (a tenant's
+  runs are not among the default's: they are in a folder of their own).
+  `leash run --tenant ID` keeps the run in `<runs>/tenants/ID/` (`.leash/runs`
+  if `--runs` is not given; a `--journal` named with no folder goes there, one
+  named elsewhere is refused). `leash tenants <program> [list | show ID |
+  check] [--runs DIR] [--format json]` lists the tenants (folders and profile
+  files), shows one (its folder, profile or why it has none, runs by state,
+  quota used) or checks every profile file. `leash serve` takes no `--tenant`:
+  it serves all of them.
+- *On the server.* `POST /tenants/{id}/runs`, `GET /tenants/{id}/runs/{id}`,
+  `POST /tenants/{id}/signals`, `GET /tenants/{id}/rules`, … : every route of
+  §12 under `/tenants/{id}`, answered by that tenant's server over its folder;
+  the header `X-Leash-Tenant: id` says the same (a call that says two tenants
+  is a `400`). The routes without either are the default tenant's, and show none
+  of another's. `GET /tenants` lists the tenants; `GET /tenants/{id}` shows one
+  (as `leash tenants show`). A tenant that has no folder is made when a call
+  begins something in it (a program that keeps profiles in files makes none
+  for an id with no valid profile: `422`); a look at one that does not exist is
+  a `404` that makes nothing. The server starts, for each folder and profile
+  file it finds, what it starts for the default tenant: the runs under way
+  are resumed, the schedules begin their runs *for each tenant*, ready work
+  begins what listens. An endpoint (`expose`) is reached under the tenant's
+  path, and its key is the variable `<KEY>__<TENANT>` (`SDR_KEY__ACME`, the
+  tenant in capitals, `-` as `_`): a tenant with no such variable has no door
+  that the shared key opens, since a caller of one tenant must not be able to
+  name another's. `LEASH_TOKEN`, the owner's, opens all.
+- *Between members, and over NATS.* A signal one member's run emits is handed
+  to the tenant of the same name in the members that hear it. Over a
+  transport its subject is `leash.<workspace>.signal.<signal>.<tenant>` (the
+  `default` tenant's is as before, `leash.<workspace>.signal.<signal>`; the
+  dead-letter subject follows the same rule) and its message id begins with
+  `<tenant>~`: a tenant's consumer filters on its exact subject, and a message
+  that arrives by another tenant's subject is buried, not taken. `leash emit
+  --tenant ID` publishes to it.
+- *In a test.* `tenant acme` plays the test for a tenant, its profile from
+  `tenants/acme.json`; `tenant acme = Shop { name: "Acme", voice: "plain" }`
+  gives it inline. A program that declares `tenant` is tested for one: a test
+  that says none fails, saying so. `examples/tenants` has two tenants and
+  tests for each.
+
+What cannot be done, on purpose: no step names or reads another tenant, no
+profile can change during a run, and a tenant that is not yet a folder cannot be
+looked at into being. What is not done: a tenant's folder is not a security
+boundary against the operator (one process serves all of them and holds the
+token), and the per-tenant memory of a model is not a thing the engine has.
+
 ## 9. Tests: checking the whole loop inside the language
 
 A `test` plays an entire run. The agents and the people are written in the
@@ -6927,9 +7061,14 @@ POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
+GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
+GET  /tenants/{id}              one tenant
+     /tenants/{id}/…            any route above, for that tenant (or the header `X-Leash-Tenant: id`)
 ```
 
-Runs are the journals in the `--runs` directory. On start the server resumes
+Runs are the journals in the `--runs` directory (a tenant's, in `<runs>/tenants/<id>/`: a call
+under `/tenants/{id}` is answered over that folder alone, and the routes without it are the
+default tenant's). On start the server resumes
 those that were in progress, each on the version of the program it began on:
 only a run begun after the start is on the program the server holds (§11, "A
 run finishes on its own version"). An invalid launch (unknown workflow, input or
