@@ -1070,7 +1070,11 @@ fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), 
         if let Some(new) = insert(&src, p) {
             // It must still be a program, and a better one: the same
             // checks as any change.
-            let probe = std::env::temp_dir().join(format!("leash-learn-{}-{}", std::process::id(), p.id));
+            // A folder of its own: two checks at once (two threads, two
+            // proposals with one id) must not share one.
+            static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let probe = std::env::temp_dir().join(format!("leash-learn-{}-{}-{n}", std::process::id(), p.id));
             let _ = std::fs::remove_dir_all(&probe);
             let ok = (|| -> Result<(), String> {
                 copy_tree(&program.root, &probe)?;
