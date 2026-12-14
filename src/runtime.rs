@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 mod kept;
+mod learn;
+mod rubric;
 
 pub enum Stop {
     /// A human has to answer before this branch can go on.
@@ -3792,6 +3794,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 Ok(v) => (false, format!("the condition is {v}, not true or false")),
                 Err(m) => (false, m),
             },
+            Ensure::Judge(_, _, Some(by), _) if by.rubric.is_some() => {
+                self.rubric_verdict(by, agent, task, output)
+            }
             Ensure::Judge(parts, _, by, _) => {
                 let prompt = match self.text_of(parts, "what this `judge` is asked") {
                     Ok(p) => p,
@@ -4582,7 +4587,15 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // what `reads:` adds.
         let scope = self.snapshot();
         let mut wanted: Vec<String> = t.reads.clone();
-        wanted.extend(t.kept.reads.iter().map(|r| r.name.clone()));
+        // What it learns from is shown as examples, once, and not again
+        // among the values it reads.
+        wanted.extend(
+            t.kept
+                .reads
+                .iter()
+                .filter(|r| t.kept.learns.as_ref().is_none_or(|l| l.store != r.name))
+                .map(|r| r.name.clone()),
+        );
         // The goal is written before the output exists: a name in it is the
         // one from around the task, even when the output takes the same name.
         let mut bound = vec![];
@@ -4771,7 +4784,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let can_read = format!(
             "\n\nWhat you can read:\n{}{}",
             serde_json::to_string_pretty(&read).unwrap_or_default(),
-            self.know_text()
+            format!("{}{}", self.know_text(), self.lessons_text(t))
         );
         let mut prompt = if plain {
             can_read.trim_start().to_string()
@@ -4843,6 +4856,20 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let mut asked = vec![];
             for en in &t.ensures {
+                // A rubric is shown criterion by criterion: what a writer
+                // is told it is judged on is the criteria, not their name.
+                if let Ensure::Judge(_, _, Some(by), _) = en {
+                    if let Some(r) = by.rubric.as_ref().and_then(|r| self.file.rubric(r)) {
+                        for c in &r.criteria {
+                            contract.push_str(&format!(
+                                "\n- {}{}",
+                                if c.must { "" } else { "(preferably) " },
+                                expr::one_line(&c.text)
+                            ));
+                        }
+                        continue;
+                    }
+                }
                 // In the program's own words where it gave some: a small
                 // model reads "at most five words" better than a condition.
                 // The values written into a text are known now: the check
@@ -7084,6 +7111,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // tool call or a model turn is no longer asked: it would be paid for
         // on a result already refused.
         let mut failed: Vec<String> = vec![];
+        // What refused it, for a task that learns from refusals.
+        let mut refusals: Vec<(&'static str, String)> = vec![];
         for en in &t.ensures {
             let costly = match en {
                 Ensure::Judge(..) => true,
@@ -7116,13 +7145,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let kind = if ok { "ensure.passed" } else { "ensure.failed" };
             let paid = std::mem::take(&mut self.judged);
-            self.emit(
-                a,
-                p,
-                kind,
-                n,
-                json!({"ensure": en.src(), "why": why, "credits": paid}),
-            );
+            let mut line = json!({"ensure": en.src(), "why": why, "credits": paid});
+            if !ok {
+                // What was refused, so that what comes back again can be
+                // read from the journals (`leash learn`, `leash judges`).
+                line["output"] = match v {
+                    Value::String(s) => Value::String(s.chars().take(2000).collect()),
+                    other => Value::String(expr::short(other, 2000)),
+                };
+            }
+            self.emit(a, p, kind, n, line);
             if !ok {
                 let was = match en {
                     Ensure::Expr(e, _, _) if !expr::has_check(e) => self.measured(e),
@@ -7136,10 +7168,21 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     _ => String::new(),
                 };
                 let words = self.said(en);
+                if t.kept.learns.is_some() {
+                    let source = if matches!(en, Ensure::Judge(..)) { "judge" } else { "ensure" };
+                    let reason = match en {
+                        Ensure::Judge(..) if !why.is_empty() => why.clone(),
+                        _ => format!("{}{was}{words}", en.src()),
+                    };
+                    refusals.push((source, reason));
+                }
                 failed.push(format!("ensure failed: {}{was}{words}", en.src()));
             }
         }
         self.scopes.pop();
+        if !refusals.is_empty() {
+            self.learn_refused(t, a, p, n, v, &refusals);
+        }
         if failed.is_empty() {
             Ok(())
         } else {
@@ -7428,17 +7471,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let mut judge_by: Vec<(Vec<AgentDecl>, usize)> = vec![];
                     for en in &t.ensures {
                         let Ensure::Judge(parts, _, by, _) = en else { continue };
-                        judges.push(self.render(parts));
+                        // A rubric is one question for each criterion.
+                        let asked: Vec<String> = match by.as_ref().and_then(|b| b.rubric.as_ref()) {
+                            Some(r) => self
+                                .file
+                                .rubric(r)
+                                .map(|r| r.criteria.iter().map(|c| c.text.clone()).collect())
+                                .unwrap_or_default(),
+                            None => vec![self.render(parts)],
+                        };
                         let named: Vec<AgentDecl> = match by {
-                            Some(b) => b
+                            Some(b) if !b.agents.is_empty() => b
                                 .agents
                                 .iter()
                                 .filter_map(|r| self.bind_agent(r).ok().map(|x| x.agent.clone()))
                                 .collect(),
-                            None => agent.cloned().into_iter().collect(),
+                            _ => agent.cloned().into_iter().collect(),
                         };
-                        let need = by.as_ref().map(|b| b.needed()).unwrap_or(1);
-                        judge_by.push((named, need));
+                        let need = by.as_ref().filter(|b| !b.agents.is_empty()).map(|b| b.needed()).unwrap_or(1);
+                        for q in asked {
+                            judges.push(q);
+                            judge_by.push((named.clone(), need));
+                        }
                     }
                     self.scopes.pop();
                     let checked = t
@@ -8152,6 +8206,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             asked += 1;
             let value = if approval {
                 if ans["answer"] != "approve" {
+                    // What the owner refused is an example for the task
+                    // that wrote it, when the question says it `teaches`.
+                    if let Some((task, _)) = &s.teaches {
+                        self.learn_owner(task, &a, &p, asked, &show, "the owner rejected it", None);
+                    }
                     self.emit(
                         &a,
                         &p,
@@ -8167,6 +8226,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             } else {
                 ans["value"].clone()
             };
+            if let (Some((task, _)), false) = (&s.teaches, approval) {
+                if expr::text(&value).trim() != expr::text(&show).trim() && !show.is_null() {
+                    self.learn_owner(task, &a, &p, asked, &show, "the owner changed it", Some(&value));
+                }
+            }
             match conform(&value, &s.out_type, self.file) {
                 Ok(()) => {
                     self.emit(&a, &p, "ask.done", 0, json!({"def": s.def}));

@@ -1,0 +1,139 @@
+// An employee that gets better at its work from what its customers and its
+// owner say, without the model changing and without the program changing
+// behind the owner's back.
+//
+// What improves is written down, and each piece is a thing a person can read:
+//
+//   - the EXAMPLES the writer is shown: results that a check or a judge
+//     refused before, with why, and what the owner wrote in their place
+//     (`lessons`, `learns:`, `teaches:`). They are kept between runs, read
+//     once as a task begins, on the journal, and replayed from it.
+//   - the CRITERIA a judge applies, named once (`rubric`) and judged one by
+//     one, so that a refusal says which criterion failed.
+//   - the RULES, which only the owner changes: `leash learn` reads the
+//     journals, groups the reasons that come back, and proposes a concrete
+//     `ensure` or a new criterion as a patch. Nothing is applied until the
+//     owner says so (`leash learn --apply`), and it makes a new version.
+//   - how far the judge can be trusted: `leash judges` sets its verdicts
+//     beside what the owner decided on the same results.
+//
+//   leash test   examples/learning
+//   leash check  examples/learning
+//   leash run    examples/learning product="a hand-thrown ceramic mug"
+//   leash learn  examples/learning --runs runs --since 30d
+//   leash judges examples/learning --runs runs
+
+use roles { owner }
+
+// What was refused before, per task: the last five, kept for ninety days,
+// emails taken out after thirty, forgotten on request.
+lessons copy_lessons {
+  window 5
+  keep 90d
+  redact emails after 30d
+  erase on request
+}
+
+// The voice of the business, declared once. Each criterion is judged on its
+// own. A `must` (the default) refuses the result; a `should` is judged,
+// journaled and told to the writer, and refuses nothing by itself.
+rubric brand_voice {
+  "speaks as 'we', never as 'I'"
+  must "promises nothing the product cannot do"
+  should "uses at most one emoji"
+}
+
+agent writer {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  system:   "You write short product copy for a small shop, in plain words."
+  on fail { retry 2  notify owner "No copy got past the checks"  abort }
+}
+
+agent critic {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  system:   "You read copy as the shop's owner would, and say in one sentence what to change."
+  on fail { retry 1  notify owner "The critic gave no verdict"  abort }
+}
+
+workflow main(product: Text = "a hand-thrown ceramic mug") -> Text {
+  agent: writer
+  on fail { notify owner "The copy for {product} was stopped"  abort }
+
+  copy: Text = task describe {
+    goal:   "Write two sentences of copy for {product}."
+    // Shown what was refused before this task, with why; and, as the
+    // checks below refuse results, kept for the runs after this one.
+    learns: copy_lessons last 3
+    ensure copy.words <= 40       else "at most forty words"
+    ensure judge by critic rubric brand_voice
+  }
+
+  // What the owner says of the copy is an example too: a no, or what they
+  // wrote in its place.
+  ask owner -> ok: Approval { label: "Publish this copy?"  show: copy  teaches: describe }
+
+  return copy
+}
+
+// ---- the tests: no model, no key, no network --------------------------------
+
+test "a result a judge refuses becomes an example, with the reason" {
+  run main() as owner
+  task describe returns "Buy now, it will change your life!"
+    then returns "A mug thrown by hand, warm to hold. We make each one a little different."
+  judge describe by critic returns false "it promises what a mug cannot do"
+  judge describe by critic returns true
+  answer ok with approve
+  expect done
+  expect event ensure.failed in describe
+  expect copy_lessons.first.len == 1
+  expect copy_lessons.first.first.source == "judge"
+  expect copy_lessons.first.first.reason.contains("a mug cannot")
+}
+
+test "what was refused before is shown to the writer, and the checks still apply" {
+  run main() as owner
+  given copy_lessons("describe") = [
+    CopyLessonsTurn {
+      refused: "Our mug is the best mug in the world, buy it now!!!",
+      reason:  "copy.words <= 40 (copy.words is 63): at most forty words",
+      source:  "ensure",
+      better:  ""
+    }
+  ]
+  task describe returns "A mug thrown by hand, warm to hold. We make each one a little different."
+  judge describe by critic returns true
+  answer ok with approve
+  expect done
+  expect event memory.read in describe
+  expect told describe "refused before"
+  expect told describe "best mug in the world"
+  expect told describe "at most forty words"
+}
+
+test "a rubric names the criteria that failed, and the writer is told" {
+  run main() as owner
+  task describe returns "I made this mug, and it keeps tea hot for a week."
+    then returns "We make this mug by hand. It holds a good cup of tea."
+  judge describe by critic returns false "it says 'I'"
+  judge describe by critic returns false "a mug cannot keep tea hot for a week"
+  judge describe by critic returns true
+  judge describe by critic returns true
+  judge describe by critic returns true
+  answer ok with approve
+  expect done
+  expect event judge.voted in describe
+  expect event task.attempt_failed in describe
+  expect told describe "speaks as 'we', never as 'I'"
+}
+
+test "the owner's change is kept as the example of what was wanted" {
+  run main() as owner
+  task describe returns "A mug thrown by hand, warm to hold. We make each one a little different."
+  judge describe by critic returns true
+  answer ok with reject
+  expect failed
+  expect copy_lessons.first.first.source == "owner"
+}

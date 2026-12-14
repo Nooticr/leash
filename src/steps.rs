@@ -106,7 +106,7 @@ fn run_id(first: &Value) -> String {
 }
 
 /// The plan a run is on now: the last it was migrated to, else its first.
-fn plan_of(events: &[Value]) -> String {
+pub(crate) fn plan_of(events: &[Value]) -> String {
     events
         .iter()
         .rev()
@@ -119,7 +119,7 @@ fn plan_of(events: &[Value]) -> String {
 
 /// A task's name as a step: the path of the task without the item of a loop
 /// it happens to be in (`main/draft[2]` is the step `main/draft`).
-fn step_name(path: &str) -> String {
+pub(crate) fn step_name(path: &str) -> String {
     path.split('/')
         .map(|seg| match seg.find(['[', '#']) {
             Some(i) => &seg[..i],
@@ -131,7 +131,7 @@ fn step_name(path: &str) -> String {
 
 /// The `else` words of an ensure, read from the reason an attempt failed
 /// with: `ensure failed: <src>[ (measure)]: <words>`.
-fn else_words(reason: &str, src: &str) -> Option<String> {
+pub(crate) fn else_words(reason: &str, src: &str) -> Option<String> {
     let rest = reason.split(&format!("ensure failed: {src}")).nth(1)?;
     let rest = rest.split("; ensure failed:").next().unwrap_or(rest);
     // After any parenthesised measure, the words follow a colon.
@@ -139,7 +139,7 @@ fn else_words(reason: &str, src: &str) -> Option<String> {
     (!words.is_empty()).then(|| words.to_string())
 }
 
-fn cut(s: &str, n: usize) -> String {
+pub(crate) fn cut(s: &str, n: usize) -> String {
     let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= n {
         one
@@ -367,7 +367,7 @@ fn step_json(name: &str, s: &Step, t: &Thresholds) -> Value {
     })
 }
 
-fn files(runs: &Path) -> Vec<PathBuf> {
+pub(crate) fn files(runs: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(runs)
         .into_iter()
         .flatten()

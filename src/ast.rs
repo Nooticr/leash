@@ -236,6 +236,10 @@ pub struct JudgeBy {
     pub quorum: Option<u32>,
     /// Written as a list (`[a, b]`), even a list of one.
     pub listed: bool,
+    /// `rubric brand_voice`: each criterion of the named rubric is judged,
+    /// instead of one question. With no `by`, `agents` is empty and the
+    /// agent that wrote the result judges.
+    pub rubric: Option<String>,
     pub line: usize,
 }
 
@@ -250,9 +254,14 @@ impl JudgeBy {
         } else {
             names.join(", ")
         };
-        match self.quorum {
+        let who = match self.quorum {
             Some(q) => format!("{who} quorum {q}"),
             None => who,
+        };
+        match (&self.rubric, self.agents.is_empty()) {
+            (Some(r), true) => format!("rubric {r}"),
+            (Some(r), false) => format!("{who} rubric {r}"),
+            (None, _) => who,
         }
     }
 }
@@ -283,6 +292,12 @@ impl Ensure {
         match self {
             Ensure::Expr(_, s, _) => s.clone(),
             Ensure::Judge(_, s, None, _) => format!("judge \"{s}\""),
+            Ensure::Judge(_, _, Some(by), _) if by.rubric.is_some() && by.agents.is_empty() => {
+                format!("judge {}", by.spelled())
+            }
+            Ensure::Judge(_, _, Some(by), _) if by.rubric.is_some() => {
+                format!("judge by {}", by.spelled())
+            }
             Ensure::Judge(_, s, Some(by), _) => format!("judge by {} \"{s}\"", by.spelled()),
         }
     }
@@ -1689,6 +1704,8 @@ pub struct TaskKept {
     pub remembers: Vec<Remembers>,
     /// `knows: [policies top 4]`.
     pub knows: Vec<Knows>,
+    /// `learns: copy_lessons`: its entry in `reads` is made by the parser.
+    pub learns: Option<Learns>,
 }
 
 impl TaskKept {
@@ -1765,6 +1782,36 @@ pub struct MemoryDecl {
     pub line: usize,
 }
 
+/// `rubric brand_voice { "speaks as 'we'"  should "one emoji at most" }`:
+/// a named set of criteria, declared once and judged one by one by
+/// `ensure judge by expert rubric brand_voice`.
+#[derive(Debug, Clone)]
+pub struct RubricDecl {
+    pub name: String,
+    pub criteria: Vec<Criterion>,
+    pub line: usize,
+}
+
+/// One line of a rubric. A `must` (the default) has to hold; a `should` is
+/// judged and reported, and does not refuse the result by itself.
+#[derive(Debug, Clone)]
+pub struct Criterion {
+    pub text: String,
+    pub must: bool,
+}
+
+/// `learns: copy_lessons last 3`: the task is shown what was refused before
+/// it (by a judge or a check, or corrected by the owner), kept in a
+/// `lessons` store.
+#[derive(Debug, Clone)]
+pub struct Learns {
+    pub store: String,
+    /// Show at most this many of the kept examples (the store's window,
+    /// when left out).
+    pub last: Option<usize>,
+    pub line: usize,
+}
+
 /// `session chat by ticket { window 20 turns  keep 30d }`: the turns of one
 /// conversation, kept by its key, a bounded number of them.
 #[derive(Debug, Clone)]
@@ -1775,6 +1822,10 @@ pub struct SessionDecl {
     pub keep: Option<String>,
     pub redact: Vec<(Vec<String>, String)>,
     pub erasable: bool,
+    /// Declared as `lessons NAME { ... }`: its turns are examples of what
+    /// was refused, kept by the engine for the task that learns from them,
+    /// keyed by the task's name.
+    pub lessons: bool,
     pub line: usize,
 }
 
@@ -1852,6 +1903,9 @@ pub struct AskStep {
     pub label: Option<String>,
     pub show: Option<Expr>,
     pub timeout: Option<(String, Vec<Action>)>,
+    /// `teaches: describe`: what the person says of `show` is kept as an
+    /// example for the task of that name (its `learns` store).
+    pub teaches: Option<(String, usize)>,
     pub line: usize,
     pub num: usize,
     pub def: u32,
@@ -2459,6 +2513,9 @@ pub enum Expectation {
     /// `expect read refunds "references/windows.md"`: the run read this file
     /// of the skill.
     ReadSkill(String, String),
+    /// `expect told describe "refused before"`: what a task's agent was
+    /// sent, as its first message, holds this text.
+    Told(String, String),
 }
 
 #[derive(Debug, Clone)]
@@ -2665,6 +2722,8 @@ pub struct File {
     pub rules: Vec<RuleDecl>,
     /// `rules maison { … }`: house rules with a name, attached to agents.
     pub rule_sets: Vec<crate::house::RuleSet>,
+    /// `rubric brand_voice { … }`: criteria with a name, judged one by one.
+    pub rubrics: Vec<RubricDecl>,
     /// `moderation { … }`, `injection_scan { … }`: where those tools answer.
     pub screens: Vec<crate::house::Screen>,
     pub fns: Vec<FnDecl>,
@@ -2765,6 +2824,10 @@ impl File {
             .flat_map(|w| w.body.listens.iter().map(move |l| (w, l)))
             .filter(|(_, l)| l.signal == signal)
             .collect()
+    }
+
+    pub fn rubric(&self, name: &str) -> Option<&RubricDecl> {
+        self.rubrics.iter().find(|r| r.name == name)
     }
 
     pub fn rule(&self, name: &str) -> Option<&RuleDecl> {

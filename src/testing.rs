@@ -957,6 +957,18 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     Err(m) => Some(format!("expected {src}: {m}")),
                 }
             }
+            Expectation::Told(task, text) => {
+                let told: Vec<&Exchange> = report.said.iter().filter(|x| &x.task == task).collect();
+                if told.is_empty() {
+                    Some(format!("`{task}`'s agent was never asked anything"))
+                } else if told.iter().any(|x| {
+                    x.messages.iter().any(|(who, m)| *who == "engine" && m.contains(text.as_str()))
+                }) {
+                    None
+                } else {
+                    Some(format!("`{task}`'s agent was never told \"{text}\""))
+                }
+            }
             Expectation::Called(h) if called.contains(h) => None,
             Expectation::Called(h) => Some(format!("handler `{h}` was never called")),
             Expectation::Loaded(n) | Expectation::ReadSkill(n, _) => {

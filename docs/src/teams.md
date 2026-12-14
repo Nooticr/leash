@@ -443,8 +443,10 @@ workflow pack(payment: Payment) -> Text { on signal order_paid as warehouse ... 
   What passes between members is a signal, typed, on record, and begun and
   heard as within one program (above). A `public` signal or type that is made
   of a type that is not `public` is refused: the others could not read it.
-- **`use member { names }`** brings a public signal or type of another member
-  in, as that member declares it, with the types it is made of (a signal comes
+- **`use member { names }`** brings a public signal, type or rubric of another
+  member in (a `public rubric brand_voice { … }` is the organization's one voice,
+  judged by each member's tasks, with the judges each member names), as that
+  member declares it, with the types it is made of (a signal comes
   with its type, and what that is made of). The declaration is the other's, not
   a copy that could differ: the two sides of a signal hold the same type
   because they hold the same declaration. Names are plain, so that an

@@ -58,6 +58,8 @@ pub mod redact;
 pub mod retention;
 pub mod runtime;
 pub mod schedule;
+pub mod judges;
+pub mod learn;
 pub mod scoring;
 pub mod steps;
 pub mod serve;
@@ -781,6 +783,7 @@ pub(crate) fn merge_with(
         merged.impls.extend(f.impls);
         merged.rules.extend(f.rules);
         merged.rule_sets.extend(f.rule_sets);
+        merged.rubrics.extend(f.rubrics);
         merged.screens.extend(f.screens);
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);

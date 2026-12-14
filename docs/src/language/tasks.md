@@ -357,6 +357,53 @@ judge, the same question and the same result at the same step is read back,
 never asked again, so a resumed or replayed run calls no model and `leash
 audit` finds nothing missing.
 
+**A rubric: criteria with a name.** What a business holds its copy to is
+said once, and judged line by line:
+
+```
+rubric brand_voice {
+  "speaks as 'we', never as 'I'"           // a `must`, as every line is unless it says
+  must "promises nothing the product cannot do"
+  should "uses at most one emoji"
+}
+
+task describe -> copy: Text {
+  goal:   "Two sentences about {product}."
+  ensure copy.words <= 40
+  ensure judge by expert rubric brand_voice else "in the voice of the shop"
+  ensure judge by [expert, critic, checker] quorum 2 rubric brand_voice
+  ensure judge rubric brand_voice            // the agent that wrote it judges
+}
+```
+
+A `rubric` is a list of criteria, each a text in quotes, declared at the top of
+a file and named like a `rule`. `ensure judge [by …] rubric NAME` takes the
+place of the question in quotes: **each criterion is put to the judge as a
+question of its own** (so each is a judge turn, priced, masked, journaled and
+read back on a replay as any other), and with a list of judges and a `quorum`
+the quorum is read **for each criterion**, with the same early stop. A `must`
+(the default) that does not hold refuses the result; a `should` is judged,
+journaled and told to the writer, and refuses nothing by itself. A rubric holds
+at least one `must`, and a task cannot rest on a rubric alone, as it cannot on
+a `judge`.
+
+The refusal **names the criteria that failed**: `rubric brand_voice not met:
+fails "speaks as 'we', never as 'I'" (critic: it says I); should "uses at most
+one emoji"`, with the reason each judge that said no gave. That is what the
+writer is told, with the `else` words. The writer is also shown the criteria
+before it writes, among what its result must meet (a `should` as "preferably").
+One `judge.voted` event per check carries the `rubric`, each criterion with its
+votes (`criteria`: `criterion`, `must`, `passed`, `votes`) and the criteria that
+`failed`. In a test, a judge's lines answer in turn, one for each question it is
+asked: a rubric of three criteria takes three lines for an attempt, in the
+order written, and the last line answers every question after.
+
+A rubric is a declaration like a `rule`: in any file of the program, `public`
+for the members of a workspace that `use` it ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *An organization*).
+House rules take `ensure judge rubric NAME` too (the agent they are written for
+judges). `leash learn` ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)) proposes a criterion for a rubric when the same
+refusal keeps coming back.
+
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
 

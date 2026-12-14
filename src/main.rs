@@ -308,6 +308,8 @@ fn real_main() -> i32 {
                 | "score"
                 | "scores"
                 | "steps"
+                | "learn"
+                | "judges"
                 | "schedule"
                 | "team"
                 | "emit"
@@ -417,6 +419,8 @@ fn real_main() -> i32 {
         Some("score") if pos.len() == 2 => cmd_score(&pos[1], &flags),
         Some("scores") if pos.len() == 2 => cmd_scores(&pos[1], &flags),
         Some("steps") if pos.len() == 2 => cmd_steps(&pos[1], &flags),
+        Some("learn") if (2..=4).contains(&pos.len()) => cmd_learn(&pos[1..], &flags),
+        Some("judges") if pos.len() == 2 => cmd_judges(&pos[1], &flags),
         Some("serve") if pos.len() == 2 => cmd_serve(&pos[1], &flags),
         Some("migrate") if pos.len() == 3 => cmd_migrate(&pos[1], &pos[2], &flags),
         Some("versions") if pos.len() == 2 => cmd_versions(&pos[1], &flags),
@@ -3973,6 +3977,151 @@ fn cmd_scores(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         Some(other) => return Err(format!("--format is `text` or `json`, not `{other}`")),
     }
     Ok(if r["met"] == true { 0 } else { 1 })
+}
+
+fn since_flag(flags: &HashMap<String, String>) -> Result<Option<u64>, String> {
+    match flags.get("since") {
+        None => Ok(None),
+        Some(v) => Ok(Some(
+            leash::expr::duration_ms(v)
+                .filter(|m| *m >= 0)
+                .ok_or(format!("--since is a duration like `90m`, `12h` or `30d`, not `{v}`"))?
+                as u64,
+        )),
+    }
+}
+
+fn scan_flags(flags: &HashMap<String, String>) -> Result<leash::learn::Scan, String> {
+    let on = |name: &str| matches!(flags.get(name).map(String::as_str), Some("yes" | "true"));
+    Ok(leash::learn::Scan {
+        runs: flags.get("runs").map(String::as_str).unwrap_or("runs").into(),
+        since_ms: since_flag(flags)?,
+        workflow: flags.get("workflow").cloned(),
+        all_versions: on("all-versions"),
+    })
+}
+
+/// What keeps being refused, and the change that would stop it.
+fn cmd_learn(args: &[String], flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(&args[0])?;
+    let scan = scan_flags(flags)?;
+    let runs = scan.runs.clone();
+    let on = |name: &str| matches!(flags.get(name).map(String::as_str), Some("yes" | "true"));
+    match (args.get(1).map(String::as_str), args.get(2)) {
+        (None, None) | (Some("propose"), None) => {
+            let min = match flags.get("min") {
+                None => 3,
+                Some(v) => v.parse::<usize>().ok().filter(|n| *n >= 1).ok_or(format!("--min is a number from 1, not `{v}`"))?,
+            };
+            let mut r = leash::learn::analyze(&program, &leash::learn::Options { scan, min });
+            if let Some(agent) = flags.get("judge") {
+                if let Some(m) = program.missing_keys() {
+                    return Err(m);
+                }
+                let mut host = leash::live::LiveHost::new(&program.file);
+                let n = leash::learn::phrase(&mut host, &program, &runs, &mut r, agent)?;
+                eprintln!("`{agent}` worded {n} criterion line(s); each question and answer is in {}", leash::learn::log_path(&runs).display());
+            }
+            let new = leash::learn::record(&r, &runs, &program.plan)?;
+            let log = leash::learn::read_log(&runs);
+            if on("json") {
+                let rows: Vec<serde_json::Value> = r
+                    .groups
+                    .iter()
+                    .map(|(g, p)| serde_json::json!({"task": g.task, "reason": g.reason, "count": g.count, "runs": g.runs,
+                        "sources": g.by_source, "proposal": p.as_ref().map(|p| {
+                            let mut j = p.json();
+                            j["status"] = serde_json::json!(leash::learn::status_of(&log, &p.id));
+                            j
+                        })}))
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"runs": r.runs, "groups": rows})).map_err(|e| e.to_string())?);
+            } else {
+                print!("{}", leash::learn::text(&r, &log));
+                if new > 0 {
+                    println!(
+                        "\n{new} proposal(s) written to {}. Nothing is changed: `leash learn {} show ID`, then `approve ID`, then `apply ID`.",
+                        leash::learn::log_path(&runs).display(),
+                        args[0]
+                    );
+                }
+            }
+            Ok(0)
+        }
+        (Some("list"), None) => {
+            let all = leash::learn::list(&runs);
+            if on("json") {
+                println!("{}", serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?);
+            } else if all.is_empty() {
+                println!("no proposal yet (leash learn {})", args[0]);
+            }
+            for p in &all {
+                if !on("json") {
+                    println!(
+                        "{}  {:<9} {}: {}",
+                        p["id"].as_str().unwrap_or(""),
+                        p["status"].as_str().unwrap_or(""),
+                        p["task"].as_str().unwrap_or(""),
+                        p["line"].as_str().unwrap_or("")
+                    );
+                }
+            }
+            Ok(0)
+        }
+        (Some("show"), Some(id)) => {
+            let p = leash::learn::proposal(&runs, id).ok_or(format!("no proposal `{id}`"))?;
+            println!("{}", p.because);
+            print!("{}", leash::learn::patch_text(&program, &p)?);
+            Ok(0)
+        }
+        (Some(verb @ ("approve" | "reject")), Some(id)) => {
+            let who = flags.get("who").cloned().or_else(|| std::env::var("USER").ok()).unwrap_or_else(|| "owner".into());
+            leash::learn::decide(&runs, id, verb == "approve", &who)?;
+            println!("proposal {id} {}d by {who}", verb);
+            Ok(0)
+        }
+        (Some("apply"), Some(id)) => {
+            let (file, from, to) = leash::learn::apply(&program, &runs, id)?;
+            println!("proposal {id} applied to {file}\nversion {} -> {}", &from[..from.len().min(12)], &to[..to.len().min(12)]);
+            println!("the new version is kept beside the journals; runs begun now are on it, runs under way finish on the one they began on");
+            Ok(0)
+        }
+        _ => Err("`leash learn <program> [list | show ID | approve ID | reject ID | apply ID]`".into()),
+    }
+}
+
+/// How far each judge can be trusted, from what the owner decided.
+fn cmd_judges(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let num = |name: &str, default: f64| -> Result<f64, String> {
+        match flags.get(name) {
+            None => Ok(default),
+            Some(v) => v
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .ok()
+                .filter(|n| (0.0..=100.0).contains(n))
+                .ok_or(format!("--{name} is a percentage, 0 to 100, not `{v}`")),
+        }
+    };
+    let d = leash::judges::Options::default();
+    let o = leash::judges::Options {
+        scan: scan_flags(flags)?,
+        max_false_yes: num("max-false-yes", d.max_false_yes)?,
+        min: match flags.get("min") {
+            None => d.min,
+            Some(v) => v.parse().map_err(|_| format!("--min is a number, not `{v}`"))?,
+        },
+    };
+    let r = leash::judges::report(&program, &o);
+    if matches!(flags.get("json").map(String::as_str), Some("yes" | "true")) || flags.get("format").is_some_and(|f| f == "json") {
+        println!("{}", serde_json::to_string_pretty(&r).map_err(|e| e.to_string())?);
+    } else {
+        print!("{}", leash::judges::text(&r));
+    }
+    // A judge that is flagged fails a `--check yes`, for a schedule or CI.
+    let check = matches!(flags.get("check").map(String::as_str), Some("yes" | "true"));
+    Ok(if check && r["flagged"].as_array().is_some_and(|f| !f.is_empty()) { 1 } else { 0 })
 }
 
 /// Per task, across the finished runs: whether the agent holds it alone.

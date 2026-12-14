@@ -256,6 +256,19 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   0.5B answers a memo beside the point three times in eight. They are there to try a workflow
   end to end in seconds: a 1.5B model is the smallest that did every task
   it was put here, sixteen times in sixteen.
+- **What is learned is text, and what links it to a person is a heuristic.**
+  `lessons` keep the refused result, the reason and the owner's words, nothing
+  more; they do not make a model better at what it has no words for, and a
+  reason that is not understood is shown as it was said. `leash learn` and `leash
+  judges` link an owner's answer to a judge's verdict by the text of the result
+  (the `show` of a question holds the output of an earlier task), so a result
+  the owner saw changed beyond that (a summary, a different field) is not
+  counted; grouping uses a fixed list of phrases and shared words, in English,
+  and misses a reason said in other words. A rubric asks each judge each
+  criterion in turn, so its cost is the criteria times the judges asked.
+  There is no alert from inside a run when a judge drifts (`leash judges
+  --check yes` on a schedule is the way), and nothing applies a proposal by
+  itself: that is the design.
 - **A judge is as good as its model, and a small one is not good.** Five
   criteria, two right results and two or three wrong ones each, asked as
   the engine asks a judge (the 3B and 4B models half as many times):

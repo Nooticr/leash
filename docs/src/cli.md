@@ -79,6 +79,23 @@ leash: a workflow language for agents
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
+  leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
+               [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
+               [--judge AGENT] [--json yes]
+                                         what keeps being refused (journals are read, no model is
+                                         called unless --judge words a criterion) and, for each
+                                         group of reasons, one proposed change: a computed `ensure`,
+                                         or a criterion for a rubric. Written to
+                                         <runs>/learn/proposals.jsonl; nothing is applied until the
+                                         owner runs `approve ID`, then `apply ID`, which edits the
+                                         program and keeps the result as a new version
+  leash judges <program> [--runs DIR] [--since 30d] [--workflow NAME] [--all-versions yes]
+               [--max-false-yes 10] [--min 5] [--check yes] [--json yes]
+                                         each judge, and each criterion of a rubric, against what
+                                         the owner decided of the same results (`ask owner`
+                                         approved, rejected or changed): agreement, false yes, false
+                                         no. A judge above --max-false-yes is flagged; with
+                                         --check yes the command then exits 1
   leash steps  <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]
                [--holds-first-try 80] [--holds-escalation 10] [--hand-over-escalation 50]
                [--hand-over-first-try 30] [--min-runs 5]
@@ -183,6 +200,8 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
+| `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused and one proposed change for each group (a computed `ensure`, or a criterion); nothing applies until approved (§9); reads journals, no model unless `--judge` |
+| `leash judges <program> [--runs DIR] [--since 30d] [--max-false-yes 10] [--min 5] [--check yes]` | each judge and criterion against what the owner decided: agreement, false yes, false no; flags a judge that passes what the owner rejects (§9); read-only |
 | `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it; thresholds `--holds-first-try 80`, `--holds-escalation 10`, `--hand-over-escalation 50`, `--hand-over-first-try 30`, `--min-runs 5` (§9); read-only |
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |

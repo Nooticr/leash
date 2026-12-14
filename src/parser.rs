@@ -1283,6 +1283,11 @@ impl<'s> Parser<'s> {
                 && matches!(self.peek_n(2), Tok::Sym("{"))
             {
                 f.rule_sets.push(self.rule_set()?);
+            } else if self.is_kw("rubric")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{"))
+            {
+                f.rubrics.push(self.rubric()?);
             } else if (self.is_kw("moderation") || self.is_kw("injection_scan"))
                 && matches!(self.peek_n(1), Tok::Sym("{"))
             {
@@ -1672,7 +1677,7 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 let declares = matches!(self.peek(), Tok::Ident(k) if matches!(k.as_str(),
-                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "fn" | "trait" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
+                    "workflow" | "task" | "agent" | "type" | "enum" | "rule" | "rubric" | "fn" | "trait" | "tools" | "api" | "let" | "signal" | "handlers" | "main")
                     || k.ends_with("::main"));
                 if self.is_kw("impl") {
                     return Err(format!(
@@ -1681,7 +1686,7 @@ impl<'s> Parser<'s> {
                 }
                 if !declares {
                     return Err(format!(
-                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `fn`, `trait`, `tools`, `api`, `signal` or a model's `let`",
+                        "line {line}: `{}` goes before a declaration: `workflow`, `task`, `agent`, `type`, `enum`, `rule`, `rubric`, `fn`, `trait`, `tools`, `api`, `signal` or a model's `let`",
                         if public { "public" } else { "private" }
                     ));
                 }
@@ -2269,7 +2274,7 @@ impl<'s> Parser<'s> {
         }
         if self.is_kw("ensure") {
             let mut en = self.ensure()?;
-            if matches!(&en, Ensure::Judge(_, _, Some(_), _)) {
+            if matches!(&en, Ensure::Judge(_, _, Some(by), _) if !by.agents.is_empty()) {
                 return self.err("a house rule is judged by the agent it is written for: leave out `by`");
             }
             match &mut en {
@@ -2310,6 +2315,49 @@ impl<'s> Parser<'s> {
     }
 
     /// `rules maison { persona { … } ensure … forbid … fix: … disclose: "…" }`.
+    /// `rubric brand_voice { "speaks as 'we'"  should "one emoji at most" }`
+    fn rubric(&mut self) -> PResult<RubricDecl> {
+        let line = self.line();
+        self.expect_kw("rubric")?;
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        let mut criteria: Vec<Criterion> = vec![];
+        while !self.is_sym("}") {
+            let l = self.line();
+            let must = if self.eat_kw("must") {
+                true
+            } else if self.eat_kw("should") {
+                false
+            } else {
+                true
+            };
+            if !matches!(self.peek(), Tok::Str(_)) {
+                return Err(format!(
+                    "line {l}: a rubric holds criteria, each a text in quotes, with `must` (the default) or `should` before it: `should \"one emoji at most\"`"
+                ));
+            }
+            let text = self.string()?;
+            if text.trim().is_empty() {
+                return Err(format!("line {l}: a criterion of rubric `{name}` is empty"));
+            }
+            if criteria.iter().any(|c| c.text == text) {
+                return Err(format!("line {l}: rubric `{name}` has this criterion twice: \"{text}\""));
+            }
+            criteria.push(Criterion { text, must });
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        if criteria.is_empty() {
+            return Err(format!("line {line}: rubric `{name}` has no criterion"));
+        }
+        if !criteria.iter().any(|c| c.must) {
+            return Err(format!(
+                "line {line}: rubric `{name}` has only `should` criteria: a rubric holds at least one `must`, or it could not refuse anything"
+            ));
+        }
+        Ok(RubricDecl { name, criteria, line })
+    }
+
     fn rule_set(&mut self) -> PResult<crate::house::RuleSet> {
         let line = self.line();
         self.bump();
@@ -2973,6 +3021,13 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let skill = self.ident()?;
                     Expectation::ReadSkill(skill, self.string()?)
+                } else if self.is_kw("told")
+                    && matches!(self.peek_n(1), Tok::Ident(_))
+                    && matches!(self.peek_n(2), Tok::Str(_))
+                {
+                    self.bump();
+                    let task = self.ident()?;
+                    Expectation::Told(task, self.string()?)
                 } else if self.is_kw("emitted") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Emitted(self.ident()?)
@@ -7346,6 +7401,9 @@ impl<'s> Parser<'s> {
                 t.kept.remembers.push(r);
             } else if self.setting("knows")? {
                 t.kept.knows.extend(self.knows_list()?);
+            } else if self.setting("learns")? {
+                let who = t.name.clone();
+                self.learns(&who, &mut t.kept)?;
             } else if self.setting("requires")? {
                 t.requires = self.ident_list()?;
             } else if self.setting("answer")? {
@@ -7378,6 +7436,7 @@ impl<'s> Parser<'s> {
                             "reads",
                             "remembers",
                             "knows",
+                            "learns",
                             "autonomy",
                             "fix",
                             "example",
@@ -7391,7 +7450,7 @@ impl<'s> Parser<'s> {
                     _ => String::new(),
                 };
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `remembers`, `knows`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`{}",
                     hint
                 ));
             }
@@ -7430,6 +7489,7 @@ impl<'s> Parser<'s> {
             label: None,
             show: None,
             timeout: None,
+            teaches: None,
             line,
             num: 0,
             def: 0,
@@ -7439,6 +7499,9 @@ impl<'s> Parser<'s> {
                 a.label = Some(self.label()?);
             } else if self.setting("show")? {
                 a.show = Some(self.expr()?);
+            } else if self.setting("teaches")? {
+                let l = self.line();
+                a.teaches = Some((self.ident()?, l));
             } else if self.eat_kw("timeout") {
                 let d = match self.bump() {
                     Tok::Dur(d) => d,
@@ -7446,7 +7509,7 @@ impl<'s> Parser<'s> {
                 };
                 a.timeout = Some((d, self.actions()?));
             } else {
-                return self.err("an ask takes `label`, `show` and `timeout`");
+                return self.err("an ask takes `label`, `show`, `teaches` and `timeout`");
             }
         }
         self.expect_sym("}")?;
@@ -7458,9 +7521,10 @@ impl<'s> Parser<'s> {
         let line = self.line();
         self.expect_kw("ensure")?;
         let by = self.is_kw("judge") && self.is_kw_at(1, "by");
-        if self.is_kw("judge") && (by || matches!(self.peek_n(1), Tok::Str(_))) {
+        let bare_rubric = self.is_kw("judge") && self.is_kw_at(1, "rubric");
+        if self.is_kw("judge") && (by || bare_rubric || matches!(self.peek_n(1), Tok::Str(_))) {
             self.bump();
-            let judge = if by {
+            let mut judge = if by {
                 self.bump();
                 let jline = self.line();
                 let listed = self.eat_sym("[");
@@ -7482,12 +7546,39 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                Some(JudgeBy { agents, quorum, listed, line: jline })
+                Some(JudgeBy { agents, quorum, listed, rubric: None, line: jline })
             } else {
                 None
             };
+            // `rubric brand_voice`: the criteria of a named rubric, each
+            // judged, in place of one question.
+            if self.is_kw("rubric") {
+                let rline = self.line();
+                self.bump();
+                let name = self.ident()?;
+                match &mut judge {
+                    Some(j) => j.rubric = Some(name),
+                    None => {
+                        judge = Some(JudgeBy {
+                            agents: vec![],
+                            quorum: None,
+                            listed: false,
+                            rubric: Some(name),
+                            line: rline,
+                        })
+                    }
+                }
+                let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {
+                    self.bump();
+                    let raw = self.raw_string()?;
+                    Some(self.parts(&raw, line)?)
+                } else {
+                    None
+                };
+                return Ok(Ensure::Judge(vec![], String::new(), judge, says));
+            }
             if !matches!(self.peek(), Tok::Str(_)) {
-                return self.err("`ensure judge` is followed by what the judge is asked, in quotes: `ensure judge by expert \"the reply is polite\"`");
+                return self.err("`ensure judge` is followed by what the judge is asked, in quotes (`ensure judge by expert \"the reply is polite\"`), or by `rubric` and the name of a rubric");
             }
             let s = self.raw_string()?;
             // What the agent that wrote the result is told besides the
@@ -8015,6 +8106,7 @@ pub fn declared_list(f: &File) -> Vec<String> {
         .chain(f.types.iter().map(|t| t.name.clone()))
         .chain(f.rules.iter().map(|r| r.name.clone()))
         .chain(f.rule_sets.iter().map(|r| r.name.clone()))
+        .chain(f.rubrics.iter().map(|r| r.name.clone()))
         .chain(
             f.fns
                 .iter()

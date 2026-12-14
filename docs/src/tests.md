@@ -177,7 +177,11 @@ are its answers in turn, the last one for every question after; a task with a
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
-`spotlight.applied`.
+`spotlight.applied`. `expect told describe "text"` holds if the agent of task
+`describe` was sent that text in its first message of any attempt. A judge of a
+rubric is asked once for each criterion and answers its lines in turn, so a
+rubric of three criteria takes three lines for each attempt, in the order
+written.
 
 A task whose agent has skills ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)) can be scripted to load one:
 `task answer calls load_skill(name: "refund-policy") returns "..."` plays the

@@ -135,9 +135,11 @@ What to notice:
 | `import` | bring in a file | [import](#import) |
 | `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
-| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N`) | [ensure](#ensure) |
+| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N`, `judge … rubric NAME`) | [ensure](#ensure), [rubric](#rubric) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
+| `learns` | a task setting: shown what was refused before, from a `lessons` store | [Task settings](#task-settings), [lessons](#lessons) |
+| `lessons` | what was refused, kept for the task that learns from it | [lessons](#lessons) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
@@ -168,10 +170,12 @@ What to notice:
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
+| `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
 | `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
+| `rubric` | named criteria, each judged on its own: `ensure judge by expert rubric brand_voice` | [rubric](#rubric) |
 | `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `rules` | a named set of house rules; `rules: [a, b]` on an agent attaches them | [House rules](#house-rules) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
@@ -295,7 +299,7 @@ These words are the language's and are never names:
 `private` `let` `run` `call` `ask` `say` `wait` `fail` `ensure` `return`
 `yield` `if` `else` `match` `for` `in` `parallel` `repeat` `until` `start`
 `await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
-`abort` `escalate` `goal` `by` `check` `judge` `quorum` `none` `true` `false`
+`abort` `escalate` `goal` `by` `check` `judge` `quorum` `rubric` `none` `true` `false`
 `Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
 `impl` `self` `Self` `result` `main` `not` `and`.
 
@@ -2775,6 +2779,7 @@ main(name: Text = "Ana") {
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
+| `learns: copy_lessons last 3` | the agent is shown what was refused before (and why), from a [lessons](#lessons) store; what this task refuses is kept for the next run |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
@@ -2923,6 +2928,7 @@ ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>
 ensure judge "<a criterion, said plainly>" [else "<words>"]
 ensure judge by <agent> "<a criterion>" [else "<words>"]
 ensure judge by [<agent>, <agent>, ...] [quorum N] "<a criterion>" [else "<words>"]
+ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [else "<words>"]
 ```
 
 **Meaning.** What "ready" means. Inside a task it is checked on each result;
@@ -2943,6 +2949,9 @@ fails the workflow.
   of them when `quorum` is left out) and the asking stops once that is
   decided. The reasons of those who said no go back to the writer, and a
   `judge.voted` event records the vote.
+- `rubric NAME` puts each criterion of a [rubric](#rubric) to the judges as a
+  question of its own (the quorum is read for each); the refusal names the
+  criteria that failed.
 - `else "…"` says the check in plain words. The agent is told it, and it is
   the reason when the check fails. Small models follow these words best.
 
@@ -3148,6 +3157,7 @@ main(note: Text = "done for today") {
 ask <role> -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
+  [teaches: <task>]
   [timeout <duration> then <notify ... | abort>]
 }
 ```
@@ -3158,7 +3168,9 @@ the answer is a yes or no; a no ends the step failed. With another type, the
 person provides a value of that type. `label` is fixed text; values go in
 `show`. After `timeout`, what follows `then` happens once and the question
 stays open, or the run stops with `abort`. `leash answer` and the server's
-`POST /runs/{id}/answers` answer it.
+`POST /runs/{id}/answers` answer it. `teaches: describe` keeps what the person
+says of `show` (a no, or a text of their own in its place) as an example for
+the task `describe`, which must `learn` from a [lessons](#lessons) store.
 
 **Example.**
 
@@ -5221,6 +5233,106 @@ test "the turn is kept" {
 
 [SPEC §8, What is said in a conversation](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-said-in-a-conversation-session)
 
+### rubric
+
+```leash
+rubric <name> {
+  "<a criterion>"
+  must "<a criterion>"
+  should "<a criterion>"
+}
+```
+
+**Meaning.** At the top of a file: criteria with a name, declared once, judged
+one by one by `ensure judge [by <judges>] rubric <name>`. Each criterion is a
+question put to the judge, so each is journaled and priced as any judge turn;
+with a list of judges and a `quorum`, the quorum is read for each criterion.
+A `must` (the default) that does not hold refuses the result; a `should` is
+judged, reported and told to the writer, and refuses nothing alone. A rubric
+has at least one `must`. The refusal names the criteria that failed, and the
+writer is shown the criteria before it writes. `public rubric` shares one
+with the other members of a workspace (`use member { name }`).
+
+**Example.**
+
+```leash
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_1_5b }
+agent expert { provider: anthropic  model: "claude-opus-5-5" }
+
+rubric brand_voice {
+  "speaks as 'we', never as 'I'"
+  must "promises nothing the product cannot do"
+  should "uses at most one emoji"
+}
+
+workflow main(product: Text = "a mug") -> Text {
+  agent: writer
+  on fail { retry 2  notify owner "stopped"  abort }
+  copy: Text = task describe {
+    goal: "Two sentences about {product}."
+    ensure copy.words <= 40
+    ensure judge by expert rubric brand_voice
+  }
+  return copy
+}
+```
+
+[SPEC §5, A rubric](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### lessons
+
+```leash
+lessons <name> {
+  window <N>
+  keep <duration>
+  redact <kinds> after <duration>
+  erase on request
+}
+```
+
+**Meaning.** At the top of a file: what a task's checks, its judges and its
+owner refused, kept for the task so that it can be shown on the next run. A
+task says `learns: <name> [last N]`; a question says `teaches: <task>`. Each
+turn is `{ refused, reason, source, better }`, kept under the task's name, at
+most `window` (5 by default). It is read once as the task begins, on the
+journal (`memory.read`), written as results are refused (`memory.written` with
+`lesson: true`), masked by the agent's data policy like everything it reads, and
+untrusted. Nothing else changes: the checks, the criteria and the rules stay the
+owner's, and `leash learn` only proposes.
+
+**Example.**
+
+```leash
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_1_5b }
+
+lessons copy_lessons { window 5  keep 90d  erase on request }
+
+workflow main() -> Text {
+  agent: writer
+  on fail { retry 2  notify owner "stopped"  abort }
+  copy: Text = task describe {
+    goal:   "Two sentences about a mug."
+    learns: copy_lessons last 3
+    ensure copy.words <= 8  else "at most eight words"
+  }
+  ask owner -> ok: Approval { label: "Publish?"  show: copy  teaches: describe }
+  return copy
+}
+
+test "a refusal is kept" {
+  run main() as owner
+  task describe returns "Our mug is the best mug in the world, buy it now"
+    then returns "A mug, made by hand."
+  answer ok with approve
+  expect done
+  expect copy_lessons.first.len == 1
+}
+```
+
+[SPEC §8, What a business learns](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-business-learns-from-what-is-refused-lessons)
+
 ### on ready
 
 ```leash
@@ -5341,6 +5453,7 @@ never asked for.
 | `expect event <name> [in <step>]` | the journal holds this event |
 | `expect called <handler>` | a handler was called |
 | `expect begun <workflow>` | a `spawn` or a signal began that workflow |
+| `expect told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria) |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 | `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |

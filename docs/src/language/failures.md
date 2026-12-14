@@ -232,7 +232,11 @@ handler's error is an event (`handler.failed`).
 
 ### 10. What the compiler refuses
 
-- a task written out with no `ensure`; a task resting on `judge` alone;
+- a task written out with no `ensure`; a task resting on `judge` alone (a
+  `rubric` is a `judge`); a `rubric` that is not declared, that has no criterion
+  or only `should`s, or says one twice; `learns:` of a store that is not
+  `lessons`, of a task with no `ensure`, with `last` outside 1 to 20; `teaches:`
+  of a task that does not learn; `remembers:` of a `lessons` store;
 - a task with no agent, in a program that has several or whose one agent
   takes an input; a task written with its goal alone and given no name
   (`let name = task "..."`), or that says its goal again between its

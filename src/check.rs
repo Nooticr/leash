@@ -2629,6 +2629,10 @@ impl<'a> Checker<'a> {
                                 self.err(*line, format!("test \"{}\": `expect emitted {sig}`: no signal of that name{hint}", t.name));
                             }
                             Expectation::Emitted(_) => {}
+                            Expectation::Told(task, _) if !tasks.contains(task.as_str()) => {
+                                self.err(*line, format!("test \"{}\": `expect told {task}`: no task of that name", t.name))
+                            }
+                            Expectation::Told(..) => {}
                             Expectation::Rule(name, _) => {
                                 if let Err(m) = crate::autonomy::rule(self.f, name) {
                                     self.err(*line, format!("test \"{}\": `expect rule {name}`: {m}", t.name));
@@ -3706,6 +3710,17 @@ impl<'a> Checker<'a> {
     /// agent of the program (or a value that holds one) that can judge, no
     /// agent is named twice, and the quorum can be reached.
     fn judges(&mut self, by: &JudgeBy, scopes: &Scopes) {
+        if let Some(name) = &by.rubric {
+            if self.f.rubric(name).is_none() {
+                self.err(
+                    by.line,
+                    format!(
+                        "`rubric {name}`: the program declares no rubric of that name{}",
+                        near(name, self.f.rubrics.iter().map(|r| r.name.as_str()))
+                    ),
+                );
+            }
+        }
         let mut seen: Vec<String> = vec![];
         for r in &by.agents {
             if r.handed {

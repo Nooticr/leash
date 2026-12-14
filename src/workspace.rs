@@ -14,7 +14,7 @@
 //! signal a member listens to is said by someone, that a signal is declared
 //! once, and that the signals between members do not make a ring.
 
-use crate::ast::{self, Borrowed, File, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl};
+use crate::ast::{self, Borrowed, File, RubricDecl, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl};
 use crate::{Program, FILE_SPAN};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -222,6 +222,7 @@ fn locate_members(root: &Path) -> Result<Option<Where>, String> {
 enum Item {
     Type(TypeDecl),
     Signal(SignalDecl),
+    Rubric(RubricDecl),
 }
 
 impl Item {
@@ -243,6 +244,7 @@ impl Item {
                 }
             }
             Item::Signal(s) => walk(&s.ty, &mut out),
+            Item::Rubric(_) => {}
         }
         out
     }
@@ -298,6 +300,9 @@ impl Reader<'_> {
         }
         if let Some(s) = raw.file.signals.iter().find(|s| s.name == name) {
             return Ok(Some((member.to_string(), Item::Signal(s.clone()))));
+        }
+        if let Some(r) = raw.file.rubrics.iter().find(|r| r.name == name) {
+            return Ok(Some((member.to_string(), Item::Rubric(r.clone()))));
         }
         let next: Vec<String> = raw.file.uses.iter().map(|u| u.member.clone()).collect();
         for u in next {
@@ -382,6 +387,7 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                                 .iter()
                                 .filter(|n| {
                                     r.file.signals.iter().any(|s| &s.name == *n)
+                                        || r.file.rubrics.iter().any(|t| &t.name == *n)
                                         || r.file.types.iter().any(|t| &t.name == *n)
                                 })
                                 .cloned()
@@ -500,6 +506,18 @@ pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<
                     name,
                     member: owner,
                     signal: true,
+                });
+            }
+            Item::Rubric(mut r) => {
+                let mut said = r.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                r.line = line;
+                file.rubrics.push(r);
+                file.borrowed.push(Borrowed {
+                    name,
+                    member: owner,
+                    signal: false,
                 });
             }
         }

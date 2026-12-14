@@ -273,7 +273,7 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
     let mut wrong = vec![];
     for s in &file.sessions {
         match file.types.iter().find(|t| t.name == s.turn_type()) {
-            Some(t) if t.line == s.line && t.fields.len() == 2 => continue,
+            Some(t) if t.line == s.line && t.fields.len() == if s.lessons { 4 } else { 2 } => continue,
             Some(_) => wrong.push(format!(
                 "line {}: session `{}` gives its turns a type, `{}`, and the program already has a type of that name: choose another name for the session",
                 s.line,
@@ -288,6 +288,28 @@ pub fn derive_types(file: &mut File) -> Vec<String> {
 }
 
 fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
+    if s.lessons {
+        let fields = ["refused", "reason", "source", "better"];
+        return crate::ast::TypeDecl {
+            name: s.turn_type(),
+            params: vec![],
+            labels: vec![],
+            origin: None,
+            fields: fields.iter().map(|f| (f.to_string(), Type::Text)).collect(),
+            docs: vec![
+                ("refused".into(), "the result that was refused".into()),
+                ("reason".into(), "why it was refused".into()),
+                ("source".into(), "who refused it: `judge`, `ensure` or `owner`".into()),
+                ("better".into(), "what the owner put in its place, if they did".into()),
+            ],
+            choices: vec![],
+            // A model wrote the result and the judge's reason; a person
+            // wrote the rest, and may have pasted anything.
+            untrusted: fields.iter().map(|f| f.to_string()).collect(),
+            variants: vec![],
+            line: s.line,
+        };
+    }
     crate::ast::TypeDecl {
         name: s.turn_type(),
         params: vec![],
@@ -338,6 +360,27 @@ pub fn tasks<'a>(f: &'a File) -> Vec<&'a Task> {
         for s in steps {
             match s {
                 Step::Task(t) => out.push(t),
+                Step::Workflow(w) => walk(&w.body.steps, out),
+                _ => {}
+            }
+            for b in s.blocks() {
+                walk(b, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        walk(&w.body.steps, &mut out);
+    }
+    out
+}
+
+/// Every `ask` step of the program, nested ones too.
+pub fn asks<'a>(f: &'a File) -> Vec<&'a crate::ast::AskStep> {
+    fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a crate::ast::AskStep>) {
+        for s in steps {
+            match s {
+                Step::Ask(a) => out.push(a),
                 Step::Workflow(w) => walk(&w.body.steps, out),
                 _ => {}
             }
@@ -461,6 +504,25 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
     for k in &f.knowledge {
         crate::knowledge::check_decl(f, k, &mut out);
     }
+    // `ask ... { teaches: task }`: the task must learn from a `lessons`
+    // store, or what the person says has nowhere to go.
+    for a in asks(f) {
+        let Some((name, line)) = &a.teaches else { continue };
+        match tasks(f).into_iter().find(|t| &t.name == name) {
+            None => out.push((
+                *line,
+                format!(
+                    "`teaches: {name}`: the program has no task of that name{}",
+                    crate::check::near(name, tasks(f).into_iter().map(|t| t.name.as_str()))
+                ),
+            )),
+            Some(t) if t.kept.learns.is_none() => out.push((
+                *line,
+                format!("`teaches: {name}`: task `{name}` does not learn (`learns: some_lessons`), so there is nowhere to keep what is said"),
+            )),
+            _ => {}
+        }
+    }
     // What tasks say of them.
     for t in tasks(f) {
         let k = &t.kept;
@@ -494,7 +556,35 @@ pub fn check(f: &File) -> Vec<(usize, String)> {
                 read.push((&r.name, &r.src));
             }
         }
+        if let Some(l) = &k.learns {
+            match f.session(&l.store) {
+                Some(s) if s.lessons => {}
+                Some(_) => out.push((
+                    l.line,
+                    format!("task `{}`: `learns: {}`: `{}` is a session of conversations, not `lessons`: declare `lessons {} {{ window 5 }}`", t.name, l.store, l.store, l.store),
+                )),
+                None => out.push((
+                    l.line,
+                    format!(
+                        "task `{}`: `learns: {}`: no `lessons` of that name{}",
+                        t.name,
+                        l.store,
+                        crate::check::near(&l.store, f.sessions.iter().filter(|s| s.lessons).map(|s| s.name.as_str()))
+                    ),
+                )),
+            }
+            if t.ensures.is_empty() {
+                out.push((l.line, format!("task `{}` learns from refusals and has no `ensure` to refuse anything", t.name)));
+            }
+        }
         for r in &k.remembers {
+            if f.session(&r.name).is_some_and(|s| s.lessons) {
+                out.push((
+                    r.line,
+                    format!("task `{}`: `remembers: {}`: a `lessons` store is written by the engine, from what is refused: use `learns: {}`", t.name, r.name, r.name),
+                ));
+                continue;
+            }
             let mem = f.memory(&r.name);
             let ses = f.session(&r.name);
             if mem.is_none() && ses.is_none() {

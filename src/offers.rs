@@ -44,10 +44,10 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 23] = [
+const TOP: [&str; 25] = [
     "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
     "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public", "private",
-    "let", "skill",
+    "let", "skill", "rubric", "lessons",
 ];
 
 /// The words that begin a line of a workflow.
@@ -96,7 +96,7 @@ const AGENT: [&str; 29] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 14] = [
+const TASK: [&str; 15] = [
     "label",
     "by",
     "system",
@@ -104,6 +104,7 @@ const TASK: [&str; 14] = [
     "tools",
     "requires",
     "reads",
+    "learns",
     "autonomy",
     "fix",
     "example",
@@ -1062,6 +1063,21 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
         }
         "judge" if !in_test => {
             out.add("by", KEYWORD, "another agent judges");
+            out.add("rubric", KEYWORD, "each criterion of a rubric is judged");
+            return out.0;
+        }
+        // `ensure judge by expert rubric brand_voice`
+        "rubric" if words(this_line).contains(&"judge") => {
+            for r in &f.rubrics {
+                out.add(&r.name, CLASS, &format!("rubric of {} criteria", r.criteria.len()));
+            }
+            return out.0;
+        }
+        // `learns: copy_lessons`, `teaches: describe`
+        "learns" => {
+            for s in f.sessions.iter().filter(|s| s.lessons) {
+                out.add(&s.name, CLASS, "lessons");
+            }
             return out.0;
         }
         "notify" | "as" | "by" => {

@@ -12,6 +12,7 @@ impl<'s> Parser<'s> {
     pub(super) fn at_kept_decl(&self) -> bool {
         let ident = |n: usize| matches!(self.peek_n(n), Tok::Ident(_));
         (self.is_kw("memory") && ident(1) && matches!(self.peek_n(2), Tok::Sym(":")))
+            || (self.is_kw("lessons") && ident(1) && matches!(self.peek_n(2), Tok::Sym("{")))
             || (self.is_kw("knowledge") && ident(1) && matches!(self.peek_n(2), Tok::Sym("{")))
             || (self.is_kw("session")
                 && ident(1)
@@ -43,6 +44,21 @@ impl<'s> Parser<'s> {
                 erasable,
                 line,
             });
+        } else if self.eat_kw("lessons") {
+            // `lessons copy_lessons { window 5  keep 90d }`: a session the
+            // engine writes, one turn for each result refused.
+            let name = self.ident()?;
+            let (keep, redact, erasable, window) = self.kept_body(line, &name, true)?;
+            f.sessions.push(SessionDecl {
+                name,
+                by: "task".into(),
+                window: window.unwrap_or(5),
+                keep,
+                redact,
+                erasable,
+                lessons: true,
+                line,
+            });
         } else if self.eat_kw("session") {
             let name = self.ident()?;
             self.expect_kw("by")?;
@@ -55,6 +71,7 @@ impl<'s> Parser<'s> {
                 keep,
                 redact,
                 erasable,
+                lessons: false,
                 line,
             });
         } else {
@@ -245,6 +262,37 @@ impl<'s> Parser<'s> {
             fields,
             line,
         })
+    }
+
+    /// `learns: copy_lessons last 3`: what was refused before is shown to
+    /// the task. Read as `reads: [copy_lessons("<this task>")]`, so that it
+    /// is read once, on the journal, and replayed from it.
+    pub(super) fn learns(&mut self, task: &str, kept: &mut TaskKept) -> PResult<()> {
+        let line = self.line();
+        let store = self.ident()?;
+        let last = if self.eat_kw("last") {
+            let n = self.int()?;
+            if !(1..=20).contains(&n) {
+                return Err(format!(
+                    "line {line}: `last` takes a number of examples from 1 to 20: `learns: {store} last 5`"
+                ));
+            }
+            Some(n as usize)
+        } else {
+            None
+        };
+        if kept.learns.is_some() {
+            return Err(format!("line {line}: a task learns from one `lessons` store"));
+        }
+        let key = Expr::Str(vec![Part::Lit(task.to_string())]);
+        kept.reads.push(KeptRef {
+            name: store.clone(),
+            key,
+            src: format!("\"{task}\""),
+            line,
+        });
+        kept.learns = Some(Learns { store, last, line });
+        Ok(())
     }
 
     /// `knows: [policies top 4, faq top 2 about ticket.body]`
