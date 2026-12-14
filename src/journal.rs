@@ -187,6 +187,13 @@ pub struct Journal {
     last_err: HashMap<String, String>,
     /// Every reason an attempt at a step was refused, oldest first.
     errs: HashMap<String, Vec<String>>,
+    /// The kind of each refused attempt at a step, oldest first, and what
+    /// the last one said of itself (tool, source, status).
+    kinds: HashMap<String, Vec<String>>,
+    last_failure: HashMap<String, Value>,
+    /// Tools that answered "not connected" or "unavailable": not called
+    /// again in this run. By full name, with what they said.
+    broken_tools: HashMap<String, String>,
     pub events: Vec<Value>,
     pub loaded: usize,
     pub print: bool,
@@ -213,6 +220,9 @@ impl Journal {
             ms: HashMap::new(),
             answers: HashMap::new(),
             last_err: HashMap::new(),
+            kinds: HashMap::new(),
+            last_failure: HashMap::new(),
+            broken_tools: HashMap::new(),
             errs: HashMap::new(),
             events: vec![],
             loaded: 0,
@@ -424,7 +434,19 @@ impl Journal {
                     .entry(addr.clone())
                     .or_default()
                     .push(reason.clone());
-                self.last_err.insert(addr, reason);
+                self.last_err.insert(addr.clone(), reason);
+                self.kinds
+                    .entry(addr.clone())
+                    .or_default()
+                    .push(d["kind"].as_str().unwrap_or("other").to_string());
+                self.last_failure.insert(addr, d.clone());
+            }
+            "tool.broken" => {
+                if let Some(t) = d["tool"].as_str() {
+                    self.broken_tools
+                        .entry(t.to_string())
+                        .or_insert_with(|| d["reason"].as_str().unwrap_or("").to_string());
+                }
             }
             "ask.answered" => {
                 let id = d["id"].as_str().unwrap_or("").to_string();
@@ -603,6 +625,18 @@ impl Journal {
     }
     pub fn last_error(&self, addr: &str) -> String {
         self.last_err.get(addr).cloned().unwrap_or_default()
+    }
+    /// The kind of each refused attempt at this step, oldest first.
+    pub fn fail_kinds(&self, addr: &str) -> Vec<String> {
+        self.kinds.get(addr).cloned().unwrap_or_default()
+    }
+    /// What the last refused attempt at this step said of its failure.
+    pub fn last_failure(&self, addr: &str) -> Value {
+        self.last_failure.get(addr).cloned().unwrap_or(Value::Null)
+    }
+    /// What a tool said when it was given up on for this run, if it was.
+    pub fn tool_broken(&self, full: &str) -> Option<String> {
+        self.broken_tools.get(full).cloned()
     }
 
     pub fn errors(&self, addr: &str) -> Vec<String> {
@@ -860,6 +894,15 @@ impl Shared {
     pub fn last_error(&self, addr: &str) -> String {
         self.with(|j| j.last_error(addr))
     }
+    pub fn fail_kinds(&self, addr: &str) -> Vec<String> {
+        self.with(|j| j.fail_kinds(addr))
+    }
+    pub fn last_failure(&self, addr: &str) -> Value {
+        self.with(|j| j.last_failure(addr))
+    }
+    pub fn tool_broken(&self, full: &str) -> Option<String> {
+        self.with(|j| j.tool_broken(full))
+    }
     pub fn errors(&self, addr: &str) -> Vec<String> {
         self.with(|j| j.errors(addr))
     }
@@ -974,11 +1017,23 @@ pub fn fmt_event(ev: &Value) -> String {
                 format!("turn {} -> {calls}", d["turn"])
             }
         }
+        "tool.returned" if d["kind"].is_string() => format!(
+            "error ({})  {}",
+            s(&d["kind"]),
+            short(&d["result"], 50)
+        ),
         "tool.returned" => format!(
             "{}  {}",
             if d["ok"] == true { "ok" } else { "error" },
             short(&d["result"], 50)
         ),
+        "task.attempt_failed" if d["kind"].is_string() => {
+            format!("{}: {}", s(&d["kind"]), s(&d["reason"]))
+        }
+        "task.failed" if d["kind"].is_string() => {
+            format!("{}: {}", s(&d["kind"]), s(&d["reason"]))
+        }
+        "tool.broken" => format!("{} is not called again in this run: {}", s(&d["tool"]), s(&d["reason"])),
         "handler.failed" => format!("{}: {}", s(&d["handler"]), s(&d["reason"])),
         "task.attempt_interrupted" => {
             format!("attempt {} was cut short: it is run again", d["attempt"])
@@ -1005,6 +1060,9 @@ pub fn fmt_event(ev: &Value) -> String {
         ),
         "ask.timeout" => format!("no answer after {}", s(&d["after"])),
         "run.migrated" => format!("carried over to plan {}", short(&d["to"], 12)),
+        "tool.denied" if d["broken"] == true => {
+            format!("{} is not connected in this run", s(&d["tool"]))
+        }
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
         "ensure.passed" => s(&d["ensure"]),

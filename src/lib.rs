@@ -17,6 +17,7 @@ pub mod container;
 pub mod endpoint;
 pub mod evaluate;
 pub mod expr;
+pub mod failure;
 pub mod files;
 pub mod flow;
 pub mod format;
@@ -1220,6 +1221,8 @@ pub struct Engine<'a> {
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
     origin: Value,
     halt: host::Halt,
+    no_sleep: bool,
+    skew_ms: u64,
 }
 
 impl<'a> Engine<'a> {
@@ -1234,7 +1237,24 @@ impl<'a> Engine<'a> {
             board: None,
             origin: Value::Null,
             halt: Default::default(),
+            no_sleep: false,
+            skew_ms: 0,
         }
+    }
+
+    /// A clock that is said, not spent: a `wait`, a hold before a retry and
+    /// the engine's own pauses between tries return at once. For tests.
+    pub fn without_sleeping(mut self) -> Self {
+        self.no_sleep = true;
+        self.host.no_sleep();
+        self
+    }
+
+    /// Moves the clock forward by this many milliseconds, as time spent
+    /// while a run was parked. For tests.
+    pub fn skewed(mut self, ms: u64) -> Self {
+        self.skew_ms = ms;
+        self
     }
 
     /// The run ends `cancelled` at its next step once `stopper.stop(..)` is
@@ -1383,6 +1403,10 @@ impl<'a> Engine<'a> {
             }
             None => (wf, inputs, context, role),
         };
+        self.host.hold_long_waits(failure::program_handles(
+            &self.program.file,
+            failure::FailKind::Quota,
+        ));
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
         if let Some(s) = self.spawner {
             rt.spawner(s);
@@ -1391,6 +1415,8 @@ impl<'a> Engine<'a> {
             rt.board(b);
         }
         rt.origin = self.origin;
+        rt.no_sleep = self.no_sleep;
+        rt.skew_ms = self.skew_ms;
         rt.refused = refused.clone();
         // Told to stop by whoever embeds the engine, or by a word left
         // beside the journal (`cancel`), from this process or another.
@@ -1736,6 +1762,14 @@ pub fn status(journal: &str) -> Result<Value, String> {
             )
         })
         .collect();
+    let failures = {
+        let mut by: std::collections::BTreeMap<String, usize> = Default::default();
+        for e in j.events.iter().filter(|e| e["kind"] == "task.attempt_failed") {
+            *by.entry(e["data"]["kind"].as_str().unwrap_or("other").to_string())
+                .or_default() += 1;
+        }
+        json!(by)
+    };
     let cost = json!({
         "money": money,
         "model_turns": count("agent.turn"),
@@ -1750,6 +1784,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
             .filter(|e| e["kind"] == "tool.called" && e["data"]["again"] != true)
             .count(),
         "attempts_refused": count("task.attempt_failed"),
+        // The same, by the kind of failure (SPEC section 7).
+        "failures": failures,
+        // Tools given up on for this run: not connected, not called again.
+        "tools_broken": j.events.iter()
+            .filter(|e| e["kind"] == "tool.broken")
+            .map(|e| e["data"]["tool"].clone())
+            .collect::<Vec<_>>(),
         "busy_ms": sum("agent.turn", "ms") + sum("tool.returned", "ms"),
         // The time the models took, and so how fast they wrote: tokens a
         // second over the turns that were really asked (a turn played again

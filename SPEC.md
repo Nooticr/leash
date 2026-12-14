@@ -825,7 +825,10 @@ query for `get` and `delete`, in a JSON body for `post`, `put` and `patch`.
 The key goes in `Authorization: Bearer`, or in the header named by `header:
 "X-Api-Key"`. The key that names the call is sent as `Idempotency-Key`. An
 answer in JSON is read as the value it is; a refusal by the service (a 4xx, a
-5xx after it was tried again) is the tool's failure, with what it said.
+5xx after it was tried again) is the tool's failure, with what it said. What kind of
+failure it is is read from its status and its words; `fails 409 as ok`, in the
+tool's declaration, says that a status or some words are an answer, or another
+kind (§7, failure kinds).
 
 What goes into the path is one segment of it: a value is percent-encoded, and
 `.` or `..` is refused, since a server folds them into the path and the call
@@ -2574,6 +2577,10 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
 - An item waiting on a person is not failed: as in any loop, it waits, and a
   `parallel` loop's other items go on.
 
+`isolated as lost with kind` gives each item of `lost` a third value, the kind
+of its failure (§7, failure kinds), as text: `lost.filter((n, why, kind) =>
+kind == "auth")`. Each `item.failed` carries it as well.
+
 Without `isolated` nothing changes: the first failure ends the loop and the
 run, as above. (`compare/care` uses it: one email's failure is reported under
 "Not answered yet", the thirteen others are answered.)
@@ -2958,6 +2965,7 @@ before task     { log audit }                          // observes
 after workflow  { notify owner "Finished" }
 on event task.done { call on_task_done }               // listens to the feed
 on fail { retry 2 then ask owner "…" { retry | provide | abort } }
+on fail auth { ask owner "Reconnect {source}" { retry | abort } }   // by kind of failure (below)
 gate tool_call linkedin.* { require quota.week < 400 } // blocks
 on error    { notify owner "Failed" call alert_ops }   // this workflow ends failed
 on finalize { call archive_run }                       // this workflow ends, done, failed or stopped
@@ -2992,6 +3000,150 @@ small model does what it can and a larger one takes what it could not: the
 checks are the same for both, and a person hears only when the last has
 failed. A person's no to a call, or a shut gate, ends the task without going
 up: another agent would not get past them.
+
+### Failure kinds: `on fail` by kind
+
+A failure has a kind. A credential that lapsed, a service that is briefly
+down and a call that was written wrongly are not mended the same way, and an
+`on fail` that treats them alike retries a 401 twice and tells a person
+nothing they can use. The engine reads each failure of a tool or a model into
+one of eight kinds, and `on fail` can say what each does:
+
+```
+on fail transient { retry 3 backoff 2s }
+on fail auth      { ask owner "Reconnect {source}" { retry | abort } }
+on fail quota     { wait 1h  retry }
+on fail validation, capability { notify owner "{failed_tool}: {failure_reason}"  abort }
+on fail { retry 2  notify owner "…"  abort }          // every other failure, as before
+```
+
+**The kinds** (a closed set: any other name after `on fail` is refused):
+
+| Kind | What it is | Read from |
+|---|---|---|
+| `transient` | passing: asked again later it works | 408, 425, any 5xx; a timeout, a dropped or reset connection, "try again", "overloaded" |
+| `auth` | the credential is missing, expired or refused | 401, 403, 407; "unauthorized", "forbidden", "invalid api key", "token expired", "reconnect" |
+| `quota` | a limit is reached; there is room later, not now | 402, 429; "rate limit", "quota", "too many requests", "payment required" |
+| `validation` | the call was malformed: the same call fails the same way | 400, 409, 413, 415, 422; "invalid argument", "missing required", "bad request" |
+| `capability` | the tool cannot do this | 404, 405, 410, 501; "not supported", "not implemented", "unknown tool" |
+| `unavailable` | the tool is not connected, or its server is not there | "not connected", "disconnected", a connection refused, a host name not found |
+| `output` | the model's own result was refused: not of its type, an `ensure` that does not hold, no result in its turns | the engine, not the words of a service |
+| `other` | none of these (a gate that is shut, a person's no, a limit of the policy) | |
+
+The status is read first, then the words (a 502 that says "not connected" is
+`unavailable`); what neither places is `other`. A tool's failure is read from
+what the tool said, a model's from what its provider said, the same way
+(a model that answers 401 is `auth`, one that answers 429 `quota`).
+`output` is the only kind that is not a service's: it is the one a task's
+`ensure` produces.
+
+**A tool declares its own reading.** Where the engine's is not right for a
+tool, its declaration says so, with as many `fails` as it needs. A status or
+words (matched anywhere in what the tool said, without regard to case), then
+`as` a kind, or `as ok`:
+
+```
+tool add_note(id: Int, text: Text) -> Text once post "/notes/{id}" "Add a note."
+  fails 409 as ok                       // the note was already there: that is the answer
+  fails "plan limit" as quota           // whatever the status
+  fails 423 as transient
+```
+
+`as ok` is not a failure: what the service said (at most 300 characters,
+read as JSON when it is) is the tool's answer, to the agent and to a `call`
+step alike. A `fails` outranks the engine's reading and the first that matches
+holds.
+
+**What an `on fail` can hold.**
+
+- `on fail <kind> { ... }` is written beside the plain `on fail`, in a workflow,
+  an agent or a task, in any order; several kinds may share one
+  (`on fail transient, quota { ... }`). A kind is written once in a level.
+- In a section, in this order: `retry n` (or `retry` alone, for one), with
+  `backoff 2s` after it; `wait 1h` (or `wait` alone: as long as the service
+  asked in `Retry-After`, or a minute); then `notify`, then one `ask` or
+  `abort`. `escalate to` is the plain block's. A section need not tell
+  anyone: when its retries are spent and it says nothing more, the task
+  fails with that reason, and the run tells whoever began it as for any
+  failure.
+- `wait` and `backoff` hold the work **before each retry**. The wait before
+  retry *n* is the `wait`, plus the `backoff` doubled each time
+  (`backoff 2s` is 2s, 4s, 8s, ...; at most an hour for the backoff). Each
+  is written in the journal as it begins (`wait.started` at `<step>#retry<n>`,
+  with the kind, the retry and `ms`), so a run killed while it holds waits
+  only what is left. A hold of more than five minutes does not keep a
+  process asleep: the run is **parked**, as for a long `wait` (§6), and
+  goes on when the moment comes. `wait` and `backoff` are refused for
+  `output`: a model's result is not held back.
+- The retries of a section are those of its kind: `on fail transient { retry
+  3 }` is three more tries after transient failures, however many other
+  failures the task has had. The plain `on fail` counts the failures that no
+  section took charge of.
+
+**Which one plays.** For a failure of a kind, the levels are read nearest
+first, as always: the task's own `on fail`, its agent's, then the workflows
+around it. A level that has a section for the kind plays it. A level that has
+a plain `on fail` and no section for the kind plays the plain one, and the
+levels beyond it are not read. A level that has only sections for other kinds
+says nothing of this one, and the next is read. So a program that writes no
+section is exactly as it was, and a section in a workflow does not take a
+task's plain `on fail` from it.
+
+**A tool failure that ends the attempt, and one that does not.** A tool that
+fails is told to the agent, which goes on, as it always did. When the policy in
+force has a section for the failure's kind, it instead ends the attempt: the
+section is played, not the model. `validation` is how the model hears the
+contract: the next attempt is told what failed and, for a tool the program
+declares, what the tool takes. A model that fails (its provider answered an
+error) always ends the attempt, and has its kind.
+
+**What a message reads.** The `notify` and `ask` of an `on fail`, plain or by
+kind, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
+`crm`, or the agent's provider for a model), `failed_tool` (`crm.add_note`,
+empty for a model), `failure_status` (the HTTP status, empty if none) and
+`failure_reason` (what it said). A name the program has of its own is the
+program's. The kind is also on the journal's `task.attempt_failed`,
+`task.failed` and `tool.returned`, in `spina status` (`cost.failures` counts
+the refused attempts by kind), in the lines of `spina status`'s tree (`[auth]
+...`) and in the trace (`spina.failure.kind`). A loop that sets items aside
+can read it: `isolated as lost with kind` makes each item of `lost` a
+`(Int, Text, Text)`, (position, reason, kind), and `item.failed` carries it.
+
+**A question is one for a source.** An `ask` in a section is put once for the
+kind and the source (`fail:auth:crm`) however many tasks meet the failure: a
+credential that lapsed under three tasks of a parallel loop is one question
+to the owner, and its answer is each task's.
+
+**A tool that is not connected is not called again.** The first time a tool
+says it is not connected (kind `unavailable`), the engine gives up on it for
+the run: `tool.broken` is written, and from then on the tool is not offered to
+a model at the start of an attempt (and not on later turns, for a model whose
+tools the engine writes into the prompt), a call to it anyway (from a model
+that was offered it earlier in the same attempt, from a `call` step) is
+answered by the engine without reaching the tool (`tool.denied` with
+`broken`), and `spina status` lists it under `cost.tools_broken`. The journal
+holds it, so a resumed run and a replay keep it. A section for `unavailable`
+ends the attempt on the first of these.
+
+**The engine's own retries.** A service that answers 429, 500, 502, 503 or
+529 is asked again by the engine itself before the run hears of it (up to six
+tries of an `api` tool, four of a model, waiting `Retry-After`, or 2s, 4s,
+... , at most 20 seconds a try). That is the transport's patience and it is
+unchanged: only what is still failing after it is read as a kind, and an
+`on fail transient` with `backoff` is for the longer wait that follows it.
+One difference, for a program that writes an `on fail quota`: a service that
+asks for more than 20 seconds (`Retry-After`) is not waited for in process
+and not asked again at once; its failure, with `(retry after 3600s)` in what
+it said, goes to the program, whose `wait` holds the work as long as it
+says. For any other program the engine waits as it always did. A test, or an
+embedding, that wants no sleeping says so with `Engine::without_sleeping()`.
+
+**What is kept.** The plan is fixed before the run as ever: a section is part
+of the file and of its plan. Nothing the kinds add is decided by the clock or
+by chance except the moment a hold ends, which is written before it begins.
+A run played again from its journal calls no model and no tool: the failure
+that took place, its kind, the holds and the answers to its questions are
+read back, and `tool.broken` is read back as well.
 
 `on event` listens to what happens inside the workflow. It does not see the run
 begin or end around it (`before workflow`, `on finalize` and `on error` are for
@@ -3726,6 +3878,11 @@ model turn at a time.
    workflow above, it is `retry 2` then `abort`: three attempts, then the
    run fails with the reason, and the role it was started as is told when
    nobody else was.
+   Every refused attempt has a kind (§7, failure kinds): a failure of a tool
+   or a model is read into `transient`, `auth`, `quota`, `validation`,
+   `capability` or `unavailable`; a result that did not pass is `output`.
+   An `on fail` that names the kind says what happens; the others are as
+   they were.
 
 **How the result comes back.** A model with tool calls of its own hands
 its result in by calling `submit`, whose argument has the result's shape.
@@ -3906,7 +4063,11 @@ A `budget` credit is one model turn, paid before it is taken: even with several
 side by side, the last credit is spent only once. `time` counts the time spent
 in model turns and tool calls, not the wait for a person. A passing error from
 the service (429, 5xx, a dropped connection) is retried by the engine before it
-counts as a failed attempt, waiting as its `Retry-After` says.
+counts as a failed attempt, waiting as its `Retry-After` says, at most 20
+seconds a try. What is still failing then is a failure of a kind (`transient`
+for a 5xx or a dropped connection, `quota` for a 429), and a program with an
+`on fail` for that kind handles it: a `Retry-After` past 20 seconds is then
+the program's to wait out (§7, failure kinds).
 
 A tool that may give nothing, `tool company(...) -> Company? get
 "/companies/{country}/{number}"`, reads a 404 (or 410) as none: "there is no

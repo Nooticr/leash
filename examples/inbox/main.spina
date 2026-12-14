@@ -17,7 +17,11 @@
 //     200.00 a call, at most 500.00 a run, and the owner says yes to each;
 //   - the one text of the model's that is sent, the answer to a question, is
 //     held by its checks, and the program says so in a line `spina check`
-//     lists.
+//     lists;
+//   - a failure is read for what it is: a key that lapsed is not a model that
+//     was briefly busy. The desk's `on fail` asks the owner to reconnect for
+//     the first, and waits and tries again for the second; and a reply the
+//     shop says it already sent (a 409) is a reply sent, not a failure.
 //
 //   spina check examples/inbox     the compiler refuses a program that lets the mail through
 //   spina test  examples/inbox     the whole loop with scripted answers
@@ -30,6 +34,11 @@ agent desk {
   model: "claude-haiku-5-5"
   key: ANTHROPIC_API_KEY
   price { input: "0.10" output: "0.50" currency: USD }
+  on fail auth {
+    ask owner "The key of {source} was refused: reconnect it, then answer" { retry | abort }
+  }
+  on fail transient { retry 3 backoff 2s }
+  on fail quota { wait 10m  retry 2 }
   on fail {
     retry 2
     notify owner "A mail could not be read"
@@ -50,6 +59,7 @@ api shop {
   tool next_mail() -> Mail                              get "/mail/next"                "The oldest mail nobody has handled."
   tool orders_of(email: Text) -> Orders                 get "/customers/{email}/orders" "The orders of the customer with this address."
   tool reply(to: Text, text: Text) -> Text              once post "/mail/reply"         "Send a reply to a customer."
+    fails 409 as ok                                     // already sent: that is the answer
     require text.words <= 120 else "a reply is at most 120 words"
   tool refund(order: Text, cents: Int) -> Text          once post "/orders/{order}/refund"  "Refund an order, in cents."
     require cents > 0 && cents <= 20000 else "a refund is at most 200.00"

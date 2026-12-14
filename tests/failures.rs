@@ -1,0 +1,822 @@
+//! Failure kinds: each kind of failure is read from what a tool or a model
+//! said, and an `on fail <kind>` of its own says what happens (SPEC section
+//! 7, "Failure kinds"). Tools are an `api` answered by a stand-in HTTP
+//! server, the model is one scripted behind an OpenAI-shaped endpoint, and
+//! time is said, not spent.
+
+use serde_json::{json, Value};
+use spina::{Engine, Outcome, Program};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::{Arc, Mutex};
+
+fn scratch(name: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("spina-failures-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name).to_string_lossy().to_string();
+    let _ = std::fs::remove_file(&p);
+    p
+}
+
+/// What the stand-in service answers: a status, a body, headers.
+type Answer = (u16, String, Vec<(String, String)>);
+
+fn said(status: u16, body: &str) -> Answer {
+    (status, body.to_string(), vec![])
+}
+
+fn said_with(status: u16, body: &str, header: (&str, &str)) -> Answer {
+    (
+        status,
+        body.to_string(),
+        vec![(header.0.to_string(), header.1.to_string())],
+    )
+}
+
+/// A stand-in HTTP service. `answer(n, request line)` gives the answer to the
+/// n-th request (from 0); every request line is kept.
+fn service(
+    answer: impl Fn(usize, &str) -> Answer + Send + 'static,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let seen = Arc::new(Mutex::new(vec![]));
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().flatten().enumerate() {
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            let line = first.trim().to_string();
+            sink.lock().unwrap().push(line.clone());
+            let (status, text, headers) = answer(i, &line);
+            let mut out = &stream;
+            let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+            let _ = write!(
+                out,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    (url, seen)
+}
+
+fn call(tool: &str, args: Value) -> Value {
+    json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
+        {"id": "c", "type": "function", "function": {"name": tool, "arguments": args.to_string()}}]}}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+}
+
+fn submit(note: &str) -> Value {
+    submit_as("note", note)
+}
+
+fn submit_as(name: &str, value: &str) -> Value {
+    call("submit", json!({ name: value }))
+}
+
+fn refuse(code: u64) -> Value {
+    json!({"refuse": code})
+}
+
+/// A model that gives the n-th reply to the n-th request (the last again).
+fn model(replies: Vec<Value>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+    let seen = Arc::new(Mutex::new(vec![]));
+    let sink = seen.clone();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().flatten().enumerate() {
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+            }
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).unwrap();
+            sink.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
+            let reply = &replies[i.min(replies.len() - 1)];
+            let status = match reply["refuse"].as_u64() {
+                Some(code) => format!("{code} No"),
+                None => "200 OK".to_string(),
+            };
+            let text = reply.to_string();
+            let mut out = &stream;
+            let _ = write!(
+                out,
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    (url, seen)
+}
+
+struct Played {
+    outcome: Outcome,
+    events: Vec<Value>,
+    journal: String,
+}
+
+impl Played {
+    fn tool_hits(&self) -> usize {
+        self.kinds("tool.called").len()
+    }
+}
+
+impl Played {
+    fn kinds(&self, kind: &str) -> Vec<&Value> {
+        self.events.iter().filter(|e| e["kind"] == kind).collect()
+    }
+    fn failed_kinds(&self) -> Vec<String> {
+        self.kinds("task.attempt_failed")
+            .iter()
+            .map(|e| e["data"]["kind"].as_str().unwrap_or("?").to_string())
+            .collect()
+    }
+    fn done(&self) -> bool {
+        matches!(self.outcome, Outcome::Done(_))
+    }
+}
+
+fn events_of(journal: &str) -> Vec<Value> {
+    std::fs::read_to_string(journal)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// The program, played on the live host with the clock said and not spent.
+fn play(src: &str, name: &str) -> Played {
+    let p = Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")));
+    let journal = scratch(name);
+    let r = Engine::live(&p)
+        .without_sleeping()
+        .journal(&journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    Played {
+        outcome: r.outcome,
+        events: events_of(&journal),
+        journal,
+    }
+}
+
+/// One workflow with one task that has the tool `add`, a model, a service.
+fn program(model: &str, crm: &str, tool_extra: &str, policy: &str) -> String {
+    format!(
+        r#"
+agent small {{ provider: openai url: "{model}" model: "tiny" max_turns: 4 }}
+api crm {{
+  url: "{crm}"
+  tool add(id: Int) -> Text get "/c/{{id}}" "Find a contact." {tool_extra}
+}}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+{policy}
+  task t -> note: Text {{ goal: "g" tools: [add] ensure note.exists }}
+  return note
+}}"#
+    )
+}
+
+
+/// The same run on the same journal: answered questions and time that went by.
+fn again(src: &str, journal: &str, skew_ms: u64) -> Played {
+    let p = Program::parse(src).unwrap();
+    let r = Engine::live(&p)
+        .without_sleeping()
+        .skewed(skew_ms)
+        .journal(journal)
+        .run(None, &json!({}), &json!({}), "owner")
+        .unwrap();
+    Played {
+        outcome: r.outcome,
+        events: events_of(journal),
+        journal: journal.to_string(),
+    }
+}
+
+fn adds(n: usize, last: Value) -> Vec<Value> {
+    let mut v: Vec<Value> = (0..n).map(|_| call("add", json!({"id": 1}))).collect();
+    v.push(last);
+    v
+}
+
+const PLAIN: &str = "  on fail { retry 0 notify owner \"gave up\" abort }";
+
+// ------------------------------------------------------------- transient
+
+#[test]
+fn a_transient_failure_is_retried_with_a_doubled_backoff_and_no_real_sleeping() {
+    // The service is down for the engine's own six tries at every call, for
+    // three calls; then it answers.
+    let (crm, _) = service(|n, _| if n < 18 { said(503, "down") } else { said(200, "\"found\"") });
+    let (m, _) = model(adds(3, call("add", json!({"id": 1}))).into_iter().chain([submit("ok")]).collect());
+    let policy = format!("  on fail transient {{ retry 3 backoff 2s }}\n{PLAIN}");
+    let src = program(&m, &crm, "", &policy);
+    let began = std::time::Instant::now();
+    let r = play(&src, "transient.jsonl");
+    assert!(began.elapsed().as_secs() < 5, "slept for real");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["transient", "transient", "transient"]);
+    let holds: Vec<u64> = r
+        .kinds("wait.started")
+        .iter()
+        .map(|e| e["data"]["ms"].as_u64().unwrap())
+        .collect();
+    assert_eq!(holds, [2000, 4000, 8000]);
+    // Held before each retry, and not parked: a few seconds are kept in process.
+    assert!(r.kinds("wait.started").iter().all(|e| e["data"]["parked"] == false));
+}
+
+#[test]
+fn a_kind_with_no_section_is_not_taken_from_the_plain_policy_and_a_plain_one_counts_the_rest() {
+    // Two transient failures (a section of their own), then a model failure
+    // of another kind: the plain `retry 1` is still whole.
+    let (crm, _) = service(|n, _| if n < 12 { said(503, "down") } else { said(200, "\"found\"") });
+    let (m, _) = model(vec![
+        call("add", json!({"id": 1})),
+        call("add", json!({"id": 1})),
+        call("add", json!({"id": 1})),
+        submit(""),
+        submit("fine"),
+    ]);
+    let policy = "  on fail transient { retry 2 }\n  on fail { retry 1 notify owner \"gave up\" abort }";
+    let src = program(&m, &crm, "", policy);
+    let r = play(&src, "counts.jsonl");
+    assert!(r.done(), "{:?} {:?}", r.outcome, r.failed_kinds());
+    assert_eq!(r.failed_kinds(), ["transient", "transient", "output"]);
+}
+
+// ------------------------------------------------------------------ auth
+
+#[test]
+fn an_auth_failure_asks_a_person_to_reconnect_once_and_goes_on_when_they_say_so() {
+    let (crm, hits) = service(|n, _| if n < 1 { said(401, "expired") } else { said(200, "\"found\"") });
+    let (m, _) = model(vec![call("add", json!({"id": 1})), call("add", json!({"id": 1})), submit("ok")]);
+    let policy = "  on fail auth { ask owner \"Reconnect {source} ({failure}, {failure_status})\" { retry | abort } }\n  on fail { retry 0 notify owner \"x\" abort }";
+    let src = program(&m, &crm, "", policy);
+    let r = play(&src, "auth.jsonl");
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["auth"]);
+    // No retry of a 401: the engine does not try it again by itself, and
+    // the section has no `retry`.
+    assert_eq!(hits.lock().unwrap().len(), 1);
+    let status = spina::status(&r.journal).unwrap();
+    let asked = &status["pending"][0];
+    assert_eq!(asked["message"], "Reconnect crm (auth, 401)");
+    assert_eq!(asked["context"]["kind"], "auth");
+    spina::answer(&r.journal, asked["id"].as_str().unwrap(), "retry", None, "owner").unwrap();
+    let r = again(&src, &r.journal, 0);
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(hits.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn an_auth_question_is_one_for_a_source_however_many_items_meet_it() {
+    let (crm, _) = service(|_, _| said(403, "forbidden"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{m}" model: "tiny" max_turns: 4 }}
+api crm {{ url: "{crm}" tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail auth {{ ask owner "Reconnect {{source}}" {{ retry | abort }} }}
+  let all = for n in [1, 2, 3] parallel 3 {{
+    task t -> note: Text {{ goal: "g" tools: [add] ensure note.exists }}
+    yield note
+  }}
+  return "x"
+}}"#
+    );
+    let r = play(&src, "auth-once.jsonl");
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(r.kinds("ask.waiting").len(), 1, "one question, not one a task");
+    let status = spina::status(&r.journal).unwrap();
+    assert_eq!(status["pending"].as_array().unwrap().len(), 1);
+    // The one answer is every item's.
+    spina::answer(&r.journal, status["pending"][0]["id"].as_str().unwrap(), "abort", None, "owner").unwrap();
+    let r = again(&src, &r.journal, 0);
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+}
+
+// ----------------------------------------------------------------- quota
+
+#[test]
+fn a_quota_failure_with_a_long_wait_parks_the_run_and_goes_on_later() {
+    // 429 with a Retry-After of an hour: the engine does not wait it out.
+    let (crm, hits) = service(|n, _| {
+        if n < 1 {
+            said_with(429, "slow down", ("retry-after", "3600"))
+        } else {
+            said(200, "\"found\"")
+        }
+    });
+    let (m, _) = model(vec![call("add", json!({"id": 1})), call("add", json!({"id": 1})), submit("ok")]);
+    let policy = format!("  on fail quota {{ wait 1h retry }}\n{PLAIN}");
+    let src = program(&m, &crm, "", &policy);
+    let r = play(&src, "quota.jsonl");
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["quota"]);
+    // Not waited for in process: one request, then the hold on record.
+    assert_eq!(hits.lock().unwrap().len(), 1);
+    let hold = &r.kinds("wait.started")[0]["data"];
+    assert_eq!(hold["ms"], 3_600_000);
+    assert_eq!(hold["parked"], true);
+    assert!(spina::status(&r.journal).unwrap()["wakes_at"].is_u64());
+    // An hour later it goes on, with no sleeping.
+    let r = again(&src, &r.journal, 3_700_000);
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(hits.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn without_a_quota_section_a_long_retry_after_is_waited_for_as_it_always_was() {
+    // The engine's own wait (at most 20 seconds, said and not spent here).
+    let (crm, hits) = service(|n, _| {
+        if n < 1 {
+            said_with(429, "slow down", ("retry-after", "3600"))
+        } else {
+            said(200, "\"found\"")
+        }
+    });
+    let (m, _) = model(vec![call("add", json!({"id": 1})), submit("ok")]);
+    let src = program(&m, &crm, "", PLAIN);
+    let r = play(&src, "quota-plain.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(hits.lock().unwrap().len(), 2);
+    assert!(r.failed_kinds().is_empty());
+}
+
+// ------------------------------------------------------------ validation
+
+#[test]
+fn a_validation_failure_tells_the_next_attempt_what_the_tool_takes() {
+    let (crm, _) = service(|n, _| if n < 1 { said(422, "bad id") } else { said(200, "\"found\"") });
+    let (m, seen) = model(vec![call("add", json!({"id": 1})), call("add", json!({"id": 1})), submit("ok")]);
+    let policy = format!("  on fail validation {{ retry 1 }}\n{PLAIN}");
+    let src = program(&m, &crm, "", &policy);
+    let r = play(&src, "validation.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["validation"]);
+    // The refusal the second attempt was told names the contract.
+    let told = seen.lock().unwrap()[1].to_string();
+    assert!(told.contains("must fit what the tool takes"), "{told}");
+    assert!(told.contains("id"), "{told}");
+}
+
+// ------------------------------------------------------------ capability
+
+#[test]
+fn a_capability_failure_is_not_retried_and_is_reported() {
+    let (crm, hits) = service(|_, _| said(404, "no such route"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let policy = "  on fail capability { notify owner \"{failed_tool} cannot do this ({failure_status})\" abort }\n  on fail { retry 2 notify owner \"x\" abort }";
+    let src = program(&m, &crm, "", policy);
+    let r = play(&src, "capability.jsonl");
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["capability"]);
+    assert_eq!(hits.lock().unwrap().len(), 1);
+    let told: Vec<String> = r
+        .kinds("notify.sent")
+        .iter()
+        .map(|e| e["data"]["message"].as_str().unwrap().to_string())
+        .collect();
+    assert!(told.iter().any(|m| m == "crm.add cannot do this (404)"), "{told:?}");
+    assert_eq!(r.kinds("task.failed")[0]["data"]["kind"], "capability");
+}
+
+// ----------------------------------------------- unavailable, the breaker
+
+#[test]
+fn a_tool_that_is_not_connected_is_not_called_again_in_the_run_nor_offered() {
+    let (crm, hits) = service(|_, _| said(424, "the account is not connected"));
+    // Task one calls the tool and is told; task two is not offered it.
+    let (m, seen) = model(vec![call("add", json!({"id": 1})), submit_as("a", "one"), submit("two")]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{m}" model: "tiny" max_turns: 4 }}
+api crm {{ url: "{crm}" tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+{PLAIN}
+  task one -> a: Text {{ goal: "g" tools: [add] ensure a.exists }}
+  task two -> note: Text {{ goal: "g {{a}}" tools: [add] ensure note.exists }}
+  return note
+}}"#
+    );
+    let r = play(&src, "breaker.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(hits.lock().unwrap().len(), 1, "called once in the whole run");
+    let broken = r.kinds("tool.broken");
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0]["data"]["tool"], "crm.add");
+    assert_eq!(r.kinds("tool.returned")[0]["data"]["kind"], "unavailable");
+    // The last request (task two's first turn) offers `submit` and `calc`, not `add`.
+    let last = seen.lock().unwrap().last().unwrap().clone();
+    let names: Vec<String> = last["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!names.contains(&"add".to_string()), "{names:?}");
+    assert!(names.contains(&"submit".to_string()), "{names:?}");
+    // And it is in the status.
+    assert_eq!(spina::status(&r.journal).unwrap()["cost"]["tools_broken"], json!(["crm.add"]));
+}
+
+#[test]
+fn a_broken_tool_called_anyway_is_answered_by_the_engine_and_is_not_reached() {
+    let (crm, hits) = service(|_, _| said(424, "not connected"));
+    // The model asks for the tool again in the same attempt.
+    let (m, _) = model(vec![call("add", json!({"id": 1})), call("add", json!({"id": 2})), submit("ok")]);
+    let src = program(&m, &crm, "", PLAIN);
+    let r = play(&src, "breaker-again.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(hits.lock().unwrap().len(), 1);
+    let denied = r.kinds("tool.denied");
+    assert_eq!(denied.len(), 1);
+    assert_eq!(denied[0]["data"]["broken"], true);
+}
+
+#[test]
+fn the_breaker_is_kept_in_the_journal_so_a_resumed_run_does_not_call_the_tool() {
+    let (crm, hits) = service(|_, _| said(424, "not connected"));
+    let (m, _) = model(vec![call("add", json!({"id": 1})), submit("")]);
+    // Out of attempts once, asked what to do; the person says retry.
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{m}" model: "tiny" max_turns: 4 }}
+api crm {{ url: "{crm}" tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail {{ retry 0 notify owner "x" ask owner "help" {{ retry | abort }} }}
+  task t -> note: Text {{ goal: "g" tools: [add] ensure note.exists }}
+  return note
+}}"#
+    );
+    let r = play(&src, "breaker-resume.jsonl");
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(hits.lock().unwrap().len(), 1);
+    spina::answer(&r.journal, "1.1", "retry", None, "owner").unwrap();
+    let r = again(&src, &r.journal, 0);
+    // The second attempt did not offer the tool: no new call.
+    assert_eq!(hits.lock().unwrap().len(), 1);
+    assert_eq!(r.kinds("tool.broken").len(), 1);
+}
+
+// ---------------------------------------------------------------- output
+
+#[test]
+fn a_result_an_ensure_refused_is_an_output_failure_and_has_its_own_section() {
+    let (crm, _) = service(|_, _| said(200, "\"x\""));
+    let (m, _) = model(vec![submit(""), submit(""), submit("fine")]);
+    let policy = "  on fail output { retry 2 }\n  on fail { retry 0 notify owner \"x\" abort }";
+    let src = program(&m, &crm, "", policy);
+    let r = play(&src, "output.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["output", "output"]);
+}
+
+// ------------------------------------------------------------ the model
+
+#[test]
+fn a_model_that_answers_429_or_401_is_classed_like_a_tool() {
+    let (crm, _) = service(|_, _| said(200, "\"x\""));
+    let (m, _) = model(vec![refuse(401)]);
+    let policy = "  on fail auth { notify owner \"{source} said {failure}\" abort }\n  on fail { retry 2 notify owner \"x\" abort }";
+    let src = program(&m, &crm, "", policy);
+    let r = play(&src, "model-auth.jsonl");
+    assert!(matches!(r.outcome, Outcome::Failed(_)));
+    assert_eq!(r.failed_kinds(), ["auth"]);
+    assert!(r
+        .kinds("notify.sent")
+        .iter()
+        .any(|e| e["data"]["message"] == "openai said auth"));
+}
+
+// ------------------------------------------------- the tool's own mapping
+
+#[test]
+fn a_tool_can_take_a_409_for_an_answer() {
+    let (crm, _) = service(|_, _| said(409, "{\"already\": \"done\"}"));
+    let (m, _) = model(vec![call("add", json!({"id": 1})), submit("ok")]);
+    let src = program(&m, &crm, "fails 409 as ok", PLAIN);
+    let r = play(&src, "override-ok.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    assert!(r.failed_kinds().is_empty());
+    let returned = r.kinds("tool.returned")[0];
+    assert_eq!(returned["data"]["ok"], true);
+    assert!(returned["data"]["result"].as_str().unwrap().contains("already"));
+}
+
+#[test]
+fn a_tool_can_say_which_kind_a_status_or_some_words_are() {
+    // 409 is a validation failure by default; here it is a quota one, and a
+    // 200 is never read as failing.
+    let (crm, _) = service(|_, _| said(409, "limit hit for today"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = program(&m, &crm, "fails 409 as quota", "  on fail quota { notify owner \"{failure}\" abort }\n  on fail { retry 2 notify owner \"x\" abort }");
+    let r = play(&src, "override-kind.jsonl");
+    assert_eq!(r.failed_kinds(), ["quota"]);
+    // By the words it says, whatever the status.
+    let (crm, _) = service(|_, _| said(400, "plan limit hit"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = program(&m, &crm, "fails \"limit hit\" as quota", "  on fail quota { notify owner \"{failure}\" abort }\n  on fail { retry 2 notify owner \"x\" abort }");
+    let r = play(&src, "override-words.jsonl");
+    assert_eq!(r.failed_kinds(), ["quota"]);
+    // Without it, the same 409 is a validation failure.
+    let (crm, _) = service(|_, _| said(409, "limit hit for today"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = program(&m, &crm, "", "  on fail quota { notify owner \"q\" abort }\n  on fail { retry 0 notify owner \"x\" abort }");
+    let r = play(&src, "override-none.jsonl");
+    // No section for validation: the agent was told and went on, so it is not a failure of the attempt.
+    assert!(r.failed_kinds().iter().all(|k| k != "quota"));
+}
+
+// ------------------------------------------------------------ precedence
+
+const THREE: &str = r#"
+agent small { provider: openai url: "MODEL" model: "tiny" max_turns: 4 AGENT }
+api crm { url: "CRM" tool add(id: Int) -> Text get "/c/{id}" "Find." }
+use roles { owner }
+workflow main() -> Text {
+  agent: small
+WORKFLOW
+  task t -> note: Text { goal: "g" tools: [add] ensure note.exists TASK }
+  return note
+}"#;
+
+fn three(m: &str, crm: &str, agent: &str, workflow: &str, task: &str) -> String {
+    THREE
+        .replace("MODEL", m)
+        .replace("CRM", crm)
+        .replace("AGENT", agent)
+        .replace("WORKFLOW", workflow)
+        .replace("TASK", task)
+}
+
+fn holds_of(r: &Played) -> Vec<u64> {
+    r.kinds("wait.started").iter().map(|e| e["data"]["ms"].as_u64().unwrap()).collect()
+}
+
+#[test]
+fn the_task_then_the_agent_then_the_workflow_says_what_a_kind_of_failure_does() {
+    let down = || service(|_, _| said(503, "down"));
+    let model_of = |n| model(adds(n, submit("ok"))).0;
+    // The task's own section wins over the agent's and the workflow's.
+    let (crm, _) = down();
+    let src = three(
+        &model_of(5),
+        &crm,
+        "on fail transient { retry 1 backoff 3s }",
+        "  on fail transient { retry 2 backoff 5s }\n  on fail { retry 0 notify owner \"x\" abort }",
+        "on fail transient { retry 1 backoff 1s }",
+    );
+    let r = play(&src, "prec-task.jsonl");
+    assert_eq!(holds_of(&r), [1000]);
+    // No task section: the agent's.
+    let (crm, _) = down();
+    let src = three(
+        &model_of(5),
+        &crm,
+        "on fail transient { retry 1 backoff 3s }",
+        "  on fail transient { retry 2 backoff 5s }\n  on fail { retry 0 notify owner \"x\" abort }",
+        "",
+    );
+    let r = play(&src, "prec-agent.jsonl");
+    assert_eq!(holds_of(&r), [3000]);
+    // Neither: the workflow's.
+    let (crm, _) = down();
+    let src = three(
+        &model_of(5),
+        &crm,
+        "",
+        "  on fail transient { retry 2 backoff 5s }\n  on fail { retry 0 notify owner \"x\" abort }",
+        "",
+    );
+    let r = play(&src, "prec-workflow.jsonl");
+    assert_eq!(holds_of(&r), [5000, 10000]);
+}
+
+#[test]
+fn a_plain_on_fail_nearer_than_a_section_takes_the_failure() {
+    // The task has a plain `on fail`, the workflow a section for transient:
+    // the nearer level says something about every failure, so the section
+    // is not read, and a failing tool is told to the agent as it always was.
+    let (crm, _) = service(|_, _| said(503, "down"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = three(
+        &m,
+        &crm,
+        "",
+        "  on fail transient { retry 3 backoff 5s }\n  on fail { retry 0 notify owner \"x\" abort }",
+        "on fail { retry 1 notify owner \"near\" abort }",
+    );
+    let r = play(&src, "prec-plain-near.jsonl");
+    assert!(holds_of(&r).is_empty());
+    assert!(r.failed_kinds().iter().all(|k| k != "transient"), "{:?}", r.failed_kinds());
+    assert!(r.kinds("notify.sent").iter().any(|e| e["data"]["message"] == "near"));
+}
+
+#[test]
+fn a_level_with_only_sections_says_nothing_of_the_rest_and_the_next_level_does() {
+    let (crm, _) = service(|_, _| said(200, "\"x\""));
+    let (m, _) = model(vec![submit(""), submit(""), submit("")]);
+    let src = three(
+        &m,
+        &crm,
+        "",
+        "  on fail { retry 1 notify owner \"far\" abort }",
+        "on fail auth { notify owner \"a\" abort }",
+    );
+    let r = play(&src, "prec-sections-only.jsonl");
+    assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
+    assert_eq!(r.failed_kinds(), ["output", "output"]);
+    assert!(r.kinds("notify.sent").iter().any(|e| e["data"]["message"] == "far"));
+}
+
+// ---------------------------------------------------------------- replay
+
+#[test]
+fn a_finished_run_played_again_calls_no_model_and_no_tool() {
+    let (crm, hits) = service(|n, _| if n < 12 { said(503, "down") } else { said(200, "\"found\"") });
+    let (m, seen) = model(adds(2, call("add", json!({"id": 1}))).into_iter().chain([submit("ok")]).collect());
+    let policy = format!("  on fail transient {{ retry 3 backoff 2s }}\n{PLAIN}");
+    let src = program(&m, &crm, "", &policy);
+    let r = play(&src, "replay.jsonl");
+    assert!(r.done(), "{:?}", r.outcome);
+    let (tools, models, events) = (hits.lock().unwrap().len(), seen.lock().unwrap().len(), r.events.len());
+    let r2 = again(&src, &r.journal, 0);
+    assert!(r2.done());
+    assert_eq!(hits.lock().unwrap().len(), tools);
+    assert_eq!(seen.lock().unwrap().len(), models);
+    assert_eq!(r2.events.len(), events, "nothing is written twice");
+}
+
+#[test]
+fn a_run_cut_while_it_holds_goes_on_where_it_was_and_waits_only_what_is_left() {
+    let (crm, hits) = service(|n, _| if n < 6 { said(503, "down") } else { said(200, "\"found\"") });
+    let (m, _) = model(adds(1, submit("ok")));
+    let policy = format!("  on fail transient {{ retry 1 backoff 1h }}\n{PLAIN}");
+    let src = program(&m, &crm, "", &policy);
+    let r = play(&src, "cut.jsonl");
+    // An hour: parked, the moment on record.
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    let until = r.kinds("wait.started")[0]["data"]["until"].as_u64().unwrap();
+    // Looked at again at once: still waiting, nothing is written again, nothing called.
+    let before = hits.lock().unwrap().len();
+    let r = again(&src, &r.journal, 1_800_000);
+    assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
+    assert_eq!(r.kinds("wait.started").len(), 1);
+    assert_eq!(r.kinds("wait.started")[0]["data"]["until"].as_u64().unwrap(), until);
+    assert_eq!(hits.lock().unwrap().len(), before);
+    // After the rest of it, it goes on.
+    let r = again(&src, &r.journal, 3_700_000);
+    assert!(r.done(), "{:?}", r.outcome);
+}
+
+// --------------------------------------------------- status, trace, items
+
+#[test]
+fn the_kind_is_in_status_the_journal_lines_and_the_trace() {
+    let (crm, _) = service(|_, _| said(404, "nope"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = program(&m, &crm, "", "  on fail capability { notify owner \"c\" abort }\n  on fail { retry 0 notify owner \"x\" abort }");
+    let r = play(&src, "shown.jsonl");
+    let status = spina::status(&r.journal).unwrap();
+    assert_eq!(status["cost"]["failures"], json!({"capability": 1}));
+    let line = r
+        .events
+        .iter()
+        .find(|e| e["kind"] == "task.attempt_failed")
+        .map(spina::journal::fmt_event)
+        .unwrap();
+    assert!(line.contains("capability"), "{line}");
+    let trace = spina::trace::otlp(&r.events, "t").unwrap().to_string();
+    assert!(trace.contains("spina.failure.kind"), "{trace}");
+}
+
+#[test]
+fn an_isolated_item_can_be_read_with_the_kind_of_its_failure() {
+    let (crm, _) = service(|_, _| said(404, "nope"));
+    let (m, _) = model(vec![call("add", json!({"id": 1}))]);
+    let src = format!(
+        r#"
+agent small {{ provider: openai url: "{m}" model: "tiny" max_turns: 4 }}
+api crm {{ url: "{crm}" tool add(id: Int) -> Text get "/c/{{id}}" "Find." }}
+use roles {{ owner }}
+workflow main() -> Text {{
+  agent: small
+  on fail capability {{ notify owner "c" abort }}
+  on fail {{ retry 0 notify owner "x" abort }}
+  let done = for n in [1, 2] isolated as lost with kind {{
+    task t -> note: Text {{ goal: "g" tools: [add] ensure note.exists }}
+    yield note
+  }}
+  return lost.map((n, why, kind) => "{{n}} {{kind}}").join(",")
+}}"#
+    );
+    let r = play(&src, "isolated.jsonl");
+    match &r.outcome {
+        Outcome::Done(v) => assert_eq!(v, "1 capability,2 capability"),
+        o => panic!("{o:?}"),
+    }
+    assert!(r.kinds("item.failed").iter().all(|e| e["data"]["kind"] == "capability"));
+}
+
+// --------------------------------------------------------------- refusals
+
+fn refused(policy: &str, tool_extra: &str, why: &str) {
+    let src = program("http://m.invalid", "http://crm.invalid", tool_extra, policy);
+    match Program::parse(&src) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}\n{src}"),
+        Err(errs) => assert!(
+            errs.iter().any(|e| e.contains(why)),
+            "wanted `{why}` in:\n{}",
+            errs.join("\n")
+        ),
+    }
+}
+
+#[test]
+fn what_is_written_wrongly_about_kinds_is_refused_in_words() {
+    refused("  on fail flaky { retry 1 }", "", "is not a kind of failure");
+    refused("  on fail transient { retry 1 }\n  on fail transient { retry 2 }", "", "two `on fail transient`");
+    refused("  on fail transient, transient { retry 1 }", "", "names `transient` twice");
+    refused("  on fail transient { retry 1 escalate to small }", "", "`escalate to` belongs in the plain");
+    refused("  on fail { retry 1 wait 1h notify owner \"x\" abort }", "", "belong in an `on fail` for a kind");
+    refused("  on fail transient { backoff 2s notify owner \"x\" }", "", "hold the work before a `retry`");
+    refused("  on fail transient { }", "", "says nothing");
+    refused("  on fail output { retry 1 wait 1h }", "", "not held back");
+    refused("  on fail transient { notify owner \"x\" retry 1 }", "", "out of place");
+    refused("  on fail transient { retry 1 backoff 500ms }", "", "duration of a second or more");
+    refused("  on fail transient { retry 1 notify nobody \"x\" }", "", "nobody");
+    refused(PLAIN, "fails 99 as ok", "HTTP status");
+    refused(PLAIN, "fails 409 as sleepy", "one of the kinds of failure");
+}
+
+#[test]
+fn sections_in_any_order_and_a_name_the_program_has_taken_are_accepted() {
+    // The plain block after the sections, several kinds in one, and a
+    // program name that the failure's own would have been.
+    let src = program(
+        "http://m.invalid",
+        "http://crm.invalid",
+        "fails 409 as ok fails \"slow\" as quota",
+        "  on fail transient, quota { retry 2 backoff 1s }\n  on fail auth { ask owner \"Reconnect {source}\" { retry | abort } }\n  on fail { retry 1 notify owner \"{failure} {failed_tool} {failure_status} {failure_reason}\" abort }",
+    );
+    Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let src = src.replace("workflow main() -> Text {", "workflow main(source: Text = \"mine\") -> Text {");
+    Program::parse(&src).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}
+
+#[test]
+fn a_message_that_reads_a_name_that_is_not_there_is_still_refused() {
+    refused(
+        "  on fail auth { ask owner \"Reconnect {nothing_like_it}\" { retry | abort } }",
+        "",
+        "nothing_like_it",
+    );
+}
+
+#[test]
+fn spina_explain_says_the_sections() {
+    let src = program(
+        "http://m.invalid",
+        "http://crm.invalid",
+        "",
+        "  on fail transient { retry 3 backoff 2s }\n  on fail { retry 1 notify owner \"x\" abort }",
+    );
+    let p = Program::parse(&src).unwrap();
+    let said = spina::unsaid::unsaid(&p.file).join("\n");
+    assert!(said.contains("a transient failure: 3 retries with a backoff of 2s"), "{said}");
+}
