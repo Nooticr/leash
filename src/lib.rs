@@ -8,6 +8,7 @@
 pub mod analyze;
 pub mod ast;
 pub mod audit;
+pub mod autonomy;
 pub mod board;
 pub mod keep;
 pub mod keep_admin;
@@ -710,6 +711,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
             }
             merged.team = f.team;
         }
+        merged.autonomy_rules.extend(f.autonomy_rules);
         merged.policy_gates.extend(f.policy_gates);
         merged.policy_gate_lines.extend(f.policy_gate_lines);
         merged.workflows.extend(f.workflows);

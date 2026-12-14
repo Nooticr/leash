@@ -368,6 +368,49 @@ fn plan_order(addr: &str) -> Vec<u64> {
         .collect()
 }
 
+/// `rule refunds set auto as owner when cents <= 5000`, carried out on the
+/// test's board as a person would from the command line.
+fn set_rule(
+    file: &File,
+    test: &TestDecl,
+    board: &dyn crate::board::Board,
+    step: &TestStep,
+) -> Result<(), String> {
+    let TestStep::RuleSet {
+        rule,
+        level,
+        role,
+        when,
+        ..
+    } = step
+    else {
+        return Ok(());
+    };
+    let r = crate::autonomy::rule(file, rule)?;
+    let role = role.clone().unwrap_or_else(|| {
+        r.bounds
+            .first()
+            .map(|b| b.role.clone())
+            .or_else(|| {
+                r.arms.iter().find_map(|a| match &a.level {
+                    crate::ast::Level::Ask(w) => Some(w.clone()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| test.role.clone())
+    });
+    let said = match level {
+        Some(l) => format!("rule {rule} set {l}"),
+        None => format!("rule {rule} reset"),
+    };
+    match level {
+        Some(l) => crate::autonomy::set(file, board, rule, l, when.as_deref(), &role, "", "test"),
+        None => crate::autonomy::reset(file, board, rule, &role, "", "test"),
+    }
+    .map(|_| ())
+    .map_err(|m| format!("{said}: {m}"))
+}
+
 pub(crate) fn step_name(path: &str) -> &str {
     let last = path.rsplit('/').next().unwrap_or(path);
     last.split('[').next().unwrap_or(last)
@@ -432,6 +475,25 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             }
         }
     }
+    // What a person set of the policy's rules before the run: the lines
+    // written before any answer, `later`, signal or cancel.
+    let mut used = vec![false; test.steps.len()];
+    for (i, s) in test.steps.iter().enumerate() {
+        match s {
+            TestStep::RuleSet { .. } => {
+                used[i] = true;
+                if let Err(m) = set_rule(file, test, &*board, s) {
+                    fail(&mut report, m);
+                }
+            }
+            TestStep::Answer(..)
+            | TestStep::Always(..)
+            | TestStep::Later(_)
+            | TestStep::Signal(..)
+            | TestStep::Cancel(..) => break,
+            _ => {}
+        }
+    }
     let begun: Arc<Mutex<Vec<String>>> = Arc::default();
     if !report.failures.is_empty() {
         return report;
@@ -445,7 +507,6 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     let mut called = vec![];
     let mut skew = 0u64;
     let mut unscripted: Vec<String> = vec![];
-    let mut used = vec![false; test.steps.len()];
     let stopper = crate::host::Stopper::new();
     // Signals the test sends, and what its watchers have seen, last as long
     // as the test: each walk of the run is a look at the same inbox.
@@ -560,6 +621,56 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                         Err(m) => fail(&mut report, format!("signal `{name}`: {m}")),
                     }
                 }
+                // A person changes a rule while the run waits.
+                TestStep::RuleSet { .. } => {
+                    used[i] = true;
+                    moved = true;
+                    if let Err(m) = set_rule(file, test, &*board, step) {
+                        fail(&mut report, m);
+                    }
+                }
+                TestStep::Always(name, choice, when, _) => {
+                    let open = pending.iter().find(|ask| {
+                        step_name(ask["path"].as_str().unwrap_or("")) == name
+                            && ask["data"]["context"]["rule"].is_string()
+                            && !given
+                                .contains(&ask["data"]["id"].as_str().unwrap_or("").to_string())
+                    });
+                    let Some(ask) = open else { continue };
+                    let d = &ask["data"];
+                    let id = d["id"].as_str().unwrap_or("").to_string();
+                    used[i] = true;
+                    moved = true;
+                    let role = d["roles"][0].as_str().unwrap_or("").to_string();
+                    let ctx = &d["context"];
+                    let said = format!("answer {name} with {choice} always");
+                    let change = crate::autonomy::always(
+                        file,
+                        ctx["rule"].as_str().unwrap_or(""),
+                        ctx["tool"].as_str().unwrap_or(""),
+                        &ctx["args"],
+                        choice == "approve",
+                        when.as_deref(),
+                        &role,
+                    );
+                    match change {
+                        Ok(mut c) => {
+                            c.reason = format!("{choice} always, answering {id}");
+                            c.via = "test".into();
+                            match crate::autonomy::record(&*board, &c, crate::inbox::now_ms() + skew) {
+                                Ok(done) => {
+                                    let value = json!({"always": true, "rule": c.rule, "version": done["version"], "to": done["to"]});
+                                    if let Err(m) = journal.record_answer(&id, choice, Some(value), &role) {
+                                        fail(&mut report, format!("{said}: {m}"));
+                                    }
+                                }
+                                Err(m) => fail(&mut report, format!("{said}: {m}")),
+                            }
+                        }
+                        Err(m) => fail(&mut report, format!("{said}: {m}")),
+                    }
+                    given.push(id);
+                }
                 TestStep::Answer(name, choice, value) => {
                     let open = pending.iter().find(|ask| {
                         step_name(ask["path"].as_str().unwrap_or("")) == name
@@ -648,6 +759,16 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             _ => {}
         }
         drop(played);
+        if let (TestStep::Always(name, choice, _, _), false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`answer {name} with {choice} always` was never asked for by a rule"
+            ));
+        }
+        if let (TestStep::RuleSet { rule, .. }, false) = (s, used[i]) {
+            report.failures.push(format!(
+                "`rule {rule} ...` was never reached: a test changes a rule before the run, or while it waits, and this one was {state} first"
+            ));
+        }
         if let (TestStep::Answer(name, choice, _), false) = (s, used[i]) {
             report
                 .failures
@@ -688,6 +809,21 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             }
             Expectation::Called(h) if called.contains(h) => None,
             Expectation::Called(h) => Some(format!("handler `{h}` was never called")),
+            Expectation::Rule(name, level) => {
+                let last = journal
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|ev| ev["kind"] == "rule.applied" && ev["data"]["rule"] == name.as_str());
+                match last {
+                    Some(ev) if ev["data"]["level"] == level.as_str() => None,
+                    Some(ev) => Some(format!(
+                        "rule `{name}` let the last call through at `{}`, not `{level}`",
+                        ev["data"]["level"].as_str().unwrap_or("")
+                    )),
+                    None => Some(format!("rule `{name}` weighed no call")),
+                }
+            }
             Expectation::Event(kind, step) => {
                 let hit = journal.events.iter().any(|ev| {
                     ev["kind"] == kind.as_str()

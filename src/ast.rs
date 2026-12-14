@@ -528,6 +528,7 @@ impl Step {
                     out.push(item);
                     out.extend(reason.iter_mut());
                 }
+                KeepOp::Propose { because, .. } => out.push(because),
                 KeepOp::Take { .. } => {}
             },
             Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
@@ -1046,6 +1047,16 @@ pub enum KeepOp {
         bind: String,
         limit: Option<i64>,
     },
+    /// `propose rule refunds auto when cents <= 5000 because "..."`: the
+    /// run asks the roles that may change the rule; only a yes sets it.
+    Propose {
+        /// `propose_refunds`: what a test answers it by.
+        name: String,
+        rule: String,
+        level: Level,
+        when: Option<String>,
+        because: Expr,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1064,6 +1075,7 @@ impl Keep {
             KeepOp::Put { .. } => "queue.put",
             KeepOp::Close { .. } => "queue.closed",
             KeepOp::Take { .. } => "queue.taken",
+            KeepOp::Propose { .. } => "rule.proposed",
         }
     }
     /// What the step is called in a plan and in the journal's addresses.
@@ -1076,6 +1088,7 @@ impl Keep {
             },
             KeepOp::Close { queue, .. } => format!("close {queue}"),
             KeepOp::Take { queue, .. } => format!("take {queue}"),
+            KeepOp::Propose { rule, .. } => format!("propose {rule}"),
         }
     }
     pub fn says(&self) -> &'static str {
@@ -1085,6 +1098,7 @@ impl Keep {
             KeepOp::Put { .. } => "carries an item, ready now",
             KeepOp::Close { .. } => "closes an item, done or blocked",
             KeepOp::Take { .. } => "takes the items that are ready",
+            KeepOp::Propose { .. } => "proposes a change to a rule; a person decides",
         }
     }
 }
@@ -1123,6 +1137,97 @@ pub enum Policy {
     /// `redact emails, cards after 7d`: a finished run's journal no longer
     /// holds these kinds of personal data once it is this old.
     Redact(Vec<String>, String, usize),
+}
+
+/// How far an agent may go alone with one call, strictest last: `auto`
+/// (alone), `notify` (alone, and those who decide are told), `ask role`
+/// (a person of that role says yes first), `never` (refused).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Level {
+    Auto,
+    Notify,
+    Ask(String),
+    Never,
+}
+
+impl Level {
+    /// How strict: the higher, the stricter.
+    pub fn rank(&self) -> u8 {
+        match self {
+            Level::Auto => 0,
+            Level::Notify => 1,
+            Level::Ask(_) => 2,
+            Level::Never => 3,
+        }
+    }
+    /// `auto`, `notify`, `ask owner`, `never`.
+    pub fn word(&self) -> String {
+        match self {
+            Level::Auto => "auto".into(),
+            Level::Notify => "notify".into(),
+            Level::Ask(r) => format!("ask {r}"),
+            Level::Never => "never".into(),
+        }
+    }
+    /// Read back from its words.
+    pub fn parse(text: &str) -> Option<Level> {
+        let mut w = text.split_whitespace();
+        let l = match (w.next()?, w.next()) {
+            ("auto", None) => Level::Auto,
+            ("notify", None) => Level::Notify,
+            ("never", None) => Level::Never,
+            ("ask", Some(r)) => Level::Ask(r.to_string()),
+            _ => return None,
+        };
+        w.next().is_none().then_some(l)
+    }
+    /// The stricter of two; the first when they are as strict.
+    pub fn stricter(self, other: Level) -> Level {
+        if other.rank() > self.rank() {
+            other
+        } else {
+            self
+        }
+    }
+}
+
+/// `rule refunds for shop.refund { ... }` in the policy: for each call to
+/// the tools it names, the first arm whose condition holds says how far the
+/// agent goes alone; the `may change` lines say who may move that, and how
+/// far, while the program runs.
+#[derive(Debug, Clone)]
+pub struct AutoRule {
+    pub name: String,
+    /// A tool, or a set of tools: `mail.*`.
+    pub target: String,
+    pub arms: Vec<RuleArm>,
+    pub bounds: Vec<RuleBound>,
+    pub line: usize,
+}
+
+/// `auto when cents <= 2000`, or `never otherwise` (no condition).
+#[derive(Debug, Clone)]
+pub struct RuleArm {
+    pub level: Level,
+    pub when: Option<(Expr, String)>,
+    pub line: usize,
+}
+
+impl RuleArm {
+    /// What names the arm in the store: its condition as written.
+    pub fn src(&self) -> &str {
+        self.when.as_ref().map(|w| w.1.as_str()).unwrap_or("otherwise")
+    }
+}
+
+/// `owner may change it up to auto when cents <= 10000`: the loosest the
+/// role may set, for the calls the condition holds for (all, without one).
+#[derive(Debug, Clone)]
+pub struct RuleBound {
+    pub role: String,
+    pub up_to: Level,
+    pub when: Option<(Expr, String)>,
+    pub line: usize,
 }
 
 /// What a program may raise, or lift, to let a computation go on: the steps
@@ -1824,6 +1929,9 @@ pub enum Expectation {
     Event(String, Option<String>),
     /// A workflow begun by a `spawn` or by a signal.
     Begun(String),
+    /// `expect rule refunds auto`: the last call this rule of the policy
+    /// weighed was let through at this level.
+    Rule(String, String),
 }
 
 #[derive(Debug, Clone)]
@@ -1848,6 +1956,20 @@ pub enum TestStep {
     /// tells it to stop.
     Cancel(String, String),
     Expect(Expectation, usize),
+    /// `rule refunds set auto [as owner] [when cents <= 5000]`, or `rule
+    /// refunds reset`: a person changes a rule of the policy, held to its
+    /// bounds as on the command line. Before the run if written before any
+    /// answer; else while it waits.
+    RuleSet {
+        rule: String,
+        level: Option<String>,
+        role: Option<String>,
+        when: Option<String>,
+        line: usize,
+    },
+    /// `answer t with approve always [when cents <= 5000]`: yes to this
+    /// call, and from now on to calls like it (`reject always`: never).
+    Always(String, String, Option<String>, usize),
 }
 
 /// A whole run played inside the language: scripted agents, scripted humans,
@@ -1970,6 +2092,9 @@ pub struct File {
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
     pub team: Option<Team>,
+    /// The `rule name for set.tool { ... }` lines of the policy: how far an
+    /// agent may act alone on each call, and how far the owner may move it.
+    pub autonomy_rules: Vec<AutoRule>,
     /// The `gate` lines of the policy: gates every workflow is under.
     pub policy_gates: Vec<Hook>,
     /// Where each of those gates was written.

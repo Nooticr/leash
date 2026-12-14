@@ -79,7 +79,9 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 58] = [
+pub const EVENT_KINDS: [&str; 60] = [
+    "rule.applied",
+    "rule.proposed",
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -198,6 +200,9 @@ pub fn check(f: &File) -> Vec<String> {
     c.exposes();
     c.program_policy();
     for (line, m) in crate::keep::check(f) {
+        c.err(line, m);
+    }
+    for (line, m) in crate::autonomy::check(f) {
         c.err(line, m);
     }
     for t in &f.types {
@@ -2279,6 +2284,13 @@ impl<'a> Checker<'a> {
                     Step::Call(c) => {
                         asks.insert(&c.out_name);
                     }
+                    // A proposal is put to a person.
+                    Step::Keep(Keep {
+                        op: crate::ast::KeepOp::Propose { name, .. },
+                        ..
+                    }) => {
+                        asks.insert(name);
+                    }
                     Step::Workflow(w) => names(&w.body.steps, tasks, asks),
                     Step::For(_)
                     | Step::If(_)
@@ -2396,6 +2408,22 @@ impl<'a> Checker<'a> {
                             }
                         }
                     }
+                    TestStep::RuleSet { rule, role, line, .. } => {
+                        if let Err(m) = crate::autonomy::rule(self.f, rule) {
+                            self.err(*line, format!("test \"{}\": {m}", t.name));
+                        }
+                        if let Some(r) = role {
+                            self.role(r, *line);
+                        }
+                    }
+                    TestStep::Always(n, _, _, line)
+                        if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
+                    {
+                        self.err(
+                            *line,
+                            format!("test \"{}\": no task or ask `{n}` to answer", t.name),
+                        )
+                    }
                     TestStep::Answer(n, _, _)
                         if !tasks.contains(n.as_str()) && !asks.contains(n.as_str()) =>
                     {
@@ -2411,6 +2439,11 @@ impl<'a> Checker<'a> {
                                 self.err(*line, format!("test \"{}\": `expect begun {w}`: no such workflow", t.name));
                             }
                             Expectation::Begun(_) => {}
+                            Expectation::Rule(name, _) => {
+                                if let Err(m) = crate::autonomy::rule(self.f, name) {
+                                    self.err(*line, format!("test \"{}\": `expect rule {name}`: {m}", t.name));
+                                }
+                            }
                             Expectation::Called(h) if !self.f.handlers.contains(h) => {
                                 self.err(*line, format!("`expect called {h}`: no such handler"))
                             }
@@ -3234,6 +3267,34 @@ impl<'a> Checker<'a> {
                             }
                         }
                         KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
+                        KeepOp::Propose {
+                            rule,
+                            level,
+                            when,
+                            because,
+                            ..
+                        } => {
+                            self.names(because, scopes, &mut vec![], k.line);
+                            match crate::autonomy::rule(self.f, rule) {
+                                Err(m) => self.err(k.line, format!("`propose rule {rule}`: {m}")),
+                                Ok(r) => {
+                                    // Someone must be able to say yes to it.
+                                    let roles: Vec<&str> =
+                                        r.bounds.iter().map(|b| b.role.as_str()).collect();
+                                    let fits = roles.iter().any(|role| {
+                                        crate::autonomy::may_set(self.f, r, level, when.as_deref(), role).is_ok()
+                                    });
+                                    if roles.is_empty() {
+                                        self.err(k.line, format!("`propose rule {rule}`: no `may change` line names who would decide it"));
+                                    } else if !fits {
+                                        let why = crate::autonomy::may_set(self.f, r, level, when.as_deref(), roles[0])
+                                            .err()
+                                            .unwrap_or_default();
+                                        self.err(k.line, format!("`propose rule {rule} {}`: nobody could say yes to it: {why}", level.word()));
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 Step::Post(po) => {

@@ -606,6 +606,17 @@ fn guarded(toks: &[Token], at: usize) -> bool {
     false
 }
 
+/// One condition, read on its own: what a person writes after `when` on
+/// the command line, or what the store keeps of it.
+pub fn parse_condition(src: &str) -> PResult<Expr> {
+    let wrapped = format!("rule __c() = {src}");
+    let f = parse_file(&wrapped)?;
+    match f.rules.into_iter().next() {
+        Some(r) => Ok(r.body),
+        None => Err(format!("`{src}` is not a condition")),
+    }
+}
+
 pub fn parse_file(src: &str) -> PResult<File> {
     parse_file_at(src, 0)
 }
@@ -915,6 +926,107 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// `auto`, `notify`, `ask owner`, `never`.
+    fn level(&mut self) -> PResult<Level> {
+        let line = self.line();
+        match self.peek().clone() {
+            Tok::Ident(w) if w == "auto" => {
+                self.bump();
+                Ok(Level::Auto)
+            }
+            Tok::Ident(w) if w == "notify" => {
+                self.bump();
+                Ok(Level::Notify)
+            }
+            Tok::Ident(w) if w == "never" => {
+                self.bump();
+                Ok(Level::Never)
+            }
+            Tok::Ident(w) if w == "ask" => {
+                self.bump();
+                match self.peek() {
+                    Tok::Ident(r) if r != "when" && r != "otherwise" => Ok(Level::Ask(self.ident()?)),
+                    _ => Err(format!("line {line}: `ask` says whom: `ask owner`")),
+                }
+            }
+            _ => Err(format!(
+                "line {line}: a level is `auto`, `notify`, `ask <role>` or `never`"
+            )),
+        }
+    }
+
+    /// `rule refunds for shop.refund { auto when cents <= 2000 ... never
+    /// otherwise  owner may change it up to auto when cents <= 10000 }`
+    fn autonomy_rule(&mut self) -> PResult<AutoRule> {
+        let line = self.line();
+        self.expect_kw("rule")?;
+        let name = self.ident()?;
+        self.expect_kw("for")?;
+        let target = self.dotted()?;
+        self.expect_sym("{")?;
+        let mut r = AutoRule {
+            name,
+            target,
+            arms: vec![],
+            bounds: vec![],
+            line,
+        };
+        while !self.is_sym("}") {
+            let l = self.line();
+            let bound = matches!(self.peek(), Tok::Ident(_))
+                && matches!(self.peek_n(1), Tok::Ident(w) if w == "may");
+            if bound {
+                // `owner may change it up to auto [when ...]`
+                let role = self.ident()?;
+                self.expect_kw("may")?;
+                self.expect_kw("change")?;
+                self.expect_kw("it")?;
+                self.expect_kw("up")?;
+                self.expect_kw("to")?;
+                let up_to = self.level()?;
+                let when = if self.eat_kw("when") {
+                    Some(self.expr_src()?)
+                } else {
+                    None
+                };
+                r.bounds.push(RuleBound {
+                    role,
+                    up_to,
+                    when,
+                    line: l,
+                });
+            } else {
+                let level = self.level()?;
+                let when = if self.eat_kw("when") {
+                    Some(self.expr_src()?)
+                } else if self.eat_kw("otherwise") {
+                    None
+                } else {
+                    return Err(format!(
+                        "line {l}: an arm of rule `{}` says when it holds: `{} when cents <= 2000`, or `{} otherwise`",
+                        r.name,
+                        level.word(),
+                        level.word()
+                    ));
+                };
+                if !r.bounds.is_empty() {
+                    return Err(format!(
+                        "line {l}: rule `{}`: the arms come first, then who may change it",
+                        r.name
+                    ));
+                }
+                r.arms.push(RuleArm {
+                    level,
+                    when,
+                    line: l,
+                });
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        Ok(r)
+    }
+
     fn setting(&mut self, key: &str) -> PResult<bool> {
         if self.is_kw(key) && matches!(self.peek_n(1), Tok::Sym(":")) {
             self.bump();
@@ -1095,7 +1207,13 @@ impl<'s> Parser<'s> {
                 self.bump();
                 while !self.is_sym("}") {
                     let line = self.line();
-                    if self.eat_kw("approve") {
+                    if self.is_kw("rule")
+                        && matches!(self.peek_n(1), Tok::Ident(_))
+                        && matches!(self.peek_n(2), Tok::Ident(w) if w == "for")
+                    {
+                        let r = self.autonomy_rule()?;
+                        f.autonomy_rules.push(r);
+                    } else if self.eat_kw("approve") {
                         self.expect_kw("tool_call")?;
                         let pattern = self.dotted()?;
                         self.expect_kw("by")?;
@@ -2253,12 +2371,56 @@ impl<'s> Parser<'s> {
                 let n = self.ident()?;
                 self.expect_kw("with")?;
                 let choice = self.ident()?;
+                if self.eat_kw("always") {
+                    if choice != "approve" && choice != "reject" {
+                        return Err(format!(
+                            "line {l}: `always` goes with `approve` or `reject`"
+                        ));
+                    }
+                    let when = if self.eat_kw("when") {
+                        Some(self.expr_src()?.1)
+                    } else {
+                        None
+                    };
+                    t.steps.push(TestStep::Always(n, choice, when, l));
+                    continue;
+                }
                 let value = if choice == "provide" {
                     Some(self.expr()?)
                 } else {
                     None
                 };
                 t.steps.push(TestStep::Answer(n, choice, value));
+            } else if self.is_kw("rule")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Ident(w) if w == "set" || w == "reset")
+            {
+                // `rule refunds set auto as owner when cents <= 5000`
+                self.bump();
+                let rule = self.ident()?;
+                let level = if self.eat_kw("reset") {
+                    None
+                } else {
+                    self.expect_kw("set")?;
+                    Some(self.level()?.word())
+                };
+                let role = if self.eat_kw("as") {
+                    Some(self.ident()?)
+                } else {
+                    None
+                };
+                let when = if level.is_some() && self.eat_kw("when") {
+                    Some(self.expr_src()?.1)
+                } else {
+                    None
+                };
+                t.steps.push(TestStep::RuleSet {
+                    rule,
+                    level,
+                    role,
+                    when,
+                    line: l,
+                });
             } else if self.eat_kw("later") {
                 match self.bump() {
                     Tok::Dur(d) if crate::expr::duration_ms(&d).is_some() => {
@@ -2295,6 +2457,10 @@ impl<'s> Parser<'s> {
                 } else if self.is_kw("begun") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     Expectation::Begun(self.ident()?)
+                } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    let name = self.ident()?;
+                    Expectation::Rule(name, self.level()?.word())
                 } else if self.eat_kw("event") {
                     let kind = self.dotted()?;
                     let step = if self.eat_kw("in") {
@@ -2310,7 +2476,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later`, `signal`, `cancel as` and `expect`",
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later`, `signal`, `cancel as`, `rule` and `expect`",
                 );
             }
         }
@@ -5133,6 +5299,39 @@ impl<'s> Parser<'s> {
                 metric,
                 add,
                 value,
+                line,
+                num: next_num(n),
+                def: self.fingerprint(start),
+            }))
+        } else if self.is_kw("propose")
+            && matches!(self.peek_n(1), Tok::Ident(w) if w == "rule")
+        {
+            // `propose rule refunds auto when cents <= 5000 because "..."`
+            let start = self.pos;
+            self.bump();
+            self.bump();
+            let rule = self.ident()?;
+            let level = self.level()?;
+            let when = if self.eat_kw("when") {
+                Some(self.expr_src()?.1)
+            } else {
+                None
+            };
+            if !self.eat_kw("because") {
+                return Err(format!(
+                    "line {line}: a proposal says why: `propose rule {rule} {} because \"...\"`",
+                    level.word()
+                ));
+            }
+            let because = self.expr()?;
+            Ok(Step::Keep(Keep {
+                op: KeepOp::Propose {
+                    name: format!("propose_{rule}"),
+                    rule,
+                    level,
+                    when,
+                    because,
+                },
                 line,
                 num: next_num(n),
                 def: self.fingerprint(start),

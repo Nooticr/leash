@@ -356,6 +356,36 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             t.boolean(&got, *line, &format!("`require {src}`"));
         }
     }
+    // The conditions of the policy's rules read a call's arguments: those
+    // of the one tool the rule names, typed by its contract.
+    for r in &f.autonomy_rules {
+        let typed: Option<HashMap<String, Ty>> = (!r.target.ends_with('*'))
+            .then(|| f.contract(&r.target))
+            .flatten()
+            .map(|c| {
+                c.inputs
+                    .iter()
+                    .map(|(n, ty)| (n.clone(), Some(ty.clone())))
+                    .collect()
+            });
+        let conds = r
+            .arms
+            .iter()
+            .filter_map(|a| a.when.as_ref().map(|w| (&w.0, &w.1, a.line)))
+            .chain(r.bounds.iter().filter_map(|b| b.when.as_ref().map(|w| (&w.0, &w.1, b.line))));
+        for (e, src, line) in conds {
+            let scope = match &typed {
+                Some(m) => m.clone(),
+                None => {
+                    let mut read = vec![];
+                    crate::expr::reads(e, &mut vec![], &mut read);
+                    read.into_iter().map(|n| (n, None)).collect()
+                }
+            };
+            let got = t.expr(e, &vec![scope], &mut vec![], line);
+            t.boolean(&got, line, &format!("`when {src}`"));
+        }
+    }
     if let Some(team) = &f.team {
         let scopes: Scopes = vec![team
             .metrics
@@ -4184,6 +4214,10 @@ impl<'a> Typer<'a> {
                                 _ => {}
                             }
                             let _ = &text;
+                        }
+                        KeepOp::Propose { because, .. } => {
+                            let got = self.expr(because, scopes, &mut vec![], k.line);
+                            self.fits(&got, &Type::Text, k.line, "what a proposal says");
                         }
                         KeepOp::Take { queue, bind: name, .. } => {
                             if let Some(q) = self.f.queue(queue) {

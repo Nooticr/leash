@@ -1130,7 +1130,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             (_, "policy") => {
                 out.words(&[
-                    "approve", "gate", "limit", "only", "timeout", "keep", "redact",
+                    "approve", "gate", "limit", "only", "timeout", "keep", "redact", "rule",
                 ]);
                 return out.0;
             }

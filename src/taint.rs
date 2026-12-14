@@ -1160,7 +1160,8 @@ impl<'f> Taint<'f> {
                 )));
                 self.bind(bind, V { t, ty: Some(ty) });
             }
-            KeepOp::Close { .. } => {}
+            // What a proposal says is read by the person who decides it.
+            KeepOp::Close { .. } | KeepOp::Propose { .. } => {}
         }
     }
 

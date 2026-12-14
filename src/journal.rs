@@ -1100,6 +1100,26 @@ pub fn fmt_event(ev: &Value) -> String {
             format!("{} is not connected in this run", s(&d["tool"]))
         }
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
+        "rule.applied" => format!(
+            "{} {}: {} ({}, version {}){}",
+            s(&d["rule"]),
+            s(&d["tool"]),
+            s(&d["level"]),
+            s(&d["from"]),
+            d["version"],
+            if d["note"].as_str().is_some_and(|n| !n.is_empty()) {
+                format!(": {}", s(&d["note"]))
+            } else {
+                String::new()
+            }
+        ),
+        "rule.proposed" => format!(
+            "{} {}{}: {}",
+            s(&d["rule"]),
+            s(&d["level"]),
+            d["when"].as_str().map(|w| format!(" when {w}")).unwrap_or_default(),
+            if d["accepted"] == true { "set" } else { "not set" }
+        ),
         "gate.blocked" => format!("{}: require {}", s(&d["tool"]), s(&d["require"])),
         "ensure.passed" => s(&d["ensure"]),
         "ensure.failed" => {
