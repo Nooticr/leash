@@ -1,0 +1,5 @@
+// What kind of message is it? One word, from a fixed list.
+public task classify(body: Text untrusted) -> kind: Text {
+  goal: "Is this message about a refund, a delivery or something else? Answer refund, delivery or other. The message: {body}"
+  ensure kind == "refund" || kind == "delivery" || kind == "other" else "one of refund, delivery, other"
+}

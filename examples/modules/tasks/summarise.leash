@@ -1,0 +1,5 @@
+public task summarise(body: Text untrusted) -> short: Text {
+  goal: "Say in one sentence what the customer wants: {body}"
+  ensure short.words >= 4 && short.words <= 30 else "one sentence"
+  ensure short != body                         else "said in other words, not copied"
+}

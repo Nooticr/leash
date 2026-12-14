@@ -1,0 +1,5 @@
+public task answer(ticket: Ticket, short: Text) -> reply: Text {
+  goal: "Write a short, warm reply to {ticket.customer}, who wants this: {short}"
+  ensure reply.contains(ticket.customer) else "the reply names the customer"
+  ensure reply.words >= 8 && reply.words <= 80 else "a few sentences, at most eighty words"
+}

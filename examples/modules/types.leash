@@ -1,0 +1,5 @@
+type Ticket {
+  customer: Text
+  body:     Text untrusted
+  cents:    Int
+}

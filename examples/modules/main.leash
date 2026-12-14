@@ -1,0 +1,35 @@
+// One task or one workflow per file, put together with `run`.
+// Every .leash file of the folder is read: no import needed.
+//
+//   main.leash              the agent, the roles, the workflow that leads
+//   types.leash             the shapes of data every file shares
+//   tasks/*.leash          one task per file: tasks::classify::classify
+//   workflows/*.leash       one workflow per file: workflows::refund_desk::refund_desk
+//
+// A file in a folder is a module named by its path; `public` is what the
+// other files may run.
+//
+//   leash test examples/modules
+
+use roles { owner, support }
+
+agent care {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+}
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { retry 2  then notify owner "{ticket.customer} is waiting"  then abort }
+  run tasks::classify::classify(ticket.body) -> kind
+  reply = if kind == "refund" {
+    run workflows::refund_desk::refund_desk(ticket) -> done
+    yield done
+  } else {
+    run tasks::summarise::summarise(ticket.body) -> short
+    run tasks::answer::answer(ticket, short) -> written
+    yield written
+  }
+  return reply
+}
