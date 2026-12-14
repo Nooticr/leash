@@ -1,0 +1,10 @@
+# Written by `leash deploy` from deploy.toml; written again each time: a change goes there.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - "00-namespace.yaml"
+  - ingress.yaml
+  - member-care.yaml
+  - member-finance.yaml
+  - member-shipping.yaml
+  - nats.yaml

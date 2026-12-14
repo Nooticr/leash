@@ -43,6 +43,64 @@ fn on_this_machine(url: &str) -> bool {
         .any(|here| url.contains(here))
 }
 
+/// What the image holds beyond the engine and the program, for the models a
+/// set of programs runs: the pieces of the Dockerfile `leash docker` writes,
+/// and `leash deploy` writes for a whole workspace.
+pub struct Layers {
+    pub models_env: &'static str,
+    pub servers_env: String,
+    pub out_env: &'static str,
+    /// Some agent runs a model on the machine itself.
+    pub local: bool,
+}
+
+pub fn layers(files: &[&crate::ast::File]) -> Layers {
+    let local = files
+        .iter()
+        .any(|f| f.agents.iter().any(|a| a.provider == "local"));
+    let mut builds: Vec<&'static str> = vec![];
+    for f in files {
+        for a in f.agents.iter().filter(|a| a.provider == "local") {
+            let command = crate::serve_local::command(a);
+            let program = command.split_whitespace().next().unwrap_or_default();
+            if let Some(r) = crate::server_build::recipe(program) {
+                if !builds.contains(&r.program) {
+                    builds.push(r.program);
+                }
+            }
+        }
+    }
+    let models_env = if local {
+        "\n# Models fetched from the hub are kept outside the image too.\nENV LEASH_MODELS=/models\nVOLUME /models\n"
+    } else {
+        ""
+    };
+    let servers_env = if builds.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n# The engine builds the server of its models ({}) at the first run, on the\n# machine that runs it, and keeps it with the models: the image holds what\n# that build needs.\nUSER root\nRUN apt-get update \\\n    && apt-get install -y --no-install-recommends git cmake make g++ \\\n    && rm -rf /var/lib/apt/lists/*\nUSER leash\nENV LEASH_SERVERS=/models/servers\n",
+            builds.join(", ")
+        )
+    };
+    // Recordings and pictures a run makes are files: kept outside the
+    // image, as its runs are.
+    let makes = files.iter().any(|f| {
+        f.agents.iter().any(|a| {
+            matches!(
+                a.does,
+                Some(crate::catalogue::Kind::TextToSpeech | crate::catalogue::Kind::TextToImage)
+            )
+        })
+    });
+    let out_env = if makes {
+        "\n# What its models say aloud and draw is kept outside the image too.\nENV LEASH_OUT=/out\nVOLUME /out\n"
+    } else {
+        ""
+    };
+    Layers { models_env, servers_env, out_env, local }
+}
+
 pub fn container(program: &Program, name: &str, port: u16) -> Container {
     let file = &program.file;
     // The variables the program names, each once, with who asks for it.
@@ -164,33 +222,8 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         .iter()
         .map(|(var, _)| format!(" -e {var}"))
         .collect();
-    let models_env = if local.is_empty() {
-        ""
-    } else {
-        "\n# Models fetched from the hub are kept outside the image too.\nENV LEASH_MODELS=/models\nVOLUME /models\n"
-    };
-    let servers_env = if builds.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n# The engine builds the server of its models ({}) at the first run, on the\n# machine that runs it, and keeps it with the models: the image holds what\n# that build needs.\nUSER root\nRUN apt-get update \\\n    && apt-get install -y --no-install-recommends git cmake make g++ \\\n    && rm -rf /var/lib/apt/lists/*\nUSER leash\nENV LEASH_SERVERS=/models/servers\n",
-            builds.join(", ")
-        )
-    };
-
-    // Recordings and pictures a run makes are files: kept outside the
-    // image, as its runs are.
-    let makes = file.agents.iter().any(|a| {
-        matches!(
-            a.does,
-            Some(crate::catalogue::Kind::TextToSpeech | crate::catalogue::Kind::TextToImage)
-        )
-    });
-    let out_env = if makes {
-        "\n# What its models say aloud and draw is kept outside the image too.\nENV LEASH_OUT=/out\nVOLUME /out\n"
-    } else {
-        ""
-    };
+    let Layers { models_env, servers_env, out_env, .. } = layers(&[file]);
+    let makes = !out_env.is_empty();
 
     let dockerfile = format!(
         r#"# Written by `leash docker`. An image of this program, on the engine's.

@@ -1,0 +1,14 @@
+# Written by `leash deploy`: what stays out of the image.
+# Keys and addresses are given to the container, not built into it.
+.env
+.env.*
+!.env.example
+*.jsonl
+*.jsonl.playing
+runs/
+out/
+.git/
+target/
+node_modules/
+.leash/
+deploy/kubernetes/

@@ -48,6 +48,7 @@ pub mod media;
 pub mod sampling;
 pub mod members;
 pub mod deploy;
+pub mod deployment;
 pub mod migrate;
 pub mod names;
 pub mod net;

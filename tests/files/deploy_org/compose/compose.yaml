@@ -1,0 +1,146 @@
+# Written by `leash deploy`; written again each time, so a change goes in deploy.toml.
+# Keys are taken from the shell that starts compose, or the `.env` beside this file: only their names are here.
+#   docker compose up -d
+name: shop
+services:
+  care:
+    image: "registry.example.com/shop:1.0.0"
+    build:
+      context: "../.."
+      dockerfile: deploy/compose/Dockerfile
+      args:
+        LEASH_IMAGE: "${LEASH_IMAGE:-leash}"
+    hostname: care
+    init: true
+    command:
+      - serve
+      - /app/employees/care
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "7700"
+      - "--runs"
+      - /runs
+      - "--max-runs"
+      - "8"
+    environment:
+      LEASH_TOKEN: "${LEASH_TOKEN:?set LEASH_TOKEN}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY}"
+      LEASH_TRANSPORT: "tls://nats:4222"
+      LEASH_NATS_CA: /nats/ca.pem
+      LEASH_NATS_NKEY: /keys/care.seed
+    volumes:
+      - "care-runs:/runs"
+      - "./nats/ca.pem:/nats/ca.pem:ro"
+      - "./keys/care.seed:/keys/care.seed:ro"
+    depends_on:
+      - nats
+    ports:
+      - "127.0.0.1:7701:7700"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    restart: unless-stopped
+  finance:
+    image: "registry.example.com/shop:1.0.0"
+    build:
+      context: "../.."
+      dockerfile: deploy/compose/Dockerfile
+      args:
+        LEASH_IMAGE: "${LEASH_IMAGE:-leash}"
+    hostname: finance
+    init: true
+    command:
+      - serve
+      - /app/employees/finance
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "7700"
+      - "--runs"
+      - /runs
+      - "--max-runs"
+      - "4"
+    environment:
+      LEASH_TOKEN: "${LEASH_TOKEN:?set LEASH_TOKEN}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY}"
+      PAYMENTS_URL: "${PAYMENTS_URL:?set PAYMENTS_URL}"
+      LEASH_TRANSPORT: "tls://nats:4222"
+      LEASH_NATS_CA: /nats/ca.pem
+      LEASH_NATS_NKEY: /keys/finance.seed
+    volumes:
+      - "finance-runs:/runs"
+      - "./nats/ca.pem:/nats/ca.pem:ro"
+      - "./keys/finance.seed:/keys/finance.seed:ro"
+    depends_on:
+      - nats
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    restart: unless-stopped
+  shipping:
+    image: "registry.example.com/shop:1.0.0"
+    build:
+      context: "../.."
+      dockerfile: deploy/compose/Dockerfile
+      args:
+        LEASH_IMAGE: "${LEASH_IMAGE:-leash}"
+    hostname: shipping
+    init: true
+    command:
+      - serve
+      - /app/employees/shipping
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "7700"
+      - "--runs"
+      - /runs
+    environment:
+      LEASH_TOKEN: "${LEASH_TOKEN:?set LEASH_TOKEN}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY}"
+      LEASH_TRANSPORT: "tls://nats:4222"
+      LEASH_NATS_CA: /nats/ca.pem
+      LEASH_NATS_NKEY: /keys/shipping.seed
+    volumes:
+      - "shipping-runs:/runs"
+      - "./nats/ca.pem:/nats/ca.pem:ro"
+      - "./keys/shipping.seed:/keys/shipping.seed:ro"
+    depends_on:
+      - nats
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    restart: unless-stopped
+  nats:
+    image: "nats:2-alpine"
+    command:
+      - "-c"
+      - /nats/nats.conf
+    volumes:
+      - "nats-data:/data"
+      - "./nats:/nats:ro"
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    restart: unless-stopped
+volumes:
+  care-runs: {}
+  finance-runs: {}
+  shipping-runs: {}
+  nats-data: {}

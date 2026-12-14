@@ -164,6 +164,14 @@ leash: a workflow language for agents
   leash docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
+  leash deploy <dir> --target compose|kubernetes [--file deploy.toml] [--out DIR] [--image REG/NAME:TAG]
+               [--check yes] [--runs-snapshot DIR] [--apply yes]
+                                         a Dockerfile, and a compose.yaml or Kubernetes manifests (a
+                                         StatefulSet and Service per member, NATS, Ingress, probes), from
+                                         the `deploy.toml` beside a workspace: names of secrets, never
+                                         values. --check yes writes nothing: compiles, runs the tests,
+                                         holds the file to the programs, refuses clear-text NATS beyond
+                                         this machine, and shows what would change in --out
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
@@ -252,6 +260,7 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash tools lock <program>` | writes `tools.lock`: each MCP tool as its server describes it today |
 | `leash tools check <program>` | whether a locked tool has changed on its server |
 | `leash docker <program>` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
+| `leash deploy <dir> --target compose\|kubernetes` | writes a Dockerfile and compose or Kubernetes files from `deploy.toml`; `--check yes` holds it to the programs first |
 
 ## Around the language
 

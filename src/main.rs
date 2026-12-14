@@ -145,6 +145,17 @@ const USAGE: &str = "leash: a workflow language for agents
                                          carry out the policy's `keep journals` and `redact` on finished runs,
                                          and remove the versions no journal is on
   leash prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
+  leash deploy <dir> --target compose|kubernetes [--file deploy.toml] [--out DIR] [--image REG/NAME:TAG]
+               [--check yes] [--runs-snapshot DIR] [--apply yes]
+                                         a Dockerfile, and a compose.yaml or Kubernetes manifests (a
+                                         StatefulSet and Service per member, NATS, Ingress, probes), from
+                                         the `deploy.toml` beside a workspace: names of secrets, never
+                                         values. --check yes writes nothing: compiles, runs the tests,
+                                         holds the file to the program, refuses clear-text NATS beyond
+                                         this machine, and shows what would change in --out; with
+                                         --runs-snapshot DIR (a copy of the runs, a folder for each
+                                         member) it also runs `versions plan` against it. --apply yes
+                                         runs `kubectl apply -k` / `docker compose up -d` if there
   leash docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
@@ -517,6 +528,7 @@ fn real_main() -> i32 {
         Some("clean") if pos.len() == 1 => cmd_clean(&flags),
         Some("prune") if pos.len() == 2 => cmd_prune(&pos[1], &flags),
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
+        Some("deploy") if pos.len() == 2 => cmd_deploy(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
@@ -2129,6 +2141,142 @@ fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
     for note in &made.notes {
         println!();
         println!("note: {note}");
+    }
+    Ok(0)
+}
+
+/// `leash deploy <dir> --target compose|kubernetes`: containers and manifests
+/// from a `deploy.toml`, held to what is known without a cluster.
+fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    use leash::deployment::{self as dep, Plan, Target};
+    let target = Target::parse(
+        flags
+            .get("target")
+            .ok_or("--target compose|kubernetes: where it is deployed")?,
+    )?;
+    let plan = Plan::load(
+        path,
+        flags.get("file").map(String::as_str),
+        flags.get("image").map(String::as_str),
+    )
+    .map_err(|errs| format!("{}\n{} error(s): nothing was written", errs.join("\n"), errs.len()))?;
+    let checking = flag_on(flags, "check");
+    let out_dir = match flags.get("out") {
+        Some(o) => std::path::PathBuf::from(o),
+        None => plan
+            .file
+            .parent()
+            .unwrap_or(std::path::Path::new(""))
+            .join("deploy")
+            .join(target.word()),
+    };
+    let mut verdict = dep::validate(&plan, target);
+    if checking {
+        // Every member compiled (loading did that); now their tests, with no
+        // model, and what the new version does to runs that wait.
+        let (mut total, mut failed) = (0, 0);
+        for (name, _, program) in &plan.programs {
+            for r in program.test() {
+                total += 1;
+                if !r.failures.is_empty() {
+                    failed += 1;
+                    verdict.problems.push(format!(
+                        "member `{name}`: test `{}` fails: {}",
+                        r.name,
+                        r.failures.join("; ")
+                    ));
+                }
+            }
+        }
+        println!("compiled {} member(s); {total} test(s), {failed} failed", plan.programs.len());
+        if let Some(snap) = flags.get("runs-snapshot") {
+            let snap = std::path::Path::new(snap);
+            for (name, _, program) in &plan.programs {
+                if !plan.units.iter().any(|u| &u.name == name) {
+                    continue;
+                }
+                let runs = if snap.join(name).is_dir() { snap.join(name) } else { snap.to_path_buf() };
+                let verdicts = leash::deploy::survey(program, &runs);
+                let stranded = verdicts
+                    .iter()
+                    .filter(|v| !matches!(v.state, leash::deploy::State::Movable(_)))
+                    .count();
+                println!(
+                    "member `{name}`: {} run(s) wait on an earlier version, {} can move, {stranded} would stay (policy: migrate waiting runs {})",
+                    verdicts.len(),
+                    verdicts.len() - stranded,
+                    leash::deploy::general(&program.file).word()
+                );
+                if stranded > 0 {
+                    verdict.problems.push(format!(
+                        "member `{name}`: {stranded} waiting run(s) would stay on an earlier version (`leash versions plan {} --runs {} ` says which and why)",
+                        plan.root.display(),
+                        runs.display()
+                    ));
+                }
+            }
+        } else {
+            println!("no --runs-snapshot: the migration of waiting runs is not held to the new version");
+        }
+    }
+    for w in &verdict.warnings {
+        println!("warning: {w}");
+    }
+    if !verdict.problems.is_empty() {
+        for p in &verdict.problems {
+            eprintln!("{p}");
+        }
+        return Err(format!("{} problem(s): nothing was written", verdict.problems.len()));
+    }
+    let made = dep::generate(&plan, target, &out_dir, flag_on(flags, "apply"));
+    let changes = dep::diff(&out_dir, &made.files);
+    if changes.is_empty() {
+        println!("{}: nothing changes", out_dir.display());
+    } else {
+        println!("{} versus what is there:", out_dir.display());
+        for c in &changes {
+            println!("  {c}");
+        }
+    }
+    if checking {
+        println!("ok: {} would be written to {}", made.files.len(), out_dir.display());
+        return Ok(0);
+    }
+    for (file, text) in &made.files {
+        let to = out_dir.join(file);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
+        println!("wrote {}", to.display());
+    }
+    println!();
+    for c in &made.commands {
+        println!("  {}", c.replace("<out>", &out_dir.display().to_string()));
+    }
+    for note in &made.notes {
+        println!();
+        println!("note: {note}");
+    }
+    if flag_on(flags, "apply") {
+        let (tool, args): (&str, Vec<String>) = match target {
+            Target::Kubernetes => ("kubectl", vec!["apply".into(), "-k".into(), out_dir.display().to_string()]),
+            Target::Compose => (
+                "docker",
+                vec!["compose".into(), "-f".into(), out_dir.join("compose.yaml").display().to_string(), "up".into(), "-d".into()],
+            ),
+        };
+        println!();
+        if !dep::on_path(tool) {
+            println!("--apply: `{tool}` is not on this machine; run: {tool} {}", args.join(" "));
+            return Ok(0);
+        }
+        println!("--apply: {tool} {}", args.join(" "));
+        let status = std::process::Command::new(tool)
+            .args(&args)
+            .status()
+            .map_err(|e| format!("{tool}: {e}"))?;
+        return Ok(status.code().unwrap_or(1));
     }
     Ok(0)
 }

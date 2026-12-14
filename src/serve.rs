@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -74,6 +74,9 @@ struct Server {
     /// The signals this program has a workflow that begins on, or a run that
     /// waits for: what another member's emit is worth handing over for.
     hears: HashSet<String>,
+    /// What a probe asks (`/ready`): bit 1, the migration pass is done; bit 2,
+    /// the transport is connected (set at once when there is none).
+    up: AtomicU8,
     /// Over a transport, signals between members cross machines: what this
     /// member says is published from its journals, and what it hears is taken
     /// from durable consumers. None: members of one process hand signals over
@@ -506,6 +509,14 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
             &json!({"error": "cannot read the request (or its body is too large)"}),
         );
     };
+    let state: Vec<(String, u8)> = front
+        .members
+        .iter()
+        .map(|(n, s)| (n.clone(), s.up.load(Ordering::SeqCst)))
+        .collect();
+    if let Some(done) = probe(&stream, &req, Some(&state)) {
+        return done;
+    }
     let path = req.path.trim_matches('/').to_string();
     let segments: Vec<&str> = path.split('/').collect();
     if let ["members", name, rest @ ..] = segments.as_slice() {
@@ -781,6 +792,7 @@ fn build_for(
         me,
         peers,
         hears,
+        up: AtomicU8::new(0),
         remote: remote.map(|r| RemoteState {
             transport: r.transport,
             workspace: r.workspace,
@@ -831,9 +843,12 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     // A new version: the runs that wait are looked at before any is played,
     // and those the policy and the compiler allow move to it (§11).
     let deployed = deploy_start(server, &tag);
+    server.up.fetch_or(1, Ordering::SeqCst);
     resume_unfinished(server);
     if server.remote.is_some() {
         start_remote(server);
+    } else {
+        server.up.fetch_or(2, Ordering::SeqCst);
     }
     if let Some(a) = deployed {
         announce(server, a);
@@ -1317,8 +1332,45 @@ fn own_ok(server: &Server, req: &Request) -> bool {
     }
 }
 
+/// What a probe says: `/health` that the process answers, `/ready` that the
+/// program is loaded, the transport (if any) is connected and the migration
+/// pass is done. No token: an orchestrator's probe carries none, and what is
+/// said holds nothing of the runs.
+fn probe(stream: &TcpStream, req: &Request, ready: Option<&[(String, u8)]>) -> Option<std::io::Result<()>> {
+    if req.method != "GET" {
+        return None;
+    }
+    match req.path.trim_matches('/') {
+        "health" => Some(respond(stream, 200, &json!({"status": "ok"}))),
+        "ready" => {
+            let waiting: Vec<String> = ready
+                .unwrap_or(&[])
+                .iter()
+                .filter(|(_, up)| up & 3 != 3)
+                .map(|(n, up)| {
+                    let what = if up & 1 == 0 { "migration pass" } else { "transport" };
+                    format!("{n}: {what}")
+                })
+                .collect();
+            if waiting.is_empty() {
+                Some(respond(stream, 200, &json!({"status": "ready"})))
+            } else {
+                Some(respond(stream, 503, &json!({"status": "starting", "waiting_for": waiting})))
+            }
+        }
+        _ => None,
+    }
+}
+
 fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> std::io::Result<()> {
     let file = &server.program.file;
+    if server.tenant == "default" && server.peers.get().is_none() {
+        let name = if server.me.is_empty() { "program".to_string() } else { server.me.clone() };
+        let state = [(name, server.up.load(Ordering::SeqCst))];
+        if let Some(done) = probe(&stream, &req, Some(&state)) {
+            return done;
+        }
+    }
     // Which tenant the call is for: its own server answers, over its own
     // folder. Only the default tenant's server routes; a tenant's server
     // knows no other tenant.
@@ -2446,6 +2498,7 @@ fn start_remote(server: &Arc<Server>) {
             }
             std::thread::sleep(Duration::from_secs(2));
         }
+        boot.up.fetch_or(2, Ordering::SeqCst);
         eprintln!(
             "leash: [{me}] on {} as a member of {}",
             r.transport.describe(),

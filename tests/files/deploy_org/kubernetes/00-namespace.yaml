@@ -1,0 +1,11 @@
+# Written by `leash deploy` from deploy.toml; written again each time: a change goes there.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: namespace
+    app.kubernetes.io/part-of: shop

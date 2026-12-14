@@ -1,0 +1,44 @@
+# The shop on Kubernetes (or compose): `leash deploy examples/org --target kubernetes`.
+# Names of secrets, never their values. See SPEC.md, "Deploying".
+
+name      = "shop"
+namespace = "shop"
+image     = "registry.example.com/shop:1.0.0"
+
+[secrets]
+# One Secret holds these; every member takes the ones its program names.
+name = "shop-secrets"
+keys = ["LEASH_TOKEN", "ANTHROPIC_API_KEY", "PAYMENTS_URL"]
+
+[nats]
+# A NATS server of this deployment: JetStream, TLS from cert-manager, the
+# members as NKey users (public keys here, seeds in the Secret `shop-nats-nkeys`).
+deploy = true
+issuer = "shop-ca"
+issuer_kind = "ClusterIssuer"
+storage = "10Gi"
+
+[nats.nkeys]
+# `nk -gen user -pubout`: the second line. These are placeholders.
+care     = "UCAREAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+finance  = "UFINANCEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+shipping = "USHIPPINGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+[ingress]
+host           = "shop.example.com"
+class          = "nginx"
+cluster_issuer = "letsencrypt"
+
+[member.care]
+cpu = "250m"
+memory = "512Mi"
+storage = "10Gi"
+max_runs = 8
+expose = true
+
+[member.finance]
+storage = "10Gi"
+max_runs = 4
+
+[member.shipping]
+storage = "5Gi"

@@ -181,6 +181,9 @@ POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 sto
 DELETE /runs/{id}?as=role&reason=…&spawned=true         the same
 GET  /tenants                   the tenants: profile, runs by state, quota used (§8, *tenants*)
 GET  /tenants/{id}              one tenant
+GET  /health                    200 while the process answers (no token: for a probe)
+GET  /ready                     200 once the program is loaded, the transport (if any) is connected and the
+                                migration pass is done; 503 and what it waits for until then (no token)
      /tenants/{id}/…            any route above, for that tenant (or the header `X-Leash-Tenant: id`)
 ```
 
@@ -418,5 +421,108 @@ What the files rest on:
   and `leash docker` says so. What a model says aloud or draws is kept in
   a volume of its own (`/out`).
   Programs a `tools … { allow }` set lists must be installed in the image too.
+
+<!-- spec:end -->
+
+## The specification: deploying
+
+<!-- spec:begin "Deploying" level=3 -->
+
+### Deploying
+
+`leash deploy <dir> --target compose|kubernetes` turns a deployment file into
+what runs a workspace, or one program, on servers: one container for each
+member, coordinated through NATS, serving many tenants. The file is
+`deploy.toml` beside `workspace.leash`; it is TOML and not a declaration of
+the language because it names nothing the compiler could check (no workflow,
+step or type), and a `.leash` file in a workspace is a member. What the
+compiler can check is checked against the members it names. It holds
+**names of secrets, never values**:
+
+```toml
+name      = "shop"                       # the prefix of every resource
+namespace = "shop"                       # optional: a Namespace is written and used
+image     = "registry.example.com/shop:1.0.0"   # or --image; Kubernetes needs one
+
+[secrets]                                # one Secret; each member takes the keys its program names
+name = "shop-secrets"
+keys = ["LEASH_TOKEN", "ANTHROPIC_API_KEY", "PAYMENTS_URL"]
+
+[config]                                 # values that are no secret (an address); not a name that holds a key
+[nats]                                   # deploy = true: a server of this deployment; or url = "tls://..."
+deploy = true
+issuer = "shop-ca"                       # cert-manager issues the certificate; or tls_secret = "existing"
+[nats.nkeys]                             # the public NKey of each member; seeds are in the Secret `shop-nats-nkeys`
+care = "U..."
+
+[ingress]                                # TLS is required: tls_secret, cluster_issuer or issuer
+host = "shop.example.com"
+class = "nginx"
+cluster_issuer = "letsencrypt"
+
+[model.llm]                              # url = "https://vllm.example/v1" (an existing server, as vLLM on
+                                         # AWS Inferentia), or image/args/storage for one of this deployment
+[member.care]                            # replicas = 1, cpu, cpu_limit, memory, memory_limit, storage,
+expose = true                            # storage_class, models_storage, max_runs, env, config, tenants, host
+max_runs = 8
+```
+
+What it writes, in `--out` (`deploy/<target>/` beside the file by default; written again each time):
+
+- **`Dockerfile`** and `Dockerfile.dockerignore`: the one `leash docker`
+  writes, for the whole workspace: it is copied in, `leash check` and `leash test`
+  are played, so an image of something the compiler refuses is not built; each
+  container serves the member its command names (`serve /app/employees/care
+  --runs /runs`, over `LEASH_TRANSPORT` when there is a `[nats]`). Build it with
+  the workspace as context: `docker build -f deploy/compose/Dockerfile -t IMAGE .`
+- **`compose.yaml`**: a service, a volume for the runs and a fixed `hostname` for
+  each member, read-only root, no capabilities; keys by name, taken from the
+  shell or `.env` (`${NAME:?}`); NATS with `nats/nats.conf` (JetStream, TLS, the
+  members as NKey users). The certificate (`nats/`) and the seeds (`keys/`) are the
+  machine's. Published ports are on `127.0.0.1`: a proxy with TLS goes in front.
+- **Kubernetes**: per member a `Service` and a `StatefulSet` of one pod with a
+  volume claim for `/runs` (runs need stable storage and one writer: the
+  rolling update stops the old pod before the new starts), a ConfigMap of the
+  tenants' `ID.json` files if `tenants` is given, resource requests and limits,
+  non-root (10001), read-only root filesystem (writable only for a program
+  that uses `write_file`), no capabilities, no service-account token, a
+  `/tmp` volume, and probes: startup and readiness on `/ready`, liveness on
+  `/health`. With `[nats] deploy = true` a StatefulSet with JetStream, its
+  `nats.conf` and, with `issuer`, a cert-manager `Certificate`; members trust the
+  CA in the certificate's Secret (`LEASH_NATS_CA`) and sign with their seed
+  (`LEASH_NATS_NKEY`). `[ingress]` routes the members that say `expose = true`
+  (`/<member>` on one host with ingress-nginx, or a `host` of their own). A
+  `kustomization.yaml` lists the files; plain `kubectl apply -k` works, no Helm.
+  `examples/secrets.example.yaml` has placeholders (`REPLACE_ME`) for the Secrets the
+  cluster must hold and is not in the kustomization.
+
+Decisions the file makes for you:
+
+- **One copy of each member.** Two processes on the same folder of runs would
+  play a run twice, and the engine has no way yet to give each its own tenants
+  (their consumers on NATS are per member and tenant). `replicas` other than 1 is
+  refused. A member serves its tenants as `--max-runs` and CPU allow.
+- **NATS is TLS, with users.** `nats://` to anything but this machine, a
+  deployed server without `tls_secret` or `issuer`, or without a public NKey for each
+  member, is refused. A password in the address is refused: `nkey_secret` or
+  `creds_secret` hold the seed or `.creds` files, mounted read-only.
+- **The server speaks plain HTTP**, so an ingress without TLS is refused and the
+  `LEASH_TOKEN` of every call travels only inside it.
+- **Model servers.** `provider: local` models are built and fetched by the member's
+  container at its first run, kept in a `models` volume. A `[model.NAME]` is the other
+  way: its address becomes the variable the agent names (`url: MODEL_URL`), for every member.
+- **Secrets**: a variable the program names (a key, an address) must be in
+  `secrets.keys`, given in `config` or be a `[model]`'s, or the file is refused.
+  A name that holds a key (`KEY`, `TOKEN`, `SECRET`, `PASSWORD`) cannot be given a value in `config`.
+
+`--check yes` writes nothing and needs no cluster: it compiles every member,
+plays their tests, holds the file to the programs as above, and prints what
+would change versus the files already in `--out` (added, changed with the lines,
+no longer generated). `--runs-snapshot DIR`, a copy of the runs (a folder for
+each member, or the runs themselves for one program), also plays `leash
+versions plan --check yes` against it for each member: a waiting run that
+would stay on an earlier version is a problem ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)). `--apply yes` then runs
+`kubectl apply -k` or `docker compose up -d` if the tool is on the machine and
+prints the command if it is not; `leash deploy` never stores credentials.
 
 <!-- spec:end -->

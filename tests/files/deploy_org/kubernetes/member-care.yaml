@@ -1,0 +1,157 @@
+# Written by `leash deploy` from deploy.toml; written again each time: a change goes there.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-care
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: care
+    app.kubernetes.io/part-of: shop
+spec:
+  selector:
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: care
+  ports:
+    - name: http
+      port: 7700
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shop-care
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: care
+    app.kubernetes.io/part-of: shop
+spec:
+  serviceName: shop-care
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: shop
+      app.kubernetes.io/component: care
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: leash
+        app.kubernetes.io/instance: shop
+        app.kubernetes.io/component: care
+        app.kubernetes.io/part-of: shop
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: leash
+          image: "registry.example.com/shop:1.0.0"
+          args:
+            - serve
+            - /app/employees/care
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "7700"
+            - "--runs"
+            - /runs
+            - "--max-runs"
+            - "8"
+          ports:
+            - name: http
+              containerPort: 7700
+          env:
+            - name: LEASH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: shop-secrets
+                  key: LEASH_TOKEN
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shop-secrets
+                  key: ANTHROPIC_API_KEY
+            - name: LEASH_TRANSPORT
+              value: "tls://shop-nats:4222"
+            - name: LEASH_NATS_CA
+              value: /nats-tls/ca.crt
+            - name: LEASH_NATS_NKEY
+              value: /nats-keys/care.seed
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+          startupProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: runs
+              mountPath: /runs
+            - name: tmp
+              mountPath: /tmp
+            - name: nats-tls
+              mountPath: /nats-tls
+              readOnly: true
+            - name: nats-keys
+              mountPath: /nats-keys
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: nats-tls
+          secret:
+            secretName: shop-nats-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: nats-keys
+          secret:
+            secretName: shop-nats-nkeys
+            defaultMode: 256
+            items:
+              - key: care.seed
+                path: care.seed
+  volumeClaimTemplates:
+    - metadata:
+        name: runs
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: "10Gi"

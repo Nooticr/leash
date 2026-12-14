@@ -8,6 +8,7 @@
 //   leash org   examples/org                       how the whole thing works
 //   leash org   examples/org --format mermaid      the same, as a graph for a page
 //   leash serve examples/org                       all of them in one process
+//   leash deploy examples/org --target kubernetes --check yes    what deploy.toml would make (compose too)
 //
 //   order_placed ──> care.confirm        (a note to the customer)
 //                └─> finance.bill ──order_paid──> shipping.pack ──order_shipped──> care.announce

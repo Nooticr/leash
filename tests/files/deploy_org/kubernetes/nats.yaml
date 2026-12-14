@@ -1,0 +1,156 @@
+# Written by `leash deploy` from deploy.toml; written again each time: a change goes there.
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: shop-nats-tls
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: nats
+    app.kubernetes.io/part-of: shop
+spec:
+  secretName: shop-nats-tls
+  dnsNames:
+    - shop-nats
+    - shop-nats.shop
+    - shop-nats.shop.svc
+    - shop-nats.shop.svc.cluster.local
+  usages:
+    - "server auth"
+    - "client auth"
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: shop-ca
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-nats-config
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: nats
+    app.kubernetes.io/part-of: shop
+data:
+  nats.conf: "# Written by `leash deploy`: JetStream, TLS, and the members as NKey users.\nport: 4222\nhttp: 8222\njetstream {\n  store_dir: /data\n}\ntls {\n  cert_file: \"/etc/nats-tls/tls.crt\"\n  key_file: \"/etc/nats-tls/tls.key\"\n}\nauthorization {\n  users: [\n    { nkey: UCAREAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA }  # care\n    { nkey: UFINANCEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA }  # finance\n    { nkey: USHIPPINGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA }  # shipping\n  ]\n}\n"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop-nats
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: nats
+    app.kubernetes.io/part-of: shop
+spec:
+  selector:
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: nats
+  ports:
+    - name: client
+      port: 4222
+      targetPort: client
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: shop-nats
+  namespace: shop
+  labels:
+    app.kubernetes.io/name: leash
+    app.kubernetes.io/instance: shop
+    app.kubernetes.io/component: nats
+    app.kubernetes.io/part-of: shop
+spec:
+  serviceName: shop-nats
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: shop
+      app.kubernetes.io/component: nats
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: leash
+        app.kubernetes.io/instance: shop
+        app.kubernetes.io/component: nats
+        app.kubernetes.io/part-of: shop
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nats
+          image: "nats:2-alpine"
+          args:
+            - "-c"
+            - /etc/nats/nats.conf
+          ports:
+            - name: client
+              containerPort: 4222
+            - name: monitor
+              containerPort: 8222
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/nats
+              readOnly: true
+            - name: tls
+              mountPath: /etc/nats-tls
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: shop-nats-config
+        - name: tls
+          secret:
+            secretName: shop-nats-tls
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: "10Gi"
