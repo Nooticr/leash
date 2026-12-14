@@ -4057,7 +4057,7 @@ never asked for.
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `judge t returns true \| false` | what the `judge` of task `t` says |
-| `answer q with approve \| reject \| retry \| abort` | what a person answers to `q` |
+| `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
 | `later <duration>` | time goes by: a timeout or a wait comes |
 | `signal s(<value>)` | a signal arrives while the run waits |

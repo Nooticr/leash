@@ -359,6 +359,15 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
 }
 
 /// `prospection/prepare/one_contact[3]/write` -> `write`
+/// A step's address as numbers, so `1.2[2].3` comes after `1.2[1].3` and
+/// `1.10` after `1.9`.
+fn plan_order(addr: &str) -> Vec<u64> {
+    addr.split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().unwrap_or(u64::MAX))
+        .collect()
+}
+
 pub(crate) fn step_name(path: &str) -> &str {
     let last = path.rsplit('/').next().unwrap_or(path);
     last.split('[').next().unwrap_or(last)
@@ -485,7 +494,12 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         // The script is played in the order written. Every `answer` whose
         // question is open is given, up to the next `later`; a `later` is
         // reached only when no answer before it can be given.
-        let pending = journal.pending();
+        // Questions asked side by side (a `parallel` loop, an `async`) are
+        // open in whatever order their threads reached them. The script
+        // answers them in the order of the plan, item 1 before item 2, so a
+        // test reads the same on every run.
+        let mut pending = journal.pending();
+        pending.sort_by_key(|ask| plan_order(ask["addr"].as_str().unwrap_or("")));
         let mut given: Vec<String> = vec![];
         let mut moved = false;
         for (i, step) in test.steps.iter().enumerate() {
@@ -696,4 +710,14 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         }
     }
     report
+}
+
+#[cfg(test)]
+mod order {
+    #[test]
+    fn plan_order_reads_numbers() {
+        let mut v = vec!["1.10", "1.2[2].3", "1.9", "1.2[1].3"];
+        v.sort_by_key(|a| super::plan_order(a));
+        assert_eq!(v, ["1.2[1].3", "1.2[2].3", "1.9", "1.10"]);
+    }
 }

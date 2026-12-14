@@ -3781,6 +3781,11 @@ task's `when` reads what stands where the task runs (the loop's item,
 call's arguments by name. A line with a `when` that never answered fails the
 test: it would have let it pass by accident.
 
+`answer` lines are given in the order written, each to the first open question
+of that name. Questions open side by side (in a `parallel` loop) are taken in
+the order of the plan, item 1 before item 2, whatever order their threads
+reached them in: a test reads the same on every run.
+
 ```
 task write when round == 1 returns "far too many words in this draft"
 task write returns "a short draft"
