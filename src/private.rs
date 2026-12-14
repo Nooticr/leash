@@ -77,7 +77,7 @@ mod tests {
 
     #[test]
     fn what_the_engine_creates_is_the_owners_alone() {
-        let dir = std::env::temp_dir().join(format!("spina-private-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-private-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let runs = dir.join("a").join("runs");
         super::create_dir_all(&runs).unwrap();

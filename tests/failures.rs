@@ -5,12 +5,12 @@
 //! time is said, not spent.
 
 use serde_json::{json, Value};
-use spina::{Engine, Outcome, Program};
+use leash::{Engine, Outcome, Program};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Mutex};
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-failures-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-failures-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name).to_string_lossy().to_string();
     let _ = std::fs::remove_file(&p);
@@ -285,11 +285,11 @@ fn an_auth_failure_asks_a_person_to_reconnect_once_and_goes_on_when_they_say_so(
     // No retry of a 401: the engine does not try it again by itself, and
     // the section has no `retry`.
     assert_eq!(hits.lock().unwrap().len(), 1);
-    let status = spina::status(&r.journal).unwrap();
+    let status = leash::status(&r.journal).unwrap();
     let asked = &status["pending"][0];
     assert_eq!(asked["message"], "Reconnect crm (auth, 401)");
     assert_eq!(asked["context"]["kind"], "auth");
-    spina::answer(&r.journal, asked["id"].as_str().unwrap(), "retry", None, "owner").unwrap();
+    leash::answer(&r.journal, asked["id"].as_str().unwrap(), "retry", None, "owner").unwrap();
     let r = again(&src, &r.journal, 0);
     assert!(r.done(), "{:?}", r.outcome);
     assert_eq!(hits.lock().unwrap().len(), 2);
@@ -317,10 +317,10 @@ workflow main() -> Text {{
     let r = play(&src, "auth-once.jsonl");
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
     assert_eq!(r.kinds("ask.waiting").len(), 1, "one question, not one a task");
-    let status = spina::status(&r.journal).unwrap();
+    let status = leash::status(&r.journal).unwrap();
     assert_eq!(status["pending"].as_array().unwrap().len(), 1);
     // The one answer is every item's.
-    spina::answer(&r.journal, status["pending"][0]["id"].as_str().unwrap(), "abort", None, "owner").unwrap();
+    leash::answer(&r.journal, status["pending"][0]["id"].as_str().unwrap(), "abort", None, "owner").unwrap();
     let r = again(&src, &r.journal, 0);
     assert!(matches!(r.outcome, Outcome::Failed(_)), "{:?}", r.outcome);
 }
@@ -348,7 +348,7 @@ fn a_quota_failure_with_a_long_wait_parks_the_run_and_goes_on_later() {
     let hold = &r.kinds("wait.started")[0]["data"];
     assert_eq!(hold["ms"], 3_600_000);
     assert_eq!(hold["parked"], true);
-    assert!(spina::status(&r.journal).unwrap()["wakes_at"].is_u64());
+    assert!(leash::status(&r.journal).unwrap()["wakes_at"].is_u64());
     // An hour later it goes on, with no sleeping.
     let r = again(&src, &r.journal, 3_700_000);
     assert!(r.done(), "{:?}", r.outcome);
@@ -449,7 +449,7 @@ workflow main() -> Text {{
     assert!(!names.contains(&"add".to_string()), "{names:?}");
     assert!(names.contains(&"submit".to_string()), "{names:?}");
     // And it is in the status.
-    assert_eq!(spina::status(&r.journal).unwrap()["cost"]["tools_broken"], json!(["crm.add"]));
+    assert_eq!(leash::status(&r.journal).unwrap()["cost"]["tools_broken"], json!(["crm.add"]));
 }
 
 #[test]
@@ -486,7 +486,7 @@ workflow main() -> Text {{
     let r = play(&src, "breaker-resume.jsonl");
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
     assert_eq!(hits.lock().unwrap().len(), 1);
-    spina::answer(&r.journal, "1.1", "retry", None, "owner").unwrap();
+    leash::answer(&r.journal, "1.1", "retry", None, "owner").unwrap();
     let r = again(&src, &r.journal, 0);
     // The second attempt did not offer the tool: no new call.
     assert_eq!(hits.lock().unwrap().len(), 1);
@@ -712,17 +712,17 @@ fn the_kind_is_in_status_the_journal_lines_and_the_trace() {
     let (m, _) = model(vec![call("add", json!({"id": 1}))]);
     let src = program(&m, &crm, "", "  on fail capability { notify owner \"c\" abort }\n  on fail { retry 0 notify owner \"x\" abort }");
     let r = play(&src, "shown.jsonl");
-    let status = spina::status(&r.journal).unwrap();
+    let status = leash::status(&r.journal).unwrap();
     assert_eq!(status["cost"]["failures"], json!({"capability": 1}));
     let line = r
         .events
         .iter()
         .find(|e| e["kind"] == "task.attempt_failed")
-        .map(spina::journal::fmt_event)
+        .map(leash::journal::fmt_event)
         .unwrap();
     assert!(line.contains("capability"), "{line}");
-    let trace = spina::trace::otlp(&r.events, "t").unwrap().to_string();
-    assert!(trace.contains("spina.failure.kind"), "{trace}");
+    let trace = leash::trace::otlp(&r.events, "t").unwrap().to_string();
+    assert!(trace.contains("leash.failure.kind"), "{trace}");
 }
 
 #[test]
@@ -809,7 +809,7 @@ fn a_message_that_reads_a_name_that_is_not_there_is_still_refused() {
 }
 
 #[test]
-fn spina_explain_says_the_sections() {
+fn leash_explain_says_the_sections() {
     let src = program(
         "http://m.invalid",
         "http://crm.invalid",
@@ -817,6 +817,6 @@ fn spina_explain_says_the_sections() {
         "  on fail transient { retry 3 backoff 2s }\n  on fail { retry 1 notify owner \"x\" abort }",
     );
     let p = Program::parse(&src).unwrap();
-    let said = spina::unsaid::unsaid(&p.file).join("\n");
+    let said = leash::unsaid::unsaid(&p.file).join("\n");
     assert!(said.contains("a transient failure: 3 retries with a backoff of 2s"), "{said}");
 }

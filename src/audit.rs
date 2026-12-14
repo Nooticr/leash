@@ -425,7 +425,7 @@ pub fn actions(file: &File, events: &[Value]) -> Vec<Action> {
     out
 }
 
-/// The lines `spina audit` prints for them.
+/// The lines `leash audit` prints for them.
 pub fn actions_said(all: &[Action]) -> Vec<String> {
     if all.is_empty() {
         return vec!["no call to a tool that acts".to_string()];

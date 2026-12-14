@@ -159,7 +159,7 @@ pub enum Op {
     },
     /// A run is over: what it still holds is let go.
     Release { run: String, why: String },
-    /// What a person does with a note or an item (`spina notes`, `spina
+    /// What a person does with a note or an item (`leash notes`, `leash
     /// carried`, and the server's routes).
     NoteSet {
         workflow: String,

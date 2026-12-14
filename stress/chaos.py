@@ -1,5 +1,5 @@
-"""A proxy that breaks things on purpose, to stand between Spina and the model
-API, or between Spina and the tool server.
+"""A proxy that breaks things on purpose, to stand between Leash and the model
+API, or between Leash and the tool server.
 
   chaos.py LISTEN_PORT TARGET_URL RATE
 

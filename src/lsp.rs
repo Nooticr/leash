@@ -1,6 +1,6 @@
-//! `spina lsp`: the analyzer as a language server, on stdin and stdout.
+//! `leash lsp`: the analyzer as a language server, on stdin and stdout.
 //! An editor sends the files as they are typed; it is sent back what
-//! `spina analyze` would say of them, and is answered when it asks what a
+//! `leash analyze` would say of them, and is answered when it asks what a
 //! name is, where it is declared, where else it is written, what a file
 //! holds, what could be written here (`offers.rs`), and how the file should
 //! be laid out.
@@ -47,7 +47,7 @@ fn send(out: &mut impl Write, message: &Value) {
     let _ = out.flush();
 }
 
-/// `file:///home/ana/main.spina` as the path it names.
+/// `file:///home/ana/main.leash` as the path it names.
 pub fn path_of(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
     // What stands before the first `/` is a machine's name: this one's.
@@ -102,11 +102,11 @@ pub fn uri_of(path: &Path) -> String {
 }
 
 /// The program a file belongs to: the nearest folder above it that holds a
-/// `main.spina`, or the file alone.
+/// `main.leash`, or the file alone.
 fn program_of(file: &Path) -> PathBuf {
     let mut dir = file.parent();
     while let Some(d) = dir {
-        if d.join("main.spina").is_file() {
+        if d.join("main.leash").is_file() {
             return d.to_path_buf();
         }
         dir = d.parent();
@@ -356,7 +356,7 @@ impl Server {
                         Severity::Hint => 4,
                     },
                     "code": d.code,
-                    "source": "spina",
+                    "source": "leash",
                     "message": d.message,
                 }));
         }
@@ -417,7 +417,7 @@ impl Server {
                     "referencesProvider": true,
                     "renameProvider": {"prepareProvider": true},
                 },
-                "serverInfo": {"name": "spina", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "leash", "version": env!("CARGO_PKG_VERSION")},
             })),
             "shutdown" => {
                 self.asked_to_stop = true;
@@ -455,7 +455,7 @@ impl Server {
                 };
                 if method == "textDocument/hover" {
                     return Ok(json!({
-                        "contents": {"kind": "markdown", "value": format!("```spina\n{shown}\n```")},
+                        "contents": {"kind": "markdown", "value": format!("```leash\n{shown}\n```")},
                     }));
                 }
                 let (idx, row) = (

@@ -2,7 +2,7 @@
 
     python3 compare/harness/score.py results.jsonl
 
-Each line of the file is what `run_original.py` or `run_spina.py` printed,
+Each line of the file is what `run_original.py` or `run_leash.py` printed,
 with a `side` added. Every mark is a computation on the result: nothing
 here is a matter of taste, and no model is asked.
 """
@@ -16,7 +16,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 with open(os.path.join(HERE, "inputs.json")) as f:
     INPUTS = json.load(f)
-CHECK_STACK = os.path.join(HERE, "..", "spina", "evaluator", "check_stack.py")
+CHECK_STACK = os.path.join(HERE, "..", "leash", "evaluator", "check_stack.py")
 
 
 def words(text) -> int:

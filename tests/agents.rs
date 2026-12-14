@@ -3,8 +3,8 @@
 //! agent itself, and an address kept in a variable of the machine.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
 fn refused(src: &str, why: &str) {
@@ -38,7 +38,7 @@ fn plays(src: &str) {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-agents-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-agents-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_file(&p);
@@ -120,7 +120,7 @@ impl Host for &mut Cast {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -736,10 +736,10 @@ main {
 fn an_address_is_written_out_or_kept_in_a_variable_of_the_machine() {
     let p = accepted(
         r#"
-agent remote { provider: openai  url: SPINA_TEST_MODEL_URL  model: "tiny" }
-tools web { url: SPINA_TEST_WEB_URL  use: [fetch] }
+agent remote { provider: openai  url: LEASH_TEST_MODEL_URL  model: "tiny" }
+tools web { url: LEASH_TEST_WEB_URL  use: [fetch] }
 api crm {
-  url: SPINA_TEST_CRM_URL
+  url: LEASH_TEST_CRM_URL
   tool find(id: Text) -> Text get "/c/{id}" "Find a contact."
 }
 use roles { owner }
@@ -755,19 +755,19 @@ main {
     // without it.
     let needs: Vec<(String, bool)> = p.needs().into_iter().map(|n| (n.var, n.set)).collect();
     for var in [
-        "SPINA_TEST_MODEL_URL",
-        "SPINA_TEST_WEB_URL",
-        "SPINA_TEST_CRM_URL",
+        "LEASH_TEST_MODEL_URL",
+        "LEASH_TEST_WEB_URL",
+        "LEASH_TEST_CRM_URL",
     ] {
         assert!(needs.contains(&(var.to_string(), false)), "{needs:?}");
     }
     let missing = p.missing_keys().unwrap();
     assert!(
-        missing.contains("needs the variable SPINA_TEST_MODEL_URL"),
+        missing.contains("needs the variable LEASH_TEST_MODEL_URL"),
         "{missing}"
     );
 
-    std::env::set_var("SPINA_TEST_MODEL_URL", "http://models.internal:11434/v1");
+    std::env::set_var("LEASH_TEST_MODEL_URL", "http://models.internal:11434/v1");
     let mut host = cast(&[]);
     let out = run(&p, &mut host, &scratch("address.jsonl"), json!({}));
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
@@ -777,7 +777,7 @@ main {
 // --------------------------------------------------------------- modules
 
 fn project(name: &str, files: &[(&str, &str)]) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-agents-proj-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-agents-proj-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for (path, text) in files {
         let p = dir.join(path);
@@ -793,7 +793,7 @@ fn agents_of_a_module_are_named_by_their_path_and_given_their_inputs() {
         "modules",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"
 use roles { owner }
 main(company: Text = "Nord") {
@@ -812,7 +812,7 @@ test "the module's agents do the work" {
 "#,
             ),
             (
-                "staff/team.spina",
+                "staff/team.leash",
                 r#"
 public agent writer(company: Text) {
   provider: http

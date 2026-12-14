@@ -6,11 +6,11 @@
 //! anything first. Where the server of the model's kind is not on the
 //! machine's path, its sources are fetched from its project at the version
 //! written here, built once with CMake, and the program kept under
-//! `~/.cache/spina/servers` (or `SPINA_SERVERS`): the next run finds it
+//! `~/.cache/leash/servers` (or `LEASH_SERVERS`): the next run finds it
 //! there. What the build itself needs and the machine lacks (CMake, a
 //! compiler) the engine fetches too (`tools.rs`). A graphics card the
 //! machine can build for is built for, and the processor is the fallback.
-//! A server the machine already has is used as it is, and `SPINA_BUILD=off`
+//! A server the machine already has is used as it is, and `LEASH_BUILD=off`
 //! says never to build.
 
 use crate::tools;
@@ -119,20 +119,20 @@ pub fn recipe(program: &str) -> Option<&'static Recipe> {
 
 /// Where built servers are kept.
 pub fn dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("SPINA_SERVERS").filter(|v| !v.is_empty()) {
+    if let Some(d) = std::env::var_os("LEASH_SERVERS").filter(|v| !v.is_empty()) {
         return PathBuf::from(d);
     }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
-        .unwrap_or_else(|| std::env::temp_dir().join("spina"));
-    home.join(".cache").join("spina").join("servers")
+        .unwrap_or_else(|| std::env::temp_dir().join("leash"));
+    home.join(".cache").join("leash").join("servers")
 }
 
 /// Where the sources come from: GitHub, or a mirror of it.
 fn sources() -> String {
-    std::env::var("SPINA_SOURCES_URL")
+    std::env::var("LEASH_SOURCES_URL")
         .unwrap_or_else(|_| "https://github.com".into())
         .trim_end_matches('/')
         .to_string()
@@ -147,14 +147,14 @@ fn setting(name: &str) -> String {
 /// Whether the engine may build what the machine lacks.
 pub fn allowed() -> bool {
     !matches!(
-        setting("SPINA_BUILD").as_str(),
+        setting("LEASH_BUILD").as_str(),
         "off" | "no" | "0" | "false"
     )
 }
 
 /// Whether the sources of the day are built, not the version written here.
 fn latest() -> bool {
-    setting("SPINA_BUILD") == "latest"
+    setting("LEASH_BUILD") == "latest"
 }
 
 fn file_name(program: &str) -> String {
@@ -290,11 +290,11 @@ impl Gpu {
 }
 
 /// The graphics card a build can be made for on this machine: the one
-/// `SPINA_GPU` names (`off` for none), else the one whose own build tools
+/// `LEASH_GPU` names (`off` for none), else the one whose own build tools
 /// are here. A card without its tools is not built for: the build would
 /// fail, and the processor is what it falls back to anyway.
 pub fn gpu() -> Gpu {
-    match setting("SPINA_GPU").as_str() {
+    match setting("LEASH_GPU").as_str() {
         "off" | "no" | "0" | "false" | "cpu" | "none" => return Gpu::None,
         "cuda" => return Gpu::Cuda,
         "vulkan" => return Gpu::Vulkan,
@@ -364,10 +364,10 @@ fn compiler_here() -> bool {
     found(&["c++", "g++", "clang++"]) && found(&["make", "ninja"])
 }
 
-/// Which tools a build uses: `SPINA_TOOLS=machine` for the machine's own
+/// Which tools a build uses: `LEASH_TOOLS=machine` for the machine's own
 /// and nothing else, `own` for the engine's whatever the machine has.
 fn tools_wanted() -> String {
-    setting("SPINA_TOOLS")
+    setting("LEASH_TOOLS")
 }
 
 /// What the build would have to fetch first, by name: empty when the
@@ -418,7 +418,7 @@ pub fn server(program: &str) -> Result<PathBuf, String> {
 }
 
 /// A server built again, from the version this engine names (or the
-/// sources of the day under `SPINA_BUILD=latest`), in place of the one
+/// sources of the day under `LEASH_BUILD=latest`), in place of the one
 /// built earlier. The old one serves until the new one is whole.
 pub fn rebuild(program: &str) -> Result<PathBuf, String> {
     let r = recipe(program).ok_or(format!(
@@ -433,7 +433,7 @@ pub fn rebuild(program: &str) -> Result<PathBuf, String> {
 pub fn make(r: &Recipe) -> Result<PathBuf, String> {
     let program = r.program;
     if !allowed() {
-        return Err(not_there(r, "`SPINA_BUILD` says not to build it"));
+        return Err(not_there(r, "`LEASH_BUILD` says not to build it"));
     }
     if tools_wanted() == "machine" {
         let missing = missing_tools();
@@ -441,7 +441,7 @@ pub fn make(r: &Recipe) -> Result<PathBuf, String> {
             return Err(not_there(
                 r,
                 &format!(
-                    "`SPINA_TOOLS` says to build with the machine's own tools, which lack {}: {}",
+                    "`LEASH_TOOLS` says to build with the machine's own tools, which lack {}: {}",
                     missing.join(", "),
                     install_hint()
                 ),
@@ -487,7 +487,7 @@ pub fn make(r: &Recipe) -> Result<PathBuf, String> {
                     continue;
                 }
                 if !said {
-                    eprintln!("spina: `{program}` is being built by another run: waiting for it");
+                    eprintln!("leash: `{program}` is being built by another run: waiting for it");
                     said = true;
                 }
                 if waited.elapsed() > Duration::from_secs(2 * 3600) {
@@ -575,7 +575,7 @@ fn step(
         if told.elapsed() >= Duration::from_secs(60) {
             told = Instant::now();
             eprintln!(
-                "spina: still building `{}` ({} min)",
+                "leash: still building `{}` ({} min)",
                 r.program,
                 began.elapsed().as_secs() / 60
             );
@@ -626,10 +626,10 @@ fn git(dir: &Path) -> Command {
 }
 
 /// Whether sources are fetched with git: where the machine has it, unless
-/// `SPINA_GIT=off` says to take archives (a network that lets only those
+/// `LEASH_GIT=off` says to take archives (a network that lets only those
 /// through).
 fn git_here() -> bool {
-    found(&["git"]) && !matches!(setting("SPINA_GIT").as_str(), "off" | "no" | "0" | "false")
+    found(&["git"]) && !matches!(setting("LEASH_GIT").as_str(), "off" | "no" | "0" | "false")
 }
 
 /// One repository at one commit, without its history, by git.
@@ -817,7 +817,7 @@ fn fetch_sources(r: &Recipe, src: &Path, log: &Path, began: Instant) -> Result<S
     if !git_here() {
         if latest() {
             return Err(failed(
-                "the sources of the day (`SPINA_BUILD=latest`) are fetched with git, which this machine lacks".into(),
+                "the sources of the day (`LEASH_BUILD=latest`) are fetched with git, which this machine lacks".into(),
             ));
         }
         archive(&url, r.commit, r.tree, src, log).map_err(failed)?;
@@ -997,7 +997,7 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     let log = home.join(format!("{}.log", r.program));
     let _ = std::fs::remove_file(&log);
     eprintln!(
-        "spina: `{}` is not on this machine: building it from {} ({url}), once. This takes minutes (the image server, up to a quarter of an hour); its log is {}",
+        "leash: `{}` is not on this machine: building it from {} ({url}), once. This takes minutes (the image server, up to a quarter of an hour); its log is {}",
         r.program,
         r.project,
         log.display()
@@ -1017,10 +1017,10 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     // engine's own compiler cannot: it knows none of their libraries.
     let mut gpu = if tools.own { Gpu::None } else { gpu() };
     if gpu != Gpu::None {
-        eprintln!("spina: building `{}` for {}", r.program, gpu.word());
+        eprintln!("leash: building `{}` for {}", r.program, gpu.word());
         if let Err(why) = compile(r, &tools, gpu, &src, &out, &log, began) {
             eprintln!(
-                "spina: `{}` could not be built for {}: building it for the processor instead (the log says why)",
+                "leash: `{}` could not be built for {}: building it for the processor instead (the log says why)",
                 r.program,
                 gpu.word()
             );
@@ -1063,7 +1063,7 @@ fn build(r: &Recipe, home: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::remove_dir_all(&src);
     let took = began.elapsed().as_secs();
     eprintln!(
-        "spina: `{}` built in {} min {} s, kept at {}",
+        "leash: `{}` built in {} min {} s, kept at {}",
         r.program,
         took / 60,
         took % 60,
@@ -1114,7 +1114,7 @@ pub fn state(program: &str) -> String {
             said.push_str(&format!("; version {short}, for {for_}"));
             if let Some(r) = recipe(program).filter(|r| r.commit != commit) {
                 said.push_str(&format!(
-                    "; this engine builds {}: `spina prepare <program> --rebuild yes` for that one",
+                    "; this engine builds {}: `leash prepare <program> --rebuild yes` for that one",
                     &r.commit[..7]
                 ));
             }
@@ -1126,7 +1126,7 @@ pub fn state(program: &str) -> String {
         return "NOT on this machine".into();
     }
     if !allowed() {
-        return "NOT on this machine, and `SPINA_BUILD` says not to build it".into();
+        return "NOT on this machine, and `LEASH_BUILD` says not to build it".into();
     }
     let missing = missing_tools();
     let other = lacking(program);
@@ -1141,7 +1141,7 @@ pub fn state(program: &str) -> String {
     }
     if tools_wanted() == "machine" {
         return format!(
-            "NOT on this machine, and `SPINA_TOOLS` says to build with the machine's own tools, which lack {}: {}",
+            "NOT on this machine, and `LEASH_TOOLS` says to build with the machine's own tools, which lack {}: {}",
             missing.join(", "),
             install_hint()
         );
@@ -1157,7 +1157,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("spina-sb-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("leash-sb-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

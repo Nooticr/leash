@@ -1,101 +1,101 @@
 use serde_json::json;
-use spina::{Engine, Outcome, Program, Value};
+use leash::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
-const USAGE: &str = "spina: a workflow language for agents
+const USAGE: &str = "leash: a workflow language for agents
 
-  spina check  <program>                 what the compiler refuses
-  spina analyze <program> [--json yes] [--deny warnings]
+  leash check  <program>                 what the compiler refuses
+  leash analyze <program> [--json yes] [--deny warnings]
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
-  spina lsp                              a language server on stdin and stdout, for an editor
-  spina test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
-  spina eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
+  leash lsp                              a language server on stdin and stdout, for an editor
+  leash test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
+  leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
                                          it cost, how long it took. Exits 1 when a score is under its
                                          `at least`. `--model`: every agent on this model instead;
                                          `--against`: the agents an eval's `against` sets side by
                                          side, in place of the ones it names
-  spina plan   <program> [--workflow NAME]
-  spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]
+  leash plan   <program> [--workflow NAME]
+  leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]
                                          what the program leaves to the engine (who does a task, what
                                          its result is held to, what happens when it fails), then what
                                          each agent is sent, word for word, as the tests play it: its
                                          task as the engine words it, the shape it hands in, and what
                                          it is told after a refusal. `--unsaid yes`: the first part alone
-  spina new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
-  spina run    [program] [workflow] [name=value ...]
+  leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
+  leash run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
                 [--stream yes|thinking] the models' answers as they come, on the error output
                 [--view tree|lines]    the plan as a live tree (in a terminal, the
-                                       default: the run is then kept under .spina/runs
+                                       default: the run is then kept under .leash/runs
                                        and its questions are answered right there), or
                                        one line an event
                 [--unchecked fail]     end in failure (4) when the run took a text no check read
                 [--background yes]     start it and return at once
                With no program, the one in this directory; with no workflow,
                `main`; with no role, the first that may run it.
-  spina answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
+  leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
-  spina cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
+  leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
-  spina status <RUN.jsonl> [program] [--watch yes] [--view tree|lines]
-                                         the run; in a terminal, as the tree `spina run`
+  leash status <RUN.jsonl> [program] [--watch yes] [--view tree|lines]
+                                         the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends
-  spina audit  <program> <RUN.jsonl>     was the whole plan played?
-  spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-  spina history <RUN.jsonl>              the points of a run one can go back to
-  spina trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
+  leash audit  <program> <RUN.jsonl>     was the whole plan played?
+  leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
+  leash history <RUN.jsonl>              the points of a run one can go back to
+  leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
-                                         or sent to a collector. `spina run --trace URL` sends it
+                                         or sent to a collector. `leash run --trace URL` sends it
                                          when the run ends
-  spina fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
+  leash fork   <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT | --set STEP=JSON) [--as ROLE]
                                          a new run: this one as it stood after an event, or with a
-                                         step's result changed; `spina run --journal NEW.jsonl` plays it on
-  spina migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
+                                         step's result changed; `leash run --journal NEW.jsonl` plays it on
+  leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]
                                          carry a waiting run over to the program as it is now,
                                          if what it waits for is in it; --dry-run: only say
-  spina versions <program> [--runs DIR]  the versions of the program that runs are on, and how many
-  spina versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
+  leash versions <program> [--runs DIR]  the versions of the program that runs are on, and how many
+  leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
                                          remove the versions no run needs (--ended: those only
                                          runs that ended are on)
-  spina doctor <program>                 the keys and addresses this machine must hold
-  spina models                           the models a program can name: hub::text::qwen_0_5b, ...
-  spina models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
-  spina models check <program>           has a locked model changed on the hub?
-  spina prune  <program> [--runs DIR] [--dry-run yes]
+  leash doctor <program>                 the keys and addresses this machine must hold
+  leash models                           the models a program can name: hub::text::qwen_0_5b, ...
+  leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
+  leash models check <program>           has a locked model changed on the hub?
+  leash prune  <program> [--runs DIR] [--dry-run yes]
                                          carry out the policy's `keep journals` and `redact` on finished runs,
                                          and remove the versions no journal is on
-  spina prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
-  spina docker <program> [--name NAME] [--port 7700] [--force yes]
+  leash prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
+  leash docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
                                          beside the program: its image, served in a container
-  spina tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
-  spina tools check <program>            has a locked tool changed on its server?
-  spina schedule <program>               when each scheduled workflow begins next
-  spina team   <program> [--runs DIR]    the team's goal, figures, targets and runs
-  spina emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
+  leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
+  leash tools check <program>            has a locked tool changed on its server?
+  leash schedule <program>               when each scheduled workflow begins next
+  leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
+  leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
                                          say from outside that something happened: it begins what
                                          listens and wakes the runs waiting for it
-  spina tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
-                                         (`spina serve` does it by itself)
-  spina notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
+  leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
+                                         (`leash serve` does it by itself)
+  leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
                                          what workflows keep between runs: show, edit, clear
-  spina carried <program> [queue [state]] [--runs DIR]
+  leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
-  spina fmt    <file-or-dir> [--check yes]   one layout for every program
+  leash fmt    <file-or-dir> [--check yes]   one layout for every program
 
 Keys and addresses kept in variables come from the environment, from a `.env`
 beside the program (lines of NAME=value), or from --env-file FILE, which wins
 over both.
 
-<program> is a .spina file, or a directory holding a main.spina.
+<program> is a .leash file, or a directory holding a main.leash.
 Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.";
 
 #[cfg(unix)]
@@ -113,7 +113,7 @@ extern "C" fn leave(sig: i32) {
 }
 
 fn main() {
-    // `spina plan | head` closes the pipe early: end quietly, as any
+    // `leash plan | head` closes the pipe early: end quietly, as any
     // command-line tool does, instead of panicking on the next line printed.
     #[cfg(unix)]
     // SAFETY: SIGPIPE (13) is set back to its default action (0) before any
@@ -175,7 +175,7 @@ fn real_main() -> i32 {
             i += 1;
         }
     }
-    // `spina`, `spina help`, `spina --help`: what there is, and no failure.
+    // `leash`, `leash help`, `leash --help`: what there is, and no failure.
     if flags.contains_key("help") || pos.first().is_some_and(|c| c == "help") {
         println!("{USAGE}");
         return 0;
@@ -186,15 +186,15 @@ fn real_main() -> i32 {
         if !known_flag(name) {
             let with_dashes: Vec<String> = flag_names().iter().map(|f| format!("--{f}")).collect();
             let hint =
-                spina::check::near(&format!("--{name}"), with_dashes.iter().map(String::as_str));
+                leash::check::near(&format!("--{name}"), with_dashes.iter().map(String::as_str));
             eprintln!(
-                "spina: warning: `--{name}` is not a flag of any command, and is ignored{hint}"
+                "leash: warning: `--{name}` is not a flag of any command, and is ignored{hint}"
             );
         }
     }
-    // `spina run` with no program is the program of this directory, as
-    // `cargo run` or `npm start` would be: `spina run`, `spina run digest`,
-    // `spina run name=Ana`. A first word that is no file or directory is a
+    // `leash run` with no program is the program of this directory, as
+    // `cargo run` or `npm start` would be: `leash run`, `leash run digest`,
+    // `leash run name=Ana`. A first word that is no file or directory is a
     // workflow or an input, not a program.
     if pos.first().is_some_and(|c| c == "run")
         && !pos
@@ -206,7 +206,7 @@ fn real_main() -> i32 {
     // Keys, in this order of authority: a file named on the command line,
     // then what the machine already has, then the `.env` beside the program.
     if let Some(file) = flags.get("env-file") {
-        if let Err(e) = spina::load_env(file, true) {
+        if let Err(e) = leash::load_env(file, true) {
             eprintln!("{e}");
             return 1;
         }
@@ -238,7 +238,7 @@ fn real_main() -> i32 {
         takes_program || tools_cmd,
         pos.get(if tools_cmd { 2 } else { 1 }),
     ) {
-        if let Err(e) = spina::load_dotenv(program) {
+        if let Err(e) = leash::load_dotenv(program) {
             eprintln!("{e}");
             return 1;
         }
@@ -285,7 +285,7 @@ fn real_main() -> i32 {
             cmd_prepare(&pos[1], flags.get("rebuild").is_some_and(|v| v == "yes"))
         }
         Some("models") if pos.len() == 1 => {
-            print!("{}", spina::catalogue::listing());
+            print!("{}", leash::catalogue::listing());
             Ok(0)
         }
         Some("models") if pos.len() == 3 && pos[1] == "lock" => cmd_models_lock(&pos[2], false),
@@ -300,18 +300,18 @@ fn real_main() -> i32 {
         Some(c @ ("notes" | "carried")) if pos.len() >= 2 => {
             load(&pos[1]).and_then(|program| {
                 let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
-                let board = spina::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+                let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
                 if c == "notes" {
-                    spina::keep_admin::notes_command(&program.file, &board, &pos[2..])
+                    leash::keep_admin::notes_command(&program.file, &board, &pos[2..])
                 } else {
-                    spina::keep_admin::carried_command(&program.file, &board, &pos[2..])
+                    leash::keep_admin::carried_command(&program.file, &board, &pos[2..])
                 }
             })
         }
         Some("tick") if pos.len() == 2 => cmd_tick(&pos[1], &flags),
         Some("fmt") if pos.len() == 2 => cmd_fmt(&pos[1], flags.contains_key("check")),
         Some("analyze") if pos.len() == 2 => Ok(cmd_analyze(&pos[1], &flags)),
-        Some("lsp") if pos.len() == 1 => spina::lsp::serve().map(|_| 0),
+        Some("lsp") if pos.len() == 1 => leash::lsp::serve().map(|_| 0),
         _ => {
             eprintln!("{}", wrong_command(&pos));
             return 1;
@@ -336,46 +336,46 @@ fn wrong_command(pos: &[String]) -> String {
     let own: Vec<&str> = USAGE
         .lines()
         .filter(|l| {
-            l.trim_start().starts_with(&format!("spina {word} "))
-                || l.trim() == format!("spina {word}")
+            l.trim_start().starts_with(&format!("leash {word} "))
+                || l.trim() == format!("leash {word}")
         })
         .collect();
     if !own.is_empty() {
         return format!(
-            "spina {word}: not the arguments it takes ({} given). It is:\n{}\n(`spina` alone lists every command)",
+            "leash {word}: not the arguments it takes ({} given). It is:\n{}\n(`leash` alone lists every command)",
             pos.len() - 1,
             own.join("\n")
         );
     }
     let commands: Vec<&str> = USAGE
         .lines()
-        .filter_map(|l| l.strip_prefix("  spina "))
+        .filter_map(|l| l.strip_prefix("  leash "))
         .filter_map(|l| l.split_whitespace().next())
         .collect();
     format!(
-        "spina: no command `{word}`{}. `spina` alone lists them all",
-        spina::check::near(word, commands.into_iter())
+        "leash: no command `{word}`{}. `leash` alone lists them all",
+        leash::check::near(word, commands.into_iter())
     )
 }
 
 /// Everything there is to say about a program. 1 when the compiler refuses
 /// it, or when `--deny warnings` was asked and there is one.
 fn cmd_analyze(path: &str, flags: &HashMap<String, String>) -> i32 {
-    let report = spina::analyze::analyze(path);
+    let report = leash::analyze::analyze(path);
     if flags.contains_key("json") {
         println!("{}", serde_json::to_string_pretty(&report.json()).unwrap());
     } else {
         print!("{}", report.text());
     }
-    let errors = report.count(spina::analyze::Severity::Error);
-    let warnings = report.count(spina::analyze::Severity::Warning);
+    let errors = report.count(leash::analyze::Severity::Error);
+    let warnings = report.count(leash::analyze::Severity::Warning);
     let deny = flags.get("deny").is_some_and(|d| d == "warnings");
     i32::from(errors > 0 || (deny && warnings > 0))
 }
 
 fn load(path: &str) -> Result<Program, String> {
     Program::load(path).map_err(|errs| {
-        let shown: Vec<String> = errs.iter().map(|e| spina::with_source(e)).collect();
+        let shown: Vec<String> = errs.iter().map(|e| leash::with_source(e)).collect();
         format!(
             "{}\n{} error(s): nothing was run",
             shown.join("\n"),
@@ -401,7 +401,7 @@ fn hub_models(program: &Program) -> Vec<(String, String)> {
     all
 }
 
-/// `spina models lock <program>`: writes `models.lock`, the file each model
+/// `leash models lock <program>`: writes `models.lock`, the file each model
 /// of the hub is today, the commit it is at and its checksum, read from the
 /// hub's listing (nothing is downloaded). A person runs this after reading
 /// what it says: the lock is their yes. `check` says what has changed since.
@@ -412,15 +412,15 @@ fn cmd_models_lock(path: &str, check: bool) -> Result<i32, String> {
         println!("no model of the hub in this program: nothing to lock");
         return Ok(0);
     }
-    let old = spina::hub::Lock::read(&program.root)?;
+    let old = leash::hub::Lock::read(&program.root)?;
     if check && old.is_none() {
-        println!("no models.lock: nothing is locked (`spina models lock` writes it)");
+        println!("no models.lock: nothing is locked (`leash models lock` writes it)");
         return Ok(1);
     }
-    let mut lock = spina::hub::Lock::default();
+    let mut lock = leash::hub::Lock::default();
     let mut bad = 0;
     for (repo, pattern) in &models {
-        match spina::hub::lock_entry(repo, pattern) {
+        match leash::hub::lock_entry(repo, pattern) {
             Ok((key, now)) => {
                 let before = old.as_ref().and_then(|l| l.get(repo, pattern));
                 let what = match before {
@@ -465,18 +465,18 @@ fn cmd_models_lock(path: &str, check: bool) -> Result<i32, String> {
     println!(
         "{} model(s) in {}",
         lock.0.len(),
-        program.root.join(spina::hub::LOCK).display()
+        program.root.join(leash::hub::LOCK).display()
     );
     Ok(0)
 }
 
-/// `spina prune <program> [--runs DIR] [--dry-run yes]`: what the policy says
+/// `leash prune <program> [--runs DIR] [--dry-run yes]`: what the policy says
 /// of how long journals live (`keep journals`, `redact`), carried out on the
 /// journals of finished runs in `--runs` (default `runs`) and the ones the
-/// program's evals keep in `.spina`.
+/// program's evals keep in `.leash`.
 fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
-    let rules = spina::retention::Rules::of(&program.file);
+    let rules = leash::retention::Rules::of(&program.file);
     let dry = flags
         .get("dry-run")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
@@ -484,7 +484,7 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     if rules.is_empty() {
         println!("this program's policy says nothing of how long journals live: `keep journals 90d`, `redact emails after 7d`");
         // Versions no journal is on are no one's: they go all the same.
-        for p in spina::versions::prune(&runs, Some(&program.plan), false, dry).removed {
+        for p in leash::versions::prune(&runs, Some(&program.plan), false, dry).removed {
             println!(
                 "{} version {}",
                 if dry { "would remove" } else { "removed" },
@@ -494,8 +494,8 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         return Ok(0);
     }
     let mut seen = 0;
-    for dir in [runs.clone(), program.root.join(".spina")] {
-        let r = spina::retention::sweep(&dir, &rules, dry);
+    for dir in [runs.clone(), program.root.join(".leash")] {
+        let r = leash::retention::sweep(&dir, &rules, dry);
         for p in &r.deleted {
             println!(
                 "{} {}",
@@ -516,7 +516,7 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         seen += r.deleted.len() + r.redacted.len();
     }
     // After the journals: a version goes when no journal is on it.
-    let gone = spina::versions::prune(&runs, Some(&program.plan), false, dry);
+    let gone = leash::versions::prune(&runs, Some(&program.plan), false, dry);
     for p in &gone.removed {
         println!(
             "{} version {}",
@@ -526,7 +526,7 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     }
     seen += gone.removed.len();
     // What workflows keep between runs: `keep notes`, `keep carried`, `redact`.
-    let board = spina::board::FileBoard(
+    let board = leash::board::FileBoard(
         std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"))
             .join("board.json"),
     );
@@ -535,7 +535,7 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let r = spina::keep::sweep(&board, &rules, now, dry)?;
+        let r = leash::keep::sweep(&board, &rules, now, dry)?;
         let (dropped, scrubbed) = (r["dropped"].as_u64().unwrap_or(0), r["scrubbed"].as_u64().unwrap_or(0));
         if dropped + scrubbed > 0 {
             println!(
@@ -555,14 +555,14 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
 /// server says of it: the lock is their yes.
 fn cmd_tools_lock(program: &str) -> Result<i32, String> {
     let program = Program::load_locking(program).map_err(|errs| {
-        let shown: Vec<String> = errs.iter().map(|e| spina::with_source(e)).collect();
+        let shown: Vec<String> = errs.iter().map(|e| leash::with_source(e)).collect();
         format!(
             "{}\n{} error(s): nothing was locked",
             shown.join("\n"),
             errs.len()
         )
     })?;
-    let seen = spina::tools_lock::lock(&program)?;
+    let seen = leash::tools_lock::lock(&program)?;
     if seen.is_empty() {
         println!("no tool of an MCP server to lock (an api's tools are the program's own words)");
         return Ok(0);
@@ -576,13 +576,13 @@ fn cmd_tools_lock(program: &str) -> Result<i32, String> {
         println!("{:<28} {}  {what}", s.full, &s.sha[..12]);
         println!(
             "    the server says: {}",
-            spina::expr::short(&s.description.clone().into(), 200)
+            leash::expr::short(&s.description.clone().into(), 200)
         );
     }
     println!(
         "{} tool(s) in {}",
         seen.len(),
-        program.root.join(spina::tools_lock::FILE).display()
+        program.root.join(leash::tools_lock::FILE).display()
     );
     Ok(0)
 }
@@ -590,12 +590,12 @@ fn cmd_tools_lock(program: &str) -> Result<i32, String> {
 fn cmd_tools_check(program: &str) -> Result<i32, String> {
     let program = load(program)?;
     if program.file.lock.is_none() {
-        println!("no tools.lock: nothing is locked (`spina tools lock` writes it)");
+        println!("no tools.lock: nothing is locked (`leash tools lock` writes it)");
         return Ok(1);
     }
-    let seen = spina::tools_lock::look(
+    let seen = leash::tools_lock::look(
         &program.file,
-        &mut spina::live::LiveHost::new(&program.file),
+        &mut leash::live::LiveHost::new(&program.file),
     )?;
     let mut bad = 0;
     for s in &seen {
@@ -609,7 +609,7 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
                 bad += 1;
                 format!(
                     "CHANGED since it was locked. The server now says: {}",
-                    spina::expr::short(&s.description.clone().into(), 200)
+                    leash::expr::short(&s.description.clone().into(), 200)
                 )
             }
             (None, None) => {
@@ -624,10 +624,10 @@ fn cmd_tools_check(program: &str) -> Result<i32, String> {
 
 /// A run as OpenTelemetry spans: printed, written to a file, or sent to a collector.
 fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
-    let service = flags.get("service").map(String::as_str).unwrap_or("spina");
-    let trace = spina::trace::otlp(&spina::trace::read(journal)?, service)?;
+    let service = flags.get("service").map(String::as_str).unwrap_or("leash");
+    let trace = leash::trace::otlp(&leash::trace::read(journal)?, service)?;
     if let Some(to) = flags.get("to") {
-        spina::trace::send(&trace, to)?;
+        leash::trace::send(&trace, to)?;
         let n = trace["resourceSpans"][0]["scopeSpans"][0]["spans"]
             .as_array()
             .map_or(0, |s| s.len());
@@ -651,7 +651,7 @@ fn cmd_trace(journal: &str, flags: &HashMap<String, String>) -> Result<i32, Stri
 }
 
 fn cmd_history(journal: &str) -> Result<i32, String> {
-    for p in spina::travel::history(journal)? {
+    for p in leash::travel::history(journal)? {
         println!(
             "{:>5}  {:<14} {:<15} {:<28} {}",
             p.n,
@@ -661,7 +661,7 @@ fn cmd_history(journal: &str) -> Result<i32, String> {
             p.what.replace('\n', " ")
         );
     }
-    println!("\n`spina fork <program> {journal} --to NEW.jsonl --at N` goes back to the run as it stood after event N.");
+    println!("\n`leash fork <program> {journal} --to NEW.jsonl --at N` goes back to the run as it stood after event N.");
     Ok(0)
 }
 
@@ -672,7 +672,7 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         .ok_or("say where the new run is written: --to NEW.jsonl")?;
     let at = match flags.get("at") {
         Some(n) => Some(n.parse::<usize>().map_err(|_| {
-            format!("--at takes the number of an event (see `spina history`), not `{n}`")
+            format!("--at takes the number of an event (see `leash history`), not `{n}`")
         })?),
         None => None,
     };
@@ -689,9 +689,9 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
     let by = flags.get("as").map(String::as_str).unwrap_or("owner");
     // A run forked is on the version it was on: it is read on it, and the
     // fork carries it along.
-    let on = spina::versions::on(&program, journal)?;
+    let on = leash::versions::on(&program, journal)?;
     let there = on.as_ref().unwrap_or(&program);
-    let f = spina::travel::fork(
+    let f = leash::travel::fork(
         &there.file,
         journal,
         to,
@@ -700,16 +700,16 @@ fn cmd_fork(path: &str, journal: &str, flags: &HashMap<String, String>) -> Resul
         by,
     )?;
     if on.is_some() {
-        spina::versions::carry(journal, to)?;
+        leash::versions::carry(journal, to)?;
     }
     println!(
         "{to}: a new run, {} event(s) of {journal} kept, {} to be played again",
         f.kept, f.dropped
     );
     if let Some((addr, was)) = f.changed {
-        println!("step {addr} was {}", spina::expr::short(&was, 120));
+        println!("step {addr} was {}", leash::expr::short(&was, 120));
     }
-    println!("play it on with: spina run {path} --journal {to}");
+    println!("play it on with: leash run {path} --journal {to}");
     Ok(0)
 }
 
@@ -723,7 +723,7 @@ fn cmd_migrate(
     let dry = flags
         .get("dry-run")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
-    match spina::migrate::migrate_by(&program, journal, by, dry) {
+    match leash::migrate::migrate_by(&program, journal, by, dry) {
         Ok(summary) => {
             println!("{summary}");
             Ok(0)
@@ -735,12 +735,12 @@ fn cmd_migrate(
     }
 }
 
-/// `spina versions <program> [--runs DIR]`: the versions of the program that
+/// `leash versions <program> [--runs DIR]`: the versions of the program that
 /// the journals in DIR (default `runs`) are on, with how many runs each has.
 fn cmd_versions(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
-    let rows = spina::versions::list(&runs, Some(&program.plan));
+    let rows = leash::versions::list(&runs, Some(&program.plan));
     if rows.is_empty() {
         println!(
             "no version of this program has a run in {}: a version is kept when a run is played on it",
@@ -753,7 +753,7 @@ fn cmd_versions(path: &str, flags: &HashMap<String, String>) -> Result<i32, Stri
             Some(ms) => chrono::DateTime::from_timestamp_millis(ms as i64)
                 .map(|t| t.format("kept %Y-%m-%d %H:%M UTC").to_string())
                 .unwrap_or_default(),
-            None => "not kept (it began on a Spina that kept none)".to_string(),
+            None => "not kept (it began on a Leash that kept none)".to_string(),
         };
         let note = if r.newest {
             "newest: new runs begin here"
@@ -777,7 +777,7 @@ fn cmd_versions(path: &str, flags: &HashMap<String, String>) -> Result<i32, Stri
     Ok(0)
 }
 
-/// `spina versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]`.
+/// `leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]`.
 fn cmd_versions_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
     let on = |name: &str| {
@@ -786,7 +786,7 @@ fn cmd_versions_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32
             .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
     };
     let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
-    let r = spina::versions::prune(&runs, Some(&program.plan), on("ended"), on("dry-run"));
+    let r = leash::versions::prune(&runs, Some(&program.plan), on("ended"), on("dry-run"));
     for p in &r.removed {
         println!(
             "{} version {}",
@@ -835,7 +835,7 @@ fn begin_process(
     program: &str,
     runs: &std::path::Path,
     env_file: Option<&String>,
-    req: &spina::runtime::Spawn,
+    req: &leash::runtime::Spawn,
 ) -> Result<(), String> {
     let journal = runs.join(format!("{}.jsonl", req.id));
     if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
@@ -863,7 +863,7 @@ fn begin_process(
     Ok(())
 }
 
-/// Plays a parked run again, in a process of its own: `spina run <program>
+/// Plays a parked run again, in a process of its own: `leash run <program>
 /// --journal <journal>` goes on from its journal.
 fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> Result<(), String> {
     let mut args = vec![
@@ -878,7 +878,7 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
     detached(&args, &journal.with_extension("wake.log").to_string_lossy())
 }
 
-/// `spina emit <program> <signal>`: says from outside that something
+/// `leash emit <program> <signal>`: says from outside that something
 /// happened. The signal is kept in `runs/signals/` first, so that nothing
 /// that goes wrong after loses it. Every workflow that listens begins a run
 /// of its own (or gathers it), and every run that waits for it is woken.
@@ -896,10 +896,10 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
         None => Value::Null,
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
-    spina::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    leash::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let dir = std::path::Path::new(runs);
     let env_file = flags.get("env-file");
-    let got = spina::receive_signal(
+    let got = leash::receive_signal(
         &program,
         dir,
         signal,
@@ -918,7 +918,7 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
         println!("{w}: skipped, its `skip` holds for this signal");
     }
     for w in &got.gathered {
-        println!("{w}: kept to be gathered; `spina tick` or `spina serve` begins the run when its window ends");
+        println!("{w}: kept to be gathered; `leash tick` or `leash serve` begins the run when its window ends");
     }
     if got.begun.is_empty() && got.waiting.is_empty() && got.gathered.is_empty() && !got.duplicate
     {
@@ -938,12 +938,12 @@ fn tick_now(
     runs: &std::path::Path,
     env_file: Option<&String>,
 ) -> Result<Vec<String>, String> {
-    spina::events::tick(program, runs, spina::inbox::now_ms(), &|req| {
+    leash::events::tick(program, runs, leash::inbox::now_ms(), &|req| {
         begin_process(path, runs, env_file, req)
     })
 }
 
-/// `spina tick <program>`: looks at the signals that are gathered, and begins
+/// `leash tick <program>`: looks at the signals that are gathered, and begins
 /// the runs whose window is over (and that the hour's cap allows).
 fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
@@ -953,7 +953,7 @@ fn cmd_tick(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     if begun.is_empty() {
         println!("nothing to begin");
     }
-    for held in spina::events::held(&program, dir, spina::inbox::now_ms()) {
+    for held in leash::events::held(&program, dir, leash::inbox::now_ms()) {
         if held["waiting"].as_u64().unwrap_or(0) > 0 {
             println!(
                 "{}: {} signal(s) of {} waiting for their window or for the hour's cap",
@@ -973,7 +973,7 @@ fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         .get("board")
         .cloned()
         .or_else(|| flags.get("runs").map(|d| format!("{d}/board.json")));
-    let s = spina::team_status(
+    let s = leash::team_status(
         &program,
         board.as_deref(),
         flags.get("runs").map(String::as_str),
@@ -1037,7 +1037,7 @@ fn cmd_team(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     Ok(if s["met"] == true { 0 } else { 2 })
 }
 
-/// When each scheduled workflow begins next. `spina serve` is what begins them.
+/// When each scheduled workflow begins next. `leash serve` is what begins them.
 fn cmd_schedule(path: &str) -> Result<i32, String> {
     let program = load(path)?;
     let mut any = false;
@@ -1050,9 +1050,9 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
             for _ in 0..3 {
-                match spina::schedule::next_after(s, at) {
+                match leash::schedule::next_after(s, at) {
                     Some(next) => {
-                        println!("    {}", spina::schedule::show(s, next));
+                        println!("    {}", leash::schedule::show(s, next));
                         at = next;
                     }
                     None => break,
@@ -1061,14 +1061,14 @@ fn cmd_schedule(path: &str) -> Result<i32, String> {
         }
     }
     if any {
-        println!("\nThese begin while `spina serve` is running on this program.");
+        println!("\nThese begin while `leash serve` is running on this program.");
     } else {
         println!("no workflow of this program has a schedule");
     }
     Ok(0)
 }
 
-/// `spina prepare <program>`: what a first run would fetch and build, now.
+/// `leash prepare <program>`: what a first run would fetch and build, now.
 fn cmd_prepare(path: &str, rebuild: bool) -> Result<i32, String> {
     let program = load(path)?;
     let local: Vec<_> = program
@@ -1087,21 +1087,21 @@ fn cmd_prepare(path: &str, rebuild: bool) -> Result<i32, String> {
     if rebuild {
         let mut again: Vec<String> = vec![];
         for a in &local {
-            let command = spina::serve_local::command(a);
+            let command = leash::serve_local::command(a);
             let asked = command.split_whitespace().next().unwrap_or_default();
-            if spina::server_build::recipe(asked).is_some() && !again.iter().any(|p| p == asked) {
+            if leash::server_build::recipe(asked).is_some() && !again.iter().any(|p| p == asked) {
                 again.push(asked.to_string());
             }
         }
         for server in again {
-            if let Err(why) = spina::server_build::rebuild(&server) {
+            if let Err(why) = leash::server_build::rebuild(&server) {
                 failed += 1;
                 println!("server {server:<17} NOT rebuilt: {why}");
             }
         }
     }
     for a in local {
-        match spina::serve_local::ready(a, program.file.root.as_deref()) {
+        match leash::serve_local::ready(a, program.file.root.as_deref()) {
             Ok(what) => println!("agent {:<18} ready: {what}", a.name),
             Err(why) => {
                 failed += 1;
@@ -1124,7 +1124,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             (true, _) => from.as_deref().unwrap_or("set, from the environment"),
             (false, true) => "MISSING",
             (false, false) if n.what.starts_with("endpoint ") => {
-                "not set (`spina serve` needs it: its callers present it)"
+                "not set (`leash serve` needs it: its callers present it)"
             }
             (false, false) => "not set (a local model may not need it)",
         };
@@ -1133,7 +1133,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     for a in &program.file.agents {
         if a.provider == "local" {
             // What runs it is this machine's to have: say whether it does.
-            let command = spina::serve_local::command(a);
+            let command = leash::serve_local::command(a);
             let server = command.split_whitespace().next().unwrap_or_default();
             let model = match (&a.source, &a.with) {
                 (Some((repo, file)), Some(with)) => format!("{repo} ({file}, {with})"),
@@ -1143,8 +1143,8 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             println!(
                 "agent {:<18} local {model}, {}; served by `{server}`: {}",
                 a.name,
-                a.does.unwrap_or(spina::catalogue::Kind::Text).says(),
-                spina::server_build::state(server)
+                a.does.unwrap_or(leash::catalogue::Kind::Text).says(),
+                leash::server_build::state(server)
             );
             continue;
         }
@@ -1162,14 +1162,14 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     }
     // An accelerator llama.cpp cannot use: said, so that nobody takes a
     // model run on the processor for one run on it.
-    let neuron = spina::server_build::neuron_devices();
+    let neuron = leash::server_build::neuron_devices();
     let on_cpu: Vec<&str> = program
         .file
         .agents
         .iter()
         .filter(|a| {
             a.provider == "local"
-                && a.does.unwrap_or(spina::catalogue::Kind::Text) == spina::catalogue::Kind::Text
+                && a.does.unwrap_or(leash::catalogue::Kind::Text) == leash::catalogue::Kind::Text
         })
         .map(|a| a.name.as_str())
         .collect();
@@ -1185,7 +1185,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             continue;
         }
         if e.hub {
-            println!("{:<24} the hub of models: {}", e.name, spina::hub::base());
+            println!("{:<24} the hub of models: {}", e.name, leash::hub::base());
             continue;
         }
         let at = match (&e.url, &e.url_var) {
@@ -1202,7 +1202,7 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
     })
 }
 
-/// `spina docker <program>`: what Docker needs to build an image of the
+/// `leash docker <program>`: what Docker needs to build an image of the
 /// program and serve it, written beside it.
 fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let program = load(path)?;
@@ -1217,7 +1217,7 @@ fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
     // Named after the program's folder, unless told otherwise.
     let name = match flags.get("name") {
         Some(n) => {
-            let clean = spina::container::image_name(n);
+            let clean = leash::container::image_name(n);
             if &clean != n {
                 return Err(format!(
                     "--name {n}: an image is named in lower-case letters, digits and `-` (`{clean}`)"
@@ -1225,7 +1225,7 @@ fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             }
             clean
         }
-        None => spina::container::image_name(
+        None => leash::container::image_name(
             &program
                 .root
                 .file_name()
@@ -1233,7 +1233,7 @@ fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
                 .unwrap_or_default(),
         ),
     };
-    let made = spina::container::container(&program, &name, port);
+    let made = leash::container::container(&program, &name, port);
     // What a person wrote or changed is theirs: nothing is replaced unasked.
     let force = flags.contains_key("force");
     let there: Vec<&str> = made
@@ -1255,7 +1255,7 @@ fn cmd_docker(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
         println!("wrote {}", to.display());
     }
     println!();
-    println!("  docker build -t spina <the spina repository>    the engine's image, once");
+    println!("  docker build -t leash <the leash repository>    the engine's image, once");
     println!(
         "  docker compose up --build                       in {}",
         dir.display()
@@ -1279,7 +1279,7 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
             {
                 stack.push(e.path());
             }
-        } else if p.extension().is_some_and(|x| x == "spina") {
+        } else if p.extension().is_some_and(|x| x == "leash") {
             files.push(p);
         }
     }
@@ -1289,7 +1289,7 @@ fn cmd_fmt(path: &str, check: bool) -> Result<i32, String> {
     let mut todo = vec![];
     for f in &files {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
-        let out = spina::format::format(&src).map_err(|e| format!("{}: {e}", f.display()))?;
+        let out = leash::format::format(&src).map_err(|e| format!("{}: {e}", f.display()))?;
         if out != src {
             todo.push((f, out));
         }
@@ -1340,7 +1340,7 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
             })
             .transpose()
     };
-    let opts = spina::evaluate::Options {
+    let opts = leash::evaluate::Options {
         times: number("times")?,
         parallel: number("parallel")?.unwrap_or(1) as usize,
         dir: None,
@@ -1353,7 +1353,7 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         }),
     };
     let only = flags.get("eval");
-    let evals: Vec<&spina::ast::EvalDecl> = program
+    let evals: Vec<&leash::ast::EvalDecl> = program
         .file
         .evals
         .iter()
@@ -1372,8 +1372,8 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
     let mut met = true;
     for ev in evals {
         eprintln!("eval \"{}\"", ev.name);
-        let r = spina::evaluate::run(&program, ev, &opts)?;
-        print!("{}", spina::evaluate::text(&r));
+        let r = leash::evaluate::run(&program, ev, &opts)?;
+        print!("{}", leash::evaluate::text(&r));
         met &= r["met"] == true;
         reports.push(r);
     }
@@ -1410,7 +1410,7 @@ fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
     println!("{} test(s), {} failed", reports.len(), failed);
     // What the checks would let through: once a task, a text and a kind,
     // whatever the number of tests that show it.
-    let mut found: Vec<&spina::runtime::Hole> = vec![];
+    let mut found: Vec<&leash::runtime::Hole> = vec![];
     for h in reports.iter().flat_map(|r| &r.holes) {
         let known = found
             .iter()
@@ -1424,7 +1424,7 @@ fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
     }
     // What a model reads is said apart: the author chose it, and a
     // `judge` is the only check there is for what a text means.
-    let (judged, open): (Vec<&spina::runtime::Hole>, Vec<&spina::runtime::Hole>) =
+    let (judged, open): (Vec<&leash::runtime::Hole>, Vec<&leash::runtime::Hole>) =
         found.into_iter().partition(|h| h.judged);
     if !open.is_empty() {
         println!();
@@ -1442,7 +1442,7 @@ fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
         show_holes(&judged, true);
         if judged.iter().any(|h| !h.judges.is_empty()) {
             println!(
-                "  to know whether a judge holds them: `spina test --holes ask` asks it for real"
+                "  to know whether a judge holds them: `leash test --holes ask` asks it for real"
             );
         }
     }
@@ -1459,16 +1459,16 @@ fn cmd_test(path: &str, holes: Option<&str>) -> Result<i32, String> {
 /// the same twice.
 const ASKED: u32 = 3;
 
-/// `spina test --holes ask`: the wrong results only a `judge` stands
+/// `leash test --holes ask`: the wrong results only a `judge` stands
 /// against are put to that judge, for real. Says whether one let any
 /// through, or refused the result its own test hands in.
-fn ask_judges(program: &spina::Program, judged: &[&spina::runtime::Hole]) -> bool {
-    use spina::Host;
-    let ask: Vec<&&spina::runtime::Hole> = judged
+fn ask_judges(program: &leash::Program, judged: &[&leash::runtime::Hole]) -> bool {
+    use leash::Host;
+    let ask: Vec<&&leash::runtime::Hole> = judged
         .iter()
         .filter(|h| !h.judges.is_empty() && h.agent.is_some())
         .collect();
-    let rest: Vec<&spina::runtime::Hole> = judged
+    let rest: Vec<&leash::runtime::Hole> = judged
         .iter()
         .filter(|h| h.judges.is_empty() || h.agent.is_none())
         .copied()
@@ -1481,9 +1481,9 @@ fn ask_judges(program: &spina::Program, judged: &[&spina::runtime::Hole]) -> boo
             "asking each judge, for real, about the wrong results it alone stands against ({ASKED} times each)..."
         );
     }
-    let mut host = spina::live::LiveHost::new(&program.file);
+    let mut host = leash::live::LiveHost::new(&program.file);
     // Yes to all of a task's judges is what lets a result through.
-    let mut times = |h: &spina::runtime::Hole, about: &serde_json::Value| -> (u32, u32) {
+    let mut times = |h: &leash::runtime::Hole, about: &serde_json::Value| -> (u32, u32) {
         let agent = h.agent.as_ref().expect("an agent");
         let (mut yes, mut silent) = (0, 0);
         for _ in 0..ASKED {
@@ -1522,7 +1522,7 @@ fn ask_judges(program: &spina::Program, judged: &[&spina::runtime::Hole]) -> boo
                     "  {}\n      no {} time(s) in {ASKED} to {}{}",
                     h.path,
                     ASKED - yes,
-                    spina::expr::short(&h.good, 60),
+                    leash::expr::short(&h.good, 60),
                     if yes == 0 {
                         ""
                     } else {
@@ -1593,7 +1593,7 @@ fn ask_judges(program: &spina::Program, judged: &[&spina::runtime::Hole]) -> boo
 }
 
 /// The holes of each task, a line a text.
-fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
+fn show_holes(found: &[&leash::runtime::Hole], judged: bool) {
     let mut tasks: Vec<&str> = vec![];
     for h in found {
         if !tasks.contains(&h.path.as_str()) {
@@ -1608,7 +1608,7 @@ fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
                 texts.push(&h.text);
             }
         }
-        let of = |text: &str| -> Vec<&&spina::runtime::Hole> {
+        let of = |text: &str| -> Vec<&&leash::runtime::Hole> {
             found
                 .iter()
                 .filter(|h| h.path == *task && h.text == text)
@@ -1654,7 +1654,7 @@ fn show_holes(found: &[&spina::runtime::Hole], judged: bool) {
     }
 }
 
-/// `spina explain <program>`: what each agent is sent, word for word, as
+/// `leash explain <program>`: what each agent is sent, word for word, as
 /// the program's tests play it. Nothing a model is told is the engine's
 /// secret: its task as the engine words it, the shape it must hand in,
 /// and what it is told after a refusal.
@@ -1666,7 +1666,7 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
     let rules_only = flags.contains_key("unsaid");
     if rules_only || (only_test.is_none() && only_task.is_none()) {
         println!("what this program leaves to the engine: no line of it says these\n");
-        for l in spina::unsaid::unsaid(&program.file) {
+        for l in leash::unsaid::unsaid(&program.file) {
             println!("  {l}");
         }
         println!();
@@ -1676,7 +1676,7 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
     }
     let reports = program.test();
     if reports.is_empty() {
-        println!("no test in this program: `spina explain` shows what the agents are sent as a test plays them");
+        println!("no test in this program: `leash explain` shows what the agents are sent as a test plays them");
         return Ok(0);
     }
     let lines = |head: &str, text: &str| {
@@ -1690,7 +1690,7 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
         if only_test.is_some_and(|t| !r.name.contains(t.as_str())) {
             continue;
         }
-        let turns: Vec<&spina::testing::Exchange> = r
+        let turns: Vec<&leash::testing::Exchange> = r
             .said
             .iter()
             .filter(|x| only_task.is_none_or(|t| &x.task == t))
@@ -1781,9 +1781,9 @@ fn json_flag(flags: &HashMap<String, String>, name: &str) -> Result<Value, Strin
     }
 }
 
-/// `spina new <dir>`: a program that runs as it is, to start from.
+/// `leash new <dir>`: a program that runs as it is, to start from.
 fn cmd_new(dir: &str, agent: Option<&str>) -> Result<i32, String> {
-    let main = std::path::Path::new(dir).join("main.spina");
+    let main = std::path::Path::new(dir).join("main.leash");
     if main.exists() {
         return Err(format!(
             "{}: there is already a program here",
@@ -1805,7 +1805,7 @@ fn cmd_new(dir: &str, agent: Option<&str>) -> Result<i32, String> {
         Some(other) => {
             return Err(format!(
                 "`--agent {other}`: a first agent is `anthropic` (a hosted model, with a key) or `local` (a small model on this machine, no key){}",
-                spina::check::near(other, ["anthropic", "local"].into_iter())
+                leash::check::near(other, ["anthropic", "local"].into_iter())
             ))
         }
     };
@@ -1817,34 +1817,34 @@ fn cmd_new(dir: &str, agent: Option<&str>) -> Result<i32, String> {
         // What a program keeps out of version control: its keys, and its runs.
         let ignore = std::path::Path::new(dir).join(".gitignore");
         if !ignore.exists() {
-            let _ = std::fs::write(&ignore, ".env\n.spina/\n");
+            let _ = std::fs::write(&ignore, ".env\n.leash/\n");
         }
     }
-    println!("  spina test {dir}                plays its test: no model, no key, no network");
+    println!("  leash test {dir}                plays its test: no model, no key, no network");
     match agent {
         Some("anthropic") => {
             println!("  echo 'ANTHROPIC_API_KEY=...' > {dir}/.env     your key, for the real run (kept out of git)");
-            println!("  spina run {dir}                 asks the model");
+            println!("  leash run {dir}                 asks the model");
         }
         Some(_) => {
-            println!("  spina prepare {dir}             fetches the model and builds its server now (a few minutes, once)");
+            println!("  leash prepare {dir}             fetches the model and builds its server now (a few minutes, once)");
             println!(
-                "  spina run {dir}                 asks the model (the first run does that too)"
+                "  leash run {dir}                 asks the model (the first run does that too)"
             );
         }
         None => {
-            println!("  spina run {dir}                 runs it");
-            println!("  spina run {dir} name=Ana        with an input");
-            println!("  spina new <dir> --agent anthropic|local   a program that asks a model");
+            println!("  leash run {dir}                 runs it");
+            println!("  leash run {dir} name=Ana        with an input");
+            println!("  leash new <dir> --agent anthropic|local   a program that asks a model");
         }
     }
     Ok(0)
 }
 
-const NEW_AGENT: &str = r#"// A Spina program with one agent.
+const NEW_AGENT: &str = r#"// A Leash program with one agent.
 //
-//   spina test .    plays the whole loop with scripted answers: no model, no key
-//   spina run .     asks the real model
+//   leash test .    plays the whole loop with scripted answers: no model, no key
+//   leash run .     asks the real model
 //
 // The task says what "done" means. The model cannot declare it: only the
 // checks can, and a note that fails one is refused and asked for again.
@@ -1879,7 +1879,7 @@ test "a note that is too long is refused, then accepted" {
 }
 "#;
 
-const NEW_PROGRAM: &str = r#"// A Spina program. `spina run` plays the workflow named `main`.
+const NEW_PROGRAM: &str = r#"// A Leash program. `leash run` plays the workflow named `main`.
 //
 // This one asks no agent: it computes and says. To hand work to a model,
 // declare an `agent`, give the workflow tasks, and say what "done" means
@@ -1909,7 +1909,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // A run that began on an earlier version of the program finishes on it:
     // it is read back from the versions kept beside its journal.
     let program = match flags.get("journal") {
-        Some(j) => match spina::versions::on(&program, j)? {
+        Some(j) => match leash::versions::on(&program, j)? {
             Some(old) => {
                 if !flags.get("quiet").is_some_and(|v| v != "no") {
                     println!(
@@ -1976,16 +1976,16 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         let text = matches!(
             ty,
             Some(
-                spina::ast::Type::Text
-                    | spina::ast::Type::Url
-                    | spina::ast::Type::Audio
-                    | spina::ast::Type::Image
+                leash::ast::Type::Text
+                    | leash::ast::Type::Url
+                    | leash::ast::Type::Audio
+                    | leash::ast::Type::Image
             )
         );
         // `outcome=Skipped`: a shape of an enum that carries nothing, by
         // its name. One that carries something is written as JSON.
         let shape = match ty {
-            Some(spina::ast::Type::Named(n)) => program
+            Some(leash::ast::Type::Named(n)) => program
                 .file
                 .type_decl(n)
                 .and_then(|d| d.variants.iter().find(|x| x.tag() == v))
@@ -2047,8 +2047,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     let journal: Option<String> = match flags.get("journal") {
         Some(j) => Some(j.clone()),
         None if tree => {
-            let dir = std::path::Path::new(".spina").join("runs");
-            spina::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let dir = std::path::Path::new(".leash").join("runs");
+            leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
             Some(
                 dir.join(format!("{}-{stamp}.jsonl", wf.name))
@@ -2072,7 +2072,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         false => None,
     };
     let view = tree.then(|| {
-        let mut v = spina::view::View::new(&program.file, wf);
+        let mut v = leash::view::View::new(&program.file, wf);
         v.journal = journal.clone();
         if let Some(j) = &journal {
             v.load(j);
@@ -2088,10 +2088,10 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 std::io::stdin().is_terminal()
             } =>
         {
-            spina::view::Keyboard::start(
+            leash::view::Keyboard::start(
                 v.clone(),
                 format!(
-                    "stopped here. The run is kept: go on with  spina run {path} --journal {j}"
+                    "stopped here. The run is kept: go on with  leash run {path} --journal {j}"
                 ),
             )
         }
@@ -2101,7 +2101,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         let beside = beside.clone();
         let program_path = program_path.clone();
         let env_file = env_file.clone();
-        let board = spina::board::FileBoard(beside.join("board.json"));
+        let board = leash::board::FileBoard(beside.join("board.json"));
         let (signal_dir, signal_program_path, signal_env) =
             (beside.clone(), program_path.clone(), env_file.clone());
         let seen = view.clone();
@@ -2121,7 +2121,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 // What this run emits wakes the runs that wait for it, each in
                 // a process of its own, and begins what was gathered once its
                 // window is over.
-                for waiting in spina::inbox::waiting_for(&signal_dir, sig) {
+                for waiting in leash::inbox::waiting_for(&signal_dir, sig) {
                     let _ = wake(&waiting, &signal_program_path, signal_env.as_ref());
                 }
                 if let Ok(p) = load(&signal_program_path) {
@@ -2163,9 +2163,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             .filter(|v| !matches!(v.as_str(), "no" | "false" | "off"))
         {
             let thinking = mode == "thinking";
-            let shown: spina::host::Sink = {
+            let shown: leash::host::Sink = {
                 let last = std::sync::Mutex::new(String::new());
-                std::sync::Arc::new(move |p: &spina::host::Piece| {
+                std::sync::Arc::new(move |p: &leash::host::Piece| {
                     use std::io::Write;
                     if p.kind == "thinking" && !thinking {
                         return;
@@ -2184,17 +2184,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                     }
                     let _ = write!(err, "{}", p.text);
                     let _ = err.flush();
-                    spina::host::LINE_OPEN
+                    leash::host::LINE_OPEN
                         .store(!p.text.ends_with('\n'), std::sync::atomic::Ordering::SeqCst);
                 })
             };
             let sink = match &journal {
-                Some(j) => spina::stream_both(shown, spina::stream_file(j)),
+                Some(j) => leash::stream_both(shown, leash::stream_file(j)),
                 None => shown,
             };
             engine = engine.stream(sink);
         }
-        let screen = view.clone().map(spina::view::Screen::start);
+        let screen = view.clone().map(leash::view::Screen::start);
         let run = engine.run(Some(&wf.name), &inputs, &context, role);
         if let Some(s) = screen {
             s.finish();
@@ -2205,7 +2205,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         if let (Outcome::Waiting, true, Some(j)) =
             (&run.outcome, run.pending.is_empty(), journal.as_deref())
         {
-            if spina::signal_ready(j) && !tree {
+            if leash::signal_ready(j) && !tree {
                 continue;
             }
         }
@@ -2213,9 +2213,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         // run still waiting on a person is sent when it ends.
         if let (Some(to), Some(j)) = (flags.get("trace"), journal.as_deref()) {
             if !matches!(run.outcome, Outcome::Waiting) {
-                let sent = spina::trace::read(j)
-                    .and_then(|ev| spina::trace::otlp(&ev, "spina"))
-                    .and_then(|t| spina::trace::send(&t, to));
+                let sent = leash::trace::read(j)
+                    .and_then(|ev| leash::trace::otlp(&ev, "leash"))
+                    .and_then(|t| leash::trace::send(&t, to));
                 if let Err(e) = sent {
                     eprintln!("the trace was not sent: {e}");
                 }
@@ -2255,7 +2255,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 println!("{line}");
             }
         };
-        let handlers = spina::unchecked::handlers_said(&run.handlers_failed);
+        let handlers = leash::unchecked::handlers_said(&run.handlers_failed);
         return match run.outcome {
             Outcome::Done(v) => {
                 let shown = match &v {
@@ -2270,7 +2270,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
                 // What "done" does not cover. With --quiet the result alone
                 // is on the output, and this is said beside it.
                 handlers.into_iter().for_each(aside);
-                spina::unchecked::said(&run.unchecked)
+                leash::unchecked::said(&run.unchecked)
                     .into_iter()
                     .for_each(aside);
                 match flags.get("unchecked").map(String::as_str) {
@@ -2308,7 +2308,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
 /// What a run parked on a `wait` says: until when, and what goes on with it.
 fn parked_until(journal: Option<&str>) -> Option<i64> {
     journal
-        .and_then(|j| spina::status(j).ok())
+        .and_then(|j| leash::status(j).ok())
         .and_then(|s| s["wakes_at"].as_i64())
 }
 
@@ -2337,19 +2337,19 @@ fn waiting_for_said(w: &Value) -> String {
 
 fn timer_said(journal: Option<&str>) -> String {
     let waits = journal
-        .and_then(|j| spina::status(j).ok())
+        .and_then(|j| leash::status(j).ok())
         .and_then(|s| s["waits_for"].as_array().cloned())
         .unwrap_or_default();
     if let Some(first) = waits.first() {
         return format!(
-            "{}; `spina emit` or `POST /signals` wakes it, `spina serve` looks at its time, or play it again with `spina run <program> --journal {}`",
+            "{}; `leash emit` or `POST /signals` wakes it, `leash serve` looks at its time, or play it again with `leash run <program> --journal {}`",
             waiting_for_said(first),
             journal.unwrap_or("RUN.jsonl")
         );
     }
     match parked_until(journal) {
         Some(ms) => format!(
-            "a `wait` until {}; `spina serve` goes on with it then, or play it again with `spina run <program> --journal {}`",
+            "a `wait` until {}; `leash serve` goes on with it then, or play it again with `leash run <program> --journal {}`",
             chrono::DateTime::from_timestamp_millis(ms)
                 .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
                 .unwrap_or_default(),
@@ -2367,8 +2367,8 @@ fn told_in_tree(
     path: &str,
     journal: Option<&str>,
     role: &str,
-    run: &spina::Run,
-    keyboard: Option<&spina::view::Keyboard>,
+    run: &leash::Run,
+    keyboard: Option<&leash::view::Keyboard>,
     unchecked_fail: bool,
 ) -> Result<Option<i32>, String> {
     const DIM: &str = "\x1b[2m";
@@ -2390,7 +2390,7 @@ fn told_in_tree(
     // What the end alone does not say: the application's code that failed
     // on the way, and the texts no check read.
     let handlers = || {
-        for line in spina::unchecked::handlers_said(&run.handlers_failed) {
+        for line in leash::unchecked::handlers_said(&run.handlers_failed) {
             println!("{line}");
         }
     };
@@ -2408,13 +2408,13 @@ fn told_in_tree(
             }
             if lines.len() > 40 {
                 println!(
-                    "  {DIM}… {} more line(s): spina status shows the whole run{OFF}",
+                    "  {DIM}… {} more line(s): leash status shows the whole run{OFF}",
                     lines.len() - 40
                 );
             }
             println!();
             handlers();
-            for line in spina::unchecked::said(&run.unchecked) {
+            for line in leash::unchecked::said(&run.unchecked) {
                 println!("{line}");
             }
             played();
@@ -2432,9 +2432,9 @@ fn told_in_tree(
             kept("kept");
             if let Some(j) = journal {
                 println!(
-                    "{BOLD}next{OFF}     spina status {j}   {DIM}every step and its state{OFF}"
+                    "{BOLD}next{OFF}     leash status {j}   {DIM}every step and its state{OFF}"
                 );
-                println!("         spina explain {path}   {DIM}what each agent is told, word for word{OFF}");
+                println!("         leash explain {path}   {DIM}what each agent is told, word for word{OFF}");
             }
             Ok(Some(1))
         }
@@ -2474,17 +2474,17 @@ fn told_in_tree(
                     // Someone else answers, or later: how.
                     let who = roles.first().copied().unwrap_or(role);
                     println!(
-                        "\x1b[35m⏸{OFF} {id}  {DIM}answer with:{OFF} spina answer {j} {id} {} --as {who}",
+                        "\x1b[35m⏸{OFF} {id}  {DIM}answer with:{OFF} leash answer {j} {id} {} --as {who}",
                         choices.first().copied().unwrap_or("approve")
                     );
                     continue;
                 }
                 let Some((answer, value)) = ask_here(id, &choices, keyboard)? else {
-                    println!("{DIM}left waiting: answer later with{OFF} spina answer {j} {id} <{}> --as {role}", choices.join("|"));
-                    println!("{DIM}then go on with{OFF} spina run {path} --journal {j}");
+                    println!("{DIM}left waiting: answer later with{OFF} leash answer {j} {id} <{}> --as {role}", choices.join("|"));
+                    println!("{DIM}then go on with{OFF} leash run {path} --journal {j}");
                     return Ok(Some(2));
                 };
-                spina::answer(j, id, &answer, value, role)?;
+                leash::answer(j, id, &answer, value, role)?;
             }
             if here
                 && run.pending.iter().all(|ev| {
@@ -2498,7 +2498,7 @@ fn told_in_tree(
                 return Ok(None);
             }
             println!(
-                "{DIM}once answered, the run goes on with{OFF} spina run {path} --journal {j}"
+                "{DIM}once answered, the run goes on with{OFF} leash run {path} --journal {j}"
             );
             Ok(Some(2))
         }
@@ -2510,9 +2510,9 @@ fn told_in_tree(
 fn ask_by_key(
     id: &str,
     choices: &[&str],
-    kb: &spina::view::Keyboard,
+    kb: &leash::view::Keyboard,
 ) -> Option<(String, Option<Value>)> {
-    use spina::view::Key;
+    use leash::view::Key;
     use std::io::Write;
     let show = |s: &str| {
         print!("{s}");
@@ -2598,7 +2598,7 @@ fn ask_by_key(
 fn ask_here(
     id: &str,
     choices: &[&str],
-    keyboard: Option<&spina::view::Keyboard>,
+    keyboard: Option<&leash::view::Keyboard>,
 ) -> Result<Option<(String, Option<Value>)>, String> {
     if let Some(kb) = keyboard {
         kb.asking(true);
@@ -2679,7 +2679,7 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-/// `spina run ... --background yes`: the run is begun and the command returns.
+/// `leash run ... --background yes`: the run is begun and the command returns.
 fn run_in_background(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let journal = flags.get("journal").ok_or(
         "--background needs --journal FILE: the journal is how the run is followed and answered",
@@ -2701,8 +2701,8 @@ fn run_in_background(program: &str, flags: &HashMap<String, String>) -> Result<i
     println!("-- started in the background");
     println!("   journal: {journal}");
     println!("   output:  {log}");
-    println!("   follow it with: spina status {journal}");
-    println!("   or watch it live: spina status {journal} {program} --watch yes");
+    println!("   follow it with: leash status {journal}");
+    println!("   or watch it live: leash status {journal} {program} --watch yes");
     Ok(0)
 }
 
@@ -2740,7 +2740,7 @@ fn cmd_answer(
         Some(v) => Some(serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?),
         None => None,
     };
-    spina::answer(path, id, answer, value, role)?;
+    leash::answer(path, id, answer, value, role)?;
     println!("recorded: {role} answered `{answer}` to {id}. Run again with the same journal to continue.");
     Ok(0)
 }
@@ -2762,7 +2762,7 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
             .unwrap_or_default();
         let mut at = 0;
         while at < paths.len() {
-            for id in spina::spawned(&paths[at]).unwrap_or_default() {
+            for id in leash::spawned(&paths[at]).unwrap_or_default() {
                 let child = dir
                     .join(format!("{id}.jsonl"))
                     .to_string_lossy()
@@ -2777,7 +2777,7 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
     let mut code = 0;
     for (i, p) in paths.iter().enumerate() {
         let told =
-            spina::cancel(&program, p, role, reason).and_then(|_| spina::wind_up(&program, p));
+            leash::cancel(&program, p, role, reason).and_then(|_| leash::wind_up(&program, p));
         match told {
             Ok(s) if s["state"] == "cancelled" => println!("cancelled: {p}"),
             Ok(s) if s["cancelling"] == true => println!(
@@ -2795,8 +2795,8 @@ fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Res
     Ok(code)
 }
 
-/// `spina status RUN.jsonl [program]`: in a terminal, the run as the tree
-/// `spina run` shows, when its program is named or is this directory's;
+/// `leash status RUN.jsonl [program]`: in a terminal, the run as the tree
+/// `leash run` shows, when its program is named or is this directory's;
 /// `--watch yes` keeps it up to date until the run ends. Otherwise, and with
 /// `--view lines`, the run as text.
 fn cmd_status(
@@ -2816,18 +2816,18 @@ fn cmd_status(
     };
     if tree {
         if let Some(code) = status_tree(path, program, watch)? {
-            if let Ok(s) = spina::status(path) {
+            if let Ok(s) = leash::status(path) {
                 print_waits(&s);
             }
             return Ok(code);
         }
         if watch || flags.get("view").is_some() {
             return Err(format!(
-                "to draw this run as a tree, name its program: spina status {path} <program>"
+                "to draw this run as a tree, name its program: leash status {path} <program>"
             ));
         }
     }
-    let s = spina::status(path)?;
+    let s = leash::status(path)?;
     println!(
         "plan {}   run: {}   {} event(s)",
         s["plan"].as_str().unwrap_or("").get(..12).unwrap_or(""),
@@ -2841,12 +2841,12 @@ fn cmd_status(
                 println!("version: the newest");
             } else if s["kept"] == true {
                 println!(
-                    "version: an earlier one (the program is now {}): the run finishes on it; `spina migrate {p} {path}` moves it if what it waits for is in the new one",
+                    "version: an earlier one (the program is now {}): the run finishes on it; `leash migrate {p} {path}` moves it if what it waits for is in the new one",
                     &prog.plan[..12]
                 );
             } else {
                 println!(
-                    "version: an earlier one, not kept (the program is now {}): it began on a Spina that kept none",
+                    "version: an earlier one, not kept (the program is now {}): it began on a Leash that kept none",
                     &prog.plan[..12]
                 );
             }
@@ -2868,7 +2868,7 @@ fn cmd_status(
     if s["cancelling"] == true {
         println!("told to stop: whoever plays it stops before its next step");
     }
-    for line in spina::unchecked::said(&spina::unchecked::from_json(&s["unchecked"])) {
+    for line in leash::unchecked::said(&leash::unchecked::from_json(&s["unchecked"])) {
         println!("{line}");
     }
     let c = &s["cost"];
@@ -2885,7 +2885,7 @@ fn cmd_status(
         for (currency, amount) in c["money"].as_object().into_iter().flatten() {
             println!("      {} {currency}", amount.as_str().unwrap_or(""));
         }
-        if let Some(speed) = spina::evaluate::speed(c) {
+        if let Some(speed) = leash::evaluate::speed(c) {
             println!("      the models took {speed}");
         }
     }
@@ -2958,7 +2958,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
         .ok_or(format!("{path}: no run in this journal"))?;
     let plan = std::fs::read_to_string(path)
         .ok()
-        .and_then(|t| spina::versions::plan_of(&t))
+        .and_then(|t| leash::versions::plan_of(&t))
         .unwrap_or_else(|| first["plan"].as_str().unwrap_or("").to_string());
     // The run is drawn on the version it is on, newest or kept.
     let program = match program {
@@ -2966,7 +2966,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
             let prog = load(p)?;
             if prog.plan == plan {
                 prog
-            } else if let Some(old) = spina::versions::on(&prog, path)? {
+            } else if let Some(old) = leash::versions::on(&prog, path)? {
                 old
             } else {
                 return Err(format!(
@@ -2978,7 +2978,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
         }
         None => match load(".") {
             Ok(prog) if prog.plan == plan => prog,
-            Ok(prog) => match spina::versions::on(&prog, path) {
+            Ok(prog) => match leash::versions::on(&prog, path) {
                 Ok(Some(old)) => old,
                 _ => return Ok(None),
             },
@@ -2987,19 +2987,19 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
     };
     let wf = program.workflow(first["data"]["workflow"].as_str())?;
     let make = || {
-        let mut v = spina::view::View::new(&program.file, wf);
+        let mut v = leash::view::View::new(&program.file, wf);
         v.journal = Some(path.to_string());
         v.load(path);
         v
     };
     // It goes no further on its own once it has ended, or waits on a person.
-    let ended = |v: &spina::view::View| {
+    let ended = |v: &leash::view::View| {
         v.outcome.is_some() || v.cancelled() || (!v.waiting().is_empty() && !v.busy())
     };
-    let asks = |v: &spina::view::View| {
+    let asks = |v: &leash::view::View| {
         for q in v.waiting() {
             println!(
-                "\x1b[35m⏸\x1b[0m {}  \x1b[2manswer with:\x1b[0m spina answer {path} {} <{}> --as {}",
+                "\x1b[35m⏸\x1b[0m {}  \x1b[2manswer with:\x1b[0m leash answer {path} {} <{}> --as {}",
                 q["id"].as_str().unwrap_or(""),
                 q["id"].as_str().unwrap_or(""),
                 strs(&q["choices"], "|"),
@@ -3009,12 +3009,12 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
     };
     if !watch {
         use std::io::IsTerminal;
-        let (_, cols) = spina::view::term_size();
+        let (_, cols) = leash::view::term_size();
         let v = make();
         let colour = std::io::stdout().is_terminal();
         println!(
             "{}",
-            spina::view::render(&v, cols.saturating_sub(1), colour)
+            leash::view::render(&v, cols.saturating_sub(1), colour)
         );
         asks(&v);
         return Ok(Some(0));
@@ -3023,7 +3023,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
     let drawn = std::sync::Mutex::new(0usize);
     let mut tick = 0;
     loop {
-        spina::view::draw(&view, &drawn, tick, true);
+        leash::view::draw(&view, &drawn, tick, true);
         if ended(&view.lock().unwrap_or_else(|e| e.into_inner())) {
             break;
         }
@@ -3034,7 +3034,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
             *view.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
         }
     }
-    spina::view::draw(&view, &drawn, 0, false);
+    leash::view::draw(&view, &drawn, 0, false);
     asks(&view.lock().unwrap_or_else(|e| e.into_inner()));
     Ok(Some(0))
 }
@@ -3042,7 +3042,7 @@ fn status_tree(path: &str, program: Option<&str>, watch: bool) -> Result<Option<
 fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
     let program = load(program)?;
     // Read against the version the run is on.
-    if let Some(old) = spina::versions::on(&program, journal)? {
+    if let Some(old) = leash::versions::on(&program, journal)? {
         println!("this run is on version {}, not the newest", &old.plan[..12]);
     }
     let a = program.audit(journal)?;
@@ -3053,7 +3053,7 @@ fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
     for p in &a.problems {
         println!("  PROBLEM: {p}");
     }
-    for line in spina::audit::actions_said(&program.actions(journal)?) {
+    for line in leash::audit::actions_said(&program.actions(journal)?) {
         println!("{line}");
     }
     Ok(if a.problems.is_empty() && a.remaining.is_empty() {
@@ -3073,16 +3073,16 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     // On this machine only, unless told otherwise.
     let host = flags.get("host").map(String::as_str).unwrap_or("127.0.0.1");
-    // Beyond this machine without a `SPINA_TOKEN`, only when it is meant.
+    // Beyond this machine without a `LEASH_TOKEN`, only when it is meant.
     if flags
         .get("open")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
     {
-        std::env::set_var("SPINA_OPEN", "yes");
+        std::env::set_var("LEASH_OPEN", "yes");
     }
     let stream = flags
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
-    spina::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream)?;
+    leash::serve::serve_streaming(program, runs, &format!("{host}:{port}"), stream)?;
     Ok(0)
 }

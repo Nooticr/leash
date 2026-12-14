@@ -3,8 +3,8 @@
 //! agent that speaks it from the other side.
 
 use serde_json::{json, Value};
-use spina::host::{Host, Msg, ToolSpec, TurnRequest};
-use spina::{Engine, LiveHost, Outcome, Program};
+use leash::host::{Host, Msg, ToolSpec, TurnRequest};
+use leash::{Engine, LiveHost, Outcome, Program};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -25,7 +25,7 @@ fn accepted(src: &str) -> Program {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-expose-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-expose-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_file(&p);
@@ -92,7 +92,7 @@ fn server() -> String {
         let runs = scratch("runs");
         let program = accepted(DESK);
         std::thread::spawn(move || {
-            spina::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
+            leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
         });
         for _ in 0..200 {
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
@@ -259,12 +259,12 @@ workflow work(text: Text, {param}) -> Text {{
     );
     let p = accepted(&staffed("who: Agent = plain"));
     let wf = p.file.workflow("work").unwrap();
-    let card = spina::endpoint::card(&p.file, wf, &wf.body.exposes[0], &p.plan);
-    assert_eq!(card["contract"], "spina.endpoint/1");
+    let card = leash::endpoint::card(&p.file, wf, &wf.body.exposes[0], &p.plan);
+    assert_eq!(card["contract"], "leash.endpoint/1");
     assert_eq!(card["input"]["required"], json!(["text"]));
     assert!(card["input"]["properties"]["who"].is_null());
     // The same, for the tools that read an OpenAPI document.
-    let doc = spina::endpoint::openapi(&p.file, wf, &wf.body.exposes[0], &p.plan);
+    let doc = leash::endpoint::openapi(&p.file, wf, &wf.body.exposes[0], &p.plan);
     assert_eq!(doc["openapi"], "3.1.0");
     assert_eq!(
         doc["paths"]["/work"]["post"]["requestBody"]["content"]["application/json"]["schema"]
@@ -288,9 +288,9 @@ workflow work(text: Text, {param}) -> Text {{
 fn an_endpoint_answers_over_http() {
     let base = server();
     // Who looks for the endpoints is shown those that would let them in.
-    let (code, index, _) = call("GET", &format!("{base}/.well-known/spina.json"), &[], None);
+    let (code, index, _) = call("GET", &format!("{base}/.well-known/leash.json"), &[], None);
     assert_eq!(code, 200);
-    assert_eq!(index["contract"], "spina.endpoint/1");
+    assert_eq!(index["contract"], "leash.endpoint/1");
     let paths = |v: &Value| -> Vec<String> {
         v["endpoints"]
             .as_array()
@@ -303,7 +303,7 @@ fn an_endpoint_answers_over_http() {
     let bearer = [("authorization", "Bearer s3cret")];
     let (_, index, _) = call(
         "GET",
-        &format!("{base}/.well-known/spina.json"),
+        &format!("{base}/.well-known/leash.json"),
         &bearer,
         None,
     );
@@ -775,7 +775,7 @@ fn a_task_is_handed_to_a_remote_agent() {
     for (agent, by, why) in [
         (stranger, "stranger", "does not let it in (HTTP 401)"),
         (odd, "odd(\"red\")", "it is given `colour`, which"),
-        (lost, "lost", "is not a workflow a Spina server exposes"),
+        (lost, "lost", "is not a workflow a Leash server exposes"),
     ] {
         let (out, journal) = play(
             &caller(&base, &agent.replace("BASE", &base), by, "heard.exists"),
@@ -827,7 +827,7 @@ fn a_turn_asked_twice_begins_one_run() {
                 system: "",
                 goal: "What do you know?",
                 reads: &[],
-                wants: &spina::ast::Type::Text,
+                wants: &leash::ast::Type::Text,
                 messages: &messages,
                 tools: &tools,
                 inputs: &Value::Null,

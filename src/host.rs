@@ -1,4 +1,4 @@
-//! The host is everything Spina reaches outside itself: the model behind an
+//! The host is everything Leash reaches outside itself: the model behind an
 //! agent, the tools, the application's handlers. The runtime drives the
 //! agent's loop itself, one model turn at a time, so every tool call passes
 //! through it before it happens. A host only answers single questions.
@@ -190,7 +190,7 @@ pub struct Call {
 /// A host can be handed to another thread, and can make a second self for
 /// work done at the same time.
 /// A piece of a model's answer as it comes, before the turn is whole:
-/// what `spina run --stream yes` prints and the server's feed sends as
+/// what `leash run --stream yes` prints and the server's feed sends as
 /// `token` events. Nothing of it is the record: the journal keeps the turn
 /// once it is whole, as it always has.
 #[derive(Debug, Clone)]

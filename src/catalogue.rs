@@ -466,7 +466,7 @@ pub fn find(path: &str) -> Result<&'static Model, String> {
         })
 }
 
-/// The catalogue as `spina models` prints it.
+/// The catalogue as `leash models` prints it.
 pub fn listing() -> String {
     let mut out = String::new();
     for kind in KINDS {

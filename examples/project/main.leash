@@ -1,0 +1,45 @@
+// A program over several folders. Every `.leash` file under this one is
+// part of it, no import needed, and its folders are its modules:
+//
+//   workflows/email.leash      workflows::email
+//   tasks/writing.leash        tasks::writing
+//   tools/search/web.leash     tools::search::web
+//
+// A file reads by its plain name what is declared in its own folder or any
+// folder above it (here, `here` and `owner` from this file), and reaches
+// elsewhere with a path: `workflows::email::welcome_mail`. What a module
+// declares is its own unless it says `public`.
+//
+//   leash test examples/project
+//   leash run  examples/project name=Ana
+
+// 1. The model: fetched once from Hugging Face, then read from the cache.
+let qwen = await hub::text::qwen_0_5b
+
+// 2. The agent that runs it, on this machine.
+agent here { provider: local  model: qwen }
+
+use roles { owner }
+
+// 3. What `leash run` plays.
+main(name: Text = "Ana", company: Text = "Atelier Nord") {
+  agent: here
+  on fail {
+    retry 1
+    notify owner "The welcome mail did not get written"
+    abort
+  }
+
+  run workflows::email::welcome_mail(name, company) -> mail
+  say mail
+  ensure mail.contains(name)
+  return mail
+}
+
+test "a welcome mail, with the company's page read on the way" {
+  run main() as owner
+  tool page returns "Atelier Nord makes oak chairs in Lyon."
+  task tasks::writing::welcome returns "Welcome to Atelier Nord, Ana!"
+  expect done
+  expect result == "Hello Ana,\n\nWelcome to Atelier Nord, Ana!\n\nAtelier Nord makes oak chairs in Lyon."
+}

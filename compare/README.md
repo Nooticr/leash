@@ -1,13 +1,13 @@
-# Five published workflows, written again in Spina
+# Five published workflows, written again in Leash
 
-(What other agent-workflow tools do well that a production run asks for, and where Spina stands: [`PRACTICES.md`](PRACTICES.md).)
+(What other agent-workflow tools do well that a production run asks for, and where Leash stands: [`PRACTICES.md`](PRACTICES.md).)
 
 The five agent workflows of Anthropic's cookbook
 ([`patterns/agents`](https://github.com/anthropics/anthropic-cookbook/tree/main/patterns/agents),
 the code behind "Building effective agents"): a chain, a parallel map, a
 router, an evaluator with its optimizer, an orchestrator with its workers.
 They are what people copy when they start, which is why they are the ones
-compared. Each is written again in `spina/`, with a test that needs no model.
+compared. Each is written again in `leash/`, with a test that needs no model.
 
 **What was played.** Each workflow in several versions, each five times or
 more, for real, on two models: a small one run on this machine (Qwen2.5 3B,
@@ -15,10 +15,10 @@ on a processor), then Claude Haiku 5.5 through Anthropic's API.
 
 - the **published Python**, its code cells run unchanged, with the model
   call sent to the model played ([`harness/util.py`](harness/util.py));
-- the same notebooks **in Spina's short forms** (`spina-short/`): the same
+- the same notebooks **in Leash's short forms** (`leash-short/`): the same
   prompts and no check added, which is what the language gives before
   anyone thinks about checks;
-- the Spina programs **that hold their results** (`spina/`);
+- the Leash programs **that hold their results** (`leash/`);
 - on the second model, **the same checks written in Python**
   (`python-held/`): the face-off the first three columns do not give,
   since they compare a language that checks with code that does not.
@@ -29,7 +29,7 @@ taste is.
 
 **On the small model:**
 
-| | Published Python | Spina, short forms | Spina, held |
+| | Published Python | Leash, short forms | Leash, held |
 |---|---|---|---|
 | `chain` | 0 right in 5, **5 wrong without a word** | 0 in 5, **5 wrong without a word** | 5 in 5 |
 | `parallel` | 5 in 5 | 4 in 5, 1 wrong without a word | 5 in 5 |
@@ -44,7 +44,7 @@ stands after the changes this page led to: 5 in 5 again.
 
 What the three columns say, in short:
 
-- **A chain nobody checks is as wrong in Spina as in Python.** Four calls
+- **A chain nobody checks is as wrong in Leash as in Python.** Four calls
   in a row drop a metric, turn "$43 per user" into "43%" or "0.43" and do
   not sort, whichever language carries the text from one call to the next. Short
   forms make it quick to write, not right.
@@ -69,7 +69,7 @@ What the three columns say, in short:
 **On Claude Haiku 5.5**, with the checks written in Python too (five runs a
 cell; "right" is every mark at once):
 
-| | Published Python | Spina, short forms | Python, held | Spina, held |
+| | Published Python | Leash, short forms | Python, held | Leash, held |
 |---|---|---|---|---|
 | `chain` | 5 in 5 | 5 in 5 | 5 in 5 | 5 in 5 |
 | `parallel` | 5 in 5 | 5 in 5 | 5 in 5 | 5 in 5 |
@@ -86,7 +86,7 @@ has the detail):
   check at all.** The chain is sorted, the tags are written, every ticket
   goes to its team. What is left is what no model can mend: the published
   orchestrator still sends no feature to anyone, and nothing notices.
-- **With the same checks, Python does about as well as Spina.** 24 runs
+- **With the same checks, Python does about as well as Leash.** 24 runs
   right in 25 against 25 in 25, and the one that was not right said so. The
   five workflows are the same size in both (171 lines against 161); the
   Python adds a helper of 58 lines, which a team writes once.
@@ -95,10 +95,10 @@ has the detail):
   the router failed three runs in five on a limit of four hundred words.
   Saying the checks before the first answer, as the engine does, mended
   most of it. It was found by playing it for real, not by reading it.
-- **The file alone was not enough to read a Spina program right; it now
+- **The file alone was not enough to read a Leash program right; it now
   says the two things readers got wrong.** Readers who had never seen the
   language answered ten questions on the held versions: ten right from the
-  Python, eight from the Spina file, and the two they got wrong they did
+  Python, eight from the Leash file, and the two they got wrong they did
   not flag as guesses. The goals now write `{checks}` and `{rounds}` where
   the engine puts them: three new readers answered both right from the
   file, and marked as guesses only how the list is worded.
@@ -107,28 +107,28 @@ has the detail):
   different step and started again went on from its journal, ended right,
   and asked for no task already done.
 - **A workflow of real size, written three ways** (`complex/`: choosing a
-  supplier from eight quotes, twenty calls, a manager asked twice): Spina,
+  supplier from eight quotes, twenty calls, a manager asked twice): Leash,
   Python and LangGraph with the same checks were right in every run that
   ended, and said so in every one that did not (three, all Python's, by
   chance: LangGraph makes the same calls). No killed run paid twice for a
-  finished step. Spina's requirements took 8 lines where the others took
+  finished step. Leash's requirements took 8 lines where the others took
   about 100, and it cost 20 to 50% more tokens. One mistake of six while
   writing was silent: LangGraph's `max_concurrency` lost finished reads to
   a crash, found only by a kill test. `complex/README.md` has it all.
 - **The same workflow, raced by three agents from one spec** (`race/`: each
-  agent wrote it alone, in Spina, Python or LangGraph, without the answers
+  agent wrote it alone, in Leash, Python or LangGraph, without the answers
   or the others' code). Python was handed in first (9 minutes), LangGraph
-  next (11), Spina last (14). Judged forty times each way, they were level:
+  next (11), Leash last (14). Judged forty times each way, they were level:
   16, 17 and 16 runs right out of 20, all failing on the same thing (a
   manager's note asking for a date no program works out), and every killed
-  run resumed without paying twice. Spina's runs cost two and a half times
+  run resumed without paying twice. Leash's runs cost two and a half times
   more, because the engine could not turn the model's thinking off; that
   is fixed, but the program its agent wrote needs the thinking (7 runs
   right out of 20 without it). After the race the language was given
   `run_python` (the model works a figure out in code it writes, run
   confined), `worked_out` (a check counts what the code printed as given),
   `.numbers` read as values, and a turn answered before a crash read back
-  from the journal. The race's program, tuned with them (`race/spina-tuned/`,
+  from the journal. The race's program, tuned with them (`race/leash-tuned/`,
   31 lines of 546 changed), was right in 20 runs out of 20 with thinking on
   and 20 out of 20 with it off, every killed run resumed without paying
   twice. That is a tuned program, not a race result. `race/README.md` has
@@ -157,7 +157,7 @@ in any prompt. Nothing fails. The newcomer below found it by reading too.
 
 `harness/run_original.py` executes the notebooks' code cells as they are
 published; `util.py` is the only stand-in (the same two functions, the model
-call sent to the local server, 700 tokens an answer as for the Spina agents).
+call sent to the local server, 700 tokens an answer as for the Leash agents).
 Five runs a workflow:
 
 | Workflow | Ended | Right on every mark | Said it had failed | Wrong, and did not say |
@@ -197,21 +197,21 @@ answer was cut at the token limit, every one ended by itself):
   since no prompt holds one. Why the first five gave no approach at all was
   not recorded.
 
-## What holds each of them in Spina
+## What holds each of them in Leash
 
 | Workflow | Asked of a model | Held by |
 |---|---|---|
-| [`chain`](spina/chain/main.spina) | one thing: read the figures out of the report, as a list of `Metric { name, value, unit }` | every value is a number of the report, whole; every name has a word of the report; no metric twice. Converting, sorting and the table are computed: no model is asked |
-| [`parallel`](spina/parallel/main.spina) | impacts and actions for a group, as two lists | three to six of each, each a sentence, nothing said twice, sixty words in all. The layout is computed |
-| [`route`](spina/route/main.spina) | the team, as one of four words; then the reply | a fifth team cannot be written. The reply begins with its team's heading, and is thirty to four hundred words |
-| [`evaluator`](spina/evaluator/main.spina) | the code | a program: [`check_stack.py`](spina/evaluator/check_stack.py) runs it against a sequence of pushes and pops, and reads it for loops. Four rounds at most, each told what the last one failed |
-| [`orchestrator`](spina/orchestrator/main.spina) | two or three `Approach { style, guidelines }`; then a piece for each | the count, distinct styles, bounded guidelines; each piece names every feature it was given, and is forty to three hundred words |
+| [`chain`](leash/chain/main.leash) | one thing: read the figures out of the report, as a list of `Metric { name, value, unit }` | every value is a number of the report, whole; every name has a word of the report; no metric twice. Converting, sorting and the table are computed: no model is asked |
+| [`parallel`](leash/parallel/main.leash) | impacts and actions for a group, as two lists | three to six of each, each a sentence, nothing said twice, sixty words in all. The layout is computed |
+| [`route`](leash/route/main.leash) | the team, as one of four words; then the reply | a fifth team cannot be written. The reply begins with its team's heading, and is thirty to four hundred words |
+| [`evaluator`](leash/evaluator/main.leash) | the code | a program: [`check_stack.py`](leash/evaluator/check_stack.py) runs it against a sequence of pushes and pops, and reads it for loops. Four rounds at most, each told what the last one failed |
+| [`orchestrator`](leash/orchestrator/main.leash) | two or three `Approach { style, guidelines }`; then a piece for each | the count, distinct styles, bounded guidelines; each piece names every feature it was given, and is forty to three hundred words |
 
 A task that cannot meet its checks is tried again with what was refused and
 what was measured, then fails: the owner is told, and the run does not end
 as if it had worked.
 
-## Measured: the Spina side, for real (small model)
+## Measured: the Leash side, for real (small model)
 
 Qwen2.5 3B (`hub::text::qwen_3b`), served by the engine on four processor
 cores, five runs a workflow. The marks are computed by
@@ -272,9 +272,9 @@ Also seen on the way:
 
 - **A judge that did not hold.** `ensure judge "each of these is a way to
   write a product description"` was put on the orchestrator's plan, and
-  `spina test --holes ask` asked the 3B model about a plan whose guidelines
+  `leash test --holes ask` asked the 3B model about a plan whose guidelines
   were "I'm sorry, I can't help with that.": yes, three times in three. It
-  was no check and was taken out; `spina test` still says that nothing
+  was no check and was taken out; `leash test` still says that nothing
   reads what the guidelines say.
 - **The evaluator as a program** passed the first code handed in four times
   in five, and the second once. Each run took one or two model calls and
@@ -282,7 +282,7 @@ Also seen on the way:
 
 ## Measured: the same notebooks in the short forms (small model)
 
-`spina-short/` holds the three notebooks as they are published: the same
+`leash-short/` holds the three notebooks as they are published: the same
 prompts, the same examples, no check added. A call is a line
 (`let values = task "..."`), a long prompt stands between three quotes, the
 only agent of the program does every task, and nothing is said of failures.
@@ -337,7 +337,7 @@ No answer was refused in any of these runs: nothing was there to refuse it.
 Claude Haiku 5.5 through Anthropic's API, five runs a workflow and a
 version. The published code calls it as its own `util.py` does
 (`client.messages.create`, 4096 tokens an answer), less the
-`temperature=0.1` the current models refuse; the Spina programs are given an
+`temperature=0.1` the current models refuse; the Leash programs are given an
 agent of `provider: anthropic` with the same model and the same room. The
 model thinks as much as it chooses to on both sides. `harness/batch.py`
 does both from the model's name.
@@ -378,18 +378,18 @@ forms; not one says so.
 ### The same checks, written in Python
 
 [`python-held/`](python-held/) is the five workflows with what the held
-Spina programs have: a type for each result (pydantic), the same checks
+Leash programs have: a type for each result (pydantic), the same checks
 with the same words, three attempts, the reason given back after a
 refusal, the owner told and an exception raised when nothing passes, the
 parallel map three at a time, the evaluator a program in a loop of four
 rounds that is told what the tests said. One helper carries it
-([`held.py`](python-held/held.py), `ask`); the tests of the Spina programs
+([`held.py`](python-held/held.py), `ask`); the tests of the Leash programs
 are written again with scripted answers
 ([`test_held.py`](python-held/test_held.py)). It was written in one go from
-the Spina programs, which is the easy direction: every check was already
+the Leash programs, which is the easy direction: every check was already
 known to be worth having.
 
-| Workflow | Python held, as first written | Python held, corrected | Spina held |
+| Workflow | Python held, as first written | Python held, corrected | Leash held |
 |---|---|---|---|
 | `chain` | 5 | 5 | 5 |
 | `parallel` | 5 | 5 | 5 |
@@ -405,14 +405,14 @@ known to be worth having.
   limit of four hundred; told "refused: at most four hundred words", the
   model wrote 448, then 377. Three runs in five used their three attempts
   on it and failed. The engine says every check before the first answer
-  (SPEC §11): the held Spina router was refused nothing in fifteen tickets,
+  (SPEC §11): the held Leash router was refused nothing in fifteen tickets,
   twice over. The helper now does the same (six lines); a reply was then
   too long four times, three of them on one ticket, and that run in five
   still failed.
 - **A typed answer read out of a text can be misread.** One team came back
   as JSON with something after it, and was refused and asked again. The
   engine asks for a result under its shape and has nothing to parse.
-- **The held Spina programs refused nine answers in fifty runs** (a piece
+- **The held Leash programs refused nine answers in fifty runs** (a piece
   that did not name the three features five times, guidelines of the wrong
   length twice, an analysis handed in without its actions twice) and every
   one was mended within the attempts allowed. The corrected Python refused
@@ -422,7 +422,7 @@ known to be worth having.
 
 Lines of code, comments and blank lines left out:
 
-| | Python, held | Spina, held |
+| | Python, held | Leash, held |
 |---|---|---|
 | the five workflows | 171 | 161 |
 | the helper that asks, checks, asks again and fails aloud | 58 | none: the engine |
@@ -430,7 +430,7 @@ Lines of code, comments and blank lines left out:
 | in all | 309 | 235 |
 
 The workflows are the same size. A check is a line in both, a type three or
-four. What the Spina programs do not have is the helper, and the helper is
+four. What the Leash programs do not have is the helper, and the helper is
 where the first version was wrong.
 
 ### What a run costs
@@ -440,16 +440,16 @@ One run of each of the five workflows, averaged over the five runs of each:
 | | Calls | Tokens sent | Tokens answered | Seconds |
 |---|---|---|---|---|
 | Published Python | 26.0 | 10,318 | 27,434 | 117 |
-| Spina, short forms | 22.0 | 13,822 | 11,001 | 72 |
+| Leash, short forms | 22.0 | 13,822 | 11,001 | 72 |
 | Python, held | 17.4 | 4,187 | 12,073 | 60 |
-| Spina, held | 17.0 | 10,253 | 8,534 | 48 |
+| Leash, held | 17.0 | 10,253 | 8,534 | 48 |
 
 - **Holding the results is cheaper than not holding them**, in either
   language: a third of the calls go, and more than half the tokens
   answered. `chain` asks one question where the notebook asks four, and
   the evaluator's program says OK to the first code where a model asks for
   improvements.
-- **Spina sends more tokens than Python for the same call**: 250 to 400
+- **Leash sends more tokens than Python for the same call**: 250 to 400
   more. A result is asked for under its shape, which the API charges about
   190 tokens for, and the task is worded with what it can read and what it
   is held to. Before this page the engine handed a result in through a
@@ -483,11 +483,11 @@ marked by the author against the key.
 | Given | Right, of 10 | Wrong |
 |---|---|---|
 | the held Python, helper and tests included | 10, 10, 10 | |
-| the held Spina, the files alone | 8, 8 and 7 with one left half open; three to six of each reader's marked as guesses | the same two for the three, **not marked as guesses** |
-| the held Spina and what `spina explain --unsaid yes` prints | 10, 10, 10 | |
-| the held Spina once its goals write `{checks}` and `{rounds}`, the files alone | 10, 10 and 9½ (one half open, marked as a guess); how `{checks}` and `{rounds}` are worded marked as a guess by each | none |
+| the held Leash, the files alone | 8, 8 and 7 with one left half open; three to six of each reader's marked as guesses | the same two for the three, **not marked as guesses** |
+| the held Leash and what `leash explain --unsaid yes` prints | 10, 10, 10 | |
+| the held Leash once its goals write `{checks}` and `{rounds}`, the files alone | 10, 10 and 9½ (one half open, marked as a guess); how `{checks}` and `{rounds}` are worded marked as a guess by each | none |
 
-The two the Spina readers got wrong are both things the engine does and
+The two the Leash readers got wrong are both things the engine does and
 the file does not say: that the model is told its checks before its first
 answer ("No: the limit appears only in the `ensure`, which runs after the
 answer is written"), and that a round of a `repeat` is told what the round
@@ -503,20 +503,20 @@ write both, and were read again by three new readers: both questions were
 answered right from the file. What a reader still cannot see is how the
 engine words the list; asked, they said so.
 
-This is the price of what the size table shows: the 58 lines the Spina
+This is the price of what the size table shows: the 58 lines the Leash
 programs do not have are 58 lines their reader does not see. The listing
-`spina explain --unsaid yes` prints is made from the program and the
+`leash explain --unsaid yes` prints is made from the program and the
 engine, so it cannot say something the engine does not do; a helper can be
 read wrong too, but it is there.
 
 ### Stopped halfway, and started again
 
 What the helper does not do, tried once. The held orchestrator was started
-with a journal (`spina run … --journal run.jsonl`) and its process killed
+with a journal (`leash run … --journal run.jsonl`) and its process killed
 (`kill -9`) once the plan and the first piece were done, while the second
 piece was being written. Started again with the same line, it wrote the
 two pieces left: two calls before the stop, two after, four tasks, and the
-plan and the first piece neither asked for nor paid for again. `spina audit`
+plan and the first piece neither asked for nor paid for again. `leash audit`
 on the journal: `6 of 6 planned step(s) played`.
 
 The held Python killed at the same point keeps nothing: started again, it
@@ -533,14 +533,14 @@ each on Claude Haiku 5.5, and scored as above:
 | | Right on every mark | Said it had failed | Wrong without a word | Tokens sent | Tokens answered | Cost of a run of the five |
 |---|---|---|---|---|---|---|
 | Python, held | 50 in 50 | 0 | 0 | 4,246 | 12,582 | 0.0067 dollar |
-| Spina, held | 50 in 50 | 0 | 0 | 9,716 | 10,470 | 0.0062 dollar |
+| Leash, held | 50 in 50 | 0 | 0 | 9,716 | 10,470 | 0.0062 dollar |
 
-Spina still reads twice as much and answers less; the two cost about the
+Leash still reads twice as much and answers less; the two cost about the
 same. Three ways of sending less were tried on the way, and measured: each
 read less and cost more, or let wrong results through (SPEC §11 has the
 table). None was kept.
 
-**A workflow of real size.** [`examples/brief`](../examples/brief/main.spina)
+**A workflow of real size.** [`examples/brief`](../examples/brief/main.leash)
 writes a brief from a page of notes: the facts are read (each figure held
 to the notes, word for word), the brief is planned, its sections written
 three at a time, then a lead and a title; eight calls, five kinds of task,
@@ -554,7 +554,7 @@ model (a title, three or four sections, no number the notes do not give):
 | killed (`SIGKILL`) after 1 to 6 tasks, then the same line again | 10 | 10 | 8.3 | 4 | 34 |
 
 After each kill the same command went on from the journal: no task done
-before the kill was started again (counted from the journal), `spina
+before the kill was started again (counted from the journal), `leash
 audit` said `10 of 10 planned step(s) played` every time, and the calls
 of a killed run were those of a whole one. What a kill cut short in the
 middle of a call (a section being written when the process died) was
@@ -579,7 +579,7 @@ says, in the file, that it is meant.
 
 ### What the two models say together
 
-- The gap between the published Python and the held Spina **is the
+- The gap between the published Python and the held Leash **is the
   checks, not the language**. On a small model it is wide (0 right in 5
   against 5 in 5 on the chain); on a larger one it narrows to what the
   notebook never sends and to form. Python with the same checks closes it
@@ -587,7 +587,7 @@ says, in the file, that it is meant.
 - What the language adds to "Python with checks" on these five workflows
   is that the checking is **not written**, and was right the first time
   where a first helper was not: three runs in twenty-five failed with the
-  first helper and one with the corrected one, none in Spina, and all four
+  first helper and one with the corrected one, none in Leash, and all four
   said so.
 - What it costs is **tokens sent** (250 to 400 a call) and **a language to
   know**: two answers in ten read wrong from the file.
@@ -617,12 +617,12 @@ were guessing:
 | Given | Questions answered from the code, of 7 | The rest |
 |---|---|---|
 | the published Python (3 readers) | 7, 7, 7 | |
-| the short Spina, the file alone (3 readers) | 3 whole and 2 in part, the same for the three | guesses, the same four for the three |
-| the short Spina and what `spina explain --unsaid yes` prints (3 readers) | 7, 7, 7 | |
+| the short Leash, the file alone (3 readers) | 3 whole and 2 in part, the same for the three | guesses, the same four for the three |
+| the short Leash and what `leash explain --unsaid yes` prints (3 readers) | 7, 7, 7 | |
 
 The Python says everything it does, the wrong included: its readers found
 the `KeyError`, the loop with no end, the empty text passed on. The short
-Spina is half its length because it does not say what the engine does, and
+Leash is half its length because it does not say what the engine does, and
 its readers could not know. All three read questions 1, 4 and 5 in the
 file, and guessed the same four things: the order a parallel loop gives
 its results back in (guessed right); what becomes of a team outside the
@@ -631,7 +631,7 @@ what the second round is told (nothing they could see, though the prompt
 speaks of feedback); what becomes of an empty answer (passed on, they
 supposed, as in Python: wrong, it is refused and asked for again).
 
-`spina explain` now begins with those rules, for the program at hand: who
+`leash explain` now begins with those rules, for the program at hand: who
 does a task when no agent is written, what a result is held to with no
 `ensure`, what happens with no `on fail`, what each loop keeps and tells
 (SPEC §11). With it beside the file, the three readers read all seven.
@@ -644,12 +644,12 @@ who knows them reads a workflow as its steps.
 
 A model that had never seen the language was given the README, the SPEC and
 the examples, the orchestrator's Python, and the compiler; not this folder,
-not the engine's source. It was asked to write the workflow in Spina with a
+not the engine's source. It was asked to write the workflow in Leash with a
 test, and to log every round trip.
 
-- `spina check` passed the first time, and so did `spina test`: no error at
+- `leash check` passed the first time, and so did `leash test`: no error at
   any point, six invocations in all, four of them to tighten checks after
-  `spina test` said what they let through (a style that could be the
+  `leash test` said what they let through (a style that could be the
   audience given back; an analysis whose floor was exactly the length of
   the request). It judged each of those remarks right.
 - It found, by reading, that the Python never sends the audience or the
@@ -666,10 +666,10 @@ how long a person takes.
 ## Size
 
 Lines as they stand in the files, comments and prompts included (the
-held Python and the held Spina are counted line for line
+held Python and the held Leash are counted line for line
 [above](#size-at-equal-guarantees)):
 
-| | Published Python | Spina, short forms | Spina, held |
+| | Published Python | Leash, short forms | Leash, held |
 |---|---|---|---|
 | `chain`, `parallel`, `route` | 198 lines for the three, prompts and data included | 141, and 24 of tests | 68 + 69 + 65, a test in each |
 | `evaluator` | 96 | 53, and 22 of tests | 63, and 90 for the program that evaluates |
@@ -679,7 +679,7 @@ held Python and the held Spina are counted line for line
 The short forms are the like-for-like column: the same prompts and the same
 examples as the Python, and about half the lines. Most of what is left is
 the prompts themselves. Three calls in a row, with nothing else, are six
-lines ([`examples/chain`](../examples/chain/main.spina) has them, with one
+lines ([`examples/chain`](../examples/chain/main.leash) has them, with one
 check on the last).
 
 ## What this does not show
@@ -690,9 +690,9 @@ check on the last).
   rate. The published orchestrator gave nothing five times and two
   pieces five times, on the same model and the same prompt: five runs are
   few. One run in five is the whole difference between the held Python and
-  the held Spina.
+  the held Leash.
 - The workflows were chosen, the held versions written (both of them: the
-  Python from the Spina, in an hour) and the readers' answers marked by
+  Python from the Leash, in an hour) and the readers' answers marked by
   the author of the language. Nobody else has written a workflow of their
   own in it and said what it cost them. That is the trial still owed, and
   nothing on this machine can stand in for it.
@@ -705,7 +705,7 @@ check on the last).
   cookbook asks a model for, and `evaluator` tests code where the cookbook
   has a model give an opinion. The held Python does the same.
 - The readers are models. They read Python better than most people and had
-  never seen Spina, which is the hard case for it; it is not a study of
+  never seen Leash, which is the hard case for it; it is not a study of
   people.
 - The tokens answered include what the model thought before answering,
   which it chose itself on every side.
@@ -714,10 +714,10 @@ check on the last).
 
 ```bash
 cargo build --release
-spina test compare/spina/route                 # each program's test: no model
+leash test compare/leash/route                 # each program's test: no model
 python3 -m pytest compare/python-held          # the same tests of the held Python: no model
-spina explain compare/spina-short/basic        # what the short forms leave to the engine, and send
-python3 compare/harness/batch.py spina qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
+leash explain compare/leash-short/basic        # what the short forms leave to the engine, and send
+python3 compare/harness/batch.py leash qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/batch.py short qwen_3b 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/score.py results.jsonl
 ```
@@ -739,8 +739,8 @@ key is read from `ANTHROPIC_API_KEY` (the Python sides need
 python3 compare/harness/batch.py original claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/batch.py short    claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
 python3 compare/harness/batch.py held     claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
-python3 compare/harness/batch.py spina    claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
-python3 compare/harness/readers.py unsaid claude-haiku-5-5 3 answers.jsonl   # or `python`, `spina`
+python3 compare/harness/batch.py leash    claude-haiku-5-5 5 results.jsonl chain route evaluator orchestrator parallel
+python3 compare/harness/readers.py unsaid claude-haiku-5-5 3 answers.jsonl   # or `python`, `leash`
 ```
 
 Everything played on that model for this page (180 runs, the first
@@ -750,8 +750,8 @@ cuts that were tried, the forty runs of the brief and three more readers
 took 1.4 million more: about fifty cents.
 
 ```bash
-python3 compare/harness/brief.py target/release/spina plain  10 brief.jsonl
-python3 compare/harness/brief.py target/release/spina killed 10 brief.jsonl
+python3 compare/harness/brief.py target/release/leash plain  10 brief.jsonl
+python3 compare/harness/brief.py target/release/leash killed 10 brief.jsonl
 ```
 
 `harness/run_original.py <cells directory> <workflow>` plays one published

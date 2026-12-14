@@ -7,7 +7,7 @@
 //! takes a recording and answers what it says, `/audio/speech` takes a text
 //! and answers a recording, `/images/generations` takes a text and answers
 //! a picture. A recording or a picture is a file: the engine writes it
-//! under `out/` beside the program (or `SPINA_OUT`), looks at its first
+//! under `out/` beside the program (or `LEASH_OUT`), looks at its first
 //! bytes to see that it is what it should be, and hands in its path.
 
 use serde_json::{json, Value};
@@ -82,7 +82,7 @@ pub fn decode64(text: &str) -> Result<Vec<u8>, String> {
 }
 
 /// Where what a task makes is written, without its ending: a folder for
-/// the run under `SPINA_OUT` or `out/` beside the program, and a name
+/// the run under `LEASH_OUT` or `out/` beside the program, and a name
 /// that is the task's and the attempt's. The same when a process that died
 /// plays the attempt again: the file is written over, not twice.
 pub fn place(root: Option<&Path>, key: &str, task: &str) -> Result<PathBuf, String> {
@@ -100,7 +100,7 @@ pub fn place(root: Option<&Path>, key: &str, task: &str) -> Result<PathBuf, Stri
         s.trim_matches('-').to_string()
     };
     let (run, rest) = key.split_once(':').unwrap_or(("run", key));
-    let base = match std::env::var_os("SPINA_OUT").filter(|v| !v.is_empty()) {
+    let base = match std::env::var_os("LEASH_OUT").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
         None => root.unwrap_or(Path::new(".")).join("out"),
     };
@@ -278,7 +278,7 @@ pub fn hear(
     }
     // A boundary no part can hold: the parts are a few words and a file
     // whose bytes are looked through for it.
-    let mut boundary = format!("spina-{:016x}", bytes.len() as u64 ^ 0x9e37_79b9_7f4a_7c15);
+    let mut boundary = format!("leash-{:016x}", bytes.len() as u64 ^ 0x9e37_79b9_7f4a_7c15);
     while bytes
         .windows(boundary.len())
         .any(|w| w == boundary.as_bytes())

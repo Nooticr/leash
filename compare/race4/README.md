@@ -1,7 +1,7 @@
 # Race 4: a day of small-business loans, over networks that fail
 
 Three agents each wrote the same workflow from the same spec (`TASK.md`):
-one in Spina, one in plain Python, one in LangGraph. None of them had seen the task,
+one in Leash, one in plain Python, one in LangGraph. None of them had seen the task,
 the data or the right answers (`harness/truth.json`, computed from the
 policy by `harness/reference.py`) before. Every model call is
 `claude-haiku-5-5`, through the same relay.
@@ -62,7 +62,7 @@ tax return into the folder before answering) and the underwriter.
 `harness/score.py` marks each run without a model. The runs are in `runs/`.
 
 Partway through the judging, the relay was stopped by a time limit on the
-machine that ran it. The 8 Spina runs that it took down never reached the
+machine that ran it. The 8 Leash runs that it took down never reached the
 program; they were played again at the same kill points. Since then the batch
 keeps the relay up itself (`batch.py --key-file`: it starts one when none
 answers and stops it at the end). The judge also tells when the relay died
@@ -73,7 +73,7 @@ plays such a run again by itself.
 
 | Side | All right | Resumed after a kill | Calls a run | $ a run | Seconds a run |
 |---|---|---|---|---|---|
-| Spina | **20/20** | 10/10 | 55 | 0.021 | 48 |
+| Leash | **20/20** | 10/10 | 55 | 0.021 | 48 |
 | Python | **20/20** | 10/10 | 56 | 0.019 | 64 |
 | LangGraph | **20/20** | 10/10 | 57 | 0.016 | 62 |
 
@@ -103,7 +103,7 @@ failed on them.
 | Side | Time to a finished program | Model calls while writing | $ while writing | Lines |
 |---|---|---|---|---|
 | Python | **898 s** | 282 | 0.126 | 1,239 + a 5-line `run.sh` |
-| Spina | 1,122 s | 100 | 0.037 | **623** + a 104-line `run.sh` (+ 80 lines of tests with no model) |
+| Leash | 1,122 s | 100 | 0.037 | **623** + a 104-line `run.sh` (+ 80 lines of tests with no model) |
 | LangGraph | 1,590 s | 101 | **0.028** | 1,355 + a 6-line `run.sh` |
 
 ## Who won
@@ -111,9 +111,9 @@ failed on them.
 The race does not separate them on what matters most: all three are 20/20,
 crashes and failing networks included. Beyond that, each side won something:
 
-- **Python wrote fastest.** It finished in 898 s, 20% ahead of Spina, but
+- **Python wrote fastest.** It finished in 898 s, 20% ahead of Leash, but
   spent the most model calls getting there (282).
-- **Spina wrote the least code.** Its program is half the lines of the
+- **Leash wrote the least code.** Its program is half the lines of the
   others: 727 counting `run.sh`, against 1,244 and 1,361. Its runs are also
   the fastest (48 s against 62–64), because the program works on four
   applications at a time (`for id in ids parallel 4`). But it sends three times the input tokens (121k a run
@@ -122,14 +122,14 @@ crashes and failing networks included. Beyond that, each side won something:
 - **LangGraph is cheapest per run** ($0.016), but it took the longest to
   write.
 
-## What the race found in Spina, and what was fixed
+## What the race found in Leash, and what was fixed
 
 Before the race, while writing the reference: the engine's `calc` refused
 `1.0045 ^ 60` (a loan's monthly payment), whose exact fraction does not fit.
 Such a power is now held to 24 decimals, and negative powers are allowed.
-That fix was in the binary the Spina writer had.
+That fix was in the binary the Leash writer had.
 
-The Spina writer worked around two engine gaps, both fixed after the race
+The Leash writer worked around two engine gaps, both fixed after the race
 (the judged program ran on the binary it was written with):
 
 - An `api` tool declared `-> Company?` still ended the run when the registry
@@ -149,7 +149,7 @@ Its notes also list three smaller frictions. They are fixed since the race:
 While fixing them, `json()` of a list or a record turned out to be refused by
 the type check. That is fixed too.
 
-Input tokens were the open cost: Spina's prompts carry the output schema and
+Input tokens were the open cost: Leash's prompts carry the output schema and
 the checks in words, which the hand-written prompts of the other two do not.
 Since the race, the engine asks the provider to keep what does not change
 between calls (tools, system text, result shape, and the checks when they
@@ -158,8 +158,8 @@ price. Five runs to the end on the same harness, every mark right:
 
 | | input sent afresh | input read back | $ a run |
 |---|---|---|---|
-| Spina in the race | 121k | 0 | 0.021 |
-| Spina now | 55k | 65k | 0.0148 |
+| Leash in the race | 121k | 0 | 0.021 |
+| Leash now | 55k | 65k | 0.0148 |
 | Python in the race | 40k | 0 | 0.019 |
 | LangGraph in the race | 45k | 0 | 0.016 |
 

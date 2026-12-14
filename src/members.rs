@@ -169,7 +169,7 @@ pub fn all_names() -> impl Iterator<Item = &'static str> {
     MEMBERS.iter().map(|m| m.name).chain(OWN)
 }
 
-/// The names other languages give what Spina calls something else.
+/// The names other languages give what Leash calls something else.
 const ALIASES: [(&str, &str); 16] = [
     ("length", "len"),
     ("lenght", "len"),

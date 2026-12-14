@@ -5,8 +5,8 @@
 //! message reads.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
 fn refused(src: &str, why: &str) {
@@ -39,7 +39,7 @@ fn plays(src: &str) {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-given-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-given-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_file(&p);
@@ -127,7 +127,7 @@ impl Host for &mut Cast {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -624,7 +624,7 @@ workflow digest(segment: Segment, n: Int, note: Text = "weekly") -> Text {{
         r#"cron "0 9 * * 1" zone "Europe/Paris" as owner with (segment: "smes", n: 5)"#
     );
     // What the server starts the run with.
-    let inputs = spina::runtime::plain_inputs(&p.file, wf, &s.inputs).unwrap();
+    let inputs = leash::runtime::plain_inputs(&p.file, wf, &s.inputs).unwrap();
     assert_eq!(inputs, json!({"segment": "smes", "n": 5}));
     let out = run(&p, &mut cast(&[]), &scratch("scheduled.jsonl"), inputs);
     assert!(
@@ -1123,7 +1123,7 @@ main() {{
     ));
     // The choice is shown to the model as the agents that need nothing
     // more, by name, and each agent that takes inputs with what it takes.
-    let shape = spina::expr::schema(&spina::ast::Type::Agent, &p.file);
+    let shape = leash::expr::schema(&leash::ast::Type::Agent, &p.file);
     assert_eq!(shape["anyOf"][0]["enum"], json!(["plain"]));
     assert_eq!(
         shape["anyOf"][2]["properties"]["agent"]["enum"],
@@ -1755,12 +1755,12 @@ main(topic: Text = "x") {{
 
 #[test]
 fn it_all_holds_in_a_program_of_modules() {
-    let dir = std::env::temp_dir().join(format!("spina-given-mod-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-given-mod-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("staff")).unwrap();
     std::fs::create_dir_all(dir.join("flows")).unwrap();
     std::fs::write(
-        dir.join("staff/team.spina"),
+        dir.join("staff/team.leash"),
         r#"
 public agent writer(company: Text) {
   provider: http
@@ -1777,7 +1777,7 @@ public agent editor(company: Text, effort: Text = "medium") {
     )
     .unwrap();
     std::fs::write(
-        dir.join("flows/check.spina"),
+        dir.join("flows/check.leash"),
         r#"
 public workflow review(text: Text, checker: Agent) -> Text {
   agent: checker
@@ -1790,7 +1790,7 @@ public workflow review(text: Text, checker: Agent) -> Text {
     )
     .unwrap();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         r#"
 use roles { owner }
 

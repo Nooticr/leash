@@ -1114,7 +1114,7 @@ pub enum Policy {
     /// a test that calls it and, on an MCP server, an entry in `tools.lock`.
     VerifiedOnly(usize),
     /// `keep journals 90d`: a finished run's journal is deleted this long
-    /// after the run last wrote to it (`spina prune`, and the server).
+    /// after the run last wrote to it (`leash prune`, and the server).
     KeepJournals(String, usize),
     /// `keep notes 180d`, `keep carried 30d`: how long what workflows keep
     /// between runs is kept (`notes`: since last written; `carried`: closed
@@ -1607,7 +1607,7 @@ impl Variant {
     }
 }
 
-/// `import "other.spina"` brings in declarations; `import "voice.md" as
+/// `import "other.leash"` brings in declarations; `import "voice.md" as
 /// voice` brings in the file's text under a name.
 #[derive(Debug, Clone)]
 pub struct Import {
@@ -1649,7 +1649,7 @@ pub struct AgentDecl {
     /// itself. With the line it is written on.
     pub on_fail: Option<(Vec<Action>, usize)>,
     /// `anthropic`, `openai` (any compatible endpoint), `local` (a model the
-    /// engine serves), `http` (any agent behind a URL that speaks Spina's
+    /// engine serves), `http` (any agent behind a URL that speaks Leash's
     /// turn contract) or `remote` (a workflow another engine exposes: the
     /// whole task is handed to it).
     pub provider: String,
@@ -1935,13 +1935,13 @@ pub struct Score {
     pub name: String,
     pub cond: Expr,
     pub src: String,
-    /// `at least 90%`: below that, `spina eval` says so and exits with 1.
+    /// `at least 90%`: below that, `leash eval` says so and exits with 1.
     pub at_least: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct File {
-    /// `import "other.spina"`, relative to the importing file.
+    /// `import "other.leash"`, relative to the importing file.
     pub imports: Vec<Import>,
     /// `let qwen = await huggingface::download("owner/name", "q4_k_m")`, at
     /// the top of a file: a model, named for the agents that run it.
@@ -2111,7 +2111,7 @@ impl File {
             // Every model task can work a figure out: `calc` is the
             // engine's, named or not.
             .or_else(|| {
-                (name == "calc" || name == "spina.calc").then(crate::builtin::calc_contract)
+                (name == "calc" || name == "leash.calc").then(crate::builtin::calc_contract)
             })
     }
     /// What the policy says of a limit on computing: `Some(Some(n))` a
@@ -2133,7 +2133,7 @@ impl File {
             .iter()
             .find(|e| e.names.iter().any(|n| n == short))
             .map(|e| format!("{}.{short}", e.name))
-            .or_else(|| (short == "calc").then(|| "spina.calc".to_string()))
+            .or_else(|| (short == "calc").then(|| "leash.calc".to_string()))
     }
 }
 

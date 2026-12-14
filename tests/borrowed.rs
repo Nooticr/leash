@@ -1,12 +1,12 @@
-//! What Spina borrows from Rust: `fn`, `enum` and its shapes, a type that
+//! What Leash borrows from Rust: `fn`, `enum` and its shapes, a type that
 //! may be none, and `if` and `match` that give a value. First what the
 //! compiler refuses, then what a run does, then what only Rust can do:
 //! resume a run in the middle of a `match`, read a program in folders,
 //! describe an endpoint whose inputs are of the new types.
 
 use serde_json::{json, Value};
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program};
 
 const HEAD: &str = r#"
 use roles { owner }
@@ -944,7 +944,7 @@ impl Host for &mut Fixed {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -953,7 +953,7 @@ impl Host for &mut Fixed {
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-borrowed-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-borrowed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_file(&p);
@@ -996,10 +996,10 @@ fn a_run_waiting_inside_an_arm_goes_on_from_there() {
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
     assert_eq!(host.1, 0, "the task waits for the yes");
-    let asks = spina::pending(&j).unwrap();
+    let asks = leash::pending(&j).unwrap();
     assert_eq!(asks.len(), 1);
     let id = asks[0]["data"]["id"].as_str().unwrap().to_string();
-    spina::answer(&j, &id, "approve", None, "owner").unwrap();
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
 
     // Another process, the same journal: the arm is the one it was in, and
     // what it took from the shape is there again.
@@ -1063,7 +1063,7 @@ fn what_is_given_from_outside_is_held_to_the_types() {
 fn an_endpoint_says_what_shapes_it_takes() {
     let p = accepted(DESK);
     let wf = p.workflow(None).unwrap();
-    let schema = spina::endpoint::inputs_schema(&p.file, wf);
+    let schema = leash::endpoint::inputs_schema(&p.file, wf);
     let shapes = schema["properties"]["o"]["anyOf"].as_array().unwrap();
     let names: Vec<&str> = shapes
         .iter()
@@ -1146,9 +1146,9 @@ test "a shape by its name" {
   expect result == "huge 70 n 100 / big 200"
 }
 "#;
-    std::fs::write(dir.join("model/shapes.spina"), shapes).unwrap();
-    std::fs::write(dir.join("flows/count.spina"), flow).unwrap();
-    std::fs::write(dir.join("main.spina"), main).unwrap();
+    std::fs::write(dir.join("model/shapes.leash"), shapes).unwrap();
+    std::fs::write(dir.join("flows/count.leash"), flow).unwrap();
+    std::fs::write(dir.join("main.leash"), main).unwrap();
     let path = dir.to_string_lossy().to_string();
     let p = Program::load(&path).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     for r in p.test() {
@@ -1163,7 +1163,7 @@ test "a shape by its name" {
     // What is not `public` stays in its folder: an fn, and an enum with
     // its shapes.
     std::fs::write(
-        dir.join("flows/count.spina"),
+        dir.join("flows/count.leash"),
         flow.replace("model::shapes::top()", "model::shapes::size()"),
     )
     .unwrap();
@@ -1176,9 +1176,9 @@ test "a shape by its name" {
         "{}",
         errs.join("\n")
     );
-    std::fs::write(dir.join("flows/count.spina"), flow).unwrap();
+    std::fs::write(dir.join("flows/count.leash"), flow).unwrap();
     std::fs::write(
-        dir.join("model/shapes.spina"),
+        dir.join("model/shapes.leash"),
         shapes
             .replace("public enum", "enum")
             .replace("public type Report { what: Size, note: Text? }", ""),

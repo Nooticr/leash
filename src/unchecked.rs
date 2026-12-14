@@ -139,7 +139,7 @@ pub fn said(all: &[Unchecked]) -> Vec<String> {
         ));
     }
     out.push(
-        "   to hold one: an `ensure` in its task (`spina test` says which wrong results get through);"
+        "   to hold one: an `ensure` in its task (`leash test` says which wrong results get through);"
             .to_string(),
     );
     out.push(

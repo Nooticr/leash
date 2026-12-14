@@ -5,8 +5,8 @@
 //! it; a version nobody needs is pruned.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
@@ -28,7 +28,7 @@ impl Host for Rec {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Err("no tool in this test".into())
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -44,7 +44,7 @@ struct Place {
 }
 
 fn place(name: &str) -> Place {
-    let dir = std::env::temp_dir().join(format!("spina-versions-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-versions-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("prog")).unwrap();
     std::fs::create_dir_all(dir.join("runs")).unwrap();
@@ -56,7 +56,7 @@ fn place(name: &str) -> Place {
 
 impl Place {
     fn write(&self, src: &str) {
-        std::fs::write(self.prog.join("main.spina"), src).unwrap();
+        std::fs::write(self.prog.join("main.leash"), src).unwrap();
     }
     fn load(&self) -> Program {
         Program::load(&self.prog.to_string_lossy())
@@ -147,7 +147,7 @@ fn a_parked_run_resumes_on_its_own_version_after_the_program_changes() {
         .runs
         .join(".versions")
         .join(&p1.plan)
-        .join("tree/main.spina")
+        .join("tree/main.leash")
         .is_file());
 
     // The program is edited and the engine started again.
@@ -165,10 +165,10 @@ fn a_parked_run_resumes_on_its_own_version_after_the_program_changes() {
     );
 
     // The command line and the server read the version back.
-    let old = spina::versions::on(&p2, &j).unwrap().expect("kept");
+    let old = leash::versions::on(&p2, &j).unwrap().expect("kept");
     assert_eq!(old.plan, p1.plan);
-    assert_eq!(spina::status(&j).unwrap()["kept"], true);
-    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    assert_eq!(leash::status(&j).unwrap()["kept"], true);
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
     let out = play(&old, &j, &host);
     assert!(matches!(&out, Outcome::Done(v) if v == "ONE"), "{out:?}");
     // The hooks are the old version's, not the new one's.
@@ -179,8 +179,8 @@ fn a_parked_run_resumes_on_its_own_version_after_the_program_changes() {
     // A new run begins on the newest.
     let j2 = at.journal("r2");
     assert!(matches!(play(&p2, &j2, &host), Outcome::Waiting));
-    assert!(spina::versions::on(&p2, &j2).unwrap().is_none());
-    spina::answer(&j2, "1.1", "approve", None, "owner").unwrap();
+    assert!(leash::versions::on(&p2, &j2).unwrap().is_none());
+    leash::answer(&j2, "1.1", "approve", None, "owner").unwrap();
     let out = play(&p2, &j2, &host);
     assert!(matches!(&out, Outcome::Done(v) if v == "TWO"), "{out:?}");
     assert_eq!(*host.handlers.lock().unwrap(), vec!["on_end", "on_end2"]);
@@ -207,12 +207,12 @@ workflow main() -> Text {{
     let j = at.journal("w1");
     let host = Rec::default();
     assert!(matches!(play(&p1, &j, &host), Outcome::Waiting));
-    assert!(spina::status(&j).unwrap()["wakes_at"].is_u64());
+    assert!(leash::status(&j).unwrap()["wakes_at"].is_u64());
     // The program changes, even the length of the wait.
     at.write(&waits("\"two\"", "5d"));
     let p2 = at.load();
     // Played before its moment, the run parks again, on its own version.
-    let old = spina::versions::on(&p2, &j).unwrap().unwrap();
+    let old = leash::versions::on(&p2, &j).unwrap().unwrap();
     assert!(matches!(play(&old, &j, &host), Outcome::Waiting));
     // Its moment comes: the time is on record, so this is that moment.
     let text = std::fs::read_to_string(&j).unwrap();
@@ -238,7 +238,7 @@ fn an_old_run_is_audited_and_read_on_its_version() {
     let j = at.journal("r1");
     let host = Rec::default();
     assert!(matches!(play(&p1, &j, &host), Outcome::Waiting));
-    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
     assert!(matches!(play(&p1, &j, &host), Outcome::Done(_)));
     // Later the program has no question there at all.
     at.write(&src("on_end2", "closing two", "stopped two", "", "\"TWO\""));
@@ -252,7 +252,7 @@ fn an_old_run_is_audited_and_read_on_its_version() {
     assert_eq!(audit.done, audit.planned);
     // The run is not asked anything again, and no model is called.
     let before = events(&j).len();
-    let old = spina::versions::on(&p2, &j).unwrap().unwrap();
+    let old = leash::versions::on(&p2, &j).unwrap().unwrap();
     let out = play(&old, &j, &host);
     assert!(matches!(&out, Outcome::Done(v) if v == "ONE"));
     assert_eq!(events(&j).len(), before);
@@ -268,8 +268,8 @@ fn a_run_told_to_stop_plays_the_hooks_of_its_own_version() {
     assert!(matches!(play(&p1, &j, &Rec::default()), Outcome::Waiting));
     at.write(&v2());
     let p2 = at.load();
-    spina::cancel(&p2, &j, "owner", "no longer needed").unwrap();
-    let s = spina::wind_up(&p2, &j).unwrap();
+    leash::cancel(&p2, &j, "owner", "no longer needed").unwrap();
+    let s = leash::wind_up(&p2, &j).unwrap();
     assert_eq!(s["state"], "cancelled");
     // `on cancel` of version one, not of version two.
     assert_eq!(notes(&j), vec!["stopped one", "closing one"]);
@@ -281,7 +281,7 @@ fn a_run_told_to_stop_plays_the_hooks_of_its_own_version() {
 fn moved(at: &Place, j: &str, newer: &str, by: &str, dry: bool) -> Result<String, String> {
     at.write(newer);
     let p = at.load();
-    spina::migrate::migrate_by(&p, j, by, dry).map_err(|e| e.join(" | "))
+    leash::migrate::migrate_by(&p, j, by, dry).map_err(|e| e.join(" | "))
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn a_parked_run_is_moved_to_the_newest_only_when_its_waiting_point_is_in_it() {
     assert_eq!(events(&j).len(), before, "a dry run writes nothing");
     moved(&at, &j, &ok, "owner", false).unwrap();
     let p2 = at.load();
-    let status = spina::status(&j).unwrap();
+    let status = leash::status(&j).unwrap();
     assert_eq!(status["plan"], json!(p2.plan));
     let m = events(&j)
         .into_iter()
@@ -366,7 +366,7 @@ fn a_parked_run_is_moved_to_the_newest_only_when_its_waiting_point_is_in_it() {
     assert_eq!(m["data"]["by"], "owner");
     assert_eq!(m["data"]["from"], json!(p1.plan));
     // And it finishes on the new version, asked nothing again.
-    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
     let out = play(&p2, &j, &Rec::default());
     assert!(matches!(&out, Outcome::Done(v) if v == "MORE"), "{out:?}");
 }
@@ -417,22 +417,22 @@ fn a_version_is_pruned_when_no_run_needs_it() {
     let p2 = at.load();
     assert!(matches!(play(&p2, &j2, &host), Outcome::Waiting));
 
-    let rows = spina::versions::list(&at.runs, Some(&p2.plan));
+    let rows = leash::versions::list(&at.runs, Some(&p2.plan));
     assert_eq!(rows.len(), 2);
     assert!(rows[0].newest && rows[0].plan == p2.plan && rows[0].live == vec!["r2"]);
     assert_eq!(rows[1].plan, p1.plan);
     assert_eq!(rows[1].live, vec!["r1"]);
 
     // A run is on it: it stays. The newest stays.
-    let r = spina::versions::prune(&at.runs, Some(&p2.plan), true, true);
+    let r = leash::versions::prune(&at.runs, Some(&p2.plan), true, true);
     assert!(r.removed.is_empty(), "{r:?}");
     assert_eq!(r.kept.len(), 2);
 
     // Its run ends: the version is still the one the run is read on.
-    let old = spina::versions::on(&p2, &j1).unwrap().unwrap();
-    spina::answer(&j1, "1.1", "approve", None, "owner").unwrap();
+    let old = leash::versions::on(&p2, &j1).unwrap().unwrap();
+    leash::answer(&j1, "1.1", "approve", None, "owner").unwrap();
     assert!(matches!(play(&old, &j1, &host), Outcome::Done(_)));
-    let r = spina::versions::prune(&at.runs, Some(&p2.plan), false, false);
+    let r = leash::versions::prune(&at.runs, Some(&p2.plan), false, false);
     assert!(r.removed.is_empty(), "{r:?}");
     assert!(
         r.kept
@@ -441,7 +441,7 @@ fn a_version_is_pruned_when_no_run_needs_it() {
         "{r:?}"
     );
     // Unless it is said that ended runs need nothing.
-    let r = spina::versions::prune(&at.runs, Some(&p2.plan), true, true);
+    let r = leash::versions::prune(&at.runs, Some(&p2.plan), true, true);
     assert_eq!(r.removed, vec![p1.plan.clone()]);
     assert!(
         at.runs.join(".versions").join(&p1.plan).exists(),
@@ -449,7 +449,7 @@ fn a_version_is_pruned_when_no_run_needs_it() {
     );
     // With the journal gone (`keep journals`), no one is on it.
     std::fs::remove_file(&j1).unwrap();
-    let r = spina::versions::prune(&at.runs, Some(&p2.plan), false, false);
+    let r = leash::versions::prune(&at.runs, Some(&p2.plan), false, false);
     assert_eq!(r.removed, vec![p1.plan.clone()]);
     assert_eq!(kept(&at), vec![p2.plan.clone()]);
 }
@@ -467,10 +467,10 @@ fn a_kept_version_that_was_touched_is_refused() {
         .runs
         .join(".versions")
         .join(&p1.plan)
-        .join("tree/main.spina");
+        .join("tree/main.leash");
     let text = std::fs::read_to_string(&copy).unwrap();
     std::fs::write(&copy, text.replace("closing one", "closing nothing")).unwrap();
-    let err = spina::versions::on(&p2, &j).err().expect("refused");
+    let err = leash::versions::on(&p2, &j).err().expect("refused");
     assert!(err.contains("was changed"), "{err}");
 }
 
@@ -506,7 +506,7 @@ workflow main() -> Text {{
         .join(&p1.plan)
         .join("tree/prompts/brief.md")
         .is_file());
-    let old = spina::versions::on(&p2, &j).unwrap().unwrap();
+    let old = leash::versions::on(&p2, &j).unwrap().unwrap();
     assert_eq!(old.plan, p1.plan);
     let copy = at
         .runs
@@ -514,7 +514,7 @@ workflow main() -> Text {{
         .join(&p1.plan)
         .join("tree/prompts/brief.md");
     assert!(std::fs::read_to_string(copy).unwrap().contains("hello"));
-    let q = spina::pending(&j).unwrap();
+    let q = leash::pending(&j).unwrap();
     assert!(q[0]["data"]["context"]["show"]
         .as_str()
         .unwrap()
@@ -541,7 +541,7 @@ fn call(method: &str, url: &str, body: Option<Value>) -> (u16, Value) {
 }
 
 fn serve(src: &str, runs: &std::path::Path, prog: &std::path::Path) -> String {
-    std::fs::write(prog.join("main.spina"), src).unwrap();
+    std::fs::write(prog.join("main.leash"), src).unwrap();
     let program =
         Program::load(&prog.to_string_lossy()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -551,7 +551,7 @@ fn serve(src: &str, runs: &std::path::Path, prog: &std::path::Path) -> String {
         .port();
     let runs = runs.to_string_lossy().to_string();
     std::thread::spawn(move || {
-        let _ = spina::serve::serve(program, &runs, &format!("127.0.0.1:{port}"));
+        let _ = leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}"));
     });
     for _ in 0..200 {
         if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
@@ -656,8 +656,8 @@ fn the_server_after_a_restart_finishes_a_parked_run_on_its_own_version() {
     assert_eq!(state_of(&two, &id3)["newest"], false);
 }
 
-fn spina_cmd(args: &[&str]) -> (i32, String) {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+fn leash_cmd(args: &[&str]) -> (i32, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(args)
         .output()
         .unwrap();
@@ -675,7 +675,7 @@ fn the_command_line_plays_lists_moves_and_prunes_versions() {
     at.write(&v1());
     let (prog, j) = (at.prog.to_string_lossy().to_string(), at.journal("r1"));
     let runs = at.runs.to_string_lossy().to_string();
-    let (code, said) = spina_cmd(&[
+    let (code, said) = leash_cmd(&[
         "run",
         &prog,
         "--journal",
@@ -688,17 +688,17 @@ fn the_command_line_plays_lists_moves_and_prunes_versions() {
     assert_eq!(code, 2, "{said}");
     at.write(&v2());
     // The run is on the earlier version; the command says so and plays it there.
-    let (code, said) = spina_cmd(&["status", &j, &prog, "--view", "lines"]);
+    let (code, said) = leash_cmd(&["status", &j, &prog, "--view", "lines"]);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("version: an earlier one"), "{said}");
-    let (_, said) = spina_cmd(&["versions", &prog, "--runs", &runs]);
+    let (_, said) = leash_cmd(&["versions", &prog, "--runs", &runs]);
     assert!(
         said.contains("1 live, 0 ended") && said.contains("newest") == false,
         "{said}"
     );
-    let (code, said) = spina_cmd(&["answer", &j, "1.1", "approve", "--as", "owner"]);
+    let (code, said) = leash_cmd(&["answer", &j, "1.1", "approve", "--as", "owner"]);
     assert_eq!(code, 0, "{said}");
-    let (code, said) = spina_cmd(&["run", &prog, "--journal", &j, "--view", "lines"]);
+    let (code, said) = leash_cmd(&["run", &prog, "--journal", &j, "--view", "lines"]);
     assert_eq!(code, 0, "{said}");
     assert!(
         said.contains("It finishes on its own version") && said.contains("\"ONE\""),
@@ -706,7 +706,7 @@ fn the_command_line_plays_lists_moves_and_prunes_versions() {
     );
     // A new run is on the new version; nothing is a candidate for pruning
     // while a run that ended is on the old one, until it is said it need not be.
-    let (code, _) = spina_cmd(&[
+    let (code, _) = leash_cmd(&[
         "run",
         &prog,
         "--journal",
@@ -717,17 +717,17 @@ fn the_command_line_plays_lists_moves_and_prunes_versions() {
         "lines",
     ]);
     assert_eq!(code, 2);
-    let (_, said) = spina_cmd(&["versions", "prune", &prog, "--runs", &runs]);
+    let (_, said) = leash_cmd(&["versions", "prune", &prog, "--runs", &runs]);
     assert!(
         said.contains("kept version") && said.contains("ended"),
         "{said}"
     );
-    let (_, said) = spina_cmd(&[
+    let (_, said) = leash_cmd(&[
         "versions", "prune", &prog, "--runs", &runs, "--ended", "yes",
     ]);
     assert!(said.contains("removed version"), "{said}");
     // Moving a run that waits for the question it still has.
-    let (code, said) = spina_cmd(&[
+    let (code, said) = leash_cmd(&[
         "migrate",
         &prog,
         &at.journal("r2"),

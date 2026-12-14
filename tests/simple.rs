@@ -3,8 +3,8 @@
 //! another with one agent changed is one line too (`eval "..." = desk(b)`);
 //! and what the compiler refuses says what to write instead.
 
-use spina::ast::{AgentDecl, EvalDecl};
-use spina::Program;
+use leash::ast::{AgentDecl, EvalDecl};
+use leash::Program;
 
 fn refused(src: &str, why: &str) {
     match Program::parse(src) {
@@ -387,16 +387,16 @@ eval desk(brain: Agent, emails: Text = "evals/a.json", rounds: Int = 2) {{
 
 #[test]
 fn a_template_is_shared_across_the_files_of_a_program() {
-    let dir = std::env::temp_dir().join(format!("spina-simple-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-simple-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         format!("{DESK}\neval \"on big\" = desk(big)\n"),
     )
     .unwrap();
     std::fs::write(
-        dir.join("shapes.spina"),
+        dir.join("shapes.leash"),
         "eval desk(brain: Agent) {\n  cases [ { q: \"hi\" } ]\n  run main(q: case.q, brain: brain) as owner\n  score \"echo\": result.len > 0\n}\n",
     )
     .unwrap();
@@ -453,8 +453,8 @@ fn a_workflow_with_no_return_type_is_told_how_to_write_one() {
     );
 }
 
-fn spina(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+fn leash(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .current_dir(dir)
         .env_remove("ANTHROPIC_API_KEY")
         .args(args)
@@ -469,7 +469,7 @@ fn spina(dir: &std::path::Path, args: &[&str]) -> (i32, String) {
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-simple-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-simple-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -478,35 +478,35 @@ fn scratch(name: &str) -> std::path::PathBuf {
 /// A first program that asks a model passes its own test with no model and
 /// no key, and says what is left to do for a real run.
 #[test]
-fn spina_new_can_write_a_first_agent_that_tests_with_no_key() {
+fn leash_new_can_write_a_first_agent_that_tests_with_no_key() {
     let dir = scratch("new");
     for kind in ["anthropic", "local"] {
-        let (code, said) = spina(&dir, &["new", kind, "--agent", kind]);
+        let (code, said) = leash(&dir, &["new", kind, "--agent", kind]);
         assert_eq!(code, 0, "{said}");
         assert!(said.contains("plays its test: no model, no key"), "{said}");
         let program = dir.join(kind);
-        let (code, said) = spina(&dir, &["test", kind]);
+        let (code, said) = leash(&dir, &["test", kind]);
         assert!(code == 0 && said.contains("1 test(s), 0 failed"), "{said}");
         // Nothing legal and probably not meant is left in what it writes.
-        let (code, said) = spina(&dir, &["analyze", kind, "--deny", "warnings"]);
+        let (code, said) = leash(&dir, &["analyze", kind, "--deny", "warnings"]);
         assert!(code == 0, "{kind}: {said}");
         let ignore = std::fs::read_to_string(program.join(".gitignore")).unwrap();
-        assert_eq!(ignore, ".env\n.spina/\n");
+        assert_eq!(ignore, ".env\n.leash/\n");
         // A second `new` on the same place is not an overwrite.
-        let (code, said) = spina(&dir, &["new", kind, "--agent", kind]);
+        let (code, said) = leash(&dir, &["new", kind, "--agent", kind]);
         assert!(
             code != 0 && said.contains("there is already a program here"),
             "{said}"
         );
     }
-    let (code, said) = spina(&dir, &["new", "x", "--agent", "antropic"]);
+    let (code, said) = leash(&dir, &["new", "x", "--agent", "antropic"]);
     assert!(
         code != 0 && said.contains("(did you mean `anthropic`?)"),
         "{said}"
     );
     assert!(!dir.join("x").exists());
     // The hosted one says where the key goes, with the path to write it at.
-    let (code, said) = spina(&dir, &["run", "anthropic"]);
+    let (code, said) = leash(&dir, &["run", "anthropic"]);
     assert_eq!(code, 1, "{said}");
     assert!(
         said.contains("agent writer needs the variable ANTHROPIC_API_KEY")
@@ -520,22 +520,22 @@ fn spina_new_can_write_a_first_agent_that_tests_with_no_key() {
 #[test]
 fn a_command_line_no_command_takes_says_what_to_type_instead() {
     let dir = scratch("cli");
-    let (code, said) = spina(&dir, &["chek", "."]);
+    let (code, said) = leash(&dir, &["chek", "."]);
     assert_eq!(code, 1);
     assert!(
         said.contains("no command `chek` (did you mean `check`?)"),
         "{said}"
     );
-    let (_, said) = spina(&dir, &["check"]);
+    let (_, said) = leash(&dir, &["check"]);
     assert!(
-        said.contains("spina check: not the arguments it takes")
-            && said.contains("spina check  <program>"),
+        said.contains("leash check: not the arguments it takes")
+            && said.contains("leash check  <program>"),
         "{said}"
     );
     // A flag nothing reads is said, with the nearest, and not played silently.
-    let (_, said) = spina(&dir, &["new", "p"]);
+    let (_, said) = leash(&dir, &["new", "p"]);
     assert!(said.contains("created"), "{said}");
-    let (code, said) = spina(&dir, &["test", "p", "--holse", "off"]);
+    let (code, said) = leash(&dir, &["test", "p", "--holse", "off"]);
     assert_eq!(code, 0, "{said}");
     assert!(
         said.contains(
@@ -543,10 +543,10 @@ fn a_command_line_no_command_takes_says_what_to_type_instead() {
         ),
         "{said}"
     );
-    let (code, said) = spina(&dir, &["--help"]);
+    let (code, said) = leash(&dir, &["--help"]);
     assert_eq!(code, 0);
     assert!(
-        said.starts_with("spina: a workflow language for agents"),
+        said.starts_with("leash: a workflow language for agents"),
         "{said}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -564,14 +564,14 @@ fn a_model_server_that_is_not_listening_is_said_so_at_once() {
         .unwrap()
         .port();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         format!(
             "agent a {{ provider: openai  url: \"http://127.0.0.1:{port}/v1\"  model: \"m\" }}\nmain(x: Text = \"hi\") {{ return task \"Say {{x}}\" }}\n"
         ),
     )
     .unwrap();
     let began = std::time::Instant::now();
-    let (code, said) = spina(&dir, &["run", "--view", "lines"]);
+    let (code, said) = leash(&dir, &["run", "--view", "lines"]);
     assert_eq!(code, 1, "{said}");
     assert!(
         said.contains("could not be reached") && said.contains("nothing is listening there"),

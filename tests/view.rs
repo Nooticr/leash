@@ -1,9 +1,9 @@
-//! What `spina run` shows in a terminal: the whole plan as a tree, from the
+//! What `leash run` shows in a terminal: the whole plan as a tree, from the
 //! first instant, kept up to date from the run's events.
 
 use serde_json::{json, Value};
-use spina::view::{render, show, Key, View};
-use spina::Program;
+use leash::view::{render, show, Key, View};
+use leash::Program;
 
 const SRC: &str = r#"
 use roles { owner }
@@ -180,11 +180,11 @@ fn a_question_opens_in_the_tree_where_it_was_asked() {
 fn def_of_loop() -> u32 {
     let p = Program::parse(SRC).unwrap();
     let mut found = 0;
-    fn walk(steps: &[spina::ast::Step], found: &mut u32) {
+    fn walk(steps: &[leash::ast::Step], found: &mut u32) {
         for s in steps {
             match s {
-                spina::ast::Step::For(f) => *found = f.def,
-                spina::ast::Step::Workflow(w) => walk(&w.body.steps, found),
+                leash::ast::Step::For(f) => *found = f.def,
+                leash::ast::Step::Workflow(w) => walk(&w.body.steps, found),
                 _ => {}
             }
         }

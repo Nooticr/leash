@@ -13,12 +13,12 @@ list.
 
 | Version | Where | What it is written with |
 |---|---|---|
-| Spina | `spina/main.spina` | the language as it is; three tests |
+| Leash | `leash/main.leash` | the language as it is; three tests |
 | Python | `python/main.py`, `python/work.py` | the Anthropic SDK and the standard library |
 | LangGraph | `langgraph/main.py`, `python/work.py` | LangGraph 1.3.3: `StateGraph`, `Send`, a SQLite checkpointer, `interrupt()` |
 
 The Python and LangGraph versions share `work.py`: the same calls, the same
-prompts and the same checks, word for word those of the Spina program, and
+prompts and the same checks, word for word those of the Leash program, and
 the helper that asks, checks and asks again with the reasons. Only the
 orchestration differs between them.
 
@@ -35,8 +35,8 @@ is approved. Marked by `harness/score.py`, with no model. Every run is in
 
 | Version | Runs | Ended done | Read | Policy | Winner | Question | Memo | Note | Order | Resumed | Wrong, and said so | Calls | Tokens in / out | $ a run | Seconds |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Spina, to the end | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | | 0 of 0 | 18.4 | 31,893 / 17,186 | 0.0118 | 66 |
-| Spina, killed | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 0 of 0 | 20.2 | 36,998 / 20,906 | 0.0142 | 84 |
+| Leash, to the end | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | | 0 of 0 | 18.4 | 31,893 / 17,186 | 0.0118 | 66 |
+| Leash, killed | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 0 of 0 | 20.2 | 36,998 / 20,906 | 0.0142 | 84 |
 | Python, to the end | 10 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | 8 | | 2 of 2 | 18.9 | 26,228 / 14,690 | 0.0100 | 60 |
 | Python, killed | 10 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 9 | 10 | 1 of 1 | 18.8 | 25,102 / 14,533 | 0.0098 | 60 |
 | LangGraph, to the end | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | 10 | | 0 of 0 | 18.9 | 25,193 / 14,390 | 0.0097 | 57 |
@@ -55,7 +55,7 @@ is approved. Marked by `harness/score.py`, with no model. Every run is in
 - **No killed run paid twice for a finished step**, on any side (after the
   LangGraph mistake below was fixed). A call in flight when the process
   was killed is paid again on all three.
-- **Spina costs more**: 20 to 50% more input tokens and 17 to 44% more
+- **Leash costs more**: 20 to 50% more input tokens and 17 to 44% more
   output than the other two (the higher figures on the killed runs), about
   $0.002 to $0.004 a run, and it is 10 to 40% slower.
   The input is the known overhead (the engine says each value by its name
@@ -63,13 +63,13 @@ is approved. Marked by `harness/score.py`, with no model. Every run is in
 
 ## Written
 
-| | Spina | Python | LangGraph |
+| | Leash | Python | LangGraph |
 |---|---|---|---|
 | Lines of code (no blank, comment or test line) | 177 | 355 | 400 |
 | of which only for the requirements (checks asked again with reasons, failures told, the wait for the manager, the store of finished steps, the record of the run) | 8 | 97 | 100 |
 | Tests that play the whole run with no model | 3 | 0 | 0 |
 
-The Spina lines are long (the prompts are written inline), and its 177
+The Leash lines are long (the prompts are written inline), and its 177
 hold everything: the six requirements cost its `on fail`, `on error`,
 `access` and `use roles` lines. In the other two they are the helper that
 asks and checks (58 lines, shared), the store of finished steps and the
@@ -82,11 +82,11 @@ exception, and cannot tell the model why its answer was refused.
 
 | Version | Mistake | Found by | Loud or silent |
 |---|---|---|---|
-| all three | The reviewer was shown the ranking without each supplier's facts: it took Eastfield for a quote with no warranty and refused a right memo three times. Then it was not shown the request, and refused the budget and the address as "unsupported" | a run (Spina first, then Python) | loud: the run failed and said why |
-| Spina | A `repeat` cannot hold another, and a round cannot read what the one before it was answered: the review loop became a workflow of its own, and the manager's three answers are written out as three asks | the compiler | loud |
-| Spina | A test gives a task one script for every item of a loop and every time it is played (`then` is the next attempt, not the next call), and a tool one answer for every call: each test plays one quote, and the memo written after the note cannot differ from the first in a test | `spina test` | loud |
-| Spina | The risks' points would pass "I'm sorry, I can't help with that." | `spina test`, holes report; left open | said, not closed |
-| Python | The API refuses `minimum` in a JSON schema (Spina drops it before sending) | a run | loud: failed at the first call |
+| all three | The reviewer was shown the ranking without each supplier's facts: it took Eastfield for a quote with no warranty and refused a right memo three times. Then it was not shown the request, and refused the budget and the address as "unsupported" | a run (Leash first, then Python) | loud: the run failed and said why |
+| Leash | A `repeat` cannot hold another, and a round cannot read what the one before it was answered: the review loop became a workflow of its own, and the manager's three answers are written out as three asks | the compiler | loud |
+| Leash | A test gives a task one script for every item of a loop and every time it is played (`then` is the next attempt, not the next call), and a tool one answer for every call: each test plays one quote, and the memo written after the note cannot differ from the first in a test | `leash test` | loud |
+| Leash | The risks' points would pass "I'm sorry, I can't help with that." | `leash test`, holes report; left open | said, not closed |
+| Python | The API refuses `minimum` in a JSON schema (Leash drops it before sending) | a run | loud: failed at the first call |
 | LangGraph | With `max_concurrency=3`, the writes of a finished read wait behind the reads still running, and a run killed during the reads lost every read it had finished: five of five made again, seven of seven kept without it. The run ended right and said nothing; only the count of calls shows it. Fixed with a semaphore in the nodes | a kill test | **silent** |
 
 The LangGraph one is the only mistake of the six that a run would not have
@@ -101,11 +101,11 @@ of its source, not a confirmed report.
 The question was whether the language matters more as a workflow grows.
 On this one, it did not make the result more right: careful Python and
 LangGraph with the same checks were right whenever they ended, and said so
-when they did not, as Spina was. What changed is where the work went. In
-Spina the requirements were eight lines and the mistakes came out at
+when they did not, as Leash was. What changed is where the work went. In
+Leash the requirements were eight lines and the mistakes came out at
 compile and test time; in Python and LangGraph they were a hundred lines
 each, and one of their mistakes (LangGraph's) came out only because a kill
-test counted the calls. Spina paid for that in tokens and time.
+test counted the calls. Leash paid for that in tokens and time.
 
 It does not show more than that:
 
@@ -113,7 +113,7 @@ It does not show more than that:
   in ten are within chance (Python and LangGraph, the same calls, differ by
   three);
 - the author wrote the three versions, knew the traps, and wrote the
-  checks once for Spina and copied them: the Python and LangGraph versions
+  checks once for Leash and copied them: the Python and LangGraph versions
   had the benefit of a design already found. A developer writing the
   Python from nothing would not have had the checks;
 - what LangGraph does that this workflow did not need (streaming to a
@@ -121,11 +121,11 @@ It does not show more than that:
   measured.
 
 ```bash
-python3 compare/complex/harness/play.py spina                 # one run, to the end
+python3 compare/complex/harness/play.py leash                 # one run, to the end
 python3 compare/complex/harness/play.py langgraph --kill-at 5 --python <venv with langgraph>/bin/python
 python3 compare/complex/harness/batch.py python compare/complex/runs/python.jsonl --python <venv>/bin/python
 python3 compare/complex/harness/score.py compare/complex/runs/*.jsonl
-spina test compare/complex/spina
+leash test compare/complex/leash
 ```
 
 The sixty runs cost $0.65 on Claude Haiku 5.5 (1.70 million tokens in,

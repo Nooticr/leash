@@ -705,7 +705,7 @@ impl<'a> Checker<'a> {
     /// What the program says of its tools, and, under `tools verified only`,
     /// that it says it of every one of them.
     fn contracts(&mut self) {
-        // `spina` is the set the engine's own tools live in: a set of the
+        // `leash` is the set the engine's own tools live in: a set of the
         // program's under that name would be answered by the engine.
         let taken: Vec<usize> = self
             .f
@@ -719,7 +719,7 @@ impl<'a> Checker<'a> {
         for line in taken {
             self.err(
                 line,
-                "`spina` is the name of the engine's own tools (`use tools { ... }`): give this set another name".into(),
+                "`leash` is the name of the engine's own tools (`use tools { ... }`): give this set another name".into(),
             );
         }
         // A handler is the application's code, called for a hook: it is not
@@ -853,7 +853,7 @@ impl<'a> Checker<'a> {
                     && !self.f.locking
                     && !self.f.lock.as_ref().is_some_and(|l| l.contains_key(&full))
                 {
-                    lacks.push("an entry in tools.lock (`spina tools lock`)".to_string());
+                    lacks.push("an entry in tools.lock (`leash tools lock`)".to_string());
                 }
                 if !tested(name) {
                     lacks.push(if agents_have.contains(name.as_str()) {
@@ -2084,7 +2084,7 @@ impl<'a> Checker<'a> {
                 "local" if a.model.is_empty() && a.source.is_none() => self.err(
                     a.line,
                     format!(
-                        "agent `{}` is `local`: its `model` is one of the catalogue (`hub::text::qwen_0_5b`; `spina models` lists them), any model of the hub (`hub::text(\"owner/name\", \"q4_k_m\")`) or a file (`\"models/x.gguf\"`)",
+                        "agent `{}` is `local`: its `model` is one of the catalogue (`hub::text::qwen_0_5b`; `leash models` lists them), any model of the hub (`hub::text(\"owner/name\", \"q4_k_m\")`) or a file (`\"models/x.gguf\"`)",
                         a.name
                     ),
                 ),
@@ -2353,7 +2353,7 @@ impl<'a> Checker<'a> {
                     // What touches the machine's files may be: a test then
                     // reads and writes nothing.
                     TestStep::Tool(n, _, _)
-                        if self.f.full_tool(n).is_some_and(|f| f.starts_with("spina."))
+                        if self.f.full_tool(n).is_some_and(|f| f.starts_with("leash."))
                             && !crate::files::NAMES.contains(&n.as_str()) =>
                     {
                         self.err(

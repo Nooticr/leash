@@ -1,4 +1,4 @@
-//! Tests written in Spina. A `test` block plays a whole run: the agents and
+//! Tests written in Leash. A `test` block plays a whole run: the agents and
 //! the humans are scripted in the file, the runtime is the real one. It is how
 //! a person checks the entire loop (order, tools, `ensure`, retries, questions,
 //! hooks) without a model, a key or a network.
@@ -24,7 +24,7 @@ pub struct TestReport {
     pub said: Vec<Exchange>,
 }
 
-/// One turn of an agent, as the engine made it: what `spina explain`
+/// One turn of an agent, as the engine made it: what `leash explain`
 /// shows, so that nothing an agent is told has to be guessed.
 #[derive(Debug, Clone)]
 pub struct Exchange {

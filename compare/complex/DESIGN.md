@@ -1,8 +1,8 @@
 # A complex workflow, written three ways
 
 The five cookbook workflows are one to six model calls each. The claim
-that Spina matters more as a workflow grows was not tested by them. This
-is the test: one workflow with what real ones have, written in Spina, in
+that Leash matters more as a workflow grows was not tested by them. This
+is the test: one workflow with what real ones have, written in Leash, in
 Python, and in Python with LangGraph, held to the same requirements, played
 for real on Claude Haiku 5.5, and marked by a program.
 
@@ -68,7 +68,7 @@ supplier (the answers are in `data/truth.json`):
 
 ### The three versions
 
-- **Spina** (`spina/main.spina`): the language as it is.
+- **Leash** (`leash/main.leash`): the language as it is.
 - **Python** (`python/`): the Anthropic SDK, the standard library, and
   whatever a careful developer has to write to meet the requirements
   (checks, retries, a store of finished steps, the wait for the manager).

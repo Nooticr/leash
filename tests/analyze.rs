@@ -1,14 +1,14 @@
-//! `spina analyze` and `spina lsp`: what the analyzer says of a program,
+//! `leash analyze` and `leash lsp`: what the analyzer says of a program,
 //! where it says it, and the same said to an editor over the language
 //! server's protocol.
 
 use serde_json::{json, Value};
-use spina::analyze::{analyze, Severity};
+use leash::analyze::{analyze, Severity};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-analyze-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-analyze-{}", std::process::id()));
     let p = dir.join(name);
     let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(&p).unwrap();
@@ -18,7 +18,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
 /// A program of one file, in a folder of its own.
 fn program(name: &str, main: &str) -> String {
     let dir = scratch(name);
-    std::fs::write(dir.join("main.spina"), main).unwrap();
+    std::fs::write(dir.join("main.leash"), main).unwrap();
     dir.to_string_lossy().to_string()
 }
 
@@ -112,7 +112,7 @@ main(kind: Kind = "bug", note: Text? = none) -> Text {
     );
     let all = said(&path);
     // The compiler alone stops at the pass that finds the names wrong...
-    let alone = spina::Program::load(&path).err().unwrap();
+    let alone = leash::Program::load(&path).err().unwrap();
     assert_eq!(alone.len(), 2, "{alone:?}");
     // ...the analyzer goes on to the types, on the same program.
     has(
@@ -141,10 +141,10 @@ fn a_file_that_cannot_be_read_and_files_that_do_not_fit() {
     assert_eq!(all.len(), 1, "{all:?}");
     has(&all, "error syntax 2:");
 
-    let path = program("load", "use roles { owner }\nimport \"nope.spina\"\n");
+    let path = program("load", "use roles { owner }\nimport \"nope.leash\"\n");
     has(&said(&path), "error load 2:1 import:");
 
-    let report = analyze("/nowhere/at/all.spina");
+    let report = analyze("/nowhere/at/all.leash");
     assert_eq!(report.count(Severity::Error), 1);
     assert_eq!(report.diagnostics[0].code, "load");
 }
@@ -306,7 +306,7 @@ fn a_program_with_no_test_is_told_once() {
 #[test]
 fn the_command_says_it_as_text_or_json_and_its_exit_says_how_it_went() {
     let run = |args: &[&str]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_spina"))
+        let o = Command::new(env!("CARGO_BIN_EXE_leash"))
             .args(args)
             .output()
             .unwrap();
@@ -352,7 +352,7 @@ fn the_command_says_it_as_text_or_json_and_its_exit_says_how_it_went() {
         ),
         (Some("warning"), Some("unused"), Some(6), Some(4), Some(9))
     );
-    assert!(d["file"].as_str().unwrap().ends_with("main.spina"));
+    assert!(d["file"].as_str().unwrap().ends_with("main.leash"));
 
     let broken = program("cmd-broken", &CLEAN.replace("short(out)", "short(out, 3)"));
     let (code, text) = run(&["analyze", &broken]);
@@ -370,7 +370,7 @@ struct Editor {
 
 impl Editor {
     fn start() -> Editor {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_spina"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_leash"))
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -456,17 +456,17 @@ test "plays" {
   expect done
 }
 "#;
-    std::fs::write(dir.join("main.spina"), main).unwrap();
+    std::fs::write(dir.join("main.leash"), main).unwrap();
     std::fs::write(
-        dir.join("lib/helper.spina"),
+        dir.join("lib/helper.leash"),
         "public fn shout(t: Text) -> Text = t.upper\n",
     )
     .unwrap();
-    let uri = spina::lsp::uri_of(&dir.join("main.spina"));
-    let helper = spina::lsp::uri_of(&dir.join("lib/helper.spina"));
+    let uri = leash::lsp::uri_of(&dir.join("main.leash"));
+    let helper = leash::lsp::uri_of(&dir.join("lib/helper.leash"));
     assert_eq!(
-        spina::lsp::path_of(&uri).unwrap(),
-        dir.join("main.spina").canonicalize().unwrap()
+        leash::lsp::path_of(&uri).unwrap(),
+        dir.join("main.leash").canonicalize().unwrap()
     );
     let doc = json!({"uri": uri});
 
@@ -515,7 +515,7 @@ test "plays" {
         .contains("may be none"));
     assert_eq!(told[&uri][0]["range"]["start"]["line"], 5);
     assert_eq!(
-        std::fs::read_to_string(dir.join("main.spina")).unwrap(),
+        std::fs::read_to_string(dir.join("main.leash")).unwrap(),
         main,
         "nothing is written"
     );
@@ -525,7 +525,7 @@ test "plays" {
     let hover = ed.ask("textDocument/hover", at.clone());
     assert_eq!(
         hover["result"]["contents"]["value"],
-        "```spina\nfn lib::helper::shout(t: Text) -> Text\n```"
+        "```leash\nfn lib::helper::shout(t: Text) -> Text\n```"
     );
     let def = ed.ask("textDocument/definition", at);
     assert_eq!(def["result"]["uri"], helper.as_str());
@@ -540,7 +540,7 @@ test "plays" {
     );
     assert_eq!(
         shape["result"]["contents"]["value"],
-        "```spina\nSent(to: Text)    // a shape of enum Out\n```"
+        "```leash\nSent(to: Text)    // a shape of enum Out\n```"
     );
     let nothing = ed.ask(
         "textDocument/hover",

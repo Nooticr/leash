@@ -4,8 +4,8 @@
 //! every program; and a test says which wrong results a task's checks
 //! would let through, so that the program's author can close them.
 
-use spina::runtime::Hole;
-use spina::Program;
+use leash::runtime::Hole;
+use leash::Program;
 
 const HEAD: &str = r#"
 agent a { provider: anthropic model: "m" key: K }
@@ -291,12 +291,12 @@ test "t" {{
     assert!(found.iter().all(|h| h.judged));
 }
 
-/// `spina test` prints them after the tests; `--holes fail` makes them a
+/// `leash test` prints them after the tests; `--holes fail` makes them a
 /// failure, for a program that means to have none; `--holes off` is silent.
 #[test]
 fn the_command_shows_them_and_can_fail_on_them() {
     let run = |program: &str, flags: &[&str]| {
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
             .arg("test")
             .arg(program)
             .args(flags)
@@ -307,7 +307,7 @@ fn the_command_shows_them_and_can_fail_on_them() {
             String::from_utf8_lossy(&o.stdout).to_string(),
         )
     };
-    let dir = std::env::temp_dir().join(format!("spina-checks-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-checks-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let src = format!(
         r#"{HEAD}
@@ -324,7 +324,7 @@ test "t" {{
   expect done
 }}"#
     );
-    std::fs::write(dir.join("main.spina"), &src).unwrap();
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
     let at = dir.to_str().unwrap();
     let (code, said) = run(at, &[]);
     assert_eq!(code, Some(0), "{said}");
@@ -350,21 +350,21 @@ test "t" {{
             "ensure note.words <= 40\n    ensure judge \"the sentence welcomes {name}\"",
         )
         .replace("  expect done", "  judge t returns true\n  expect done");
-    std::fs::write(dir.join("main.spina"), judged).unwrap();
+    std::fs::write(dir.join("main.leash"), judged).unwrap();
     let (code, said) = run(at, &["--holes", "fail"]);
     assert_eq!(code, Some(0), "{said}");
     assert!(!said.contains("would let a wrong result through"), "{said}");
     assert!(
         said.contains("held by a `judge` or a `check` alone")
             && said.contains("`note` is held by it against its input `name` given back (Ana)")
-            && said.contains("`spina test --holes ask` asks it for real"),
+            && said.contains("`leash test --holes ask` asks it for real"),
         "{said}"
     );
 }
 
 /// The examples one starts from have no hole a computation could close:
 /// what is left in them is read by a `judge` or a `check`. (Five examples
-/// that show other parts of the language are as they were, and `spina
+/// that show other parts of the language are as they were, and `leash
 /// test` says what theirs let through.)
 #[test]
 fn the_examples_one_starts_from_have_no_open_hole() {
@@ -436,7 +436,7 @@ fn judge_server(says: fn(&str) -> bool) -> String {
     url
 }
 
-/// A judge is a model, and a model is measured: `spina test --holes ask`
+/// A judge is a model, and a model is measured: `leash test --holes ask`
 /// puts to each judge, for real, the wrong results it alone stands
 /// against, and the right one its test hands in. (Asked this way, Gemma 3
 /// 1B said yes to fifty-six wrong results in fifty-six.)
@@ -444,7 +444,7 @@ fn judge_server(says: fn(&str) -> bool) -> String {
 fn a_judge_is_asked_for_real_whether_it_can_say_no() {
     let asked = |says: fn(&str) -> bool, name: &str| {
         let url = judge_server(says);
-        let dir = std::env::temp_dir().join(format!("spina-ask-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-ask-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let src = format!(
             r#"
@@ -469,8 +469,8 @@ test "t" {{
   expect done
 }}"#
         );
-        std::fs::write(dir.join("main.spina"), src).unwrap();
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+        std::fs::write(dir.join("main.leash"), src).unwrap();
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
             .args(["test", dir.to_str().unwrap(), "--holes", "ask"])
             .output()
             .unwrap();
@@ -522,12 +522,12 @@ fn a_check_over_a_list_names_the_item_it_fails_for() {
     assert_eq!(played(list, r#"["warm", "calm", "kind"]"#), "");
 }
 
-/// The five published workflows written again in `compare/spina` compile,
+/// The five published workflows written again in `compare/leash` compile,
 /// and their tests pass with no model.
 #[test]
 fn the_compared_workflows_compile_and_pass_their_tests() {
     for name in ["chain", "parallel", "route", "evaluator", "orchestrator"] {
-        let p = Program::load(&format!("compare/spina/{name}"))
+        let p = Program::load(&format!("compare/leash/{name}"))
             .unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
         let reports = p.test();
         assert!(!reports.is_empty(), "{name}");

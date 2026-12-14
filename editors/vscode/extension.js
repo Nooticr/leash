@@ -1,4 +1,4 @@
-// Starts `spina lsp` for `.spina` files: the analyzer's remarks as the text
+// Starts `leash lsp` for `.leash` files: the analyzer's remarks as the text
 // is typed, hover, go to definition, the outline, formatting, completion.
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
@@ -6,12 +6,12 @@ const { LanguageClient } = require("vscode-languageclient/node");
 let client;
 
 function activate() {
-  const command = vscode.workspace.getConfiguration("spina").get("path") || "spina";
+  const command = vscode.workspace.getConfiguration("leash").get("path") || "leash";
   client = new LanguageClient(
-    "spina",
-    "Spina",
+    "leash",
+    "Leash",
     { command, args: ["lsp"] },
-    { documentSelector: [{ scheme: "file", language: "spina" }] }
+    { documentSelector: [{ scheme: "file", language: "leash" }] }
   );
   client.start();
 }

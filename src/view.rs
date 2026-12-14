@@ -1,4 +1,4 @@
-//! What `spina run` shows in a terminal: the whole plan as a tree, drawn
+//! What `leash run` shows in a terminal: the whole plan as a tree, drawn
 //! before anything is played and kept up to date as the run goes. Every
 //! step is on it from the start, so whoever watches sees what is done, what
 //! is under way, what was refused and asked again, and what is still to
@@ -1267,7 +1267,7 @@ impl<'v> Draw<'v> {
             if more > 0 {
                 put(self, "", vec![(format!("… {more} more line(s)"), C::Dim)]);
             }
-            put(self, "", vec![("spina explain shows the whole message the agent is sent · e hides this · esc closes".into(), C::Dim)]);
+            put(self, "", vec![("leash explain shows the whole message the agent is sent · e hides this · esc closes".into(), C::Dim)]);
         } else {
             put(
                 self,

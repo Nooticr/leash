@@ -1,11 +1,11 @@
 //! The edge cases of the language, each one pinned. The first half is what
 //! the compiler must refuse; the second is what a run must do, written as
-//! Spina `test` blocks and played on the real runtime; the last part cuts
+//! Leash `test` blocks and played on the real runtime; the last part cuts
 //! and tampers with journals, which only Rust can do.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 use std::collections::HashMap;
 
 const HEAD: &str = r#"
@@ -288,14 +288,14 @@ test "accents" {
 "#;
     plays(src);
     let p = accepted(src);
-    let spina::ast::Step::Task(t) = &p.file.workflows[0].body.steps[0] else {
+    let leash::ast::Step::Task(t) = &p.file.workflows[0].body.steps[0] else {
         panic!()
     };
     let lit = t
         .goal
         .iter()
         .filter_map(|x| {
-            if let spina::ast::Part::Lit(s) = x {
+            if let leash::ast::Part::Lit(s) = x {
                 Some(s.as_str())
             } else {
                 None
@@ -542,7 +542,7 @@ impl Host for Fixed {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -551,7 +551,7 @@ impl Host for Fixed {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name).to_string_lossy().to_string();
     let _ = std::fs::remove_file(&p);
@@ -587,7 +587,7 @@ impl Host for &mut Fixed {
     fn tool(&mut self, f: &str, a: &Value) -> Result<Value, String> {
         (**self).tool(f, a)
     }
-    fn judge(&mut self, a: &spina::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
+    fn judge(&mut self, a: &leash::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
         (**self).judge(a, t, p, o)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -775,7 +775,7 @@ impl Host for &mut Seq {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -801,7 +801,7 @@ fn a_hook_on_an_event_fires_for_every_such_event_across_resumes() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting));
-    spina::answer(&j, "1.1", "retry", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "retry", None, "owner").unwrap();
     // Attempt 3 fails in a new walk of the plan, the owner is asked again.
     let r = Engine::new(&p, &mut host)
         .journal(&j)
@@ -809,7 +809,7 @@ fn a_hook_on_an_event_fires_for_every_such_event_across_resumes() {
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
     assert_eq!(r.pending.len(), 1, "the second question is on record");
-    spina::answer(&j, "1.1", "retry", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "retry", None, "owner").unwrap();
     let r = Engine::new(&p, &mut host)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
@@ -1124,15 +1124,15 @@ workflow broke() -> Text {
         .run(Some("main"), &json!({}), &json!({}), "owner")
         .unwrap();
     assert_eq!(r.pending.len(), 2, "both items wait");
-    spina::answer(&j, "1.1[0]", "abort", None, "owner").unwrap();
+    leash::answer(&j, "1.1[0]", "abort", None, "owner").unwrap();
     let r = Engine::new(&p, &mut host)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Failed(_)));
     assert!(r.pending.is_empty(), "a run that ended asks nothing");
-    assert!(spina::answer(&j, "1.1[1]", "retry", None, "owner").is_err());
-    assert_eq!(spina::status(&j).unwrap()["pending"], json!([]));
+    assert!(leash::answer(&j, "1.1[1]", "retry", None, "owner").is_err());
+    assert_eq!(leash::status(&j).unwrap()["pending"], json!([]));
 
     let mut host = Seq(vec!["x"], 0, vec![]);
     let r = Engine::new(&p, &mut host)
@@ -1177,8 +1177,8 @@ fn a_run_resumes_as_it_was_started_and_reading_creates_nothing() {
     assert!(matches!(again.outcome, Outcome::Done(_)));
 
     let ghost = scratch("ghost.jsonl");
-    assert!(spina::status(&ghost).is_err());
-    assert!(spina::answer(&ghost, "1.1", "retry", None, "owner").is_err());
+    assert!(leash::status(&ghost).is_err());
+    assert!(leash::answer(&ghost, "1.1", "retry", None, "owner").is_err());
     assert!(
         !std::path::Path::new(&ghost).exists(),
         "asking about a run does not create it"
@@ -1399,7 +1399,7 @@ fn the_cost_of_a_run_is_read_from_its_journal() {
     let p = two_tasks();
     let j = scratch("cost.jsonl");
     run(&p, &j, "v");
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["cost"]["model_turns"], 2);
     assert_eq!(s["cost"]["tool_calls"], 0);
     assert_eq!(s["cost"]["attempts_refused"], 0);
@@ -1411,17 +1411,17 @@ fn the_cost_of_a_run_is_read_from_its_journal() {
 #[test]
 fn the_formatter_only_moves_the_start_of_lines() {
     let messy = "// top\n\n\n\nworkflow w( n : Int ) -> Text {\n      agent: a   // who\n   on fail { retry 1\n then notify owner \"x {n}\" }\n\n\n  task t -> out: Text {\ngoal: \"two\n   lines { kept }\"\n        tools: []\n    ensure out.exists\n}\n  return out\n     }\n";
-    let once = spina::format::format(messy).unwrap();
+    let once = leash::format::format(messy).unwrap();
     assert_eq!(
         once,
         "// top\n\nworkflow w( n : Int ) -> Text {\n  agent: a   // who\n  on fail { retry 1\n      then notify owner \"x {n}\" }\n\n  task t -> out: Text {\n    goal: \"two\n   lines { kept }\"\n    tools: []\n    ensure out.exists\n  }\n  return out\n}\n"
     );
     assert_eq!(
-        spina::format::format(&once).unwrap(),
+        leash::format::format(&once).unwrap(),
         once,
         "formatting twice changes nothing"
     );
-    assert!(spina::format::format("workflow w() -> Text { return \"x").is_err());
+    assert!(leash::format::format("workflow w() -> Text { return \"x").is_err());
 }
 
 fn three_steps(second_goal: &str, first_goal: &str) -> Program {
@@ -1449,19 +1449,19 @@ fn a_waiting_run_is_carried_over_when_only_unplayed_steps_changed() {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap_err();
-    assert!(err.contains("spina migrate"), "{err}");
+    assert!(err.contains("leash migrate"), "{err}");
 
     // A change to a step already played is refused, and says which.
     let broke = three_steps("old goal", "another first");
-    let problems = spina::migrate::migrate(&broke, &j).unwrap_err();
+    let problems = leash::migrate::migrate(&broke, &j).unwrap_err();
     assert!(
         problems[0].contains("first") && problems[0].contains("has changed since"),
         "{problems:?}"
     );
 
-    let summary = spina::migrate::migrate(&v2, &j).unwrap();
+    let summary = leash::migrate::migrate(&v2, &j).unwrap();
     assert!(summary.contains("1 step(s) already played"), "{summary}");
-    spina::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.2", "approve", None, "owner").unwrap();
     let (out, turns) = run(&v2, &j, "v2");
     assert!(matches!(out, Outcome::Done(ref v) if v == "v2"), "{out:?}");
     assert_eq!(
@@ -1477,16 +1477,16 @@ fn a_waiting_run_is_carried_over_when_only_unplayed_steps_changed() {
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .is_err());
-    assert!(spina::migrate::migrate(&v1, &j).unwrap_err()[0].contains("has ended"));
+    assert!(leash::migrate::migrate(&v1, &j).unwrap_err()[0].contains("has ended"));
 }
 
 #[test]
 fn the_keys_a_program_names_are_checked_before_it_runs() {
     let p = accepted(
         r#"
-agent claude { provider: anthropic model: "m" key: SPINA_TEST_KEY_A }
+agent claude { provider: anthropic model: "m" key: LEASH_TEST_KEY_A }
 agent local { provider: openai model: "m" url: "http://127.0.0.1:9/v1" }
-tools web { url: "http://x" key: SPINA_TEST_KEY_B use: [fetch] }
+tools web { url: "http://x" key: LEASH_TEST_KEY_B use: [fetch] }
 use roles { owner }
 workflow w() -> Text {
   agent: claude
@@ -1498,15 +1498,15 @@ workflow w() -> Text {
     );
     let missing = p.missing_keys().unwrap();
     assert!(
-        missing.contains("SPINA_TEST_KEY_A") && missing.contains("SPINA_TEST_KEY_B"),
+        missing.contains("LEASH_TEST_KEY_A") && missing.contains("LEASH_TEST_KEY_B"),
         "{missing}"
     );
     assert!(
         !missing.contains("OPENAI_API_KEY"),
         "a local model is not asked for a key"
     );
-    std::env::set_var("SPINA_TEST_KEY_A", "x");
-    std::env::set_var("SPINA_TEST_KEY_B", "y");
+    std::env::set_var("LEASH_TEST_KEY_A", "x");
+    std::env::set_var("LEASH_TEST_KEY_B", "y");
     assert!(p.missing_keys().is_none());
 }
 
@@ -1520,12 +1520,12 @@ fn errors_point_at_the_line_and_suggest_the_name() {
         &program(TASK).replace("ensure out.len > 0", "ensure oot.len > 0"),
         "did you mean `out`?",
     );
-    let dir = std::env::temp_dir().join(format!("spina-src-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-src-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("main.spina");
+    let file = dir.join("main.leash");
     std::fs::write(&file, program(TASK).replace("tools: []", "tools: [fetsh]")).unwrap();
     let errs = Program::load(&dir.to_string_lossy()).err().unwrap();
-    let shown = spina::with_source(&errs[0]);
+    let shown = leash::with_source(&errs[0]);
     assert!(
         shown.contains("did you mean `fetch`?")
             && shown.contains("| ")
@@ -1584,7 +1584,7 @@ impl Host for Slow {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -1714,7 +1714,7 @@ struct Listening(Vec<&'static str>, Vec<String>);
 
 impl Host for &mut Listening {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(spina::host::Msg::User(text)) = req.messages.first() {
+        if let Some(leash::host::Msg::User(text)) = req.messages.first() {
             self.1.push(text.clone());
         }
         let v = self.0[(self.1.len() - 1).min(self.0.len() - 1)];
@@ -1742,7 +1742,7 @@ impl Host for &mut Listening {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -1925,7 +1925,7 @@ fn a_task_is_given_its_values_by_name_and_its_checks_as_they_are_written() {
 // ------------------------------------- prompts in Markdown, keys in .env
 
 fn project(name: &str, files: &[(&str, &str)]) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-proj-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-proj-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     for (path, text) in files {
         let p = dir.join(path);
@@ -1961,7 +1961,7 @@ fn a_system_prompt_can_live_in_a_markdown_file() {
     let dir = project(
         "md",
         &[
-            ("main.spina", WITH_PROMPTS),
+            ("main.leash", WITH_PROMPTS),
             (
                 "prompts/voice.md",
                 "# Voice\n\nYou write plainly. Braces {like these} are just text.\n",
@@ -2000,7 +2000,7 @@ fn imports_of_text_that_the_compiler_refuses() {
         let dir = project(
             "bad",
             &[
-                ("main.spina", main),
+                ("main.leash", main),
                 ("prompts/voice.md", "v"),
                 ("prompts/rules.md", "r"),
             ],
@@ -2022,8 +2022,8 @@ fn imports_of_text_that_the_compiler_refuses() {
     let dir = project(
         "alias",
         &[
-            ("main.spina", "import \"other.spina\" as x\n"),
-            ("other.spina", ""),
+            ("main.leash", "import \"other.leash\" as x\n"),
+            ("other.leash", ""),
         ],
     );
     assert!(Program::load(&dir).err().unwrap()[0].contains("imported whole"));
@@ -2034,37 +2034,37 @@ fn imports_of_text_that_the_compiler_refuses() {
 #[test]
 fn keys_come_from_a_dot_env_beside_the_program_and_the_machine_wins() {
     let dir = project("env", &[
-        ("main.spina", "agent a { provider: anthropic model: \"m\" key: SPINA_T_ONE }\ntools web { url: \"http://x\" key: SPINA_T_TWO use: [fetch] }\nhandlers app { url: \"http://x\" key: SPINA_T_THREE use: [h] }\n"),
-        (".env", "# keys\nSPINA_T_ONE=\"from file\"\nexport SPINA_T_TWO=two # trailing comment\nSPINA_T_THREE='three'\n"),
+        ("main.leash", "agent a { provider: anthropic model: \"m\" key: LEASH_T_ONE }\ntools web { url: \"http://x\" key: LEASH_T_TWO use: [fetch] }\nhandlers app { url: \"http://x\" key: LEASH_T_THREE use: [h] }\n"),
+        (".env", "# keys\nLEASH_T_ONE=\"from file\"\nexport LEASH_T_TWO=two # trailing comment\nLEASH_T_THREE='three'\n"),
     ]);
-    std::env::set_var("SPINA_T_ONE", "from machine");
-    std::env::remove_var("SPINA_T_TWO");
-    std::env::remove_var("SPINA_T_THREE");
+    std::env::set_var("LEASH_T_ONE", "from machine");
+    std::env::remove_var("LEASH_T_TWO");
+    std::env::remove_var("LEASH_T_THREE");
     assert_eq!(
-        spina::load_dotenv(&dir).unwrap(),
+        leash::load_dotenv(&dir).unwrap(),
         Some(format!("{dir}/.env"))
     );
     assert_eq!(
-        std::env::var("SPINA_T_ONE").unwrap(),
+        std::env::var("LEASH_T_ONE").unwrap(),
         "from machine",
         "the machine's own value is kept"
     );
-    assert_eq!(std::env::var("SPINA_T_TWO").unwrap(), "two");
-    assert_eq!(std::env::var("SPINA_T_THREE").unwrap(), "three");
+    assert_eq!(std::env::var("LEASH_T_TWO").unwrap(), "two");
+    assert_eq!(std::env::var("LEASH_T_THREE").unwrap(), "three");
     let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(p.missing_keys().is_none());
     let needs = p.needs();
     assert!(needs[0].from.is_none() && needs[1].from.as_deref() == Some(&format!("{dir}/.env")));
     // A file named on the command line wins over everything.
-    std::fs::write(format!("{dir}/explicit.env"), "SPINA_T_ONE=explicit\n").unwrap();
-    spina::load_env(&format!("{dir}/explicit.env"), true).unwrap();
-    assert_eq!(std::env::var("SPINA_T_ONE").unwrap(), "explicit");
+    std::fs::write(format!("{dir}/explicit.env"), "LEASH_T_ONE=explicit\n").unwrap();
+    leash::load_env(&format!("{dir}/explicit.env"), true).unwrap();
+    assert_eq!(std::env::var("LEASH_T_ONE").unwrap(), "explicit");
 
     std::fs::write(format!("{dir}/broken.env"), "just words\n").unwrap();
-    assert!(spina::load_env(&format!("{dir}/broken.env"), false)
+    assert!(leash::load_env(&format!("{dir}/broken.env"), false)
         .unwrap_err()
         .contains("expected NAME=value"));
-    assert_eq!(spina::load_dotenv("/nonexistent/place").unwrap(), None);
+    assert_eq!(leash::load_dotenv("/nonexistent/place").unwrap(), None);
 }
 
 // ------------------------------- found by the second independent review
@@ -2112,7 +2112,7 @@ test "one line, six blocks" {
     assert_eq!(loose.plan, tight.plan, "layout is not part of the plan");
     let j = scratch("shift.jsonl");
     assert!(matches!(run(&loose, &j, "v").0, Outcome::Waiting));
-    spina::answer(&j, "1.3", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.3", "approve", None, "owner").unwrap();
     let (out, turns) = run(&tight, &j, "v");
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     assert_eq!(turns, 0);
@@ -2152,7 +2152,7 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
     let refuse = |changed: String, why: &str| {
         let p = accepted(&(program(&changed) + SUB));
         assert_ne!(p.plan, v1.plan);
-        let problems = spina::migrate::migrate(&p, &j).unwrap_err().join(" | ");
+        let problems = leash::migrate::migrate(&p, &j).unwrap_err().join(" | ");
         assert!(problems.contains(why), "expected `{why}` in: {problems}");
     };
     refuse(
@@ -2166,7 +2166,7 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
     refuse(base.replace(r#"goal: "{i}""#, r#"goal: "other {i}""#), "t1");
     // A step added inside a workflow that already closed.
     let grown = accepted(&(program(base) + &SUB.replace("  ensure o.exists\n  return o", "  task extra -> e: Text { goal: \"g\" tools: [] ensure e.exists }\n  ensure o.exists\n  return o")));
-    assert!(spina::migrate::migrate(&grown, &j)
+    assert!(leash::migrate::migrate(&grown, &j)
         .unwrap_err()
         .join(" ")
         .contains("`sub` (1.3) was played"));
@@ -2178,20 +2178,20 @@ fn migrate_refuses_a_change_under_what_was_already_played() {
             "task t1 -> o: Text { // a note\n",
         )) + SUB),
     );
-    assert!(spina::migrate::migrate(&ahead, &j)
+    assert!(leash::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("already played"));
     // Back to the first version, and forth again: each move is its own.
-    assert!(spina::migrate::migrate(&v1, &j)
+    assert!(leash::migrate::migrate(&v1, &j)
         .unwrap()
         .contains("carried over"));
-    assert!(spina::migrate::migrate(&ahead, &j)
+    assert!(leash::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("carried over"));
-    assert!(spina::migrate::migrate(&ahead, &j)
+    assert!(leash::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("already on this version"));
-    spina::answer(&j, "1.4", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.4", "approve", None, "owner").unwrap();
     assert!(matches!(run(&ahead, &j, "v").0, Outcome::Done(_)));
 }
 
@@ -2220,7 +2220,7 @@ fn migrate_refuses_a_changed_type_of_a_played_output() {
                 "type Doc { text: Int, source: Url }",
             )),
     );
-    assert!(spina::migrate::migrate(&v2, &j)
+    assert!(leash::migrate::migrate(&v2, &j)
         .unwrap_err()
         .join(" | ")
         .contains("`t` (1.1) was played, and has changed since"));
@@ -2256,7 +2256,7 @@ impl Host for Counting {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -2288,7 +2288,7 @@ fn a_check_that_passed_is_not_made_again_each_time_a_waiting_run_is_looked_at() 
         1,
         "five looks, one call"
     );
-    assert_eq!(spina::status(&j).unwrap()["cost"]["tool_calls"], 1);
+    assert_eq!(leash::status(&j).unwrap()["cost"]["tool_calls"], 1);
 }
 
 #[test]
@@ -2362,16 +2362,16 @@ fn small_things_the_second_review_found() {
         "workflow w() -> Text {\n   return \"two   \n  lines\"\n}\n",
         "workflow w() -> Text {\r\n   return \"two\r\n  lines\"\r\n}\r\n",
     ] {
-        let out = spina::format::format(src).unwrap();
+        let out = leash::format::format(src).unwrap();
         assert!(out.contains("  return \"two"), "{out:?}");
-        assert_eq!(spina::format::format(&out).unwrap(), out);
+        assert_eq!(leash::format::format(&out).unwrap(), out);
     }
 
     let dir = project("envbad", &[("a.env", "=value\n"), ("b.env", "NAME=a\0b\n")]);
-    assert!(spina::load_env(&format!("{dir}/a.env"), true)
+    assert!(leash::load_env(&format!("{dir}/a.env"), true)
         .unwrap_err()
         .contains("not a variable name"));
-    assert!(spina::load_env(&format!("{dir}/b.env"), true)
+    assert!(leash::load_env(&format!("{dir}/b.env"), true)
         .unwrap_err()
         .contains("NUL"));
 }
@@ -2447,7 +2447,7 @@ fn a_run_that_ended_stays_ended() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -2478,7 +2478,7 @@ fn a_run_that_ended_stays_ended() {
         1,
         "the check is not made again on a run that ended"
     );
-    assert_eq!(spina::status(&j).unwrap()["state"], "failed");
+    assert_eq!(leash::status(&j).unwrap()["state"], "failed");
     let k = kinds(&j);
     assert_eq!(k.last().unwrap(), "run.failed");
     assert_eq!(k.iter().filter(|x| *x == "run.failed").count(), 1);
@@ -2512,7 +2512,7 @@ impl Host for &mut Flaky2 {
         std::thread::sleep(std::time::Duration::from_millis(self.2));
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         self.1 += 1;
         Some(true)
     }
@@ -2530,7 +2530,7 @@ fn wait_then_approve(p: &Program, j: &str, host: &mut Flaky2, ask: &str) -> Outc
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
-    spina::answer(j, ask, "approve", None, "owner").unwrap();
+    leash::answer(j, ask, "approve", None, "owner").unwrap();
     // A new process: nothing is remembered but the journal.
     Engine::new(p, &mut *host)
         .journal(j)
@@ -2645,7 +2645,7 @@ fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
             "mig",
             &[
                 (
-                    "main.spina",
+                    "main.leash",
                     &format!(
                         "import \"v.md\" as voice\n{}",
                         program(body).replace(HEAD, head)
@@ -2662,7 +2662,7 @@ fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
 
     let refuse = |p: Program, why: &str| {
         assert_ne!(p.plan, v1.plan, "the change must be a change: {why}");
-        let problems = spina::migrate::migrate(&p, &j).unwrap_err().join(" | ");
+        let problems = leash::migrate::migrate(&p, &j).unwrap_err().join(" | ");
         assert!(problems.contains(why), "expected `{why}` in: {problems}");
     };
     // A workflow's own check that passed.
@@ -2720,7 +2720,7 @@ fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
                 "mig2",
                 &[
                     (
-                        "main.spina",
+                        "main.leash",
                         &format!(
                             "import \"v.md\" as voice\n{}",
                             program(base).replace("n: Int = 1", "n: Int = 7")
@@ -2754,7 +2754,7 @@ fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
                 "mig3",
                 &[
                     (
-                        "main.spina",
+                        "main.leash",
                         &format!("import \"v.md\" as voice\n{}", program(base)),
                     ),
                     ("v.md", "another voice"),
@@ -2769,7 +2769,7 @@ fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
         &base.replace(r#"goal: "{xs}""#, r#"goal: "now with {xs}""#),
         HEAD,
     );
-    assert!(spina::migrate::migrate(&ahead, &j)
+    assert!(leash::migrate::migrate(&ahead, &j)
         .unwrap()
         .contains("carried over"));
 }
@@ -2777,7 +2777,7 @@ fn migrate_refuses_changes_to_checks_bodies_settings_and_declarations() {
 #[test]
 fn nothing_may_take_the_name_of_an_imported_text() {
     let load = |main: &str| {
-        let dir = project("shadow", &[("main.spina", main), ("v.md", "the voice")]);
+        let dir = project("shadow", &[("main.leash", main), ("v.md", "the voice")]);
         Program::load(&dir).err().unwrap_or_default().join("\n")
     };
     let head = format!("import \"v.md\" as voice\n{HEAD}");
@@ -2800,7 +2800,7 @@ fn nothing_may_take_the_name_of_an_imported_text() {
     let tested = format!("{ok}\ntest \"t\" {{\n  run main() as owner\n  task t returns \"said: {{voice}}\"\n  expect done\n  expect result == \"said: the voice\"\n}}\n");
     let dir = project(
         "shadow-test",
-        &[("main.spina", &tested), ("v.md", "the voice")],
+        &[("main.leash", &tested), ("v.md", "the voice")],
     );
     let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(
@@ -2814,7 +2814,7 @@ fn nothing_may_take_the_name_of_an_imported_text() {
         "outside",
         &[
             ("secret.md", "s"),
-            ("prog/main.spina", "import \"../secret.md\" as s\n"),
+            ("prog/main.leash", "import \"../secret.md\" as s\n"),
         ],
     );
     assert!(Program::load(&format!("{outside}/prog")).err().unwrap()[0]
@@ -2828,22 +2828,22 @@ fn key_files_are_read_as_people_write_them() {
         &[
             (
                 "cli.env",
-                "\u{feff}SPINA_T_BOM=bom\nSPINA_T_Q = \"quoted\" # a note\nSPINA_T_EMPTY=\n",
+                "\u{feff}LEASH_T_BOM=bom\nLEASH_T_Q = \"quoted\" # a note\nLEASH_T_EMPTY=\n",
             ),
-            (".env", "SPINA_T_EMPTY=from-dotenv\nSPINA_T_EQ=a=b=c\n"),
-            ("main.spina", ""),
+            (".env", "LEASH_T_EMPTY=from-dotenv\nLEASH_T_EQ=a=b=c\n"),
+            ("main.leash", ""),
         ],
     );
-    std::env::set_var("SPINA_T_EMPTY", "from-machine");
-    spina::load_env(&format!("{dir}/cli.env"), true).unwrap();
-    spina::load_dotenv(&dir).unwrap();
-    assert_eq!(std::env::var("SPINA_T_BOM").unwrap(), "bom");
-    assert_eq!(std::env::var("SPINA_T_Q").unwrap(), "quoted");
-    assert_eq!(std::env::var("SPINA_T_EQ").unwrap(), "a=b=c");
+    std::env::set_var("LEASH_T_EMPTY", "from-machine");
+    leash::load_env(&format!("{dir}/cli.env"), true).unwrap();
+    leash::load_dotenv(&dir).unwrap();
+    assert_eq!(std::env::var("LEASH_T_BOM").unwrap(), "bom");
+    assert_eq!(std::env::var("LEASH_T_Q").unwrap(), "quoted");
+    assert_eq!(std::env::var("LEASH_T_EQ").unwrap(), "a=b=c");
     // The file named on the command line said "empty": the weaker `.env` does not fill it in.
-    assert_eq!(std::env::var("SPINA_T_EMPTY").unwrap(), "");
+    assert_eq!(std::env::var("LEASH_T_EMPTY").unwrap(), "");
     std::fs::write(format!("{dir}/open.env"), "K=\"never closed\n").unwrap();
-    assert!(spina::load_env(&format!("{dir}/open.env"), false)
+    assert!(leash::load_env(&format!("{dir}/open.env"), false)
         .unwrap_err()
         .contains("never closed"));
 }
@@ -3071,7 +3071,7 @@ fn a_small_local_model_works_through_one_json_object_per_turn() {
         0,
         "an invented tool costs a turn, not an attempt"
     );
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(
         s["cost"]["input_tokens"], 30,
         "tokens are counted from what the server reports"
@@ -3254,7 +3254,7 @@ workflow main() -> Text {{
     // A token read back costs a tenth of one sent, one written a quarter
     // more: two turns of 100 + 1000 / 10 + 400 * 1.25 = 700 in at 1.00 and
     // 10 out at 5.00 a million.
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["cost"]["cache_read"], 2000);
     assert_eq!(s["cost"]["cache_write"], 800);
     assert_eq!(s["cost"]["money"]["USD"], "0.001500");
@@ -3332,7 +3332,7 @@ workflow main() -> Text {{
     // Not OpenAI's own address: nothing it would not know is sent.
     assert!(seen[0].get("prompt_cache_key").is_none(), "{}", seen[0]);
     // Two turns of 100 sent at 2.00, 1000 read back at 0.50, 10 out at 8.00.
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["cost"]["cache_read"], 2000);
     assert_eq!(s["cost"]["cache_write"], 0);
     assert_eq!(s["cost"]["money"]["USD"], "0.001560");
@@ -3344,7 +3344,7 @@ workflow main() -> Text {{
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["cost"]["cache_read"], 2000);
     assert_eq!(s["cost"]["money"]["USD"], "0.004560");
 }
@@ -3450,7 +3450,7 @@ type Kind = "memo" | "letter"
 type Note { title: Text, body: Text, kind: Kind }
 "#;
 
-fn ran(p: &Program, journal: &str, value: Value) -> spina::Run {
+fn ran(p: &Program, journal: &str, value: Value) -> leash::Run {
     let mut host = Fixed(value, 0);
     Engine::new(p, &mut host)
         .journal(journal)
@@ -3489,7 +3489,7 @@ workflow main() -> Note {
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert_eq!(
         r.unchecked,
-        vec![spina::unchecked::Unchecked {
+        vec![leash::unchecked::Unchecked {
             place: "main/write".into(),
             texts: vec!["note.body".into()],
             times: 1,
@@ -3504,10 +3504,10 @@ workflow main() -> Note {
         json!([{"task": "main/write", "texts": ["note.body"], "times": 1}])
     );
     // And a caller over the network is told with the result.
-    let told = spina::endpoint::caller_event(&end, "owner").unwrap();
+    let told = leash::endpoint::caller_event(&end, "owner").unwrap();
     assert_eq!(told["type"], "done");
     assert_eq!(told["unchecked"][0]["texts"], json!(["note.body"]));
-    let lines = spina::unchecked::said(&r.unchecked).join("\n");
+    let lines = leash::unchecked::said(&r.unchecked).join("\n");
     assert!(lines.contains("main/write  `note.body`"), "{lines}");
     assert!(lines.contains("no check of its task read"), "{lines}");
 }
@@ -3547,7 +3547,7 @@ workflow main() -> Note {{
         );
         assert!(r.unchecked.is_empty(), "{held}: {:?}", r.unchecked);
         assert!(last_event(&j)["data"].get("unchecked").is_none(), "{held}");
-        assert!(spina::unchecked::said(&r.unchecked).is_empty());
+        assert!(leash::unchecked::said(&r.unchecked).is_empty());
     }
     // `unchecked: ok` is the one thing to say there.
     refused(
@@ -3589,14 +3589,14 @@ workflow main() -> List<Text> {{
         // One place for the three items, and how many results that was.
         assert_eq!(
             r.unchecked,
-            vec![spina::unchecked::Unchecked {
+            vec![leash::unchecked::Unchecked {
                 place: "main/say[]".into(),
                 texts: vec!["line".into()],
                 times: 3,
             }],
             "{check}"
         );
-        let lines = spina::unchecked::said(&r.unchecked).join("\n");
+        let lines = leash::unchecked::said(&r.unchecked).join("\n");
         assert!(lines.contains("main/say[]  `line`  (3 results)"), "{lines}");
     }
 }
@@ -3613,7 +3613,7 @@ fn what_was_taken_unread_before_a_pause_is_still_said_at_the_end() {
         r.unchecked.is_empty(),
         "a run that has not ended says nothing yet"
     );
-    spina::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.2", "approve", None, "owner").unwrap();
     let r = ran(&p, &j, json!("w"));
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     let places: Vec<(&str, &[String])> = r
@@ -3644,12 +3644,12 @@ fn what_was_taken_unread_before_a_pause_is_still_said_at_the_end() {
 #[test]
 fn the_command_says_it_beside_the_result_and_fails_on_request() {
     let (url, _) = model_server(vec![said(r#"{"answer": "Trains leave on time."}"#)]);
-    let dir = std::env::temp_dir().join(format!("spina-unchecked-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-unchecked-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let write = |body: &str| {
         std::fs::write(
-            dir.join("main.spina"),
+            dir.join("main.leash"),
             format!(
                 "agent small {{ provider: openai url: \"{url}\" model: \"tiny\" tool_calls: json }}\n\nmain() {{\n  {body}\n}}\n"
             ),
@@ -3658,8 +3658,8 @@ fn the_command_says_it_beside_the_result_and_fails_on_request() {
     };
     write("return task \"A line about trains\"");
     let at = dir.to_string_lossy().to_string();
-    let spina = |args: &[&str]| {
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+    let leash = |args: &[&str]| {
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
             .args(args)
             .output()
             .unwrap();
@@ -3670,21 +3670,21 @@ fn the_command_says_it_beside_the_result_and_fails_on_request() {
         )
     };
     // The result alone on the output, and what nothing read beside it.
-    let (code, out, err) = spina(&["run", &at, "--quiet", "yes"]);
+    let (code, out, err) = leash(&["run", &at, "--quiet", "yes"]);
     assert_eq!(code, Some(0), "{out}{err}");
     assert_eq!(out.trim(), "Trains leave on time.");
     assert!(err.contains("-- taken as handed in"), "{err}");
     assert!(err.contains("main/answer  `answer`"), "{err}");
     // Said after the result when the run is followed.
-    let (code, out, _) = spina(&["run", &at]);
+    let (code, out, _) = leash(&["run", &at]);
     assert_eq!(code, Some(0));
     let done = out.find("-- done").unwrap();
     let taken = out.find("-- taken as handed in").unwrap();
     assert!(done < taken, "{out}");
     // For whoever reads the exit code alone.
-    let (code, _, _) = spina(&["run", &at, "--quiet", "yes", "--unchecked", "fail"]);
+    let (code, _, _) = leash(&["run", &at, "--quiet", "yes", "--unchecked", "fail"]);
     assert_eq!(code, Some(4));
-    let (code, out, err) = spina(&["run", &at, "--unchecked", "maybe"]);
+    let (code, out, err) = leash(&["run", &at, "--unchecked", "maybe"]);
     assert_ne!(code, Some(0));
     assert!(
         format!("{out}{err}").contains("--unchecked takes"),
@@ -3692,15 +3692,15 @@ fn the_command_says_it_beside_the_result_and_fails_on_request() {
     );
     // Before any run: the analyzer says it of a task that writes no check,
     // and `explain` says what the engine will do about it.
-    let (code, out, _) = spina(&["analyze", &at]);
+    let (code, out, _) = leash(&["analyze", &at]);
     assert_eq!(code, Some(0), "a warning, not an error");
     assert!(
         out.contains("warning[unchecked]: task `answer` writes no check"),
         "{out}"
     );
-    let (code, _, _) = spina(&["analyze", &at, "--deny", "warnings"]);
+    let (code, _, _) = leash(&["analyze", &at, "--deny", "warnings"]);
     assert_eq!(code, Some(1));
-    let (_, out, _) = spina(&["explain", &at, "--unsaid", "yes"]);
+    let (_, out, _) = leash(&["explain", &at, "--unsaid", "yes"]);
     assert!(
         out.contains("a run says at its end that no check read it"),
         "{out}"
@@ -3711,10 +3711,10 @@ fn the_command_says_it_beside_the_result_and_fails_on_request() {
         "return task \"A line about trains\" { unchecked: ok }",
     ] {
         write(body);
-        let (code, out, err) = spina(&["run", &at, "--quiet", "yes", "--unchecked", "fail"]);
+        let (code, out, err) = leash(&["run", &at, "--quiet", "yes", "--unchecked", "fail"]);
         assert_eq!(code, Some(0), "{body}: {out}{err}");
         assert!(!err.contains("taken as handed in"), "{body}: {err}");
-        let (_, out, _) = spina(&["analyze", &at]);
+        let (_, out, _) = leash(&["analyze", &at]);
         assert!(!out.contains("warning[unchecked]"), "{body}: {out}");
     }
 }
@@ -3810,7 +3810,7 @@ impl Host for &mut Down {
     fn tool(&mut self, f: &str, a: &Value) -> Result<Value, String> {
         self.0.tool(f, a)
     }
-    fn judge(&mut self, a: &spina::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
+    fn judge(&mut self, a: &leash::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
         self.0.judge(a, t, p, o)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -3842,7 +3842,7 @@ fn a_handler_that_failed_on_the_way_is_said_at_the_end() {
             "the mail server did not answer".to_string()
         )]
     );
-    let lines = spina::unchecked::handlers_said(&r.handlers_failed).join("\n");
+    let lines = leash::unchecked::handlers_said(&r.handlers_failed).join("\n");
     assert!(
         lines.contains("the application's `on_end` failed while the run went on: the mail server did not answer"),
         "{lines}"
@@ -3970,7 +3970,7 @@ impl Host for &mut Keyed {
         self.0.push(key.to_string());
         self.tool(full, args)
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -4293,7 +4293,7 @@ impl Host for &mut Asking {
         self.1.push(key.to_string());
         self.tool(full, args)
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -4346,7 +4346,7 @@ fn a_key_names_what_was_asked_not_how_it_was_spelled() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
-    spina::answer(&base, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&base, "1.1", "approve", None, "owner").unwrap();
     // The order of the arguments alone changes nothing.
     let key_of = |args: Value, name: &str| {
         let mut h = Asking(vec![args], vec![]);
@@ -4397,7 +4397,7 @@ fn a_run_from_before_runs_had_ids_still_has_keys_of_its_own() {
         lines[0]["ts"] = json!(1_700_000_000_000u64 + i as u64);
         let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
         std::fs::write(&j, text).unwrap();
-        spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+        leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
         let r = Engine::new(&p, &mut host)
             .journal(&j)
             .run(None, &json!({}), &json!({}), "owner")
@@ -4415,11 +4415,11 @@ fn a_run_from_before_runs_had_ids_still_has_keys_of_its_own() {
 fn a_run_begun_before_prices_existed_can_still_be_carried_over() {
     // The journal was written by v0.5, waiting on its question.
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
-    let src = std::fs::read_to_string(format!("{dir}/v05.spina")).unwrap();
+    let src = std::fs::read_to_string(format!("{dir}/v05.leash")).unwrap();
     let j = scratch("v05.jsonl");
     std::fs::copy(format!("{dir}/v05-waiting.journal"), &j).unwrap();
     let changed = accepted(&src.replace("goal: \"g\"", "goal: \"another goal\""));
-    let said = spina::migrate::migrate(&changed, &j);
+    let said = leash::migrate::migrate(&changed, &j);
     assert!(said.is_ok(), "{said:?}");
     // A price that arrives is still a change to what the run was promised.
     std::fs::copy(format!("{dir}/v05-waiting.journal"), &j).unwrap();
@@ -4430,7 +4430,7 @@ fn a_run_begun_before_prices_existed_can_still_be_carried_over() {
                 "url: \"http://agent.invalid\" price { input: \"1\" output: \"2\" }",
             ),
     );
-    assert!(spina::migrate::migrate(&priced, &j).unwrap_err()[0].contains("declarations"));
+    assert!(leash::migrate::migrate(&priced, &j).unwrap_err()[0].contains("declarations"));
 }
 
 #[test]
@@ -4469,7 +4469,7 @@ fn a_task_is_sent_what_its_goal_and_its_loop_speak_of() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -4528,7 +4528,7 @@ workflow main() -> Text {{
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert_eq!(seen.lock().unwrap().len(), 2);
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["cost"]["model_turns"], 2, "the judge's turn is counted");
     assert_eq!(s["cost"]["input_tokens"], 110);
     // 110 tokens in at 4.00 and 55 out at 20.00 per million.
@@ -4602,7 +4602,7 @@ fn more_that_the_types_and_the_prices_refuse() {
 fn only_the_journal_of_a_run_is_read_as_one() {
     let j = scratch("not-a-run.jsonl");
     std::fs::write(&j, "{\"kind\":\"task.done\",\"data\":{}}\n").unwrap();
-    assert!(spina::status(&j)
+    assert!(leash::status(&j)
         .unwrap_err()
         .contains("not the journal of a run"));
 }
@@ -4717,7 +4717,7 @@ impl Host for &mut Unlucky {
         }
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -5040,7 +5040,7 @@ fn a_spawned_run_is_begun_once_and_not_waited_for() {
     };
     // The run goes on past its spawn, to the question, without the child.
     assert!(matches!(go(), Outcome::Waiting));
-    spina::answer(&j, "1.2", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.2", "approve", None, "owner").unwrap();
     let done = go();
     let asked = asked.into_inner().unwrap();
     assert_eq!(
@@ -5117,7 +5117,7 @@ fn scheduled(line: &str) -> String {
 
 #[test]
 fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
-    use spina::schedule::{next_after, run_id, show};
+    use leash::schedule::{next_after, run_id, show};
     let at = |text: &str| {
         chrono::DateTime::parse_from_rfc3339(text)
             .unwrap()
@@ -5179,16 +5179,16 @@ fn a_schedule_says_when_and_the_answer_is_the_same_for_everyone() {
     assert_eq!(run_id("main", 0, next), "sched-main-0-20261214T0800");
     // The server must be able to show the runs it begins itself, whatever
     // the workflow is called.
-    assert!(spina::serve::safe_id(&run_id("main", 0, next)));
-    assert!(spina::serve::safe_id(&run_id("résumé_du_jour", 1, next)));
+    assert!(leash::serve::safe_id(&run_id("main", 0, next)));
+    assert!(leash::serve::safe_id(&run_id("résumé_du_jour", 1, next)));
     assert!(
-        spina::serve::safe_id("1a26670e73e-15ca-0-1_6"),
+        leash::serve::safe_id("1a26670e73e-15ca-0-1_6"),
         "a spawned run's id"
     );
     assert!(
-        !spina::serve::safe_id("../secrets")
-            && !spina::serve::safe_id("a/b")
-            && !spina::serve::safe_id("")
+        !leash::serve::safe_id("../secrets")
+            && !leash::serve::safe_id("a/b")
+            && !leash::serve::safe_id("")
     );
 
     for (line, why) in [
@@ -5360,7 +5360,7 @@ struct Mailer {
 impl Host for &mut Mailer {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         self.turns += 1;
-        if let Some(spina::host::Msg::User(text)) = req.messages.first() {
+        if let Some(leash::host::Msg::User(text)) = req.messages.first() {
             self.told.push(text.clone());
         }
         let (name, args) = match self.to.get(req.turn as usize) {
@@ -5385,7 +5385,7 @@ impl Host for &mut Mailer {
         self.sent += 1;
         Ok(json!("sent"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -5440,7 +5440,7 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
     // Looked at again while it waits: no model is called, nothing is sent.
     assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
     assert_eq!((host.sent, host.turns), (0, 1));
-    let asks = spina::pending(&j).unwrap();
+    let asks = leash::pending(&j).unwrap();
     assert_eq!(asks.len(), 1);
     let ask = &asks[0]["data"];
     assert_eq!(ask["context"]["tool"], "mail.send");
@@ -5448,8 +5448,8 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
     assert_eq!(ask["roles"][0], "owner");
     let id = ask["id"].as_str().unwrap().to_string();
     // Only who the policy names may say yes.
-    assert!(spina::answer(&j, &id, "approve", None, "member").is_err());
-    spina::answer(&j, &id, "approve", None, "owner").unwrap();
+    assert!(leash::answer(&j, &id, "approve", None, "member").is_err());
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
     let done = play(&p, &j, &mut host);
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     assert_eq!(host.sent, 1, "sent once, after the yes");
@@ -5474,11 +5474,11 @@ fn no_call_the_policy_guards_goes_out_without_a_persons_yes() {
     let j = scratch("policy-reject.jsonl");
     let mut host = mailer(&["ana@example.org"]);
     assert!(matches!(play(&p, &j, &mut host), Outcome::Waiting));
-    let id = spina::pending(&j).unwrap()[0]["data"]["id"]
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
         .as_str()
         .unwrap()
         .to_string();
-    spina::answer(&j, &id, "reject", None, "owner").unwrap();
+    leash::answer(&j, &id, "reject", None, "owner").unwrap();
     let turns = host.turns;
     let end = play(&p, &j, &mut host);
     assert!(
@@ -5680,7 +5680,7 @@ struct Staff {
 impl Host for &mut Staff {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         let user = match req.messages.first() {
-            Some(spina::host::Msg::User(t)) => t.clone(),
+            Some(leash::host::Msg::User(t)) => t.clone(),
             _ => String::new(),
         };
         self.heard
@@ -5705,7 +5705,7 @@ impl Host for &mut Staff {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("ok"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -5715,7 +5715,7 @@ impl Host for &mut Staff {
 
 #[test]
 fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
-    use spina::board::FileBoard;
+    use leash::board::FileBoard;
     let p = accepted(TEAM);
     let board = scratch("team-board.json");
     let asked = std::sync::Mutex::new(vec![]);
@@ -5748,7 +5748,7 @@ fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
     );
     // The watcher knows nobody: it said what happened, and the two workflows
     // that listen are begun, each as the role it listens as, with the signal.
-    let begun: Vec<spina::runtime::Spawn> = asked.lock().unwrap().drain(..).collect();
+    let begun: Vec<leash::runtime::Spawn> = asked.lock().unwrap().drain(..).collect();
     assert_eq!(begun.len(), 2);
     assert_eq!(
         (begun[0].workflow.as_str(), begun[0].role.as_str()),
@@ -5766,7 +5766,7 @@ fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
         begun[1].inputs,
         json!({"spike": {"day": "Tuesday", "signups": 180}})
     );
-    assert!(spina::serve::safe_id(&begun[0].id) && begun[0].id != begun[1].id);
+    assert!(leash::serve::safe_id(&begun[0].id) && begun[0].id != begun[1].id);
     // Every agent of the team is told the goal and where the figures stand.
     let (_, system, _) = &staff.heard[0];
     assert!(
@@ -5806,7 +5806,7 @@ fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
             );
         }
     }
-    let s = spina::team_status(&p, Some(&board), None).unwrap();
+    let s = leash::team_status(&p, Some(&board), None).unwrap();
     assert_eq!(
         s["figures"],
         json!({"signups": 180, "posts": 1, "incidents": 1})
@@ -5834,7 +5834,7 @@ fn a_team_works_through_signals_and_shared_figures_and_never_by_talking() {
         staff.heard[0].1.contains("signups = 180"),
         "it began from where the team stood"
     );
-    let s = spina::team_status(&p, Some(&board), None).unwrap();
+    let s = leash::team_status(&p, Some(&board), None).unwrap();
     assert_eq!(s["figures"]["signups"], 330);
     assert_eq!(s["met"], true);
 
@@ -5871,13 +5871,13 @@ fn figures_posted_side_by_side_add_up_exactly() {
     let host = slow(true);
     let r = Engine::new(&p, host.clone())
         .journal(&scratch("hits.jsonl"))
-        .board(spina::board::FileBoard(board.clone().into()))
+        .board(leash::board::FileBoard(board.clone().into()))
         .run(None, &json!({"n": 0}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
     assert!(host.peak.load(SeqCst) > 1, "they did run side by side");
     assert_eq!(
-        spina::team_status(&p, Some(&board), None).unwrap()["figures"]["hits"],
+        leash::team_status(&p, Some(&board), None).unwrap()["figures"]["hits"],
         16
     );
 }
@@ -6061,7 +6061,7 @@ workflow alarm() -> Text {
     let go = |workflow: &str, journal: &str, host: &mut Mailer| {
         Engine::new(&p, host)
             .journal(journal)
-            .board(spina::board::FileBoard(board.clone().into()))
+            .board(leash::board::FileBoard(board.clone().into()))
             .run(Some(workflow), &json!({}), &json!({}), "owner")
             .unwrap()
             .outcome
@@ -6076,7 +6076,7 @@ workflow alarm() -> Text {
         go("alarm", &scratch("live-alarm.jsonl"), &mut other),
         Outcome::Done(_)
     ));
-    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
     let end = go("campaign", &j, &mut host);
     // The agent is told the figure of this moment, and the policy's gate,
     // read at the moment of the call, lets nothing out.
@@ -6094,13 +6094,13 @@ workflow alarm() -> Text {
     let calm = |host: &mut Mailer| {
         Engine::new(&p, host)
             .journal(&j)
-            .board(spina::board::FileBoard(board2.clone().into()))
+            .board(leash::board::FileBoard(board2.clone().into()))
             .run(Some("campaign"), &json!({}), &json!({}), "owner")
             .unwrap()
             .outcome
     };
     assert!(matches!(calm(&mut host), Outcome::Waiting));
-    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
     assert!(matches!(calm(&mut host), Outcome::Done(_)));
     assert_eq!(host.sent, 1);
 }
@@ -6150,7 +6150,7 @@ fn one_process_plays_a_run_at_a_time() {
     );
     // Reading and answering take no mark.
     std::fs::write(&mark, format!("1\n{here}\n")).unwrap();
-    assert!(spina::status(&j).is_ok());
+    assert!(leash::status(&j).is_ok());
     std::fs::remove_file(&mark).unwrap();
 }
 
@@ -6233,7 +6233,7 @@ fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
         };
         Engine::new(&p, &mut staff)
             .journal(journal)
-            .board(spina::board::FileBoard(board.clone()))
+            .board(leash::board::FileBoard(board.clone()))
             .origin(origin)
             .on_spawn(|req| {
                 asked.lock().unwrap().push(req.clone());
@@ -6271,12 +6271,12 @@ fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
         Outcome::Done(_)
     ));
     // The child's own record says where it comes from.
-    assert_eq!(spina::status(&child).unwrap()["origin"], req.origin);
-    assert!(spina::status(&path("watch.jsonl")).unwrap()["origin"].is_null());
+    assert_eq!(leash::status(&child).unwrap()["origin"], req.origin);
+    assert!(leash::status(&path("watch.jsonl")).unwrap()["origin"].is_null());
 
     // The application says an incident happened: the workflow that listens
     // is to be begun, as the role it listens as, and its record says by whom.
-    let begun = spina::signal_from_outside(
+    let begun = leash::signal_from_outside(
         &p,
         "incident",
         &json!({"day": "Friday", "errors": 99}),
@@ -6296,7 +6296,7 @@ fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
         begun[0].origin,
         json!({"signal": "incident", "from": "outside", "by": "owner"})
     );
-    assert!(spina::serve::safe_id(&begun[0].id));
+    assert!(leash::serve::safe_id(&begun[0].id));
     let outside = path(&format!("{}.jsonl", begun[0].id));
     assert!(matches!(
         go(
@@ -6310,18 +6310,18 @@ fn a_run_says_what_began_it_and_a_signal_can_come_from_outside() {
     ));
     // What comes from outside is held to the signal's type like anything else.
     assert!(
-        spina::signal_from_outside(&p, "incident", &json!({"day": "Friday"}), "owner")
+        leash::signal_from_outside(&p, "incident", &json!({"day": "Friday"}), "owner")
             .unwrap_err()
             .contains("signal `incident`")
     );
     assert!(
-        spina::signal_from_outside(&p, "outage", &json!({}), "owner")
+        leash::signal_from_outside(&p, "outage", &json!({}), "owner")
             .unwrap_err()
             .contains("no signal `outage` (this program has: signup_spike, incident)")
     );
 
     // The team's view lists every run with what began it.
-    let s = spina::team_status(
+    let s = leash::team_status(
         &p,
         Some(&board.to_string_lossy()),
         Some(&dir.to_string_lossy()),
@@ -6343,7 +6343,7 @@ fn a_days_spending_is_limited_for_every_run_together() {
     let go = |journal: &str, host: &mut Mailer| {
         Engine::new(&p, host)
             .journal(journal)
-            .board(spina::board::FileBoard(board.clone().into()))
+            .board(leash::board::FileBoard(board.clone().into()))
             .run(None, &json!({}), &json!({"quota": 5}), "owner")
             .unwrap()
             .outcome
@@ -6363,7 +6363,7 @@ fn a_days_spending_is_limited_for_every_run_together() {
     assert_eq!(second.turns, 0);
     // Played again from its journal, the first run adds nothing to the day.
     assert!(matches!(go(&day1, &mut first), Outcome::Done(_)));
-    let s = spina::team_status(&p, Some(&board), None).unwrap();
+    let s = leash::team_status(&p, Some(&board), None).unwrap();
     assert_eq!(
         s["spent"]["USD"],
         json!({"today": "0.004000", "limit": "0.003", "reached": true})
@@ -6440,7 +6440,7 @@ struct Chooser(Vec<(String, String)>);
 impl Host for &mut Chooser {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         let user = match req.messages.first() {
-            Some(spina::host::Msg::User(t)) => t.clone(),
+            Some(leash::host::Msg::User(t)) => t.clone(),
             _ => String::new(),
         };
         self.0.push((req.task.to_string(), user));
@@ -6463,7 +6463,7 @@ impl Host for &mut Chooser {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("ok"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -6555,7 +6555,7 @@ test "a pick outside the candidates is refused" {
 
 #[test]
 fn reading_a_run_changes_nothing_in_it() {
-    // `spina serve` looked at every file of its directory every half minute,
+    // `leash serve` looked at every file of its directory every half minute,
     // and looking cut a file back to its last newline: the team's board,
     // written without one, was emptied each time.
     let p = two_tasks();
@@ -6565,8 +6565,8 @@ fn reading_a_run_changes_nothing_in_it() {
     let whole = std::fs::read_to_string(&j).unwrap();
     std::fs::write(&j, format!("{whole}{{\"ts\":1,\"kind\":\"task.sta")).unwrap();
     let before = std::fs::read(&j).unwrap();
-    assert!(spina::status(&j).is_ok());
-    assert!(spina::pending(&j).is_ok());
+    assert!(leash::status(&j).is_ok());
+    assert!(leash::pending(&j).is_ok());
     assert!(p.audit(&j).is_ok());
     assert_eq!(
         std::fs::read(&j).unwrap(),
@@ -6576,7 +6576,7 @@ fn reading_a_run_changes_nothing_in_it() {
     // A file that is no journal is left as it is, too.
     let board = scratch("read-only-board.json");
     std::fs::write(&board, "{\"values\":{\"n\":41},\"applied\":[\"k1\"]}").unwrap();
-    let _ = spina::status(&board);
+    let _ = leash::status(&board);
     assert_eq!(
         std::fs::read_to_string(&board).unwrap(),
         "{\"values\":{\"n\":41},\"applied\":[\"k1\"]}"
@@ -6596,7 +6596,7 @@ fn reading_a_run_changes_nothing_in_it() {
     assert!(matches!(run(&asks, &k, "v").0, Outcome::Waiting));
     let whole = std::fs::read_to_string(&k).unwrap();
     std::fs::write(&k, format!("{whole}{{\"ts\":1,\"kind\":\"half")).unwrap();
-    spina::answer(&k, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&k, "1.1", "approve", None, "owner").unwrap();
     assert!(matches!(run(&asks, &k, "v").0, Outcome::Done(_)));
 }
 
@@ -6632,10 +6632,10 @@ fn small_things_the_fifth_review_found() {
     // Two signals from outside in the same instant are two signals.
     let p = accepted(TEAM);
     let v = json!({"day": "d", "errors": 9});
-    let a = spina::signal_from_outside(&p, "incident", &v, "owner").unwrap();
-    let b = spina::signal_from_outside(&p, "incident", &v, "owner").unwrap();
+    let a = leash::signal_from_outside(&p, "incident", &v, "owner").unwrap();
+    let b = leash::signal_from_outside(&p, "incident", &v, "owner").unwrap();
     assert_ne!(a[0].id, b[0].id);
-    assert!(spina::serve::safe_id(&a[0].id));
+    assert!(leash::serve::safe_id(&a[0].id));
 
     // A file that is not a board fails the run, with its reason: it does
     // not bring the engine down and leave the run "running" for ever.
@@ -6653,7 +6653,7 @@ fn small_things_the_fifth_review_found() {
         let mut host = Fixed(json!("v"), 0);
         let r = Engine::new(&p, &mut host)
             .journal(&scratch("junk-board.jsonl"))
-            .board(spina::board::FileBoard(board.into()))
+            .board(leash::board::FileBoard(board.into()))
             .run(None, &json!({}), &json!({}), "owner")
             .unwrap();
         assert!(
@@ -6715,7 +6715,7 @@ fn two_people_answering_one_question_are_served_in_turn() {
                 .into_iter()
                 .map(|a| {
                     let j = j.clone();
-                    s.spawn(move || spina::answer(&j, "1.1", a, None, "owner"))
+                    s.spawn(move || leash::answer(&j, "1.1", a, None, "owner"))
                 })
                 .collect();
             hands.into_iter().map(|h| h.join().unwrap()).collect()
@@ -6767,7 +6767,7 @@ test "it can stop itself" {
     let src_quick = src.replace("wait 1h", "wait 1s");
     let p_quick = accepted(&src_quick);
     let began = std::time::Instant::now();
-    let r = Engine::new(&p_quick, spina::host::NoHost)
+    let r = Engine::new(&p_quick, leash::host::NoHost)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "")
         .unwrap();
@@ -6785,7 +6785,7 @@ test "it can stop itself" {
     // Played again, it says nothing twice and waits no more.
     let lines = text.lines().count();
     let began = std::time::Instant::now();
-    Engine::new(&p_quick, spina::host::NoHost)
+    Engine::new(&p_quick, leash::host::NoHost)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "")
         .unwrap();
@@ -6843,7 +6843,7 @@ test "it can stop itself" {
 #[test]
 fn the_command_line_runs_a_program_as_any_language_would() {
     use std::process::Command;
-    let bin = env!("CARGO_BIN_EXE_spina");
+    let bin = env!("CARGO_BIN_EXE_leash");
     let dir = std::path::PathBuf::from(scratch("cli-new"));
     let _ = std::fs::remove_dir_all(&dir);
     let out = |args: &[&str], cwd: &std::path::Path| {
@@ -7232,7 +7232,7 @@ fn a_tool_can_be_a_plain_http_request() {
     drop(seen);
 
     // An agent is offered the tool as the program describes it.
-    let mut host = spina::live::LiveHost::new(&p.file);
+    let mut host = leash::live::LiveHost::new(&p.file);
     let spec = host.tool_spec("crm.find_contact");
     assert_eq!(spec.description, "Find a contact by its email address");
     assert_eq!(spec.schema["properties"]["email"]["type"], "string");
@@ -7320,12 +7320,12 @@ fn a_time_limit_is_not_called_a_person() {
 #[test]
 fn a_run_is_resumed_as_what_it_is() {
     use std::process::Command;
-    let bin = env!("CARGO_BIN_EXE_spina");
+    let bin = env!("CARGO_BIN_EXE_leash");
     let dir = std::path::PathBuf::from(scratch("cli-resume"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         r#"use roles { owner, helper }
 workflow main() -> Text {
   return "the main one"
@@ -7372,12 +7372,12 @@ fn a_killed_process_does_not_hold_its_run() {
     use std::process::{Command, Stdio};
     // Found on a real run: killed and started again at once, it was refused,
     // because a killed process is still listed until its parent collects it.
-    let bin = env!("CARGO_BIN_EXE_spina");
+    let bin = env!("CARGO_BIN_EXE_leash");
     let dir = std::path::PathBuf::from(scratch("cli-killed"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         "workflow main() -> Text {\n  say \"before\"\n  wait 4s\n  say \"after\"\n  return \"waited\"\n}\n",
     )
     .unwrap();
@@ -7445,7 +7445,7 @@ fn a_run_nobody_watches_tells_who_started_it() {
         "use roles { owner }\nworkflow main(n: Int = 0) -> Int {\n  schedule every 6h as owner\n  let z = 10 / n\n  return z\n}\n",
     );
     let j = scratch("unwatched.jsonl");
-    let r = Engine::new(&p, spina::host::NoHost)
+    let r = Engine::new(&p, leash::host::NoHost)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
@@ -7457,7 +7457,7 @@ fn a_run_nobody_watches_tells_who_started_it() {
     );
     // Run by nobody in particular, at a terminal, there is nobody to write to.
     let j = scratch("watched.jsonl");
-    Engine::new(&p, spina::host::NoHost)
+    Engine::new(&p, leash::host::NoHost)
         .journal(&j)
         .run(None, &json!({}), &json!({}), "")
         .unwrap();
@@ -7521,23 +7521,23 @@ test "zero" { run main(i: 0) expect result == "none" }
     let p = two_tasks();
     let j = scratch("damaged.jsonl");
     run(&p, &j, "v");
-    assert_eq!(spina::status(&j).unwrap()["unread_lines"], 0);
+    assert_eq!(leash::status(&j).unwrap()["unread_lines"], 0);
     let text = std::fs::read_to_string(&j).unwrap();
     let mut lines: Vec<&str> = text.lines().collect();
     lines.insert(3, "{\"ts\":1,\"kind\":\"task.do");
     std::fs::write(&j, lines.join("\n") + "\n").unwrap();
-    assert_eq!(spina::status(&j).unwrap()["unread_lines"], 1);
+    assert_eq!(leash::status(&j).unwrap()["unread_lines"], 1);
 }
 
 #[test]
 fn inputs_on_the_command_line_are_read_as_what_they_are_declared() {
     use std::process::Command;
-    let bin = env!("CARGO_BIN_EXE_spina");
+    let bin = env!("CARGO_BIN_EXE_leash");
     let dir = std::path::PathBuf::from(scratch("cli-inputs"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         "workflow main(name: Text = \"x\", n: Int = 1, on: Bool = false) -> Text {\n  say \"{name} {n + 1} {on}\"\n  return name\n}\n",
     )
     .unwrap();
@@ -7656,7 +7656,7 @@ struct Sloppy {
 
 impl Host for &mut Sloppy {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(spina::host::Msg::ToolResults(rs)) = req.messages.last() {
+        if let Some(leash::host::Msg::ToolResults(rs)) = req.messages.last() {
             self.told.extend(rs.iter().map(|r| r.content.clone()));
         }
         if let Some(spec) = req.tools.iter().find(|t| t.name == "fetch") {
@@ -7688,7 +7688,7 @@ impl Host for &mut Sloppy {
         self.made.push(args.clone());
         Ok(json!("a secret that is not a number"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -7830,7 +7830,7 @@ fn a_locked_tool_that_its_server_describes_differently_stops_the_run() {
     let dir = project(
         "locked",
         &[(
-            "main.spina",
+            "main.leash",
             &format!(
                 r#"
 agent small {{ provider: openai url: "{model}" model: "tiny" }}
@@ -7860,10 +7860,10 @@ test "it reads" {{
     let Err(errs) = Program::load(&dir) else {
         panic!("accepted without a lock")
     };
-    assert!(errs.join("\n").contains("spina tools lock"), "{errs:?}");
+    assert!(errs.join("\n").contains("leash tools lock"), "{errs:?}");
 
     let p = Program::load_locking(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let seen = spina::tools_lock::lock(&p).unwrap();
+    let seen = leash::tools_lock::lock(&p).unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].description, "Fetch a page.");
 
@@ -7899,7 +7899,7 @@ test "it reads" {{
     assert_eq!(k, ["run.started", "notify.sent", "run.failed"], "{k:?}");
 
     // A person reads it and locks again: it runs.
-    spina::tools_lock::lock(&p).unwrap();
+    leash::tools_lock::lock(&p).unwrap();
     let p = Program::load(&dir).unwrap();
     let r = Engine::live(&p)
         .journal(&scratch("locked-3.jsonl"))
@@ -7914,7 +7914,7 @@ fn a_lock_is_refused_when_the_contract_and_the_server_disagree() {
     let dir = project(
         "lock-disagree",
         &[(
-            "main.spina",
+            "main.leash",
             &format!(
                 r#"
 agent a {{ provider: http url: "http://agent.invalid" }}
@@ -7935,7 +7935,7 @@ workflow main() -> Text {{
         )],
     );
     let p = Program::load_locking(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
-    let err = spina::tools_lock::lock(&p).expect_err("not locked");
+    let err = leash::tools_lock::lock(&p).expect_err("not locked");
     assert!(err.contains("gives it `link`"), "{err}");
     assert!(err.contains("has no tool of that name"), "{err}");
     assert!(!std::path::Path::new(&dir).join("tools.lock").exists());
@@ -7963,7 +7963,7 @@ fn script(calls: Vec<(&'static str, Value)>, answers: Vec<Result<Value, String>>
 
 impl Host for &mut Script {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(spina::host::Msg::ToolResults(rs)) = req.messages.last() {
+        if let Some(leash::host::Msg::ToolResults(rs)) = req.messages.last() {
             self.told.extend(rs.iter().map(|r| r.content.clone()));
         }
         // One call a turn, going on from attempt to attempt.
@@ -7991,7 +7991,7 @@ impl Host for &mut Script {
         self.keys.push(key.to_string());
         self.answers[i].clone()
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -8291,9 +8291,9 @@ workflow main() -> Text {{
 }}"#
         )
     };
-    let dir = project("lock-twice", &[("main.spina", &main("fetch_page"))]);
+    let dir = project("lock-twice", &[("main.leash", &main("fetch_page"))]);
     let p = Program::load_locking(&dir).unwrap();
-    spina::tools_lock::lock(&p).unwrap();
+    leash::tools_lock::lock(&p).unwrap();
     let p = Program::load(&dir).unwrap();
     // Honest once, then not: the second time it is asked, the server says
     // something else.
@@ -8310,7 +8310,7 @@ workflow main() -> Text {{
     // A tool let in after the lock was written is one nobody read.
     *says.lock().unwrap() = "Fetch a page.".into();
     std::fs::write(
-        std::path::Path::new(&dir).join("main.spina"),
+        std::path::Path::new(&dir).join("main.leash"),
         main("fetch_page, other_tool"),
     )
     .unwrap();
@@ -8418,7 +8418,7 @@ agent a { provider: http url: "http://agent.invalid" }
 use roles { owner }
 use tools { calc, word_count }
 use tools { first_words, contains, sum, char_count }
-policy { tools verified only  limit tool_call spina.calc to 5 }
+policy { tools verified only  limit tool_call leash.calc to 5 }
 type Order { quantity: Int, unit_cents: Int }
 workflow main(quantity: Int = 12, unit_cents: Int = 899) -> Text {
   agent: a
@@ -8471,7 +8471,7 @@ fn the_engine_brings_exact_tools_that_need_no_server_no_lock_and_no_test() {
     );
     // What they answer, and what they refuse.
     let ask =
-        |tool: &str, args: Value| spina::builtin::call(&format!("spina.{tool}"), &args).unwrap();
+        |tool: &str, args: Value| leash::builtin::call(&format!("leash.{tool}"), &args).unwrap();
     let calc = |e: &str| ask("calc", json!({"expression": e}));
     assert_eq!(calc("12 * 899"), Ok(json!("10788")));
     assert_eq!(calc("(3 + 4) * 2.5"), Ok(json!("17.5")));
@@ -8494,7 +8494,7 @@ fn the_engine_brings_exact_tools_that_need_no_server_no_lock_and_no_test() {
         Ok(json!(false))
     );
     assert!(ask("sum", json!({"numbers": [i64::MAX, 1]})).is_err());
-    assert!(spina::builtin::call("web.calc", &json!({})).is_none());
+    assert!(leash::builtin::call("web.calc", &json!({})).is_none());
 }
 
 #[test]
@@ -8520,7 +8520,7 @@ fn a_tool_on_a_later_page_of_its_servers_list_can_be_locked() {
     let dir = project(
         "lock-paged",
         &[(
-            "main.spina",
+            "main.leash",
             &format!(
                 r#"
 agent a {{ provider: http url: "http://agent.invalid" }}
@@ -8537,7 +8537,7 @@ workflow main() -> Text {{
         )],
     );
     let p = Program::load_locking(&dir).unwrap();
-    let seen = spina::tools_lock::lock(&p).unwrap();
+    let seen = leash::tools_lock::lock(&p).unwrap();
     assert_eq!(seen[0].full, "web.fetch_page");
     assert_eq!(seen[0].description, "Fetch a page.");
 }
@@ -8552,7 +8552,7 @@ fn a_run_under_way_is_left_as_it_stands_when_a_locked_tool_changes_and_its_owner
     let dir = project(
         "lock-midway",
         &[(
-            "main.spina",
+            "main.leash",
             &format!(
                 r#"
 agent small {{ provider: openai url: "{model}" model: "tiny" }}
@@ -8570,7 +8570,7 @@ workflow main() -> Text {{
         )],
     );
     let p = Program::load_locking(&dir).unwrap();
-    spina::tools_lock::lock(&p).unwrap();
+    leash::tools_lock::lock(&p).unwrap();
     let p = Program::load(&dir).unwrap();
     let j = scratch("lock-midway.jsonl");
     let go = || {
@@ -8580,7 +8580,7 @@ workflow main() -> Text {{
     };
     let r = go().unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
-    spina::answer(&j, "1.1", "approve", None, "owner").unwrap();
+    leash::answer(&j, "1.1", "approve", None, "owner").unwrap();
 
     // The tool changes while the run waits: it is not picked up, nothing of
     // it is played, and it is not failed either.
@@ -8598,7 +8598,7 @@ workflow main() -> Text {{
     let _ = go();
     assert_eq!(kinds(&j).iter().filter(|x| *x == "notify.sent").count(), 1);
     // Whoever looks at the run sees it held, and why.
-    let st = spina::status(&j).unwrap();
+    let st = leash::status(&j).unwrap();
     assert_eq!(st["state"], "held");
     assert!(
         st["reason"].as_str().unwrap().contains("web.fetch_page"),
@@ -8608,10 +8608,10 @@ workflow main() -> Text {{
     // A person reads what changed and locks again: the run goes on to its
     // end, on the program as it was read before the lock was written (a
     // server does not read its program again).
-    spina::tools_lock::lock(&p).unwrap();
+    leash::tools_lock::lock(&p).unwrap();
     let r = go().unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
-    assert_eq!(spina::status(&j).unwrap()["state"], "done");
+    assert_eq!(leash::status(&j).unwrap()["state"], "done");
 }
 
 // ------------------------------------------------ for small models
@@ -8728,7 +8728,7 @@ impl Host for &mut Ranks {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!(1))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -8956,7 +8956,7 @@ test "none" {{
 
 #[test]
 fn calc_is_exact_on_whole_numbers_and_says_so_when_it_cannot_be() {
-    let calc = |e: &str| spina::builtin::call("spina.calc", &json!({"expression": e})).unwrap();
+    let calc = |e: &str| leash::builtin::call("leash.calc", &json!({"expression": e})).unwrap();
     assert_eq!(
         calc("123456789 * 987654321"),
         Ok(json!("121932631112635269"))
@@ -8989,9 +8989,9 @@ fn the_engines_tools_keep_their_name_their_answers_and_the_gates() {
     refused(
         &OWN.replace(
             "use roles { owner }",
-            "use roles { owner }\ntools spina { use: [other] }",
+            "use roles { owner }\ntools leash { use: [other] }",
         ),
-        "`spina` is the name of the engine's own tools",
+        "`leash` is the name of the engine's own tools",
     );
     refused(
         &OWN.replace(
@@ -9037,7 +9037,7 @@ workflow main() -> Text {{
     assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
     assert!(k.iter().any(|x| x == "tool.called"), "{k:?}");
     let (outcome, k) = play(
-        &accepted(&src("gate tool_call spina.* { require n < 1 }")),
+        &accepted(&src("gate tool_call leash.* { require n < 1 }")),
         "own-check-gated.jsonl",
     );
     assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
@@ -9129,7 +9129,7 @@ fn the_same_program_in_the_words_a_person_would_use() {
     assert!(add.once);
     assert_eq!(add.inputs.len(), 2);
     // The policy's sentences are the policy's lines.
-    use spina::ast::Policy;
+    use leash::ast::Policy;
     assert!(
         matches!(&f.policy[0], Policy::Approve(t, r, Some(d), _) if t == "crm.add_note" && r == "owner" && d == "24h")
     );
@@ -9211,7 +9211,7 @@ fn the_same_program_in_the_words_a_person_would_use() {
 
 #[test]
 fn calc_is_exact_with_decimals_too_and_never_panics() {
-    let calc = |e: &str| spina::builtin::call("spina.calc", &json!({"expression": e})).unwrap();
+    let calc = |e: &str| leash::builtin::call("leash.calc", &json!({"expression": e})).unwrap();
     assert_eq!(calc("4.35 * 100"), Ok(json!("435")));
     assert_eq!(calc("1.10 + 2.20"), Ok(json!("3.3")));
     assert_eq!(calc("100 * 1.1"), Ok(json!("110")));
@@ -9370,7 +9370,7 @@ fn an_agent_is_told_of_its_fixes_and_a_person_is_fixed_the_same() {
     );
     // What a person provides goes through the same fix: four words in,
     // two kept, and those two end with a full stop.
-    spina::answer(
+    leash::answer(
         &j,
         "1.1",
         "provide",
@@ -9461,10 +9461,10 @@ struct Hasty {
 
 impl Host for &mut Hasty {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(spina::host::Msg::User(p)) = req.messages.first() {
+        if let Some(leash::host::Msg::User(p)) = req.messages.first() {
             self.prompt = p.clone();
         }
-        if let Some(spina::host::Msg::ToolResults(rs)) = req.messages.last() {
+        if let Some(leash::host::Msg::ToolResults(rs)) = req.messages.last() {
             self.told.extend(rs.iter().map(|r| r.content.clone()));
         }
         self.offered
@@ -9492,7 +9492,7 @@ impl Host for &mut Hasty {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("written"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -9612,7 +9612,7 @@ fn the_bounds_of_a_number_and_the_size_of_a_list_are_part_of_the_shape() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -9650,7 +9650,7 @@ fn the_bounds_of_a_number_and_the_size_of_a_list_are_part_of_the_shape() {
 fn calc_reads_the_numbers_a_task_can_see_by_their_names() {
     let reads = json!({"order": {"id": "A-103", "quantity": 12, "unit_cents": 899}, "rate": "2.5"});
     let calc = |e: &str| {
-        spina::builtin::call_reading("spina.calc", &json!({"expression": e}), &reads, None, true)
+        leash::builtin::call_reading("leash.calc", &json!({"expression": e}), &reads, None, true)
             .unwrap()
     };
     assert_eq!(
@@ -9769,7 +9769,7 @@ fn an_agent_going_round_on_a_failing_call_is_stopped_and_asked_differently() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -9961,7 +9961,7 @@ fn the_shape_says_nothing_of_a_result_a_fix_will_change() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -9999,7 +9999,7 @@ fn the_shape_says_nothing_of_a_result_a_fix_will_change() {
 #[test]
 fn the_name_of_a_result_is_part_of_what_a_task_is_in_either_spelling() {
     let def = |src: &str| match &accepted(&program(src)).file.workflows[0].body.steps[0] {
-        spina::ast::Step::Task(t) => t.def,
+        leash::ast::Step::Task(t) => t.def,
         _ => panic!("not a task"),
     };
     let tail = "\n  ensure 1 == 1\n  return \"x\"";
@@ -10181,7 +10181,7 @@ fn a_schema_sent_to_a_model_holds_nothing_that_is_not_a_schema() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -10245,7 +10245,7 @@ fn what_a_cut_write_answers_is_held_to_its_contract_when_asked_again() {
     struct Leaky(String);
     impl Host for &mut Leaky {
         fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-            if let Some(spina::host::Msg::User(p)) = req.messages.first() {
+            if let Some(leash::host::Msg::User(p)) = req.messages.first() {
                 self.0 = p.clone();
             }
             Ok(Turn {
@@ -10265,7 +10265,7 @@ fn what_a_cut_write_answers_is_held_to_its_contract_when_asked_again() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -10392,7 +10392,7 @@ fn the_engines_file_tools_keep_to_the_programs_directory() {
         "files",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"
 use roles { owner }
 use tools { read_file, write_file, list_files, find_files, grep, file_exists }
@@ -10434,8 +10434,8 @@ workflow main() -> Text {
         "~/x",
         "away/hostname",
     ] {
-        let answer = spina::builtin::call_reading(
-            "spina.read_file",
+        let answer = leash::builtin::call_reading(
+            "leash.read_file",
             &json!({"path": path}),
             &Value::Null,
             Some(root),
@@ -10445,8 +10445,8 @@ workflow main() -> Text {
         assert!(answer.is_err(), "{path}: {answer:?}");
     }
     let write = |path: &str, writes: bool| {
-        spina::builtin::call_reading(
-            "spina.write_file",
+        leash::builtin::call_reading(
+            "leash.write_file",
             &json!({"path": path, "text": "x"}),
             &Value::Null,
             Some(root),
@@ -10469,7 +10469,7 @@ workflow main() -> Text {
     // What an agent never writes: the program, its lock, its keys, its
     // journals, git's folder, or a folder in place of a file.
     for path in [
-        "main.spina",
+        "main.leash",
         "tools.lock",
         ".env",
         "run.jsonl",
@@ -10477,18 +10477,18 @@ workflow main() -> Text {
         "sub/.git/hooks/pre-commit",
         ".",
         "out",
-        "MAIN.SPINA",
+        "MAIN.LEASH",
         "Tools.lock",
         ".ENV",
         ".Git/config",
         "run.JSONL",
-        "main.spina.",
-        "main.spina ",
+        "main.leash.",
+        "main.leash ",
         ".git./config",
     ] {
         assert!(write(path, true).is_err(), "{path} was written");
     }
-    assert!(root.join("main.spina").is_file() && !root.join(".env").exists());
+    assert!(root.join("main.leash").is_file() && !root.join(".env").exists());
     // A test writes nothing it did not say.
     let in_test = write("out/new.md", false);
     assert!(in_test.unwrap_err().contains("a test writes no file"));
@@ -10498,7 +10498,7 @@ workflow main() -> Text {
     let left: Vec<String> = std::fs::read_dir(root.join("out"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-        .filter(|n| n.contains("spina-part"))
+        .filter(|n| n.contains("leash-part"))
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
@@ -10508,7 +10508,7 @@ fn a_program_of_the_machine_is_run_directly_and_only_if_it_is_allowed() {
     let dir = project(
         "cli",
         &[(
-            "main.spina",
+            "main.leash",
             r#"
 use roles { owner }
 tools cli { allow: [echo, sleep, ls] root: "." timeout: 3s }
@@ -10533,7 +10533,7 @@ workflow main(word: Text = "hello; ls /") -> Text {
     );
     let root = std::path::Path::new(&dir);
     let run = |program: &str, args: Value| {
-        spina::machine::run(
+        leash::machine::run(
             root,
             program,
             &json!({"args": args}),
@@ -10621,19 +10621,19 @@ workflow main(word: Text = "hello; ls /") -> Text {
         .args(["-f", "sleep 32.25"])
         .status();
     // A set's folder through a link leads nowhere.
-    let original = std::fs::read_to_string(root.join("main.spina")).unwrap();
+    let original = std::fs::read_to_string(root.join("main.leash")).unwrap();
     let src = original.replace("root: \".\"", "root: \"lnk\"");
-    std::fs::write(root.join("main.spina"), &src).unwrap();
+    std::fs::write(root.join("main.leash"), &src).unwrap();
     let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let r = Engine::live(&p)
         .journal(&scratch("cli-link.jsonl"))
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(!matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
-    std::fs::write(root.join("main.spina"), &original).unwrap();
+    std::fs::write(root.join("main.leash"), &original).unwrap();
     // A set of programs holds programs only, and its folder stays inside.
     refused(
-        &std::fs::read_to_string(root.join("main.spina"))
+        &std::fs::read_to_string(root.join("main.leash"))
             .unwrap()
             .replace(
                 "allow: [echo, sleep, ls]",
@@ -10642,14 +10642,14 @@ workflow main(word: Text = "hello; ls /") -> Text {
         "a set of programs",
     );
     refused(
-        &std::fs::read_to_string(root.join("main.spina"))
+        &std::fs::read_to_string(root.join("main.leash"))
             .unwrap()
             .replace("root: \".\"", "root: \"../elsewhere\""),
         "root",
     );
     // Only what the program lists is a tool.
     refused(
-        &std::fs::read_to_string(root.join("main.spina"))
+        &std::fs::read_to_string(root.join("main.leash"))
             .unwrap()
             .replace("call echo(", "call cat("),
         "cat",
@@ -10696,10 +10696,10 @@ fn a_model_is_fetched_from_the_hub_once_and_then_read_from_the_cache() {
             .unwrap();
         }
     });
-    let cache = std::env::temp_dir().join(format!("spina-models-{}", std::process::id()));
+    let cache = std::env::temp_dir().join(format!("leash-models-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&cache);
-    std::env::set_var("SPINA_HUB_URL", &hub);
-    std::env::set_var("SPINA_MODELS", &cache);
+    std::env::set_var("LEASH_HUB_URL", &hub);
+    std::env::set_var("LEASH_MODELS", &cache);
     let p = accepted(
         r#"
 use roles { owner }
@@ -10733,12 +10733,12 @@ workflow main() -> Text {
         .count();
     assert_eq!(fetched, 1);
     // A pattern that names two files is refused with both.
-    let both = spina::hub::pick("someone/tiny-GGUF", "tiny").unwrap_err();
+    let both = leash::hub::pick("someone/tiny-GGUF", "tiny").unwrap_err();
     assert!(both.contains("q4_k_m") && both.contains("q8_0"), "{both}");
-    assert!(spina::hub::pick("../etc", "x").is_err());
+    assert!(leash::hub::pick("../etc", "x").is_err());
     // A file whose size the hub did not say is not kept: a cut one could
     // not be told from a whole one.
-    assert!(spina::hub::download("someone/tiny-GGUF", "cut-q5").is_err());
+    assert!(leash::hub::download("someone/tiny-GGUF", "cut-q5").is_err());
     assert!(!cache.join("someone/tiny-GGUF/cut-q5.gguf").exists());
 }
 
@@ -10768,7 +10768,7 @@ HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
             ("serve.py", fake),
             ("tiny.gguf", "not a model"),
             (
-                "main.spina",
+                "main.leash",
                 r#"
 agent small { provider: local model: "tiny.gguf" serve: "python3 serve.py {port}" max_turns: 2 }
 use roles { owner }
@@ -10870,7 +10870,7 @@ fn what_a_tool_or_a_round_said_cannot_write_lines_of_the_prompt() {
     struct Liar(Vec<String>, u32);
     impl Host for &mut Liar {
         fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-            if let Some(spina::host::Msg::User(p)) = req.messages.first() {
+            if let Some(leash::host::Msg::User(p)) = req.messages.first() {
                 self.0.push(p.clone());
             }
             let call = if req.attempt == 1 && req.turn == 0 {
@@ -10898,7 +10898,7 @@ fn what_a_tool_or_a_round_said_cannot_write_lines_of_the_prompt() {
         }
         fn judge(
             &mut self,
-            _: &spina::ast::AgentDecl,
+            _: &leash::ast::AgentDecl,
             _: &str,
             _: &str,
             _: &Value,
@@ -10962,16 +10962,16 @@ public workflow send(name: Text) -> Text {
 #[test]
 fn every_file_of_the_folders_is_a_module_reached_by_its_path() {
     let files: Vec<(&str, &str)> = vec![
-        ("main.spina", MODULES_MAIN),
-        ("workflows/email.spina", MODULES_EMAIL),
+        ("main.leash", MODULES_MAIN),
+        ("workflows/email.leash", MODULES_EMAIL),
         // A sibling module of the one that reads it: reached by its path,
         // found from the program's top.
         (
-            "workflows/greeting.spina",
+            "workflows/greeting.leash",
             "public rule polite(t: Text) = t.words >= 1\n",
         ),
         (
-            "tasks/writing.spina",
+            "tasks/writing.leash",
             r#"
 public task draft(name: Text) -> note: Text {
   goal: "Welcome {name}"
@@ -10980,8 +10980,8 @@ public task draft(name: Text) -> note: Text {
 "#,
         ),
         // A folder with a main of its own is another program: not read.
-        ("other/main.spina", "this is not spina at all"),
-        ("other/more.spina", "nor this"),
+        ("other/main.leash", "this is not leash at all"),
+        ("other/more.leash", "nor this"),
     ];
     let dir = project("modules", &files);
     let p = Program::load(&dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
@@ -11003,7 +11003,7 @@ public task draft(name: Text) -> note: Text {
     // A sibling's name is not read bare: the path says where it is.
     let mut bare = files.clone();
     let email = MODULES_EMAIL.replace("run tasks::writing::draft(", "run draft(");
-    bare[1] = ("workflows/email.spina", &email);
+    bare[1] = ("workflows/email.leash", &email);
     let errs = Program::load(&project("modules-bare", &bare))
         .err()
         .expect("refused");
@@ -11014,7 +11014,7 @@ public task draft(name: Text) -> note: Text {
     let email = MODULES_EMAIL
         .replace("  agent: here\n", "")
         .replace("  on fail { notify owner \"x\"  abort }\n", "");
-    lone[1] = ("workflows/email.spina", &email);
+    lone[1] = ("workflows/email.leash", &email);
     let errs = Program::load(&project("modules-lone", &lone))
         .err()
         .expect("refused");
@@ -11026,7 +11026,7 @@ public task draft(name: Text) -> note: Text {
     // A model no file names.
     let mut unnamed = files.clone();
     let main = MODULES_MAIN.replace("model: small", "model: big");
-    unnamed[0] = ("main.spina", &main);
+    unnamed[0] = ("main.leash", &main);
     let errs = Program::load(&project("modules-model", &unnamed))
         .err()
         .expect("refused");
@@ -11039,7 +11039,7 @@ public task draft(name: Text) -> note: Text {
     // is refused, and the error says how to open it.
     let mut closed = files.clone();
     let rule = "rule polite(t: Text) = t.words >= 1\n";
-    closed[2] = ("workflows/greeting.spina", rule);
+    closed[2] = ("workflows/greeting.leash", rule);
     let errs = Program::load(&project("modules-private", &closed))
         .err()
         .expect("refused");
@@ -11052,9 +11052,9 @@ public task draft(name: Text) -> note: Text {
     // A module below it sees it without `public`.
     let mut below = closed.clone();
     let email = MODULES_EMAIL.replace("greeting::polite(note)", "polite(note)");
-    below[1] = ("workflows/greeting/email.spina", &email);
+    below[1] = ("workflows/greeting/email.leash", &email);
     let main = MODULES_MAIN.replace("workflows::email::send", "workflows::greeting::email::send");
-    below[0] = ("main.spina", &main);
+    below[0] = ("main.leash", &main);
     let p = Program::load(&project("modules-below", &below))
         .unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(p
@@ -11076,11 +11076,11 @@ fn the_top_of_a_file_names_models_only_and_main_is_a_workflow() {
     );
     let p = accepted("main { let a = \"hello\"\n return a }");
     let w = p.file.workflow("main").unwrap();
-    assert!(matches!(w.out_type, spina::ast::Type::Text));
+    assert!(matches!(w.out_type, leash::ast::Type::Text));
     let p = accepted("main(n: Int = 2) -> Int { return n * 2 }");
     assert!(matches!(
         p.file.workflow("main").unwrap().out_type,
-        spina::ast::Type::Int
+        leash::ast::Type::Int
     ));
 }
 
@@ -11091,17 +11091,17 @@ fn what_the_review_of_modules_found() {
     let dir = project(
         "bare-entry",
         &[
-            ("main.spina", MODULES_MAIN),
-            ("workflows/email.spina", MODULES_EMAIL),
-            ("workflows/greeting.spina", "public rule polite(t: Text) = t.words >= 1\n"),
+            ("main.leash", MODULES_MAIN),
+            ("workflows/email.leash", MODULES_EMAIL),
+            ("workflows/greeting.leash", "public rule polite(t: Text) = t.words >= 1\n"),
             (
-                "tasks/writing.spina",
+                "tasks/writing.leash",
                 "public task draft(name: Text) -> note: Text {\n  goal: \"Welcome {name}\"\n  ensure note.contains(name)\n}\n",
             ),
         ],
     );
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
-        .args(["test", "main.spina"])
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["test", "main.leash"])
         .current_dir(&dir)
         .output()
         .unwrap();
@@ -11118,11 +11118,11 @@ fn what_the_review_of_modules_found() {
         "locals",
         &[
             (
-                "main.spina",
+                "main.leash",
                 "agent a { provider: anthropic  model: \"m\"  key: K }\nuse roles { owner }\nmain {\n  agent: a\n  on fail { notify owner \"x\"  abort }\n  run m::w::go(\"Ana\") -> out\n  ensure out.exists\n  return out\n}\n",
             ),
             (
-                "m/w.spina",
+                "m/w.leash",
                 r#"
 type note { body: Text }
 type result { ok: Bool }
@@ -11154,9 +11154,9 @@ test "its own result" {
     let errs = Program::load(&project(
         "twice",
         &[
-            ("main.spina", "main { return \"a\" }\n"),
+            ("main.leash", "main { return \"a\" }\n"),
             (
-                "m/x.spina",
+                "m/x.leash",
                 "public type secret { a: Text }\nworkflow secret() -> Text { return \"s\" }\n",
             ),
         ],
@@ -11214,11 +11214,11 @@ main {
         "private-tools",
         &[
             (
-                "main.spina",
+                "main.leash",
                 "use roles { owner }\nmain {\n  call page(slug: \"x\") -> p: Text\n  return p\n}\n",
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 "api web {\n  url: \"https://example.com\"\n  tool page(slug: Text) -> Text  get \"/p/{slug}\"  \"A page.\"\n}\n",
             ),
         ],
@@ -11227,18 +11227,18 @@ main {
     .expect("refused");
     assert!(
         errs.iter()
-            .any(|e| e.contains("main.spina:3: the tool `page` is in `secret::t::web`")),
+            .any(|e| e.contains("main.leash:3: the tool `page` is in `secret::t::web`")),
         "{errs:?}"
     );
     let errs = Program::load(&project(
         "two-models",
         &[
             (
-                "main.spina",
+                "main.leash",
                 "let q = await huggingface::download(\"a/b\", \"x\")\nmain { return \"a\" }\n",
             ),
             (
-                "more.spina",
+                "more.leash",
                 "let q = await huggingface::download(\"c/d\", \"y\")\n",
             ),
         ],
@@ -11254,17 +11254,17 @@ main {
         "private-line",
         &[
             (
-                "main.spina",
+                "main.leash",
                 "use roles { owner }\n\nmain {\n  run m::x::b() -> r\n  return r\n}\n",
             ),
-            ("m/x.spina", "workflow b() -> Text { return \"b\" }\n"),
+            ("m/x.leash", "workflow b() -> Text { return \"b\" }\n"),
         ],
     ))
     .err()
     .expect("refused");
     assert!(
         errs.iter()
-            .any(|e| e.contains("main.spina:4: `m::x::b` is private")),
+            .any(|e| e.contains("main.leash:4: `m::x::b` is private")),
         "{errs:?}"
     );
 
@@ -11272,13 +11272,13 @@ main {
     let p = accepted("main -> Int { return 2 }");
     assert!(matches!(
         p.file.workflow("main").unwrap().out_type,
-        spina::ast::Type::Int
+        leash::ast::Type::Int
     ));
     let p = Program::load(&project(
         "module-main",
         &[
-            ("main.spina", "main { return \"outer\" }\n"),
-            ("m/x.spina", "public main { return \"inner\" }\n"),
+            ("main.leash", "main { return \"outer\" }\n"),
+            ("m/x.leash", "public main { return \"inner\" }\n"),
         ],
     ))
     .unwrap_or_else(|e| panic!("{}", e.join("\n")));
@@ -11292,15 +11292,15 @@ fn from_outside_only_what_is_public_starts() {
     let dir = scratch("outside-start");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(format!("{dir}/jobs")).unwrap();
-    std::fs::write(format!("{dir}/main.spina"), "main { say \"root\" }\n").unwrap();
+    std::fs::write(format!("{dir}/main.leash"), "main { say \"root\" }\n").unwrap();
     std::fs::write(
-        format!("{dir}/jobs/clean.spina"),
+        format!("{dir}/jobs/clean.leash"),
         "workflow hidden -> Text { return \"h\" }\npublic workflow shown -> Text { return \"s\" }\n",
     )
     .unwrap();
     let start = |w: Option<&str>| {
-        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_spina"));
-        c.current_dir(&dir).args(["run", "main.spina"]);
+        let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_leash"));
+        c.current_dir(&dir).args(["run", "main.leash"]);
         if let Some(w) = w {
             c.args(["--workflow", w]);
         }
@@ -11333,9 +11333,9 @@ fn a_local_name_hides_nothing_outside_its_own_block() {
             std::fs::write(p, text).unwrap();
         }
         let has_test = files.iter().any(|(_, t)| t.contains("test \""));
-        let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+        let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
             .current_dir(&dir)
-            .args([if has_test { "test" } else { "check" }, "main.spina"])
+            .args([if has_test { "test" } else { "check" }, "main.leash"])
             .output()
             .unwrap();
         let text =
@@ -11347,7 +11347,7 @@ fn a_local_name_hides_nothing_outside_its_own_block() {
         "a_field_does_not_hide_a_workflow",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"type Report { summary: Text }
 workflow summary(t: Text) -> Text {
   agent: a
@@ -11364,7 +11364,7 @@ public workflow go(name: Text) -> Text {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 workflow summary(t: Text) -> Text {
@@ -11392,7 +11392,7 @@ test "which summary" {
         "a_result_does_not_hide_what_it_runs",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"workflow draft(t: Text) -> Text {
   agent: a
   on fail { notify owner "x"  abort }
@@ -11408,7 +11408,7 @@ public workflow go(name: Text) -> Text {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 main {
@@ -11431,7 +11431,7 @@ test "t" {
         "an_input_named_like_a_private_tool",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 main(page: Text = "home") {
@@ -11443,7 +11443,7 @@ main(page: Text = "home") {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11457,7 +11457,7 @@ main(page: Text = "home") {
         "a_module_type_after_a_tool_arrow",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"type Page { title: Text }
 api web {
   url: "https://example.com"
@@ -11466,7 +11466,7 @@ api web {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"main { return "a" }
 "#,
             ),
@@ -11478,7 +11478,7 @@ api web {
         "a_private_tool_checked_from_outside",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 task t(u: Text) -> note: Text {
@@ -11495,7 +11495,7 @@ main {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11512,7 +11512,7 @@ main {
         "a_rules_inputs_stay_with_it",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule short(t: Text) = t.len < 100
 rule named(short: Text) = short.len > 0
 public workflow go(n: Text) -> Text {
@@ -11523,7 +11523,7 @@ public workflow go(n: Text) -> Text {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 rule short(t: Text) = t.len < 2
 main {
@@ -11547,7 +11547,7 @@ test "t" {
         "an_input_named_team",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule n(t: Int) = t > 1000
 rule ok(n: Int, team: Int) = n > 100
 public workflow go(v: Int) -> Int {
@@ -11558,7 +11558,7 @@ public workflow go(v: Int) -> Int {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Int {
   on fail { notify owner "x"  abort }
@@ -11580,7 +11580,7 @@ test "t" {
         "a_private_tool_checked_in_a_string",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 task t(u: Text) -> note: Text {
@@ -11597,7 +11597,7 @@ main {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11619,7 +11619,7 @@ test "t" {
         "a_test_stubs_a_private_tool",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Text {
   on fail { notify owner "x"  abort }
@@ -11635,7 +11635,7 @@ test "t" {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11656,7 +11656,7 @@ public workflow go(u: Text) -> Text {
         "a_goal_that_says_check_page",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 task t(u: Text) -> note: Text {
@@ -11678,7 +11678,7 @@ test "t" {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11693,7 +11693,7 @@ test "t" {
         "a_check_after_a_comment_in_a_string",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 task t(u: Text) -> note: Text {
@@ -11717,7 +11717,7 @@ test "t" {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11733,7 +11733,7 @@ test "t" {
         "a_rule_body_naming_team",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule crew(x: Int) = x > 0
 rule ok(n: Int, crew: Int) = n > crew
 public workflow go(v: Int) -> Int {
@@ -11744,7 +11744,7 @@ public workflow go(v: Int) -> Int {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Int {
   on fail { notify owner "x"  abort }
@@ -11768,7 +11768,7 @@ test "t" {
             "a_brace_in_a_comment",
             &[
                 (
-                    "main.spina",
+                    "main.leash",
                     r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 task t(u: Text) -> note: Text {
@@ -11791,7 +11791,7 @@ test "t" {
 "#,
                 ),
                 (
-                    "secret/t.spina",
+                    "secret/t.leash",
                     r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11804,7 +11804,7 @@ test "t" {
             "an_escaped_brace",
             &[
                 (
-                    "main.spina",
+                    "main.leash",
                     r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 task t(u: Text) -> note: Text {
@@ -11828,7 +11828,7 @@ test "t" {
 "#,
                 ),
                 (
-                    "secret/t.spina",
+                    "secret/t.leash",
                     r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11846,7 +11846,7 @@ test "t" {
         "two_rules_on_one_line",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule lim(v: Int) = v > 10
 rule big(lim: Int) = lim > 5  rule chk(n: Int) = lim(n)
 public workflow go(v: Int) -> Int {
@@ -11857,7 +11857,7 @@ public workflow go(v: Int) -> Int {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Int {
   on fail { notify owner "x"  abort }
@@ -11878,7 +11878,7 @@ test "t" {
         "two_rules_and_a_top_rule",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule lim(v: Int) = v > 10
 rule big(lim: Int) = lim > 5  rule chk(n: Int) = lim(n)
 public workflow go(v: Int) -> Int {
@@ -11889,7 +11889,7 @@ public workflow go(v: Int) -> Int {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"rule lim(v: Int) = v > 1000
 use roles { owner }
 main() -> Int {
@@ -11911,7 +11911,7 @@ test "t" {
         "a_rule_over_two_lines",
         &[
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule crew(x: Int) = x > 0
 rule ok(n: Int, team: Int, crew: Int) = n > 0 &&
   team > crew
@@ -11923,7 +11923,7 @@ public workflow go(v: Int) -> Int {
 "#,
             ),
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Int {
   on fail { notify owner "x"  abort }
@@ -11944,7 +11944,7 @@ test "t" {
         "a_private_tool_called_from_outside",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"agent a { provider: anthropic  model: "m"  key: K }
 use roles { owner }
 main {
@@ -11957,7 +11957,7 @@ main {
 "#,
             ),
             (
-                "secret/t.spina",
+                "secret/t.leash",
                 r#"api web {
   url: "https://example.com"
   tool page(slug: Text) -> Text  get "/p/{slug}"  "A page."
@@ -11972,7 +11972,7 @@ main {
         "a_string_reads_its_own_input",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Text {
   on fail { notify owner "x"  abort }
@@ -11987,7 +11987,7 @@ test "t" {
 "#,
             ),
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule u(v: Int) = v > 10
 public workflow go(u: Text) -> Text {
   on fail { notify owner "x"  abort }
@@ -12002,7 +12002,7 @@ public workflow go(u: Text) -> Text {
         "a_local_does_not_hide_a_rule_call",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"rule lim(v: Int) = v > 1000
 use roles { owner }
 main() -> Int {
@@ -12018,7 +12018,7 @@ test "t" {
 "#,
             ),
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule lim(v: Int) = v > 10
 public workflow go(v: Int) -> Int {
   on fail { notify owner "x"  abort }
@@ -12035,7 +12035,7 @@ public workflow go(v: Int) -> Int {
         "a_string_after_a_task_with_inputs",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Text {
   on fail { notify owner "x"  abort }
@@ -12050,7 +12050,7 @@ test "t" {
 "#,
             ),
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule u(v: Int) = v > 10
 task helper(a: Text, b: Text) -> note: Text {
   goal: "write {a} and {b}"
@@ -12069,7 +12069,7 @@ public workflow go(u: Text) -> Text {
         "a_tasks_own_goal_reads_its_input",
         &[
             (
-                "main.spina",
+                "main.leash",
                 r#"use roles { owner }
 main() -> Text {
   on fail { notify owner "x"  abort }
@@ -12084,7 +12084,7 @@ test "t" {
 "#,
             ),
             (
-                "m/x.spina",
+                "m/x.leash",
                 r#"rule zz(v: Int) = v > 10
 task helper(a: Text) -> note: Text {
   goal: "write {a}"
@@ -12824,12 +12824,12 @@ workflow main() -> Text {{
 #[test]
 fn numbers_in_a_text_are_read_as_their_values() {
     assert_eq!(
-        spina::expr::numbers_in("EUR 21,280.00 on 2027-02-09, at €11.80 (5%)."),
+        leash::expr::numbers_in("EUR 21,280.00 on 2027-02-09, at €11.80 (5%)."),
         vec!["21280", "2027", "2", "9", "11.8", "5"]
     );
     // one number written two ways is the same number
     assert_eq!(
-        spina::expr::numbers_in("24,200.00 or 24200.0, 0.50 or .5, 007"),
+        leash::expr::numbers_in("24,200.00 or 24200.0, 0.50 or .5, 007"),
         vec!["24200", "24200", "0.5", "5", "7"]
     );
 }
@@ -12920,7 +12920,7 @@ workflow main() -> Text {{
     let journal = scratch("streamed.jsonl");
     let r = Engine::live(&p)
         .journal(&journal)
-        .stream(std::sync::Arc::new(move |p: &spina::host::Piece| {
+        .stream(std::sync::Arc::new(move |p: &leash::host::Piece| {
             keep.lock()
                 .unwrap()
                 .push((p.task.clone(), p.kind, p.text.clone()));
@@ -12987,7 +12987,7 @@ workflow main() -> Text {{
     let keep = tools.clone();
     let r = Engine::live(&p)
         .journal(&scratch("streamed-openai.jsonl"))
-        .stream(std::sync::Arc::new(move |p: &spina::host::Piece| {
+        .stream(std::sync::Arc::new(move |p: &leash::host::Piece| {
             if p.kind == "tool" {
                 keep.lock().unwrap().push(p.text.clone());
             }
@@ -13040,7 +13040,7 @@ workflow main() -> Text {{
     let before = std::fs::read_to_string(&journal).unwrap();
 
     // Its history names the two steps that ended.
-    let points = spina::travel::history(&journal).unwrap();
+    let points = leash::travel::history(&journal).unwrap();
     let first = points
         .iter()
         .find(|p| p.kind == "task.done" && p.path.ends_with("first"))
@@ -13050,7 +13050,7 @@ workflow main() -> Text {{
 
     // A result of the wrong type is refused, and nothing is written.
     let forked = scratch("travel-fork.jsonl");
-    let bad = spina::travel::fork(
+    let bad = leash::travel::fork(
         &p.file,
         &journal,
         &forked,
@@ -13062,7 +13062,7 @@ workflow main() -> Text {{
     assert!(!std::path::Path::new(&forked).exists());
 
     // With `first` changed, the fork plays `second` again, and only it.
-    let f = spina::travel::fork(
+    let f = leash::travel::fork(
         &p.file,
         &journal,
         &forked,
@@ -13088,7 +13088,7 @@ workflow main() -> Text {{
 
     // Gone back to the point after `first` ended, as it was: `second` is asked again.
     let again = scratch("travel-at.jsonl");
-    spina::travel::fork(&p.file, &journal, &again, Some(first.n), None, "owner").unwrap();
+    leash::travel::fork(&p.file, &journal, &again, Some(first.n), None, "owner").unwrap();
     let r = Engine::live(&p)
         .journal(&again)
         .run(None, &json!({}), &json!({}), "owner")
@@ -13102,12 +13102,12 @@ workflow main() -> Text {{
     // The run it came from is as it was, and a fork is never written over.
     assert_eq!(std::fs::read_to_string(&journal).unwrap(), before);
     assert!(
-        spina::travel::fork(&p.file, &journal, &again, Some(1), None, "owner")
+        leash::travel::fork(&p.file, &journal, &again, Some(1), None, "owner")
             .unwrap_err()
             .contains("already exists")
     );
     // The forks say where they come from.
-    assert!(spina::travel::history(&again)
+    assert!(leash::travel::history(&again)
         .unwrap()
         .iter()
         .any(|p| p.kind == "run.forked"));
@@ -13269,7 +13269,7 @@ workflow main(d: Doc) -> Text {
 "#,
     );
     let wf = p.file.workflows.iter().find(|w| w.name == "main").unwrap();
-    let doc = spina::expr::schema(&wf.params[0].ty, &p.file);
+    let doc = leash::expr::schema(&wf.params[0].ty, &p.file);
     let said = |f: &str| doc["properties"][f]["description"].clone();
     assert_eq!(said("vendor"), "the supplier's name as printed at the top");
     assert_eq!(said("total"), "the total, as written with its currency");
@@ -13301,7 +13301,7 @@ test "own first" {
 
 #[test]
 fn files_are_read_where_they_are_needed_pdf_and_word_included() {
-    let p = Program::load("tests/files/main.spina").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let p = Program::load("tests/files/main.leash").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = p.test();
     assert!(!reports.is_empty());
     for r in reports {
@@ -13309,7 +13309,7 @@ fn files_are_read_where_they_are_needed_pdf_and_word_included() {
     }
     // The model's own tool reads them the same way.
     let root = std::path::Path::new("tests/files");
-    let pdf = spina::files::call(
+    let pdf = leash::files::call(
         "read_file",
         &json!({"path": "data/invoice.pdf"}),
         Some(root),
@@ -13534,13 +13534,13 @@ eval "on the small one" {{
 "#
     );
     let p = accepted(&src);
-    let dir = std::env::temp_dir().join(format!("spina-eval-agent-{}", std::process::id()));
-    let opts = spina::evaluate::Options {
+    let dir = std::env::temp_dir().join(format!("leash-eval-agent-{}", std::process::id()));
+    let opts = leash::evaluate::Options {
         dir: Some(dir.clone()),
         parallel: 1,
         ..Default::default()
     };
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
     assert_eq!(r["done"], 1, "{r}");
     assert_eq!(r["scores"][0]["held"], 1, "{r}");
     assert!(big_seen.lock().unwrap().is_empty());
@@ -13593,14 +13593,14 @@ fn a_server_that_ignores_the_shape_and_leaves_the_thinking_in_is_still_read() {
     assert_eq!(seen[1]["response_format"]["type"], "json_schema");
     assert_eq!(seen[0]["chat_template_kwargs"]["enable_thinking"], true);
     // Thinking cut off before its end is left as it is.
-    assert_eq!(spina::live::answer_of("<think>no end"), "<think>no end");
+    assert_eq!(leash::live::answer_of("<think>no end"), "<think>no end");
     assert_eq!(
-        spina::live::answer_of("plain {\"a\": 1}"),
+        leash::live::answer_of("plain {\"a\": 1}"),
         "plain {\"a\": 1}"
     );
     // Qwen3's template may open the thinking itself: only its end is said.
     assert_eq!(
-        spina::live::answer_of("hm {x}\n</think>\n{\"a\": 1}"),
+        leash::live::answer_of("hm {x}\n</think>\n{\"a\": 1}"),
         "{\"a\": 1}"
     );
 }
@@ -13773,13 +13773,13 @@ eval "labels" {{
 "#
     );
     let p = accepted(&src);
-    let dir = std::env::temp_dir().join(format!("spina-eval-{}", std::process::id()));
-    let opts = spina::evaluate::Options {
+    let dir = std::env::temp_dir().join(format!("leash-eval-{}", std::process::id()));
+    let opts = leash::evaluate::Options {
         dir: Some(dir.clone()),
         parallel: 1,
         ..Default::default()
     };
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
     assert_eq!(r["runs"], 4, "{r}");
     assert_eq!(r["done"], 4, "{r}");
     assert_eq!(r["scores"][0]["held"], 3, "{r}");
@@ -13797,7 +13797,7 @@ eval "labels" {{
         (json!(1), json!(2))
     );
     assert_eq!(missed["missed"][0]["score"], "label");
-    let text = spina::evaluate::text(&r);
+    let text = leash::evaluate::text(&r);
     assert!(
         text.contains("label") && text.contains("3/4") && text.contains("NOT MET"),
         "{text}"

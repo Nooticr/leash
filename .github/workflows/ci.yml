@@ -55,21 +55,21 @@ jobs:
       - run: cargo build --release
       - name: What this machine has
         shell: bash
-        run: ./target/release/spina doctor examples/studio
+        run: ./target/release/leash doctor examples/studio
       - name: Build the servers, fetch the models
         shell: bash
-        run: ./target/release/spina prepare examples/studio
+        run: ./target/release/leash prepare examples/studio
       - name: A text model answers
         shell: bash
-        run: ./target/release/spina run examples/start
+        run: ./target/release/leash run examples/start
       - name: A memo is heard, answered, read aloud and drawn
         shell: bash
-        run: ./target/release/spina run examples/studio
+        run: ./target/release/leash run examples/studio
       - name: The build logs
         if: always()
         shell: bash
         run: |
-          for f in ~/.cache/spina/servers/*.log ~/.cache/spina/servers/bin/*.txt; do
+          for f in ~/.cache/leash/servers/*.log ~/.cache/leash/servers/bin/*.txt; do
             [ -f "$f" ] && { echo "==== $f"; tail -n 60 "$f"; }
           done
           true

@@ -1,5 +1,5 @@
 """What the Python and LangGraph versions share: the model calls with their
-prompts and checks (the same words as compare/complex/spina/main.spina),
+prompts and checks (the same words as compare/complex/leash/main.leash),
 the asking itself, and the steps that are computed. Only the orchestration
 differs between the two: python/main.py and langgraph/main.py.
 """
@@ -128,7 +128,7 @@ def eur(c: int) -> str:
 
 
 def numbers(text: str) -> list[str]:
-    """The numbers a text writes, each as it writes it (as the Spina version's `numbers`)."""
+    """The numbers a text writes, each as it writes it (as the Leash version's `numbers`)."""
     t = f"{text} "
     for a in ["%", "\n", "(", ")", "€", "$", "£", "-", ". ", ", ", "; ", ": "]:
         t = t.replace(a, " ")
@@ -235,7 +235,7 @@ def risks(p: dict, quantity: int, store=None) -> dict:
 
 def recommend(c: dict, note: str, draft: int, rnd: int, earlier: list, store=None) -> str:
     asked = "" if not note else f"The purchasing manager sent the last recommendation back with this note, which this one must answer: {note}\n"
-    # As the Spina engine words a round of `repeat up to 3 until review.pass`.
+    # As the Leash engine words a round of `repeat up to 3 until review.pass`.
     rounds = ("What you hand in is then measured (`review`), and this step is repeated until this holds: review.pass. "
               f"This is round {rnd} of 3.")
     if earlier:

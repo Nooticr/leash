@@ -1,7 +1,7 @@
 """Plays the brief of examples/brief for real, whole or killed on the way.
 
-    python3 compare/harness/brief.py <spina binary> plain  10 out.jsonl
-    python3 compare/harness/brief.py <spina binary> killed 10 out.jsonl
+    python3 compare/harness/brief.py <leash binary> plain  10 out.jsonl
+    python3 compare/harness/brief.py <leash binary> killed 10 out.jsonl
 
 `plain`: the run is played to its end. `killed`: its process is killed
 (SIGKILL) once a number of tasks are done, a number that changes from one
@@ -41,8 +41,8 @@ def events(journal: str) -> list[dict]:
     return out
 
 
-def line(spina: str, journal: str) -> list[str]:
-    return [spina, "run", BRIEF, "topic=the third quarter", "notes=@" + NOTES, "--journal", journal, "--quiet", "yes"]
+def line(leash: str, journal: str) -> list[str]:
+    return [leash, "run", BRIEF, "topic=the third quarter", "notes=@" + NOTES, "--journal", journal, "--quiet", "yes"]
 
 
 def marks(result: str) -> dict:
@@ -75,17 +75,17 @@ def told(evs: list[dict], begin: float) -> dict:
     return out
 
 
-def plain(spina: str) -> dict:
+def plain(leash: str) -> dict:
     journal = tempfile.mktemp(suffix=".jsonl")
     begin = time.time()
-    subprocess.run(line(spina, journal), capture_output=True, text=True, timeout=1800)
+    subprocess.run(line(leash, journal), capture_output=True, text=True, timeout=1800)
     return told(events(journal), begin)
 
 
-def killed(spina: str, after: int) -> dict:
+def killed(leash: str, after: int) -> dict:
     journal = tempfile.mktemp(suffix=".jsonl")
     begin = time.time()
-    p = subprocess.Popen(line(spina, journal), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(line(leash, journal), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     while p.poll() is None:
         if sum(1 for e in events(journal) if e["kind"] == "task.done") >= after:
             p.send_signal(signal.SIGKILL)
@@ -95,7 +95,7 @@ def killed(spina: str, after: int) -> dict:
     before = events(journal)
     done_before = {e["addr"] for e in before if e["kind"] == "task.done"}
     ended_before = any(e["kind"] == "run.done" for e in before)
-    subprocess.run(line(spina, journal), capture_output=True, text=True, timeout=1800)
+    subprocess.run(line(leash, journal), capture_output=True, text=True, timeout=1800)
     evs = events(journal)
     later = evs[len(before):]
     out = told(evs, begin)
@@ -106,15 +106,15 @@ def killed(spina: str, after: int) -> dict:
         # A task done before the kill that was started again after it.
         asked_again=sorted({e["addr"] for e in later if e["kind"] == "task.started"} & done_before),
     )
-    audit = subprocess.run([spina, "audit", BRIEF, journal], capture_output=True, text=True)
+    audit = subprocess.run([leash, "audit", BRIEF, journal], capture_output=True, text=True)
     out["audit"] = (audit.stdout.strip().split("\n") or [""])[-1]
     return out
 
 
 if __name__ == "__main__":
-    spina, mode, n, path = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+    leash, mode, n, path = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
     for i in range(n):
-        r = plain(spina) if mode == "plain" else killed(spina, 1 + i % 6)
+        r = plain(leash) if mode == "plain" else killed(leash, 1 + i % 6)
         r.update(mode=mode, run=i + 1)
         with open(path, "a") as f:
             f.write(json.dumps(r) + "\n")

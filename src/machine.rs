@@ -1,4 +1,4 @@
-//! The programs of the machine Spina runs on, as tools: `tools cli { allow:
+//! The programs of the machine Leash runs on, as tools: `tools cli { allow:
 //! [grep, ls, git] }`.
 //!
 //! Each program listed is a tool that takes a list of arguments and answers
@@ -113,7 +113,7 @@ fn capped(mut from: impl Read) -> (Vec<u8>, bool) {
 fn stop_marked(mark: &str) {
     #[cfg(target_os = "linux")]
     {
-        let wanted = format!("SPINA_CALL={mark}");
+        let wanted = format!("LEASH_CALL={mark}");
         let me = std::process::id();
         // A process can start another while the first is being stopped:
         // look again until none is left, a few times at most.
@@ -191,7 +191,7 @@ pub fn run(
             cmd.env(name, v);
         }
     }
-    cmd.env("SPINA_CALL_KEY", key);
+    cmd.env("LEASH_CALL_KEY", key);
     // This call's own mark, unique to it, which whatever it starts inherits.
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mark = format!(
@@ -199,7 +199,7 @@ pub fn run(
         std::process::id(),
         CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
-    cmd.env("SPINA_CALL", &mark);
+    cmd.env("LEASH_CALL", &mark);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("`{program}` could not be started: {e}"))?;

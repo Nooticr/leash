@@ -1,4 +1,4 @@
-//! A program as a container. `spina docker <program>` writes, beside the
+//! A program as a container. `leash docker <program>` writes, beside the
 //! program, what Docker needs to build an image of it and run it: the image
 //! holds the engine and the program, is not built if the compiler refuses the
 //! program or one of its tests fails, and serves the program's workflows.
@@ -7,7 +7,7 @@
 
 use crate::Program;
 
-/// What `spina docker` writes, and what whoever runs it should know.
+/// What `leash docker` writes, and what whoever runs it should know.
 pub struct Container {
     /// Each file, by its name in the program's directory.
     pub files: Vec<(&'static str, String)>,
@@ -81,7 +81,7 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         }
         if e.cli {
             notes.push(format!(
-                "`tools {}` runs programs of the machine ({}): the image holds the engine and nothing else, so add them to the Dockerfile, as root (`USER root`, `RUN apt-get update && apt-get install -y ...`, then `USER spina`).",
+                "`tools {}` runs programs of the machine ({}): the image holds the engine and nothing else, so add them to the Dockerfile, as root (`USER root`, `RUN apt-get update && apt-get install -y ...`, then `USER leash`).",
                 e.name,
                 e.names.join(", ")
             ));
@@ -145,9 +145,9 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
                 .to_string(),
         );
     }
-    if std::env::var("SPINA_TOKEN").map_or(true, |t| t.is_empty()) {
+    if std::env::var("LEASH_TOKEN").map_or(true, |t| t.is_empty()) {
         notes.push(
-            "the server listens beyond the container: set SPINA_TOKEN where it runs, so that every call must carry it."
+            "the server listens beyond the container: set LEASH_TOKEN where it runs, so that every call must carry it."
                 .to_string(),
         );
     }
@@ -167,13 +167,13 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
     let models_env = if local.is_empty() {
         ""
     } else {
-        "\n# Models fetched from the hub are kept outside the image too.\nENV SPINA_MODELS=/models\nVOLUME /models\n"
+        "\n# Models fetched from the hub are kept outside the image too.\nENV LEASH_MODELS=/models\nVOLUME /models\n"
     };
     let servers_env = if builds.is_empty() {
         String::new()
     } else {
         format!(
-            "\n# The engine builds the server of its models ({}) at the first run, on the\n# machine that runs it, and keeps it with the models: the image holds what\n# that build needs.\nUSER root\nRUN apt-get update \\\n    && apt-get install -y --no-install-recommends git cmake make g++ \\\n    && rm -rf /var/lib/apt/lists/*\nUSER spina\nENV SPINA_SERVERS=/models/servers\n",
+            "\n# The engine builds the server of its models ({}) at the first run, on the\n# machine that runs it, and keeps it with the models: the image holds what\n# that build needs.\nUSER root\nRUN apt-get update \\\n    && apt-get install -y --no-install-recommends git cmake make g++ \\\n    && rm -rf /var/lib/apt/lists/*\nUSER leash\nENV LEASH_SERVERS=/models/servers\n",
             builds.join(", ")
         )
     };
@@ -187,30 +187,30 @@ pub fn container(program: &Program, name: &str, port: u16) -> Container {
         )
     });
     let out_env = if makes {
-        "\n# What its models say aloud and draw is kept outside the image too.\nENV SPINA_OUT=/out\nVOLUME /out\n"
+        "\n# What its models say aloud and draw is kept outside the image too.\nENV LEASH_OUT=/out\nVOLUME /out\n"
     } else {
         ""
     };
 
     let dockerfile = format!(
-        r#"# Written by `spina docker`. An image of this program, on the engine's.
+        r#"# Written by `leash docker`. An image of this program, on the engine's.
 #
 #   docker build -t {name} .
-#   docker run --init -p {port}:{port} -v {name}-runs:/runs -e SPINA_TOKEN{passed} {name}
+#   docker run --init -p {port}:{port} -v {name}-runs:/runs -e LEASH_TOKEN{passed} {name}
 #
 # or, with compose.yaml beside this file:   docker compose up --build
 #
-# The engine's image is built once, from Spina's repository:
-#   docker build -t spina <the spina repository>
-ARG SPINA_IMAGE=spina
-FROM ${{SPINA_IMAGE}}
+# The engine's image is built once, from Leash's repository:
+#   docker build -t leash <the leash repository>
+ARG LEASH_IMAGE=leash
+FROM ${{LEASH_IMAGE}}
 
 WORKDIR /app
 COPY . /app
 
 # The image is not built if the compiler refuses the program or one of its
 # tests fails. Tests play with no model, no key and no network.
-RUN spina check /app && spina test /app
+RUN leash check /app && leash test /app
 
 # Runs live outside the image: a container that replaces another picks up
 # the runs it was playing, and the questions people have yet to answer.
@@ -221,14 +221,14 @@ VOLUME /runs
 # image. `.env` stays out of it (see .dockerignore).
 {listed}
 EXPOSE {port}
-ENTRYPOINT ["spina"]
+ENTRYPOINT ["leash"]
 # Serves the program's workflows. One run and no server:
 #   docker run --rm{passed} {name} run /app name=value
 CMD ["serve", "/app", "--host", "0.0.0.0", "--port", "{port}", "--runs", "/runs"]
 "#
     );
 
-    let ignore = "# Written by `spina docker`: what stays out of the image.
+    let ignore = "# Written by `leash docker`: what stays out of the image.
 # Keys and addresses are given to the container, not built into it.
 .env
 .env.*
@@ -247,7 +247,7 @@ compose.yaml
 "
     .to_string();
 
-    let mut environment = String::from("      - SPINA_TOKEN\n");
+    let mut environment = String::from("      - LEASH_TOKEN\n");
     for (var, who) in &variables {
         environment.push_str(&format!("      - {var:<24} # {who}\n"));
     }
@@ -262,16 +262,16 @@ compose.yaml
         ("", "")
     };
     let compose = format!(
-        r#"# Written by `spina docker`.   docker compose up --build
+        r#"# Written by `leash docker`.   docker compose up --build
 #
-# The engine's image is built once, from Spina's repository:
-#   docker build -t spina <the spina repository>
+# The engine's image is built once, from Leash's repository:
+#   docker build -t leash <the leash repository>
 services:
   {name}:
     build:
       context: .
       args:
-        SPINA_IMAGE: ${{SPINA_IMAGE:-spina}}
+        LEASH_IMAGE: ${{LEASH_IMAGE:-leash}}
     image: {name}
     # The same name each time: a run is held by the machine that plays it,
     # and a container that replaces another then takes its runs over at once.

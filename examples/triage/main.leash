@@ -1,0 +1,140 @@
+// A support desk that sorts what comes in. It shows what Leash borrows from
+// Rust: `enum` for a value that is one of several shapes, `fn` for a value
+// worked out from others, `match` and `if` that give a value, and `?` for
+// what may not be there.
+//
+//   leash test examples/triage
+//   leash eval examples/triage            how often the desk sorts right, on real models
+//   leash run  examples/triage subject="Charged twice" body="Two charges on my card for May"
+
+use roles { owner, support }
+
+agent desk {
+  provider: anthropic
+  model: "claude-haiku-5-5"
+  key: ANTHROPIC_API_KEY
+  price { input: "0.10" output: "0.50" currency: USD }
+  on fail {
+    retry 2
+    notify owner "The desk could not sort a message"
+    abort
+  }
+}
+
+type Kind = "billing" | "bug" | "question"
+
+// What the desk decides for a message: one of three shapes, and each
+// carries only what it needs.
+enum Verdict {
+  Answer(reply: Text)
+  Refund(amount: Int, order: Text?)
+  Escalate(to: Text, why: Text)
+}
+
+type Sorted { kind: Kind, verdict: Verdict, customer: Text? }
+
+// A refund above this many euros is a person's to grant.
+fn ceiling() -> Int = 50
+
+// How long each kind may wait, in hours.
+fn hours(kind: Kind, urgent: Bool = false) -> Int {
+  let usual = match kind {
+    "billing" => 4
+    "bug" => 8
+    "question" => 24
+  }
+  if urgent { usual / 2 } else { usual }
+}
+
+// One line for the record, whatever the shape.
+fn line(v: Verdict) -> Text {
+  match v {
+    Answer(reply) => "answered in {reply.words} words"
+    Refund(amount, order: none) => "refund of {amount} EUR"
+    Refund(amount, order) => "refund of {amount} EUR on order {order ?? "?"}"
+    Escalate(to, why) => "sent to {to}: {why}"
+  }
+}
+
+fn needs_a_person(v: Verdict) -> Bool {
+  match v {
+    Refund(amount, _) if amount > ceiling() => true
+    Escalate(_, _) => true
+    _ => false
+  }
+}
+
+main(subject: Text, body: Text, urgent: Bool = false) -> Text {
+  agent: desk
+  access { run: [owner, support]  decide: [owner] }
+
+  task sort -> sorted: Sorted {
+    goal: "Sort this message to the support desk and decide what to do with it.\nSubject: {subject}\n{body}"
+    ensure sorted.verdict.is.exists else "it decides something"
+  }
+
+  let within = hours(sorted.kind, urgent: urgent)
+  let who = sorted.customer ?? "the customer"
+
+  outcome = match sorted.verdict {
+    Answer(reply) => {
+      yield "replied to {who}: {reply}"
+    }
+    Refund(amount, _) if needs_a_person(sorted.verdict) => {
+      ask owner -> go: Approval { label: "Grant this refund?"  show: amount }
+      yield "refund of {amount} EUR granted to {who}"
+    }
+    Refund(amount, _) => {
+      yield "refund of {amount} EUR sent to {who}"
+    }
+    Escalate(to, why) => {
+      say "For {to}: {why}"
+      yield "handed to {to}"
+    }
+  }
+
+  ensure outcome.exists
+  return "{sorted.kind}, within {within}h: {outcome} ({line(sorted.verdict)})"
+}
+
+test "a question is answered" {
+  run main(subject: "Opening hours", body: "When are you open?") as support
+  task sort returns { kind: "question", verdict: { is: "Answer", reply: "Nine to five, every weekday" }, customer: "Ana" }
+  expect done
+  expect result == "question, within 24h: replied to Ana: Nine to five, every weekday (answered in 5 words)"
+}
+
+test "a small refund goes out by itself" {
+  run main(subject: "Charged twice", body: "Two charges for May", urgent: true) as support
+  task sort returns { kind: "billing", verdict: Refund(20, order: "A-17") }
+  expect done
+  expect result == "billing, within 2h: refund of 20 EUR sent to the customer (refund of 20 EUR on order A-17)"
+}
+
+test "a large refund waits for the owner" {
+  run main(subject: "Charged twice", body: "Two charges for the year") as support
+  task sort returns { kind: "billing", verdict: { is: "Refund", amount: 400 } }
+  answer go with approve
+  expect done
+  expect result == "billing, within 4h: refund of 400 EUR granted to the customer (refund of 400 EUR)"
+}
+
+test "a shape the desk does not have is refused, and the task tried again" {
+  run main(subject: "Crash", body: "It crashes on start") as support
+  task sort returns { kind: "bug", verdict: { is: "Ignore" } }
+    then returns { kind: "bug", verdict: Escalate(to: "engineering", why: "crash on start") }
+  expect done
+  expect event task.attempt_failed in sort
+  expect result == "bug, within 8h: handed to engineering (sent to engineering: crash on start)"
+}
+
+// How often the desk gets it right, played on the model itself: each
+// message of evals/messages.json, three times. `leash eval examples/triage`
+eval "the desk sorts each message right" {
+  cases from "evals/messages.json"
+  run main(subject: case.subject, body: case.body) as support
+  times 3
+  answer go with approve
+  score "kind": result.starts_with(case.kind) at least 90%
+  score "a refund only when one is asked": result.contains("refund") == case.refund
+}

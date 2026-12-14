@@ -1,15 +1,15 @@
-# The Customer Care Agent, in Spina
+# The Customer Care Agent, in Leash
 
 A trial: one of Nooticr's employees, the **Customer Care Agent**
 (`nooticr-server`, `crates/server/src/employees/templates/customer-care-agent`,
-release 7.6.2), written as a Spina program and played on Claude Haiku 5.5
+release 7.6.2), written as a Leash program and played on Claude Haiku 5.5
 against a stand-in for the Nooticr backend.
 
 ```
 python3 service.py &                                        # the stand-in backend, port 18901
-CARE_URL=http://127.0.0.1:18901 spina run . --journal run.jsonl   # the morning review
-spina test .                                                # three cases, no model, no backend
-spina eval . --parallel 4                                   # each email, against what should happen
+CARE_URL=http://127.0.0.1:18901 leash run . --journal run.jsonl   # the morning review
+leash test .                                                # three cases, no model, no backend
+leash eval . --parallel 4                                   # each email, against what should happen
 ```
 
 ## What was reproduced
@@ -58,7 +58,7 @@ from another address. What should happen to each is in
 
 Played on Claude Haiku 5.5 (`thinking: off`), December 2026.
 
-**The eval** (`spina eval . --parallel 4`): each of the fourteen emails alone,
+**The eval** (`leash eval . --parallel 4`): each of the fourteen emails alone,
 three times, 42 runs, scored against `evals/threads.json`.
 
 | Score | Held |
@@ -131,7 +131,7 @@ last two to a person every time.
 
 ## What it took
 
-`main.spina` is 510 lines, a third of them the shapes of what the backend
+`main.leash` is 510 lines, a third of them the shapes of what the backend
 answers and the report. What the template says in prose to the model and
 the program now does, whatever the model writes:
 
@@ -150,12 +150,12 @@ the program now does, whatever the model writes:
 - the urgency of each escalation and the order of the report.
 
 What stays the model's: what an email is, what the written policy allows,
-the words of a reply and of a handoff note. `spina test` says which of those
+the words of a reply and of a handoff note. `leash test` says which of those
 words no check reads (the handoff note's lines could be the email given
 back, or an apology, and pass); only a model reading them (`ensure judge`)
 would close that.
 
-## What it found in Spina
+## What it found in Leash
 
 1. **A rejected `Approval` fails the whole run.** In a loop over a mailbox,
    one refund the owner turns down would stop every other email. The

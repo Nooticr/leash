@@ -1,4 +1,4 @@
-//! `spina eval`: a workflow played on the real models, once or more for each
+//! `leash eval`: a workflow played on the real models, once or more for each
 //! case, and scored. A test says the program does what it is written to do,
 //! with the agents written in; an eval measures how often the models get it
 //! right, and what that costs.
@@ -254,7 +254,7 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
                 }
             })
             .collect();
-        p.root.join(".spina").join("evals").join(slug)
+        p.root.join(".leash").join("evals").join(slug)
     });
     let jobs: Vec<(usize, u32)> = (0..times)
         .flat_map(|t| (0..cases.len()).map(move |c| (c, t)))

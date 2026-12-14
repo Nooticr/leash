@@ -1,0 +1,61 @@
+// The machine the engine runs on, from inside the language: its files,
+// through the engine's own tools; its programs, when one is allowed; and a
+// model fetched from the hub and served here.
+//
+//   leash test examples/machine
+//   leash run  examples/machine          # the engine builds llama.cpp's server if the machine has none
+
+agent here {
+  provider:  local
+  model:     hub::text::qwen_0_5b
+  max_turns: 4
+}
+
+use roles { owner }
+
+// Files: read, written, listed, found and searched, inside this directory.
+use tools { read_file, write_file, list_files, find_files, grep, file_exists }
+
+// A program of the machine, only if it is listed, run without a shell.
+tools cli { allow: [git] root: "." timeout: 20s }
+
+// A person's yes before any file is written: `policy { owner approves
+// leash.write_file }`. Left out here so that the test below stays short.
+
+workflow main() -> Text {
+  agent: here
+  on fail {
+    retry 2
+    notify owner "The notes were not written"
+    abort
+  }
+
+  // No model asked: the engine reads the files itself.
+  call find_files(pattern: "*.leash") -> programs: List<Text>
+  call grep(text: "TODO", path: ".") -> todos: Text
+
+  summary: Text = task summarise {
+    goal: "One sentence on what is left to do in these programs: {programs}. The TODO lines: {todos}"
+    ensure summary.words >= 4    else "a sentence, not a file name"
+    ensure summary.words <= 40   else "at most forty words"
+    ensure summary.lower != todos.lower   else "a sentence of your own, not the lines again"
+    // A sentence about these lines shares a word with them: computed, and
+    // enough to refuse an answer beside the point. (A model this small is
+    // no judge: `leash test --holes ask` showed it say yes to one.)
+    ensure summary.split(" ").any(w => w.len > 4 && todos.lower.contains(w.lower))   else "it names something the TODO lines name"
+  }
+
+  call write_file(path: "notes/summary.md", text: summary) -> saved: Text
+  ensure saved.exists
+  return summary
+}
+
+test "the files and the summary, with no model and no disk" {
+  run main() as owner
+  tool find_files returns ["main.leash"]
+  tool grep returns "main.leash:3: TODO write the README"
+  task summarise returns "Only the README is left to write."
+  tool write_file returns "wrote notes/summary.md (33 characters)"
+  expect done
+  expect result == "Only the README is left to write."
+}

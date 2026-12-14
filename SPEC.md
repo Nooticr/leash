@@ -1,6 +1,6 @@
-# Spina: specification v0.6
+# Leash: specification v0.6
 
-Spina is a language for describing the work of agents, written to be read and
+Leash is a language for describing the work of agents, written to be read and
 completed by people. A program says which agents work, what to do, in what
 order, with which tools, what "done" means, who is told when things go wrong
 and who is allowed to decide.
@@ -29,15 +29,15 @@ Three rules keep the language simple:
 ## 1. A program
 
 ```
-spina new hello        # a program to start from
+leash new hello        # a program to start from
 cd hello
-spina run              # plays its workflow `main`
-spina run name=Ana     # with an input
+leash run              # plays its workflow `main`
+leash run name=Ana     # with an input
 ```
 
-`spina new hello --agent anthropic` (or `--agent local`) writes a first agent
+`leash new hello --agent anthropic` (or `--agent local`) writes a first agent
 instead: one task, its checks, and a test that plays them with no model and
-no key. `spina test` passes at once; `spina run` says what is missing for a
+no key. `leash test` passes at once; `leash run` says what is missing for a
 real run (the variable that holds the key, and the `.env` to put it in) and
 the program comes with a `.gitignore` that keeps that file out of version
 control. `--agent local` needs no key: the engine fetches a small model the
@@ -67,7 +67,7 @@ Each `task "..."` is a call to the program's agent: tried again twice if it
 fails, put on record, and played by a test with no model. What it is held
 to, and how to hold it to more, is §4.
 
-`spina run [program] [workflow] [name=value …]` runs a program as any language
+`leash run [program] [workflow] [name=value …]` runs a program as any language
 does: with no program, the one in this directory; with no workflow, the one
 named `main` (or the first); inputs written `name=value`; as the first role
 that may run it, unless `--as` says who. `--quiet yes` prints only what the
@@ -81,7 +81,7 @@ workflow fails where nobody is watching (begun by a schedule, a `spawn`, a
 signal, the server), the role it was started as is told.
 
 `name=@file` gives the text of a file, for an input too long for a line:
-`spina run report=@notes/q3.md`. (A text that begins with `@` is written
+`leash run report=@notes/q3.md`. (A text that begins with `@` is written
 `name=@@...`.)
 
 An input given as `name=value` is read as what the workflow declares it to
@@ -98,14 +98,14 @@ Five steps need no agent:
 | `wait 30s` | nothing happens for that long; a run killed while it waits waits only what is left. Past an hour (up to 90 days) the run is parked until its moment (§6) |
 | `fail "reason"` | the workflow stops there, failed, for that reason |
 
-A program is a directory with an entry file, `main.spina`. Every `.spina` file
+A program is a directory with an entry file, `main.leash`. Every `.leash` file
 under that directory is part of it, imported or not; a folder that has a
-`main.spina` of its own is another program and is not read, nor are hidden
+`main.leash` of its own is another program and is not read, nor are hidden
 folders, `target` or `node_modules`.
 
 **Modules.** A file at the top of the directory shares the program's top
 namespace. A file in a folder is a module named by its path:
-`workflows/email.spina` is `workflows::email`, `tools/search/web.spina` is
+`workflows/email.leash` is `workflows::email`, `tools/search/web.leash` is
 `tools::search::web`. A name written in a module is looked for in that module,
 then in each folder above it, up to the top; anything else is reached by its
 path, `workflows::email::welcome_mail`, which is also looked for from the
@@ -168,17 +168,17 @@ main(name: Text = "Ana", company: Text = "Atelier Nord") {
   The compiler checks each place it is run. Without an agent and a policy of
   its own, it is not the first workflow of a run: not from the command line,
   a test or a `spawn`.
-- `main(inputs) -> Type { ... }` is `workflow main`, which `spina run` plays.
+- `main(inputs) -> Type { ... }` is `workflow main`, which `leash run` plays.
   Without `->` it hands back a `Text`; without inputs, `main { ... }`.
 
 An `import` still brings in a file by its path (a text file under a name, as
-below); a `.spina` file needs none.
+below); a `.leash` file needs none.
 
 ```
-// main.spina
-import "types.spina"
-import "outreach.spina"
-import "tests.spina"
+// main.leash
+import "types.leash"
+import "outreach.leash"
+import "tests.leash"
 import "prompts/writer.md" as writer_voice     // a text file, under a name
 
 agent writer { system: writer_voice … }
@@ -189,7 +189,7 @@ use roles { owner, admin, member }
 An import stays inside the program's directory, and nothing else may take the
 name of an imported text.
 
-`import "x.spina"` brings in declarations. `import "x.md" as name` brings in the
+`import "x.leash"` brings in declarations. `import "x.md" as name` brings in the
 text of a file under a name: a value like any other, read by `system: name` or
 inside a text by `{name}`. The file is taken as it is (its braces are not
 interpreted) and is part of the program: changing it changes the plan's
@@ -255,7 +255,7 @@ let plan = task """
 `note` `notes` `queue` `add` `defer` `close` `ready` `anyway` `limit`,
 `then`, `returns`, `label`, `system`...) and are names anywhere else.
 
-By convention `main.spina` holds what everyone shares (models, agents, roles)
+By convention `main.leash` holds what everyone shares (models, agents, roles)
 and each workflow, task or set of tools lives in a folder of its own. Starting a program without naming a
 workflow starts the one called `main`, otherwise the first that may be started from
 outside: one of the program's top, or a module's marked `public`. From the command line
@@ -303,7 +303,7 @@ Any agent plugs in through one of these doors:
 | `openai` | any endpoint that speaks that protocol (most models do) |
 | `http` | any agent behind a URL: it receives one turn as JSON and answers `{"text", "calls"}` |
 | `local` | a model fetched once and served on this machine (below) |
-| `remote` | a workflow another Spina server exposes: the whole task is handed to it (below) |
+| `remote` | a workflow another Leash server exposes: the whole task is handed to it (below) |
 
 A workflow names its agent (`agent: writer`), which holds for everything it
 contains; a task may name another (`by: researcher`).
@@ -607,14 +607,14 @@ agent small { provider: openai  url: MODEL_URL  model: "qwen2.5:1.5b" }
 ```
 
 The same program then runs against `127.0.0.1` on a laptop and against
-another host in a container, with nothing rewritten. `spina doctor` lists
+another host in a container, with nothing rewritten. `leash doctor` lists
 the variable; `run` and `serve` refuse to start without it. The same holds
 for the `url:` of `tools`, `api` and `handlers` (§3).
 
 ### A remote agent: a task handed to another program
 
 An agent need not be a model this engine speaks to. `provider: remote`
-names a workflow another Spina server exposes (§12): the task is handed to
+names a workflow another Leash server exposes (§12): the task is handed to
 it whole, done there with that program's own model, tools, checks and
 people, and what it answers comes back as the task's result.
 
@@ -665,7 +665,7 @@ out: Outreach = task reach {
 
 In every other way it is an agent: named in `agents:`, given to `by:`,
 handed to a workflow, kept in a list, escalated to, priced (`price:`).
-`spina doctor` lists its address and its key.
+`leash doctor` lists its address and its key.
 
 ### Local and small models
 
@@ -815,7 +815,7 @@ tool declares, of its type, and nothing else.
 
 A `url:` is the address, or the NAME of a variable of the machine that holds
 it (`url: CRM_URL`), for a server that is not at the same place on every
-machine: a container, a staging copy. It is listed by `spina doctor` and
+machine: a container, a staging copy. It is listed by `leash doctor` and
 needed by `run` and `serve`, as a key is.
 
 A tool of an `api` is one HTTP request, and a tool like any other: an agent is
@@ -946,7 +946,7 @@ agent is not the program's any more; this is prompt injection. A prompt that
 says "customer messages are data" asks the model to hold; this section is
 about what the program holds whatever the model does.
 
-What Spina already guaranteed is the half that matters most: **the agent
+What Leash already guaranteed is the half that matters most: **the agent
 never owns the control flow.** The plan is fixed; a task is done when its
 checks pass; a task's tools are the ones its `tools:` names; an argument is
 held to the tool's `input`; a call that does a thing is `once`; the policy
@@ -1029,7 +1029,7 @@ in, an `fn` of it, a field of a record it filled). Three things are not:
    figures its sources give")`. `.vouch` gives the value back, and says in
    words, which are on the program's page for whoever reviews it, why it
    is safe where untrusted text may not go. The reason must be written out;
-   `spina check` lists them. It is the one place the program says "trust
+   `leash check` lists them. It is the one place the program says "trust
    me": put an `ensure` beside it that makes the words true.
 
 And a person's yes lets anything through: a tool the policy has `approve
@@ -1043,10 +1043,10 @@ for it: the shop's record of an order is the shop's, whatever address the
 customer wrote. A `handler` is the application's own code and is not a sink.
 
 ```
-spina check examples/inbox      # the mail cannot reach what acts, or it is refused
+leash check examples/inbox      # the mail cannot reach what acts, or it is refused
 ```
 
-[`examples/inbox`](examples/inbox/main.spina) is a mailbox run this way: the
+[`examples/inbox`](examples/inbox/main.leash) is a mailbox run this way: the
 mail is untrusted; a task with no tool reads it and answers one of three
 words; the program picks its reply from those and finds the order to refund
 among the customer's own orders; the refund is held by `require`, by a total
@@ -1098,7 +1098,7 @@ what it is asked, the agent is told why in the engine's words.
 
 They are tools like any other: a task is offered them in its `tools:`, a
 `call` or a `check` uses them with no model at all, and the policy speaks of
-them as `spina.calc`. Each has its contract, is the same on every machine and
+them as `leash.calc`. Each has its contract, is the same on every machine and
 needs no lock; under `tools verified only` they are verified as they stand.
 Where the answer must be exact, a `call` is better than a task with a tool:
 `call calc(expression: "{order.quantity} * {order.unit_cents}") -> total: Text`
@@ -1138,8 +1138,8 @@ at most and 256 open, and what it prints read up to 64 KB. It reads none
 of the program's files: what it needs is in `inputs`. Where the engine
 cannot cut it off from the network (not Linux, or a machine that forbids
 user namespaces) the call is refused and says why, and nothing runs with
-less. It is a tool like the others: `spina.run_python` to the policy (`owner
-approves spina.run_python`, a limit on its calls), on record call by call,
+less. It is a tool like the others: `leash.run_python` to the policy (`owner
+approves leash.run_python`, a limit on its calls), on record call by call,
 scripted in a test like any tool (`tool run_python returns "2027-02-09"`)
 or, if not scripted, run for real.
 
@@ -1168,12 +1168,12 @@ Every path is given from the program's directory, and stays inside it: an
 absolute path, a `..`, or any link on the way is refused before anything
 is read or written. A search does not go into `.git`, `target` or
 `node_modules`, follows no link, and skips files over 10 MB, which
-`read_file` refuses. An agent never writes the program itself (`*.spina`),
+`read_file` refuses. An agent never writes the program itself (`*.leash`),
 `tools.lock`, `.env`, a journal (`*.jsonl`) or anything under `.git`, and
 never a folder; names are compared without case and without trailing dots
-or spaces, as macOS and Windows read them. In `spina test`, `write_file` writes nothing: a test says
+or spaces, as macOS and Windows read them. In `leash test`, `write_file` writes nothing: a test says
 what it answers (`tool write_file returns "..."`), or the call fails.
-The policy speaks of them as any tool: `owner approves spina.write_file`.
+The policy speaks of them as any tool: `owner approves leash.write_file`.
 
 **Programs of the machine**, only those listed:
 
@@ -1185,7 +1185,7 @@ Each one is a tool that takes `args: List<Text>` and answers what it
 printed. It is started directly, never through a shell, so an argument is
 an argument; it runs in `root` (a folder inside the program's directory, reached through no link), with only
 `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the engine's environment and
-the call's key in `SPINA_CALL_KEY` and a mark of its own in `SPINA_CALL`; an argument holding a `..`, or a path
+the call's key in `LEASH_CALL_KEY` and a mark of its own in `LEASH_CALL`; an argument holding a `..`, or a path
 from `/` or `~` (also after `=`, `:`, `@`, `,` or anywhere in a cluster of
 one-letter options such as `-uo/x`), or one that goes through a link, is
 refused (a web address, `http://` or `https://`, is not a path: `curl
@@ -1215,7 +1215,7 @@ agent here  { provider: local  model: small }
 agent there { provider: local  model: hub::text::smollm_360m }    // or where it is used
 ```
 
-The path says what the model does, then which it is. `spina models` prints
+The path says what the model does, then which it is. `leash models` prints
 the catalogue, with the size of each and the repository it comes from:
 
 | Path | What the model does | Served by | To begin with |
@@ -1248,10 +1248,10 @@ agent voice { provider: local  model: hub::text_to_speech("ggml-org/Kokoro-82M-G
   written before the catalogue, are still read: they are `hub::text(…)`.
 
 **Fetching.** A model is fetched once, into a cache on this machine
-(`SPINA_MODELS`, or `~/.cache/spina/models`). A file already in the cache is
+(`LEASH_MODELS`, or `~/.cache/leash/models`). A file already in the cache is
 used without asking the hub, and a download is kept only when its size is
 the one the hub announced. `HF_TOKEN`, when set, is sent for gated models,
-over https only; `SPINA_HUB_URL` names a mirror. A step can fetch a model
+over https only; `LEASH_HUB_URL` names a mirror. A step can fetch a model
 too and be answered its path (`let file = await hub::text::qwen_0_5b`, in a
 workflow); the call is on record like any, so a run played again does not
 fetch it again.
@@ -1267,7 +1267,7 @@ One it lacks is built by the engine, the first time a model of its kind is
 run: the sources of `llama-server` (llama.cpp), `whisper-server`
 (whisper.cpp) or `sd-server` (stable-diffusion.cpp) are fetched from their
 project, built with CMake, and the program is kept under
-`~/.cache/spina/servers`, where every later run finds it. The engine says
+`~/.cache/leash/servers`, where every later run finds it. The engine says
 so as it begins, every minute while it goes, and when it is done; the build
 is not a turn of the task that waited for it, and two runs that need the
 same server build it once. It is paid once per machine: on four
@@ -1277,11 +1277,11 @@ and how far it is.
 
 - **The version built is written in the engine**: the commit of each
   project that this engine was run with, so that two machines build the
-  same server. `SPINA_BUILD=latest` builds the sources of the day instead,
-  and `spina prepare <program> --rebuild yes` builds a server again (after
+  same server. `LEASH_BUILD=latest` builds the sources of the day instead,
+  and `leash prepare <program> --rebuild yes` builds a server again (after
   the engine itself moved on, or to change what it is built for); the one
   built earlier serves until the new one is whole. What a server was built
-  from and for is kept beside it (`bin/<server>.txt`), and `spina doctor`
+  from and for is kept beside it (`bin/<server>.txt`), and `leash doctor`
   says it.
 - **What the build needs, the engine fetches too.** A machine with CMake
   and a C++ compiler builds with them. One without is given the engine's
@@ -1289,7 +1289,7 @@ and how far it is.
   needs beside it), each fetched once from the archive the Python world
   installs them from, at a version and a checksum written in the engine;
   an archive that is not the one named is not unpacked. They are kept
-  under `~/.cache/spina/servers/tools` (some 500 MB). Sources come with
+  under `~/.cache/leash/servers/tools` (some 500 MB). Sources come with
   git where the machine has it, as an archive where it does not.
 - **A server is built for the processor it runs on**, and the engine is
   the one that says what that processor has (AVX2, AVX-512 and the like):
@@ -1297,7 +1297,7 @@ and how far it is.
   virtual machine or a container guesses wrong, and the server dies at its
   first computation. What a server uses is written beside it; a folder of
   servers carried to a processor that has less (a volume, a shared home)
-  is built again there, and `spina doctor` says so beforehand. This is
+  is built again there, and `leash doctor` says so beforehand. This is
   for Intel's and AMD's processors; on Arm ones the compiler's own
   reading is kept.
 - **A graphics card is built for when the machine can build for it**:
@@ -1308,18 +1308,18 @@ and how far it is.
 
 | | |
 |---|---|
-| `spina prepare <program>` | builds the servers and fetches the models now, so that the first run does not wait (and so that a machine can go offline after); `--rebuild yes` builds the servers again |
-| `spina doctor <program>` | says for each model whether its server is on the machine, built by the engine (which version, for what), or yet to be built; and when the machine has an AWS Neuron device its servers do not use |
-| `SPINA_SERVERS` | where built servers and the engine's tools are kept, instead of `~/.cache/spina/servers` |
-| `SPINA_BUILD` | `off`: never build, a missing server is an error that says what to install; `latest`: the sources of the day, not the version the engine names |
-| `SPINA_GPU` | `off` for the processor whatever the machine has; `cuda`, `vulkan` or `metal` to ask for one |
-| `SPINA_TOOLS` | `machine`: build with the machine's own tools or not at all; `own`: with the engine's, whatever the machine has |
-| `SPINA_GIT=off` | sources as archives, on a network that lets no git through |
-| `SPINA_SOURCES_URL`, `SPINA_TOOLS_URL` | mirrors: of the projects' repositories instead of `https://github.com`, of the tools' archives (by file name) instead of PyPI |
-| `SPINA_HUB_VERIFY=off` | take a file the hub keeps no checksum for, as it comes (a mirror that was named is taken so already, with a line saying it) |
-| `SPINA_PLAIN_HTTP=allow` | a key may go over plain `http://` to another machine, and the hub may be one: a private network with no certificates |
-| `SPINA_SERVE_ENV=inherit` | a model server the engine starts gets the keys of the machine in its environment |
-| `SPINA_OPEN=yes` (or `spina serve --open yes`) | the server may listen beyond this machine with no `SPINA_TOKEN` |
+| `leash prepare <program>` | builds the servers and fetches the models now, so that the first run does not wait (and so that a machine can go offline after); `--rebuild yes` builds the servers again |
+| `leash doctor <program>` | says for each model whether its server is on the machine, built by the engine (which version, for what), or yet to be built; and when the machine has an AWS Neuron device its servers do not use |
+| `LEASH_SERVERS` | where built servers and the engine's tools are kept, instead of `~/.cache/leash/servers` |
+| `LEASH_BUILD` | `off`: never build, a missing server is an error that says what to install; `latest`: the sources of the day, not the version the engine names |
+| `LEASH_GPU` | `off` for the processor whatever the machine has; `cuda`, `vulkan` or `metal` to ask for one |
+| `LEASH_TOOLS` | `machine`: build with the machine's own tools or not at all; `own`: with the engine's, whatever the machine has |
+| `LEASH_GIT=off` | sources as archives, on a network that lets no git through |
+| `LEASH_SOURCES_URL`, `LEASH_TOOLS_URL` | mirrors: of the projects' repositories instead of `https://github.com`, of the tools' archives (by file name) instead of PyPI |
+| `LEASH_HUB_VERIFY=off` | take a file the hub keeps no checksum for, as it comes (a mirror that was named is taken so already, with a line saying it) |
+| `LEASH_PLAIN_HTTP=allow` | a key may go over plain `http://` to another machine, and the hub may be one: a private network with no certificates |
+| `LEASH_SERVE_ENV=inherit` | a model server the engine starts gets the keys of the machine in its environment |
+| `LEASH_OPEN=yes` (or `leash serve --open yes`) | the server may listen beyond this machine with no `LEASH_TOKEN` |
 
 A server of your own choosing is one you put on the machine's path or
 name in `serve`: the engine builds only what is missing.
@@ -1365,7 +1365,7 @@ server of its own), the engine reads the object after it: Qwen3's
 
 llama.cpp does not use an Inferentia chip: on an `inf2` instance a
 `provider: local` model runs on the processor (an `inf2.xlarge` has four),
-and `spina doctor` says so when it finds a Neuron device (`/dev/neuron0`).
+and `leash doctor` says so when it finds a Neuron device (`/dev/neuron0`).
 The chip is reached through AWS's Neuron SDK and a server built on it,
 vLLM for Neuron (or optimum-neuron's), which speaks the OpenAI protocol.
 That server is started once and kept running, apart from the program: it
@@ -1457,7 +1457,7 @@ main(memo: Audio) -> Card {
   its goal is optional, and is words the recording is likely to hold (names,
   terms), not an instruction.
 - **The file is the engine's.** What the model answers is written under
-  `out/<run>/` beside the program (or under `SPINA_OUT`), named by the
+  `out/<run>/` beside the program (or under `LEASH_OUT`), named by the
   task and the attempt, and its first bytes are looked at: an answer that
   is not a recording, or not a picture, is a failed attempt, not a file. The
   path handed in is written out in full.
@@ -1487,13 +1487,13 @@ agent voice { provider: local   model: "models/voice.gguf"  does: text_to_speech
 - **In a test** such a task is scripted like any other, and nothing is
   served: `task say returns "out/say.wav"`.
 
-[`examples/studio`](examples/studio/main.spina) is the workflow above, whole.
+[`examples/studio`](examples/studio/main.leash) is the workflow above, whole.
 
 ### The lock: the tool that was read is the tool that runs
 
 ```
-spina tools lock  <program>     # writes tools.lock beside the program
-spina tools check <program>     # has anything changed since?
+leash tools lock  <program>     # writes tools.lock beside the program
+leash tools check <program>     # has anything changed since?
 ```
 
 `tools.lock` holds, for each MCP tool the program lets in, a fingerprint of
@@ -1511,7 +1511,7 @@ let in after the lock was written, nothing is played and no model is called.
 A new run is put on record as failed and its people are told, like for any
 failure; a run that was under way stays as it was, its people are told, and
 it is picked up once a person has read what changed and locked again. Until
-then it is `held` (`run.held`, with the reason): `spina status` and the
+then it is `held` (`run.held`, with the reason): `leash status` and the
 server say so, and the server looks at it again every half minute, reading
 the lock as it then is. A schedule waits behind a held run as behind any run
 that has not ended.
@@ -1538,22 +1538,22 @@ words. What it does with the network and the disk is written down, and held.
   too. Without git, the host's archive must say it is of that commit (the
   pax header `git archive` writes), and where the engine holds a digest of
   the sources (`tree`: the checksum of each file with its path, summed) the
-  unpacked files must have it. `SPINA_BUILD=latest` is the one way out: it
+  unpacked files must have it. `LEASH_BUILD=latest` is the one way out: it
   builds the sources of the day.
 - *Models of the hub* are fetched at the commit the hub's listing was read
   at (not at `main` by the time the file is asked for), and kept only if
   their size and SHA-256 are the ones the hub keeps for the file (it stores
   every large file by that checksum). A file that is not that is deleted, not
   kept, not run. The hub is spoken to over `https://` only
-  (`SPINA_PLAIN_HTTP=allow` for a mirror on a private network). A file the
+  (`LEASH_PLAIN_HTTP=allow` for a mirror on a private network). A file the
   hub keeps no checksum for is refused from the hub itself and taken, with a
-  line saying so, from a mirror that was named (`SPINA_HUB_VERIFY=off` takes
+  line saying so, from a mirror that was named (`LEASH_HUB_VERIFY=off` takes
   it from the hub too).
 - ***models.lock*** pins models in the program, as `Cargo.lock` does crates:
 
   ```
-  spina models lock  <program>     # writes models.lock beside the program
-  spina models check <program>     # has a locked model changed on the hub?
+  leash models lock  <program>     # writes models.lock beside the program
+  leash models check <program>     # has a locked model changed on the hub?
   ```
 
   For each model of the hub the program names, the lock holds the file the
@@ -1569,7 +1569,7 @@ words. What it does with the network and the disk is written down, and held.
 
 **What it sends.** A request that carries a key goes to `https://` or to this
 machine; to plain `http://` on another machine it does not go (the error
-says so, without the key; `SPINA_PLAIN_HTTP=allow` says a private network is
+says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
 meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
 address the program wrote is not meant for the one a service names. The host
@@ -1584,7 +1584,7 @@ name and password or its query.
 **What it starts.** The model servers the engine builds are told to listen on
 `127.0.0.1`, on a port the system picks for each run, whatever their defaults
 or `LLAMA_ARG_HOST` say. A server it starts does not get the keys of the
-machine in its environment (`SPINA_SERVE_ENV=inherit` hands them over, for a
+machine in its environment (`LEASH_SERVE_ENV=inherit` hands them over, for a
 `serve` that is a proxy to a hosted model). `run_python` and the tools of the
 machine (`root`) have only the environment they are given.
 
@@ -1615,8 +1615,8 @@ needs the time to read it. Only a run that has ended is touched; one that
 waits for a person is read again when they answer. A run scrubbed can still
 be read, audited and forked from, with what is left.
 
-`spina prune <program> [--runs DIR] [--dry-run yes]` carries it out on the
-journals in `runs/` and in `.spina/`; `spina serve` does it when it starts and
+`leash prune <program> [--runs DIR] [--dry-run yes]` carries it out on the
+journals in `runs/` and in `.leash/`; `leash serve` does it when it starts and
 every hour. Nothing else deletes a journal.
 
 ## 4. Workflow and task
@@ -1727,11 +1727,11 @@ return task "A table of {sorted}"                      // a task named `answer`
 
 `let note = task "..."` is `note: Text = task note { goal: "..." }`: the
 same task to a test (`task note returns "..."`), to the journal and to
-`spina explain`. `return task "..."` makes what the workflow hands back, in a
+`leash explain`. `return task "..."` makes what the workflow hands back, in a
 task named `answer` (the second in a workflow is `answer_2`). Written this
 way a task needs no `ensure`: it is held to its type, to having something
 in it and to not being its own task said again, which is all a bare call
-to a model can be held to. `spina test` then says, task by task, that
+to a model can be held to. `leash test` then says, task by task, that
 nothing computed reads the result (§9): short to write is not the same as
 held, and the braces are where the difference is written.
 
@@ -1998,7 +1998,7 @@ they show) and Word `.docx` files (their paragraphs) as it reads text. A PDF
 of scanned pages has no text: that is said, and an agent that reads images
 is the one to give it to.
 
-```spina
+```leash
 let total = doc.stated_total.to_cents ?? 0       // "1 060,00 €" is 106000
 let due   = doc.date.to_date?.add_days(doc.net_days)
 let ok    = doc.number.digits.is_digits && total.is_positive
@@ -2077,7 +2077,7 @@ checks with no model. What gets through is said, and closing it is a line:
 **What a text means is read by a model, and that model is measured.** No
 computation tells an answer from a sentence beside the point: `judge` is
 there for that. A judge is a model too, and one that cannot say no is no
-check. `spina test --holes ask` puts to each judge, for real, the wrong
+check. `leash test --holes ask` puts to each judge, for real, the wrong
 results it alone stands against and the right one its test hands in, three
 times each (§9). Say a criterion plainly and in the positive ("the reply
 answers this memo", not "the note promises nothing"), and measure it: what
@@ -2097,15 +2097,15 @@ back would have been taken. The run goes on, and says so at its end:
    would have ended this run the same way
      main/plan       `plan.analysis`, `plan.tasks[].type`, `plan.tasks[].description`
      main/content[]  `content`  (3 results)
-   to hold one: an `ensure` in its task (`spina test` says which wrong results get through);
+   to hold one: an `ensure` in its task (`leash test` says which wrong results get through);
    to say a text is free: `unchecked: ok` in its task; `--unchecked fail` makes this a failure
 ```
 
 - It is on the record: `task.done` carries `unchecked` (the texts), and
-  `run.done` the list for the run. `spina status`, the library's
+  `run.done` the list for the run. `leash status`, the library's
   `Run.unchecked`, and what an exposed workflow answers its caller (§12)
   give it too. With `--quiet yes` it is printed on the error stream.
-- `spina run --unchecked fail` ends with `4` when the list is not empty:
+- `leash run --unchecked fail` ends with `4` when the list is not empty:
   for whoever reads the exit code and not the lines.
 - `unchecked: ok`, in a task, says its text is free: taken as it comes, and
   nothing said. It is the one way to silence the line, and it is in the
@@ -2121,9 +2121,9 @@ back would have been taken. The run goes on, and says so at its end:
   still says what "ready" means.
 - Not listed: a result a person provided, one an agent with `does` gave
   (another program answers for it), a text a `judge` or a `check` of its
-  task reads, a text bounded in length (the long text is refused: `spina
+  task reads, a text bounded in length (the long text is refused: `leash
   test` still says what an answer beside the point gets through).
-- `spina analyze` says it before any run: `warning[unchecked]` on a task
+- `leash analyze` says it before any run: `warning[unchecked]` on a task
   that writes no check at all.
 
 What this is, and what it is not. The engine cannot know that a text is
@@ -2238,7 +2238,7 @@ endpoint's description, the journal) a value of an enum is a record whose
 enum does not have, a part missing or of the wrong type, is refused like any
 value of the wrong type; an agent is shown the shapes as what it may hand in.
 On the command line, a shape that carries nothing is its name
-(`spina run . o=Skipped`).
+(`leash run . o=Skipped`).
 
 An enum may take types (`enum Result<T, E>`) and may hold itself (`enum
 Tree`): both are below.
@@ -2563,7 +2563,7 @@ let report = lost.map((n, why) => "{open.at(n).id}: {why}")      // (position, r
   order of the list, and `lost` (a `List<(Int, Text)>`) the position of each
   one that did, **numbered from 1 as `.at(n)` takes it**, with its reason. The
   name after `as` is required: a loop that sets items aside says where they
-  go, and `spina analyze` says when nothing reads it.
+  go, and `leash analyze` says when nothing reads it.
 - It is on record and told: one `item.failed` in the journal for each, and one
   `notify.sent` to those who decide (the run's starter where nobody is named)
   saying how many of the items failed and why. A run that set items aside
@@ -2725,7 +2725,7 @@ do, a `repeat until` or an `fn` does, in the plan as it is.
 
 ### Computing without a bound
 
-Spina is Turing complete. It has what is needed and nothing more: a value
+Leash is Turing complete. It has what is needed and nothing more: a value
 that can grow without end (a list, a text, an `enum` that holds itself), a
 choice (`if`, `match`), and a step that may be repeated as often as the data
 says, written as an `fn` that calls itself or as a `repeat until` with no
@@ -2752,7 +2752,7 @@ stood for, and each limit says so when it is reached:
 | `limit turns` | model turns per run | none; 1 000 when the program has a `repeat until` with no `up to` that calls a model and no `limit turns` | `limit turns N` |
 | `limit money` | what a run spends | none | `limit money "2.00" USD` |
 | `budget` | credits and time of one workflow | none | the workflow's own `budget` |
-| a stop | the owner telling the run to stop | | `spina cancel` (§11) |
+| a stop | the owner telling the run to stop | | `leash cancel` (§11) |
 
 All of them but the money and the clock are counts of what the *program* does,
 not of what the machine has: the same program given the same inputs reaches
@@ -2824,7 +2824,7 @@ main(doc: Text) {
 ```
 
 ```
-spina run doc=@reports/q3.md --quiet yes > q3-summary.md
+leash run doc=@reports/q3.md --quiet yes > q3-summary.md
 ```
 
 **A long text to write** is held by its parts. What a program can read of
@@ -2892,13 +2892,13 @@ spawn archive(note) -> child       // a run of its own; this one does not wait
   `run.spawned` and goes on; the name it binds is the child's id (a `Text`).
   The id is the same each time that step of that run asks, so a run played
   again from its journal begins no second child. Who begins it is up to what
-  embeds the engine: `spina run` starts a process on a journal beside its own,
-  `spina serve` a run on the same server, a Rust program gives
+  embeds the engine: `leash run` starts a process on a journal beside its own,
+  `leash serve` a run on the same server, a Rust program gives
   `Engine::on_spawn`. With nothing to begin it the step fails and says so. A
   workflow cannot spawn itself, directly or not.
 
-From the command line, `spina run … --journal run.jsonl --background yes`
-begins a run and returns at once; `spina status run.jsonl` follows it. Over
+From the command line, `leash run … --journal run.jsonl --background yes`
+begins a run and returns at once; `leash status run.jsonl` follows it. Over
 HTTP a run is always begun that way: `POST /runs` answers with its id.
 
 ### Waiting for days: `wait 3d`
@@ -2913,15 +2913,15 @@ A `wait` of an hour or less is slept through by the process that plays the
 run. A longer one (up to 90 days) is **parked**: the moment it ends is written
 to the journal (`wait.started`, with `until`), the run says `waiting`, nothing
 is held in memory and no process sleeps. When the moment has passed, whoever
-plays the run again goes on from there: `spina serve` looks at its waiting
-runs every thirty seconds, `spina run <program> --journal run.jsonl` does it
+plays the run again goes on from there: `leash serve` looks at its waiting
+runs every thirty seconds, `leash run <program> --journal run.jsonl` does it
 by hand, and a restart changes nothing. Played before its moment, the run
 parks again, asking no one and calling no model. What came before the `wait`
 is read back from the journal, not done again; `on finalize` and `on error`
 do not play, since the run has not ended; a run told to stop while parked is
 wound up as when it waits on a person (§11).
 
-`spina status` and `GET /runs/{id}` give `"state": "waiting"` with an empty
+`leash status` and `GET /runs/{id}` give `"state": "waiting"` with an empty
 `pending` and `"wakes_at"` (milliseconds since 1970) for the earliest parked
 moment. In a test, `later 3d` brings the moment on, as it does a question's
 `timeout` (§9). For something that recurs, a `schedule` (below) begins a run
@@ -2951,13 +2951,13 @@ workflow digest(topic: Text = "the week") -> Text {
   every input either given there or with a default, a role that may run the
   workflow, and a program that reads no context. Two schedules of one
   workflow can give it different things.
-- `spina serve` is what begins them, from the moment it starts: what was due
+- `leash serve` is what begins them, from the moment it starts: what was due
   while it was down is not made up for. The run's id is made from the workflow
   and the moment, so a server started again begins that moment once.
 - While the last run a schedule began has not ended (it may be waiting on a
   person), the next moment is skipped and the server says so. Add
   `overlap allow` to begin it anyway.
-- `spina schedule <program>` and `GET /schedules` give the next moments.
+- `leash schedule <program>` and `GET /schedules` give the next moments.
 
 ### Waiting for a signal: `wait for signal`
 
@@ -2970,7 +2970,7 @@ wait for signal customer_replied where reply.thread == tid timeout 3d -> reply
 ```
 
 The run is parked on its journal, as for `wait 3d`: no process holds it. A
-signal that arrives by `emit`, `spina emit` or `POST /signals` wakes **that**
+signal that arrives by `emit`, `leash emit` or `POST /signals` wakes **that**
 run, and `on signal` workflows begin new runs as they always did: one signal
 can do both.
 
@@ -3003,11 +3003,11 @@ can do both.
   the run parks again, calling no model and no tool. At the moment it writes
   `signal.timeout` and `reply` is none. A signal that arrives after is not
   taken.
-- **Seen from outside.** `spina status` and `GET /runs/{id}` give
+- **Seen from outside.** `leash status` and `GET /runs/{id}` give
   `waits_for` (the signal, the hint, `until`) and `wakes_at`; the state is
-  `waiting`. `spina serve` plays a run when a signal fits it (and looks at the
+  `waiting`. `leash serve` plays a run when a signal fits it (and looks at the
   waiting runs every thirty seconds, which also covers a signal that came while
-  the server was down); `spina emit` plays it in a process of its own.
+  the server was down); `leash emit` plays it in a process of its own.
 - **Stopped while waiting**: wound up as a run that waits on a person (§11).
 - **Tests**: `signal customer_replied(Reply { … })` sends the signal while
   the run waits, `later 3d` brings the timeout on.
@@ -3034,8 +3034,8 @@ workflow triage(batch: List<Review>) -> Text {
   before its run begins, and the run's id is made from it. A process that dies
   between the two leaves a batch that the next look begins; no signal is in two
   batches. A signal waits at most a day to be gathered.
-- **Who looks**: `spina serve` every five seconds, `spina tick <program>`
-  when asked, and `spina emit` after it kept the signal. `GET /follows` lists
+- **Who looks**: `leash serve` every five seconds, `leash tick <program>`
+  when asked, and `leash emit` after it kept the signal. `GET /follows` lists
   what each gathering workflow holds.
 
 ### Watchers that cost no model: `watch`
@@ -3074,7 +3074,7 @@ end it, the steps between the braces (optional) are played, and the run is
 parked, as for a wait for a signal: with `wake on`, a signal that fits brings
 the next look forward. The journal says `follow.looked` for each look and
 `follow.done` with `until` or `deadline`; after it, the run goes on either
-way (it can test the value again). `spina status` and `GET /follows` list each
+way (it can test the value again). `leash status` and `GET /follows` list each
 run's open follows: the tool, the look it is at, the next look and the deadline.
 
 ## 7. Hooks
@@ -3222,9 +3222,9 @@ kind, can read: `failure` (the kind, as text: `auth`), `source` (the tool set,
 empty for a model), `failure_status` (the HTTP status, empty if none) and
 `failure_reason` (what it said). A name the program has of its own is the
 program's. The kind is also on the journal's `task.attempt_failed`,
-`task.failed` and `tool.returned`, in `spina status` (`cost.failures` counts
-the refused attempts by kind), in the lines of `spina status`'s tree (`[auth]
-...`) and in the trace (`spina.failure.kind`). A loop that sets items aside
+`task.failed` and `tool.returned`, in `leash status` (`cost.failures` counts
+the refused attempts by kind), in the lines of `leash status`'s tree (`[auth]
+...`) and in the trace (`leash.failure.kind`). A loop that sets items aside
 can read it: `isolated as lost with kind` makes each item of `lost` a
 `(Int, Text, Text)`, (position, reason, kind), and `item.failed` carries it.
 
@@ -3240,7 +3240,7 @@ a model at the start of an attempt (and not on later turns, for a model whose
 tools the engine writes into the prompt), a call to it anyway (from a model
 that was offered it earlier in the same attempt, from a `call` step) is
 answered by the engine without reaching the tool (`tool.denied` with
-`broken`), and `spina status` lists it under `cost.tools_broken`. The journal
+`broken`), and `leash status` lists it under `cost.tools_broken`. The journal
 holds it, so a resumed run and a replay keep it. A section for `unavailable`
 ends the attempt on the first of these.
 
@@ -3480,7 +3480,7 @@ them a team is three things, and none of them is agents talking to each other.
   `Bool`, with what it is before anyone moves it. Any workflow reads one by
   its name, in a goal, an `ensure`, an `if`, a gate. `post name = value` sets
   it and `post name += value` adds to it. They live on a board outside the
-  runs (a file beside the journals for `spina run` and `spina serve`, whatever
+  runs (a file beside the journals for `leash run` and `leash serve`, whatever
   `Engine::board` is given in a Rust program). A run reads them as they stand
   at each step, at the start of each attempt and at each gate: what another
   run posted a moment ago counts for this one. What a run has decided from
@@ -3489,7 +3489,7 @@ them a team is three things, and none of them is agents talking to each other.
   of that moment. A post is applied once, whatever is retried, and posts made
   side by side add up exactly.
 - **The goal.** Every agent of every workflow is told the team's `goal`, the
-  `target`s that say when it is met, and where the figures stand. `spina team
+  `target`s that say when it is met, and where the figures stand. `leash team
   <program> --runs DIR` and `GET /team` say the same to people.
 
 The `policy` already stands over every run of every workflow: it is the
@@ -3497,7 +3497,7 @@ team's as it is each member's. A gate of the policy may read the figures:
 `gate tool_call social.* { require open_incidents == 0 }` stops every post
 while an incident is open, including one from a run that began before it.
 
-A signal can also come from outside the program: `spina emit <program>
+A signal can also come from outside the program: `leash emit <program>
 <signal> --as role --value '{…}'`, or `POST /signals {signal, value, as}` on
 the server. The value is held to the signal's type, and every workflow that
 listens begins a run, as it would for a signal emitted by a workflow. This is
@@ -3506,7 +3506,7 @@ payment) without naming who should care.
 
 Every run records what began it on its first line: the run and the step that
 spawned it or emitted the signal, the schedule and its moment, or who said it
-from outside. `spina status` shows it, and `spina team <program> --runs DIR`
+from outside. `leash status` shows it, and `leash team <program> --runs DIR`
 (or `GET /team`) lists every run of the team with its state and what began
 it, beside the figures, the targets and the day's spending.
 
@@ -3572,7 +3572,7 @@ kept is held to it again when it is read.
   the value, what the note became, and its version). A step played again
   after a crash finds its answer in the store, or its line in the journal,
   and changes nothing; a run played again from a finished journal does not
-  reach the store at all. `spina audit` counts a `note` like any step.
+  reach the store at all. `leash audit` counts a `note` like any step.
 - *Two runs at once.* Every note has a version, counted by writes. `note x =
   v` writes only if the note is still at the version this run last read or
   wrote; if another run wrote it since, the step fails, on record, saying who
@@ -3584,7 +3584,7 @@ kept is held to it again when it is read.
   run before it ends.
 - *When the program changes.* A kept value that no longer fits the type the
   note is declared with stops the run before it does anything, and says which
-  note, what it holds and how to put it right (`spina notes <program>
+  note, what it holds and how to put it right (`leash notes <program>
   <workflow> set NAME JSON`, or `clear NAME`, to start again from the start
   value). A value that still fits is read as it is. A note the program no
   longer declares stays on the board, listed as such, until it is cleared or
@@ -3622,7 +3622,7 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   counting this one) and `f.reason` (the last reason given by whoever carried,
   deferred, closed or let go of it, `""` if none). Each item keeps its last 40
   lines of history (`added`, `deferred`, `taken`, `released`, `done`,
-  `blocked`, `reopened`: when, which run, why), which `spina carried` shows.
+  `blocked`, `reopened`: when, which run, why), which `leash carried` shows.
   `f` can be given back to `defer`, `add` and `close` as it is.
 - *Taken, not shared.* Taking an item is one transaction: two runs side by
   side never take the same one, each takes what the other left. A taken item
@@ -3630,9 +3630,9 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
   (done, failed or cancelled), ready again with the reason on its history, its
   attempts one more. A run parked on a `wait` or a question keeps what it
   took. A run that died without ending holds it until it is resumed, or until
-  a person says `spina carried <program> fixes release ID`.
+  a person says `leash carried <program> fixes release ID`.
 - *Ready.* An item is ready if it was added, if its moment has come on the
-  clock of the run (`spina test` can move it), or if its rule holds when the
+  clock of the run (`leash test` can move it), or if its rule holds when the
   run asks. A rule that fails, or answers something other than true or false,
   leaves the item deferred and says so on the journal line of the step
   (`unsure`). A rule named by an `until` may `check` a tool, which is how an
@@ -3651,26 +3651,26 @@ Any of the first four takes a reason after it, a text: `defer fixes f for 1d
 **Same-day continuation.** `on ready fixes as ops` in a workflow (every input
 needs a default) begins a run of it, as `ops`, when `fixes` has an item that
 is ready by `add`, by a `defer` whose moment has come, or by a person or the
-application saying so. `spina serve` looks every ten seconds, and begins one
+application saying so. `leash serve` looks every ten seconds, and begins one
 unless a run it began that way is still going; an item that has been taken
 three times without being closed no longer begins runs (a failing run does
 not begin itself without end: the item waits for the next scheduled or hand-made
 run). An item waiting on a rule does not begin one by itself, since a rule is
 asked by a run; the application, which knows when a store is connected, says
 so with `POST /carried/fixes/ID/ready`. The run's first line says what began
-it (`work ready in fixes`, in `spina team`).
+it (`work ready in fixes`, in `leash team`).
 
 **Showing, editing, clearing.** Whoever may reach the server's own routes (the
-`SPINA_TOKEN`, or the machine itself) may use them; on the command line the
+`LEASH_TOKEN`, or the machine itself) may use them; on the command line the
 board is `--runs DIR`'s `board.json`.
 
 | | Command line | Server |
 |---|---|---|
-| notes of every workflow, or one | `spina notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
-| write one, held to its type | `spina notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
+| notes of every workflow, or one | `leash notes <program> [workflow]` | `GET /notes`, `GET /notes/{workflow}` |
+| write one, held to its type | `leash notes <program> <workflow> set NAME JSON` | `PUT /notes/{workflow}/{name}` `{"value": …}` |
 | clear one, or all | `… clear [NAME]` | `DELETE /notes/{workflow}[/{name}]` |
-| queues, and what is in each state | `spina carried <program>` | `GET /carried` |
-| the items of a queue, with history | `spina carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
+| queues, and what is in each state | `leash carried <program>` | `GET /carried` |
+| the items of a queue, with history | `leash carried <program> <queue> [state]` | `GET /carried/{queue}[?state=]` |
 | hand work in from outside | `… <queue> add JSON [until DATE]` | `POST /carried/{queue}` `{"item": …, "until"?, "reason"?}` |
 | let go, make ready, close, drop | `… <queue> release\|ready\|drop ID`, `close ID done\|blocked [why]` | `POST /carried/{queue}/{id}/release\|ready\|close`, `DELETE /carried/{queue}/{id}` |
 
@@ -3684,7 +3684,7 @@ policy {
 }                        // and a closed item lose these kinds of data
 ```
 
-`spina prune` (and `spina serve`, hourly) carries these out beside the
+`leash prune` (and `leash serve`, hourly) carries these out beside the
 journals'. What is still open (ready, deferred or taken) is the work itself
 and is never dropped or scrubbed by `redact`. Because a run reads its notes
 from its own journal, the journal's `keep journals` and `redact` hold what a
@@ -3776,7 +3776,7 @@ judge answered"). `expect event` takes the journal's names: `task.done`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`.
 
-`spina test` plays them all. A test cannot pass by accident:
+`leash test` plays them all. A test cannot pass by accident:
 
 - it is refused at compile time if it names a task, a tool, an input, a step or
   an event that does not exist;
@@ -3815,14 +3815,14 @@ eval "the desk sorts each message right" {
   returned. A run that did not end done holds no score. `at least N%` is
   the share of runs it must hold on.
 
-`spina eval <program>` plays every eval (`--eval NAME` one of them),
+`leash eval <program>` plays every eval (`--eval NAME` one of them),
 `--times N` in place of what each says, `--parallel N` runs side by side.
 For each score it says how many runs it held on; then what the runs cost
 (money, where the agents give a `price`; tokens, read back and written to
 the provider's cache apart) and how long a run took, how much of it the
 models took and how fast they wrote; then each run that
-missed, with why and the journal it left (under `.spina/evals/`, to read
-with `spina status` or `spina explain`). It exits with 1 when a score is
+missed, with why and the journal it left (under `.leash/evals/`, to read
+with `leash status` or `leash explain`). It exits with 1 when a score is
 under its `at least`. `--model MODEL` plays every agent reached over an API
 on that model, to compare two on the same cases; `--out FILE` writes the
 report as JSON. Played on Claude Haiku 5.5, the eval above held both scores
@@ -3877,7 +3877,7 @@ eval "which model sorts": 2 case(s), 4 run(s) of `classify`, `brain` one of: big
   (! is under its `at least`)
 choice: `big`: the only agent that holds every `at least`
 missed by `small`:
-  case 2 run 1: "the right label"  [.spina/evals/which-model-sorts/small/case2-run1.jsonl]
+  case 2 run 1: "the right label"  [.leash/evals/which-model-sorts/small/case2-run1.jsonl]
 ```
 
 - **The choice.** Of the agents that hold every `at least`, the cheapest
@@ -3893,15 +3893,15 @@ missed by `small`:
 - **The exit status** is 0 when at least one agent holds every `at least`
   and 1 when none does. `--out` writes each agent's own report (the
   `scores`, `cost`, `played` of a plain eval) under `agents`, with `choice`.
-- `spina eval --against qwen35,lfm3` plays the evals that have an `against`
+- `leash eval --against qwen35,lfm3` plays the evals that have an `against`
   with these agents in place of the ones they name (with `--eval NAME`, that
   one, and it is an error if it has no `against`). Journals are kept apart,
-  one folder an agent under `.spina/evals/`.
+  one folder an agent under `.leash/evals/`.
 - A plain eval (no `against`) loads a local model once for all its runs,
   too, where it used to load it for each run.
 
 What a run took in the models, and so how fast they wrote, is also in
-`spina status` (`the models took 2.9 s (41 tokens/s written)`).
+`leash status` (`the models took 2.9 s (41 tokens/s written)`).
 
 #### One eval, played with different values
 
@@ -3945,7 +3945,7 @@ eval "on Haiku, held-out, 5 rounds" = desk(care, "evals/fresh.json", rounds: 5)
 
 ### What the checks would let through
 
-A test hands a task a right result. After the tests, `spina test` makes
+A test hands a task a right result. After the tests, `leash test` makes
 wrong ones from it and plays each against the task's type, its `fix`, the
 engine's own refusals (§5) and every `ensure` that is a computation. No
 model is asked.
@@ -3962,7 +3962,7 @@ Each text of a result is tried on its own (`lead.reason`,
 speaks or draws hands in are not. What got through is said once a task:
 
 ```
-$ spina test examples/welcome          # before `ensure note.words >= 8`
+$ leash test examples/welcome          # before `ensure note.words >= 8`
 ok    a note that is too long is refused, then accepted  (18 events)
 1 test(s), 0 failed
 
@@ -3979,7 +3979,7 @@ played in a test.
 
 | | |
 |---|---|
-| `spina test` | says them, and ends as the tests do |
+| `leash test` | says them, and ends as the tests do |
 | `--holes fail` | ends in failure when a hole is open that no `judge` or `check` stands behind: for a program that means to have none |
 | `--holes off` | says nothing of them |
 | `--holes ask` | asks each judge for real |
@@ -3990,7 +3990,7 @@ times, and so is the right result the test hands in, with the question as
 this run's values make it:
 
 ```
-$ spina test examples/studio --holes ask
+$ leash test examples/studio --holes ask
 ...
 a judge that says no to the result its own test hands in:
   main/answer
@@ -4075,7 +4075,7 @@ read.
   type than the result's;
 - `escalate to` an agent that is not declared, or out of its place;
 - a `fix` that calls a tool or gives another type than the result's;
-- a set of tools named `spina`, a test that says what one of the engine's own
+- a set of tools named `leash`, a test that says what one of the engine's own
   tools answers, a task whose result is named like one of its tools;
 - a tool of an MCP server given a contract with no `describe` or no `input`,
   a contract on a handler, two inputs of one name; `use tools` naming a tool
@@ -4171,7 +4171,7 @@ model turn at a time.
    ```
 
    A value of the program by one of these names is the program's, and
-   read as such. `spina analyze` gives `hint[unsaid-rounds]` on a task in
+   read as such. `leash analyze` gives `hint[unsaid-rounds]` on a task in
    a `repeat` whose goal does not name `{rounds}`: it is told them all the
    same, and no line of the file says so.
 2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
@@ -4271,7 +4271,7 @@ model up). A model asked for one JSON object (`tool_calls: json`, and the
 models on this machine) keeps its checks in the message, where it was
 taught to read them.
 
-None of this has to be taken on trust. `spina explain <program>` plays the
+None of this has to be taken on trust. `leash explain <program>` plays the
 program's tests and prints each turn as the engine made it: the system
 text, the message word for word, the shape the model is held to, the tools
 it may call, and, for an attempt that follows a refusal, what was added:
@@ -4311,7 +4311,7 @@ keeps what its items yield, what a `repeat` tells each of its tasks.
 `--unsaid yes` prints that part alone, and needs no test:
 
 ```
-$ spina explain compare/spina-short/evaluator --unsaid yes
+$ leash explain compare/leash-short/evaluator --unsaid yes
 what this program leaves to the engine: no line of it says these
 
   every task
@@ -4336,9 +4336,9 @@ what this program leaves to the engine: no line of it says these
 ```
 
 Three readers who had never seen the language were given the short programs
-of `compare/spina-short` and seven questions on what they do; three others
+of `compare/leash-short` and seven questions on what they do; three others
 the same questions on the published Python. The Python was read whole in
-its own lines. Of the Spina, three questions in seven were answered from
+its own lines. Of the Leash, three questions in seven were answered from
 the file, two in part, and the rest were guesses, the same for every
 reader: the order a parallel loop gives its results back in, what becomes
 of an answer outside its type or with nothing in it, and what the second
@@ -4347,9 +4347,9 @@ more readers, given it beside the file, answered all seven from what they
 read (compare/README.md has the questions and the figures).
 
 The same was tried on programs that write their checks and their `on fail`
-(`compare/spina`), against the same checks written in Python with a helper
+(`compare/leash`), against the same checks written in Python with a helper
 of 58 lines, ten questions, three readers a version. The Python: ten in
-ten. The Spina files alone: eight, and the two wrong answers were given as
+ten. The Leash files alone: eight, and the two wrong answers were given as
 read, not as guesses. That the model is told its checks before its first
 answer, and that a round of a `repeat` is told what the round before
 handed in, are in no line of a program; a reader who does not know the
@@ -4403,7 +4403,7 @@ time, on a journal the first was still writing.
 A run is told to stop from outside whoever plays it:
 
 ```
-spina cancel my-program/ runs/r1.jsonl --as owner --reason "wrong customer"
+leash cancel my-program/ runs/r1.jsonl --as owner --reason "wrong customer"
 POST /runs/{id}/cancel          {as, reason, spawned}     the owner's server (§12)
 POST /sdr/runs/{id}/cancel      {reason}                  the caller that began it (§12)
 ```
@@ -4433,7 +4433,7 @@ nothing.
   and why.
 - **What it is afterwards.** `cancelled`: not `done`, not `failed`. No
   question is open in it, an answer to one is refused, and it is not played
-  again: `spina run` on its journal says who stopped it and exits with `3`.
+  again: `leash run` on its journal says who stopped it and exits with `3`.
   It is not undone. A run that had already ended is not stopped either: the
   one who asks is told how it ended.
 - **While it is being stopped.** If another process plays the run, it stops
@@ -4472,7 +4472,7 @@ or its path: the engine keeps it.
 
 - **What is kept.** When a run is played for the first time on a version of
   the program, the engine copies that version beside the run's journal, in
-  `.versions/<plan>/`: the `.spina` files, the texts they import, and the
+  `.versions/<plan>/`: the `.leash` files, the texts they import, and the
   `tools.lock` and `models.lock` that were beside them, laid out as they were,
   with a checksum for each. A version is named by its plan (§11): the hash of
   its words and imported texts, blind to comments and layout, so two runs of
@@ -4486,20 +4486,20 @@ or its path: the engine keeps it.
 - **Which version a run is on.** The one it began on; or the one a person
   carried it to (below). The journal says: the plan on its first line, and
   one `run.migrated` for each move.
-- **Playing.** `spina run <program> --journal RUN.jsonl`, `spina serve`,
-  `spina cancel`, `spina audit`, `spina status` and `spina fork` read the
+- **Playing.** `leash run <program> --journal RUN.jsonl`, `leash serve`,
+  `leash cancel`, `leash audit`, `leash status` and `leash fork` read the
   version of the run, whatever the program is now. A parked run resumes on
   it, hooks (`on finalize`, `on error`, `on cancel`) included; a run that is
   stopped is wound up on it; replay and audit use its plan, its steps and its
   tools. The proof that every step was played (below) is made against it.
   Nothing of this calls a model or a tool that the run had not already
   called: a run goes on from its journal as ever.
-- **New runs.** A new run (from `spina run`, `POST /runs`, an endpoint, a
+- **New runs.** A new run (from `leash run`, `POST /runs`, an endpoint, a
   schedule, a signal, a `spawn` or an `emit`) begins on the newest version:
   the program as it is when the command or the server starts. A `spawn` or
   an `emit` of a run on an earlier version begins its run on the newest, by
   the workflow's name; if the newest has no such workflow, the step fails and
-  says so (under `spina serve`; from the command line the new process says so
+  says so (under `leash serve`; from the command line the new process says so
   in its log).
 - **Schedules, signals, endpoints.** Only the newest version starts runs:
   its `schedule`s fire, its `on signal` workflows listen, its `expose`d paths
@@ -4510,15 +4510,15 @@ or its path: the engine keeps it.
   longer has goes on, and is answered and watched through the owner's routes
   (`/runs/{id}`); through its endpoint's own routes while the newest has
   that endpoint for the same workflow.
-- **Seeing it.** `spina status RUN.jsonl <program>` says whether the run is on
+- **Seeing it.** `leash status RUN.jsonl <program>` says whether the run is on
   the newest version or an earlier one. `GET /runs/{id}` gives `plan`,
   `newest` (true or false) and `newest_plan`, `GET /runs` the same for each
-  run, and `GET /versions` and `spina versions <program> [--runs DIR]` list
+  run, and `GET /versions` and `leash versions <program> [--runs DIR]` list
   the versions kept, newest first, with how many runs not ended and how many
   that ended are on each, and whether it can be pruned. When the server
   starts it says how many runs still finish on an earlier version.
-- **Pruning.** A version is removed with `spina versions prune <program>
-  [--runs DIR] [--dry-run yes] [--ended yes]` and by `spina prune` and the
+- **Pruning.** A version is removed with `leash versions prune <program>
+  [--runs DIR] [--dry-run yes] [--ended yes]` and by `leash prune` and the
   server's hourly sweep, after the policy's `keep journals` has deleted what
   it deletes. The newest is never removed. A version a run not ended is on is
   never removed. By default a version that runs which ended are on is kept,
@@ -4528,12 +4528,12 @@ or its path: the engine keeps it.
   journal.
 - **A version that was never kept.** A run begun by an engine that kept no
   versions, whose program has changed since, is as it was: it is refused
-  with the two plans, and `spina migrate` is what can carry it over.
+  with the two plans, and `leash migrate` is what can carry it over.
 - **Locks.** A version holds the locks it was last played with: the lock
   written beside the program is copied to its version each time a run is
   played on the newest. A tool that changed on its server holds back a run
   of an earlier version as it does any run (`held`); it is locked again for
-  that version with `spina tools lock .versions/<plan>/tree`, which is a
+  that version with `leash tools lock .versions/<plan>/tree`, which is a
   program like any other.
 
 ### The proof that everything was played
@@ -4543,10 +4543,10 @@ requires in the journal, for each step, the record of its end: `task.done`,
 `ask.done`, `workflow.done`, and one `ensure.passed` per workflow `ensure`. It
 also refuses a step that finished before the one ahead of it, or a finished
 step that is not in the plan. If anything is missing the run ends `failed` with
-the list. `spina audit <program> <journal>` runs the same check at any time
+the list. `leash audit <program> <journal>` runs the same check at any time
 and, for a run in progress, lists what is left to play.
 
-`spina audit` also lists every call the run made to a tool that acts (§3),
+`leash audit` also lists every call the run made to a tool that acts (§3),
 in order, with its arguments and, when the policy asked a person, who said
 yes: what a run did to the world, on one page. A call that was refused (a
 gate, a limit, a `require`, a person's no) did nothing and is not there.
@@ -4567,14 +4567,14 @@ half-written last line is removed on resume.
 No failure is silent: if nothing told anyone on the way, the run tells those
 who decide as it ends, or failing that those named in its `on fail`.
 
-**What a run cost** is read from its journal: `spina status` and
+**What a run cost** is read from its journal: `leash status` and
 `GET /runs/{id}` give the model turns, the tokens in and out, the tool calls,
 the refused attempts and the busy time, and the money spent, per currency, by
 the agents that have a `price`. A `judge` is a model turn like any other: it
 is on record as one and counted in all of these.
 
 **Carrying a parked run to the newest version.** A run finishes on its own
-version unless a person moves it. `spina migrate <program> <journal> [--as
+version unless a person moves it. `leash migrate <program> <journal> [--as
 ROLE] [--dry-run yes]` and `POST /runs/{id}/migrate {as, dry_run}` carry it to
 the program as it is now, on conditions the compiler checks and says; it is
 never done by itself, at a restart or otherwise. `--dry-run` says whether it
@@ -4623,34 +4623,34 @@ not exist does not create it.
 ### A run as a trace
 
 ```
-spina trace runs/r1.jsonl                          # OTLP/JSON on the output
-spina trace runs/r1.jsonl --out r1.otlp.json
-spina trace runs/r1.jsonl --to http://localhost:4318 --service support-desk
-spina run . --journal runs/r1.jsonl --trace http://localhost:4318
+leash trace runs/r1.jsonl                          # OTLP/JSON on the output
+leash trace runs/r1.jsonl --out r1.otlp.json
+leash trace runs/r1.jsonl --to http://localhost:4318 --service support-desk
+leash run . --journal runs/r1.jsonl --trace http://localhost:4318
 ```
 
 The journal says when every step began and ended, what each model turn
-cost and what failed; `spina trace` writes it as the spans an OpenTelemetry
+cost and what failed; `leash trace` writes it as the spans an OpenTelemetry
 collector takes (OTLP over HTTP, JSON; `OTEL_EXPORTER_OTLP_HEADERS` adds
 headers, as for any exporter), so that a run is read in Jaeger, Grafana
 Tempo, Honeycomb, Logfire or Datadog beside the rest of a service.
 
 | Span | From | Attributes |
 |---|---|---|
-| `run <workflow>` | the whole run | `spina.run.id`, `spina.run.status` (`done`, `failed`, `cancelled`, `waiting`), `gen_ai.usage.input_tokens` and `output_tokens` summed |
-| `workflow <name>` | a workflow, nested under its parent | `spina.addr`; the events below |
-| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `spina.item` (`[2]`, the third item of a loop) |
+| `run <workflow>` | the whole run | `leash.run.id`, `leash.run.status` (`done`, `failed`, `cancelled`, `waiting`), `gen_ai.usage.input_tokens` and `output_tokens` summed |
+| `workflow <name>` | a workflow, nested under its parent | `leash.addr`; the events below |
+| `invoke_agent <task>` | a task, from its first attempt to its end | `gen_ai.operation.name`, `gen_ai.agent.name`, `gen_ai.request.model`, `leash.item` (`[2]`, the third item of a loop) |
 | `attempt N` | each attempt of a task | the reason it was refused, as the span's error |
-| `chat <model>` | each model turn, a judge's too | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `spina.cache_read_tokens`, `spina.money`, `spina.replayed` |
+| `chat <model>` | each model turn, a judge's too | `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `leash.cache_read_tokens`, `leash.money`, `leash.replayed` |
 | `execute_tool <tool>` | each tool call, `ensure`'s checks too | `gen_ai.tool.name`; an error when the tool failed |
-| `ask <role>` | a question to a person, from asked to answered | `spina.ask.message`, `spina.ask.answer`, `spina.ask.by`: how long people take is the span's length |
+| `ask <role>` | a question to a person, from asked to answered | `leash.ask.message`, `leash.ask.answer`, `leash.ask.by`: how long people take is the span's length |
 | `wait <time>` | a `wait`, parked or not | |
 
 A task, a workflow or the run that failed has status error with the reason;
 a refused check, a notification, a blocked tool, a set-aside item
-(`spina.item.failed`) and a branch taken are events on the span they
+(`leash.item.failed`) and a branch taken are events on the span they
 happened in. A step still open (a run waiting on a person, a process
-killed) ends where the journal does and is marked `spina.open`. The
+killed) ends where the journal does and is marked `leash.open`. The
 resource carries `service.name`, and `service.version`: the first twelve
 characters of the program's fingerprint, so that a trace says which version
 of the program played it. Span and trace ids are made from the run's id and
@@ -4658,27 +4658,27 @@ the events' keys, so exporting a journal again gives the same trace.
 
 What a model was sent and what it answered is not exported: a trace goes to
 other systems than the journal does. The prompts are in the journal and in
-`spina explain`.
+`leash explain`.
 
 ### Going back: a run's history, and a run forked from it
 
 ```
-spina history runs/r1.jsonl
-spina fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --at 57
-spina fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --set 1.11.1[0]='"A memo written by hand"'
-spina run my-program/ --journal runs/r2.jsonl
+leash history runs/r1.jsonl
+leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --at 57
+leash fork my-program/ runs/r1.jsonl --to runs/r2.jsonl --set 1.11.1[0]='"A memo written by hand"'
+leash run my-program/ --journal runs/r2.jsonl
 ```
 
 The run as it stood after any event is its journal cut there: resumed, it
-plays what is not on record and reads back what is. `spina history` lists
+plays what is not on record and reads back what is. `leash history` lists
 the points worth going back to (each step that ended and what it gave, each
 question and its answer, each branch taken and round played, how the run
-ended), numbered by their place in the journal. `spina fork` writes a new
+ended), numbered by their place in the journal. `leash fork` writes a new
 run, from one of these:
 
 - **`--at N`**: the run as it stood after event N. Played on, it does again
   everything after that point: what a model wrote then is asked again, a
-  question answered after it is open again (`spina answer` answers it
+  question answered after it is open again (`leash answer` answers it
   anew), a branch is decided again.
 - **`--set STEP=JSON`**: the run as it stood when that step ended, with its
   result replaced by this one. The value is held to the step's type first,
@@ -4694,7 +4694,7 @@ it came from is not touched, and is not forked while a process plays it.
 ## 12. The server
 
 ```
-spina serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
+leash serve my-program/ --port 7700 --runs runs/      # --host 0.0.0.0 to listen beyond this machine
 
 GET  /workflows                 what the program can start
 GET  /schedules                 the scheduled workflows and when each begins next
@@ -4716,7 +4716,7 @@ those that were in progress, each on the version of the program it began on:
 only a run begun after the start is on the program the server holds (§11, "A
 run finishes on its own version"). An invalid launch (unknown workflow, input or
 context, wrong type, a role without the right) is refused at once, before a run
-exists. If `SPINA_TOKEN` is set every call must carry it. The role (`as`) is
+exists. If `LEASH_TOKEN` is set every call must carry it. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
 
 A server with no token is open to the applications of this machine and to no
@@ -4725,7 +4725,7 @@ page in a browser: a call that says where a page came from (`Origin`, or a
 address under a name that is not this machine's (a DNS rebinding), since a
 browser reaches `127.0.0.1` as easily as its owner does and the routes serve
 no page. Beyond this machine (`--host 0.0.0.0`) it does not start without a
-`SPINA_TOKEN`, unless `--open yes` says that is meant.
+`LEASH_TOKEN`, unless `--open yes` says that is meant.
 
 These routes are for the application that owns the program: whoever may
 call them says which role it acts as, and sees every step. They are not a
@@ -4754,14 +4754,14 @@ the workflow: a caller is never anything else, whatever it sends), and
 **who may call** (`key:` names the variable of the server that holds the
 token callers present; `open: yes` lets anyone in who can reach the
 address). There is no default for either: a door nobody decided on is not
-opened. `spina serve` refuses to start while a key's variable is unset.
+opened. `leash serve` refuses to start while a key's variable is unset.
 
-What a caller can do is the same for every exposed workflow of every Spina
+What a caller can do is the same for every exposed workflow of every Leash
 program, so that one client, or one `remote` agent (§2), speaks to all of
-them. That contract is named `spina.endpoint/1`:
+them. That contract is named `leash.endpoint/1`:
 
 ```
-GET  /.well-known/spina.json     the endpoints this server has, each shown to who it would let in
+GET  /.well-known/leash.json     the endpoints this server has, each shown to who it would let in
 GET  /sdr                        the card: what it takes, what it answers, how to call it
 GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
 POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
@@ -4809,12 +4809,12 @@ same key with other inputs, `409`.
 most the endpoint's `wait` (30s if unsaid). A client with no patience for
 events polls with it.
 
-**Streaming.** `spina run --stream yes` asks the models for their answers
+**Streaming.** `leash run --stream yes` asks the models for their answers
 as they come and prints each piece on the error output, under the step
 that asked (`--stream thinking` shows their thinking too, where the model
 says it). Beside a journal the pieces are also kept in `<journal>.stream`,
 one JSON line each (`path`, `task`, `attempt`, `kind`: `text`, `thinking`
-or `tool`, `text`). `spina serve --stream yes` streams every run it plays,
+or `tool`, `text`). `leash serve --stream yes` streams every run it plays,
 and the owner's feed (`GET /runs/{id}/events`) sends each piece as an
 `event: token`, with no id: a reader's place in a run is still counted in
 its events. Nothing of it is the record: the journal keeps each turn once
@@ -4870,7 +4870,7 @@ message; it is never put in the address, where it would be logged.
   guessed, and one endpoint does not show another's runs. Who holds the id
   holds the run, so an `open` endpoint's callers keep theirs to themselves.
 - *The token* is compared in constant time. A wrong or missing one is a
-  `401`; on the socket, an `error` and the line is closed. `SPINA_TOKEN`,
+  `401`; on the socket, an `error` and the line is closed. `LEASH_TOKEN`,
   the owner's, opens every endpoint too.
 - *The limit* counts the runs one caller begins (asking again under a known
   key is free), and answers `429` with `Retry-After`. A caller is the
@@ -4883,12 +4883,12 @@ message; it is never put in the address, where it would be logged.
 - *Size and time.* A body over 1 MiB is refused, as are over-long headers;
   a caller that stops sending is dropped after thirty seconds.
 - *The owner's routes.* Once a program exposes anything, `/runs`,
-  `/workflows`, `/signals` and the rest answer only with `SPINA_TOKEN`, or,
+  `/workflows`, `/signals` and the rest answer only with `LEASH_TOKEN`, or,
   when none is set, only to a program of this machine: a call from another
   address, one a proxy says it passed on, one a browser page sent, or one
   made under a name that is not this machine's is refused. A proxy that
   says nothing of what it passes on cannot be told from a local program:
-  behind one, set `SPINA_TOKEN`, or forward the endpoints' paths only.
+  behind one, set `LEASH_TOKEN`, or forward the endpoints' paths only.
 - *No context.* A run begun from outside has none: a workflow that needs
   one (`use context`) cannot be exposed. What a caller may set is an input.
 
@@ -4899,30 +4899,30 @@ that holds the certificate.
 
 | Command | What it does |
 |---|---|
-| `spina new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `spina check` | what the compiler refuses, with the line and the closest name |
-| `spina analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
-| `spina lsp` | the analyzer as a language server, for an editor |
-| `spina test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
-| `spina fmt [--check yes]` | one layout for every program; only moves the start of lines |
-| `spina doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
-| `spina prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
-| `spina models` | the catalogue: the models a program can name, by what they do |
-| `spina explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
-| `spina trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
-| `spina plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
-| `spina cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
-| `spina migrate` | carries a parked run over to the newest version, when what it waits for is in it |
-| `spina versions` | lists the versions of the program that runs are on, and prunes those no run needs |
-| `spina run`, `serve` | real agents; refuse to start if a key is missing |
-| `spina run … --background yes` | begins the run and returns at once |
-| `spina run … --trace URL` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does) |
-| `spina run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
-| `spina schedule` | when each scheduled workflow begins next |
-| `spina team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
-| `spina emit <signal>` | says from outside that something happened |
-| `spina tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
-| `spina docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
+| `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
+| `leash check` | what the compiler refuses, with the line and the closest name |
+| `leash analyze [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
+| `leash lsp` | the analyzer as a language server, for an editor |
+| `leash test [--holes fail\|off\|ask]` | plays the program's tests, then says which wrong results each task's checks would let through (§9); `ask` puts them to the program's judges, for real |
+| `leash fmt [--check yes]` | one layout for every program; only moves the start of lines |
+| `leash doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
+| `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
+| `leash models` | the catalogue: the models a program can name, by what they do |
+| `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
+| `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
+| `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
+| `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
+| `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |
+| `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |
+| `leash run`, `serve` | real agents; refuse to start if a key is missing |
+| `leash run … --background yes` | begins the run and returns at once |
+| `leash run … --trace URL` | sends the run's trace to an OTLP/HTTP collector when it ends (a run that waits is sent when it does) |
+| `leash run … --unchecked fail` | ends in failure (`4`) when the run took a text no check of its task read (§5) |
+| `leash schedule` | when each scheduled workflow begins next |
+| `leash team [--runs DIR]` | the team's goal, figures, targets and runs, and who listens to which signal |
+| `leash emit <signal>` | says from outside that something happened |
+| `leash tools lock`, `tools check` | writes `tools.lock`; says whether a locked tool has changed on its server |
+| `leash docker [--name N] [--port 7700]` | writes a `Dockerfile`, a `.dockerignore` and a `compose.yaml` beside the program |
 
 Keys are never in the program: it only names the variables that hold them. They
 come, in order of authority, from:
@@ -4939,7 +4939,7 @@ at once, with the address once and what to do, and is not asked again for
 twenty seconds. A flag no command reads (`--tims 3`) is a warning with the
 nearest flag (`--times`), never silently ignored; a command that is not one
 says the nearest command, and a command given the wrong arguments prints
-its own usage. `spina help` and `spina --help` print every command.
+its own usage. `leash help` and `leash --help` print every command.
 
 What the compiler refuses names what it would accept where it can: a key of
 an agent or a task, a provider or a thinking level, a method of a value
@@ -4949,20 +4949,20 @@ agent. A workflow written without its `->` is told how to write the type.
 
 ### The analyzer
 
-`spina check` is the compiler's word: it stops at the first of its passes
+`leash check` is the compiler's word: it stops at the first of its passes
 that has something to say, since each works on a program the one before
-accepted. `spina analyze` is for whoever is writing: it makes every pass it
+accepted. `leash analyze` is for whoever is writing: it makes every pass it
 still can, says all of it at once, and on a program the compiler accepts it
 goes on to what is legal and probably not meant.
 
 ```
 error[types]: `.len` is read of a Text?, which may be none: read it with `?.len`, say what stands for none with `??`, or `match` it
-  --> main.spina:8:15
+  --> main.leash:8:15
      8 |   let n = note.len
        |               ^^^^
 
 warning[unused]: fn `never` is never called
-  --> main.spina:17:4
+  --> main.leash:17:4
     17 | fn never(n: Int) -> Int = n
        |    ^^^^^
 
@@ -4974,7 +4974,7 @@ characters of the line it is about.
 
 | Severity | Code | What it found |
 |---|---|---|
-| error | `syntax` | a file that cannot be read as Spina |
+| error | `syntax` | a file that cannot be read as Leash |
 | error | `load` | files that do not fit together: an import that is not there, a name kept private |
 | error | `rules` | a rule of the language broken (§10) |
 | error | `types` | a value that is not of the type its place wants |
@@ -4998,10 +4998,10 @@ error.
 `--json yes` prints the same as one JSON document, for a tool:
 
 ```json
-{ "program": "desk", "files": ["desk/main.spina"],
+{ "program": "desk", "files": ["desk/main.leash"],
   "summary": { "errors": 0, "warnings": 1, "hints": 0 },
   "diagnostics": [
-    { "file": "desk/main.spina", "line": 17, "column": 4, "end_column": 9,
+    { "file": "desk/main.leash", "line": 17, "column": 4, "end_column": 9,
       "severity": "warning", "code": "unused", "message": "fn `never` is never called" } ] }
 ```
 
@@ -5012,7 +5012,7 @@ build that should not pass with either.
 
 ### In an editor
 
-`spina lsp` is the analyzer as a language server: it speaks the Language
+`leash lsp` is the analyzer as a language server: it speaks the Language
 Server Protocol on its standard input and output, so any editor that speaks
 it shows the same remarks under the same characters, as the text is typed
 and before it is saved.
@@ -5025,11 +5025,11 @@ and before it is saved.
 | find references | every place the name is written, in every file of the program |
 | rename | the changes that write another name in all those places, or why the name keeps the one it has |
 | document symbols | the outline of the file: workflows, tasks, agents, types, `fn`s, tests |
-| formatting | the file as `spina fmt` lays it out |
+| formatting | the file as `leash fmt` lays it out |
 | completion | what fits the place: what the value before a `.` has, the words that begin a line there, the names in reach |
 
 The program a file belongs to is the nearest folder above it with a
-`main.spina`, or the file alone. The whole text is sent at each change and
+`main.leash`, or the file alone. The whole text is sent at each change and
 the whole program is read again: programs are small.
 
 **A name is found the way the compiler finds it**, not by its letters. The
@@ -5118,19 +5118,19 @@ put together, as it last could be.
 | where a value is written | the names bound above in the item, nearest first and each with its type; the metrics; the `fn`s, rules, types, shapes and agents |
 | in a text outside its `{...}`, in a comment, where a type or an enum gives its own names | nothing |
 
-`editors/vscode/` colours `.spina` files and starts the server for them; its
+`editors/vscode/` colours `.leash` files and starts the server for them; its
 README has the three lines that do the same in Neovim and in Helix.
 
 ### In a container
 
-The repository's `Dockerfile` builds the engine's image, the `spina` command
-and nothing else: `docker build -t spina .`. A program gets an image of its
-own on top of it. `spina docker my-program/` writes three files beside
-`main.spina`, and refuses to replace any that is there unless `--force yes`:
+The repository's `Dockerfile` builds the engine's image, the `leash` command
+and nothing else: `docker build -t leash .`. A program gets an image of its
+own on top of it. `leash docker my-program/` writes three files beside
+`main.leash`, and refuses to replace any that is there unless `--force yes`:
 
-- **`Dockerfile`**: the program is copied in, then `spina check` and `spina
+- **`Dockerfile`**: the program is copied in, then `leash check` and `leash
   test` are played, so an image of a program the compiler refuses, or whose
-  tests fail, is not built. It serves the program (`spina serve /app --host
+  tests fail, is not built. It serves the program (`leash serve /app --host
   0.0.0.0 --runs /runs`); `docker run … <image> run /app name=value` plays
   one run and no server.
 - **`.dockerignore`**: `.env`, journals and `.git` stay out of the image.
@@ -5148,19 +5148,19 @@ What the files rest on:
   the fixed `hostname` lets the new one take them over at once.
 - **Keys and addresses are the container's**, given when it starts. What a
   program reaches on `127.0.0.1` is not there in a container: write such an
-  address as a variable (`url: MODEL_URL`). `spina docker` says which
+  address as a variable (`url: MODEL_URL`). `leash docker` says which
   addresses of the program are in that case.
 - **The engine stops when asked**, as the first process of a container or
   under `--init`.
-- **The server listens beyond the container**: set `SPINA_TOKEN`.
+- **The server listens beyond the container**: set `LEASH_TOKEN`.
 - An agent with `provider: local` has the server of its model's kind
   (`llama-server`, `whisper-server`, `sd-server`) built by the engine at
   the first run in the container, as on any machine: the Dockerfile that
-  `spina docker` writes adds git, CMake and a compiler to the image for
+  `leash docker` writes adds git, CMake and a compiler to the image for
   that, and keeps what is built with the models (`/models`, a volume), so
   a container that replaces another builds and fetches nothing again. A
   server named by the program's own `serve` is one the image must hold,
-  and `spina docker` says so. What a model says aloud or draws is kept in
+  and `leash docker` says so. What a model says aloud or draws is kept in
   a volume of its own (`/out`).
   Programs a `tools … { allow }` set lists must be installed in the image too.
 
@@ -5176,7 +5176,7 @@ What the files rest on:
 
 - **The short forms** shorten what is written, not what a model can be
   held to: a task written as a call is held to its type and to having
-  something in it, and `spina test` reports it as such. Played for real on
+  something in it, and `leash test` reports it as such. Played for real on
   a 3B model, the cookbook's chain written this way was as wrong as its
   Python (five tables in five unsorted or short of a metric, none said
   so), and its router sorted worse than the Python's; a typed result did
@@ -5202,9 +5202,9 @@ What the files rest on:
   halfway; no comparison measures it yet. Nobody but its author has
   written a workflow of their own in it.
 - **A workflow of real size** (compare/complex: twenty calls, a person
-  asked twice, parallel branches, a review loop) was written in Spina, in
+  asked twice, parallel branches, a review loop) was written in Leash, in
   Python and in LangGraph, and played sixty times. The three were right
-  whenever they ended and said so when they did not; Spina's requirements
+  whenever they ended and said so when they did not; Leash's requirements
   took 8 lines where the others took about 100, and it cost 20 to 50% more
   tokens. What it could not say then (a `repeat` inside a `repeat`, a round
   that reads what the round before was answered, a test that answers each
@@ -5217,7 +5217,7 @@ What the files rest on:
   report; what a report must not leave out is the program's to say. An answer cut at the model's limit is refused, not continued: the
   program raises the limit or asks for the text in parts. A text file
   imported with inputs is read as the `fn` it stands for; the language
-  server does not rename its inputs inside the file. `spina explain` shows
+  server does not rename its inputs inside the file. `leash explain` shows
   what the tests play: a task no test plays is not shown.
 - **Choosing a model** is a report and a person's edit: the `choice` of an
   `against` names an agent, the program still says in the file which one
@@ -5310,29 +5310,29 @@ What the files rest on:
   both ways; a criterion said in the negative ("the note promises
   nothing") had its right results refused by every model that could say
   no. Six other ways of asking were tried and none is better on every
-  model, so the question is as it was. `spina test --holes ask` measures
+  model, so the question is as it was. `leash test --holes ask` measures
   the judge a program has. A judge is asked through the task's own
   agent: to have a stronger model judge, the way is a task of its own,
   `by:` another agent, that answers yes or no.
 - **What a test says the checks let through** is four kinds of wrong
   result, for texts only, against the checks of a task. Five examples
   (`agents`, `company`, `outline`, `outreach`, `triage`) show other parts
-  of the language and are as they were: `spina test` says what theirs let
+  of the language and are as they were: `leash test` says what theirs let
   through, and `handoff` keeps one text (`out.lead.reason`) that no
   check reads.
 - **A server the engine builds** is one version, the one written in the
   engine: a newer model that needs a newer server waits for a newer
-  engine, or for `SPINA_BUILD=latest`. A server built earlier is kept when
-  the engine moves on, until `spina prepare --rebuild yes`. The build and
+  engine, or for `LEASH_BUILD=latest`. A server built earlier is kept when
+  the engine moves on, until `leash prepare --rebuild yes`. The build and
   everything it fetches need the network, once.
 - **What was run, and what was not.** On Linux, with the machine's own
   compiler: the three servers built by the engine at the versions it
   names; every model of the catalogue played on them
   (`cargo test --test live -- --ignored`); `examples/studio` played from
-  its recording to its picture; and the image `spina docker` writes for
+  its recording to its picture; and the image `leash docker` writes for
   `examples/start` built and run, its server built inside the container
   at the first run. With the engine's own tools instead
-  (`SPINA_TOOLS=own`: CMake, Ninja and Zig's compiler, fetched by the
+  (`LEASH_TOOLS=own`: CMake, Ninja and Zig's compiler, fetched by the
   engine), the three servers were built too, and a model of each kind
   played on them: a minute and a quarter for `whisper-server`, three for
   `llama-server`, three and a half for `sd-server`. A build for a
@@ -5392,7 +5392,7 @@ What the files rest on:
   `.int`, `.sum` and `.at` give when there is nothing is not a `T?`: it is
   met with `.or(…)`, not `??`.
 - **A value inside a text** holds a text of its own only on one line.
-- **Schedules** are begun by `spina serve` only, and what was due while it was
+- **Schedules** are begun by `leash serve` only, and what was due while it was
   down is not made up for. Their time limits are looked at when a run is
   looked at: by the server every half minute, by the command line when a run
   is played again.
@@ -5439,12 +5439,12 @@ What the files rest on:
   is told how many). The run's own limits are not set aside. What an item
   had yielded before it failed is dropped with it. An item set aside is
   not tried again by a resume.
-- **A parked `wait`** goes on when something plays the run again: `spina
-  serve` within half a minute of the moment, or `spina run` by hand. A
+- **A parked `wait`** goes on when something plays the run again: `leash
+  serve` within half a minute of the moment, or `leash run` by hand. A
   run played by nothing waits past its moment. `wait` is not a calendar:
   90 days at most, no time of day, and the moment is counted from when the
   step first ran.
-- **A trace** (`spina trace`) is made from the journal when asked, not
+- **A trace** (`leash trace`) is made from the journal when asked, not
   while the run goes: a run that is still going is exported as it stands,
   with its open steps marked, and exported again it gives the same ids, which
   a collector may keep twice. It carries no prompt and no answer of a model.

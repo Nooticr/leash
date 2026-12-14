@@ -1431,7 +1431,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     let v = h["value"].clone();
                     if let Err(why) = conform(&v, &n.ty, self.file) {
                         return Err(format!(
-                            "note `{}` of `{}` holds {}, which is not a {} as the program now declares it ({why}): `spina notes <program> {} set {} '<value>'` writes one that is, `spina notes <program> {} clear {}` lets the note start again",
+                            "note `{}` of `{}` holds {}, which is not a {} as the program now declares it ({why}): `leash notes <program> {} set {} '<value>'` writes one that is, `leash notes <program> {} clear {}` lets the note start again",
                             n.name,
                             wf.name,
                             crate::expr::short(&v, 80),
@@ -2557,7 +2557,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         .map(|k| k.fails.clone())
                         .unwrap_or_default();
                     let result = match result {
-                        Err(m) if !full.starts_with("spina.") => {
+                        Err(m) if !full.starts_with("leash.") => {
                             match failure::taken_as_done(&m, &rules) {
                                 Some(v) => Ok(v),
                                 None => Err(m),
@@ -2572,7 +2572,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         Err(m) => (false, m.clone()),
                     };
                     let mut returned = json!({"tool": full, "ok": ok, "result": shown, "ms": ms});
-                    if let (Err(m), false) = (&result, full.starts_with("spina.")) {
+                    if let (Err(m), false) = (&result, full.starts_with("leash.")) {
                         let f = Failure::of_tool(&full, m, &rules);
                         returned["kind"] = f.kind.name().into();
                         if let Some(st) = f.status {
@@ -4811,7 +4811,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     if shaped && stuck > 0 && spec.name == "calc" && calc_refused {
                         let menu = crate::builtin::sums(&inputs);
                         if !menu.is_empty()
-                            && self.file.full_tool("calc").as_deref() == Some("spina.calc")
+                            && self.file.full_tool("calc").as_deref() == Some("leash.calc")
                         {
                             spec.schema["properties"]["expression"] =
                                 json!({"type": "string", "enum": menu});
@@ -5308,7 +5308,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     .map(|c| c.fails.clone())
                     .unwrap_or_default();
                 let answered = match answered {
-                    Err(m) if !full.starts_with("spina.") => match failure::taken_as_done(&m, &rules) {
+                    Err(m) if !full.starts_with("leash.") => match failure::taken_as_done(&m, &rules) {
                         Some(v) => Ok(v),
                         None => Err(m),
                     },
@@ -5344,7 +5344,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // the agent.
                     // The engine's own tools speak the engine's words: what
                     // they say went wrong is what the agent needs to hear.
-                    (Err(m), Some(_)) if full.starts_with("spina.") => (
+                    (Err(m), Some(_)) if full.starts_with("leash.") => (
                         format!("`{}` could not do that: {m}. Change the call; the same one would fail the same way.", call.name),
                         true,
                     ),
@@ -5364,9 +5364,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // work, whether the tool said so or its answer did not fit:
                 // asked again, it is the same call, with the same key.
                 // The engine's own tools fail the same way every time.
-                if is_error && full.starts_with("spina.") {
+                if is_error && full.starts_with("leash.") {
                     certain = true;
-                    calc_now |= full == "spina.calc";
+                    calc_now |= full == "leash.calc";
                 }
                 let in_doubt = is_error
                     && t.requires.contains(&call.name)
@@ -5385,7 +5385,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.charge(0, ms);
                 let failure: Option<Failure> = raw_err
                     .as_ref()
-                    .filter(|_| !full.starts_with("spina."))
+                    .filter(|_| !full.starts_with("leash."))
                     .map(|m| Failure::of_tool(&full, m, &rules));
                 let mut returned = match &unfit {
                         Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
@@ -6284,7 +6284,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // A model that says its task again begins as the task begins: the
         // first six words the program wrote there, found in a result, are
         // the task and not its answer. (Seen for real: "One sentence on
-        // what is left to do in these programs: ['main.spina']", which a
+        // what is left to do in these programs: ['main.leash']", which a
         // judge of the same size then called a summary.)
         let opening = match said.first() {
             Some(Part::Lit(l)) => {
@@ -6497,7 +6497,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if self.would_slip(t, agent, &made) {
                     // What its judges would be asked about it: for
-                    // `spina test --holes ask`, which asks them for real.
+                    // `leash test --holes ask`, which asks them for real.
                     let made = self.fix_quietly(t, made);
                     self.scopes
                         .push(HashMap::from([(t.out_name.clone(), made.clone())]));
@@ -7236,7 +7236,7 @@ fn sum_for(tool: &str, args: &Value, result: &str) -> Value {
     let Some(e) = args.get("expression").and_then(Value::as_str) else {
         return args.clone();
     };
-    if tool != "spina.calc" {
+    if tool != "leash.calc" {
         return args.clone();
     }
     let t = e.trim_start();

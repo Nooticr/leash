@@ -3,10 +3,10 @@
 //! board file, with real journals, as the command line and the server do.
 
 use serde_json::{json, Value};
-use spina::board::FileBoard;
-use spina::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
-use spina::keep::Op;
-use spina::{Engine, Outcome, Program};
+use leash::board::FileBoard;
+use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
+use leash::keep::Op;
+use leash::{Engine, Outcome, Program};
 use std::sync::{Arc, Barrier, Mutex};
 
 const PROGRAM: &str = r#"
@@ -129,7 +129,7 @@ impl Host for Shop {
             other => Err(format!("no tool {other}")),
         }
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         None
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -145,7 +145,7 @@ struct Desk {
 
 impl Desk {
     fn new(name: &str) -> Desk {
-        let dir = std::env::temp_dir().join(format!("spina-carried-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-carried-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Desk {
@@ -164,7 +164,7 @@ impl Desk {
             .to_string_lossy()
             .to_string()
     }
-    /// One run, as `spina run` plays it.
+    /// One run, as `leash run` plays it.
     fn go(&self, host: &Shop, journal: &str, workflow: &str, inputs: Value, skew: u64) -> Outcome {
         Engine::new(&self.program, host.clone())
             .journal(journal)
@@ -175,7 +175,7 @@ impl Desk {
             .outcome
     }
     fn items(&self) -> Vec<Value> {
-        spina::board::kept(
+        leash::board::kept(
             &self.board(),
             "",
             &Op::Items {
@@ -195,7 +195,7 @@ impl Desk {
             .unwrap_or_else(|| panic!("no item {id}"))
     }
     fn notes(&self, wf: &str) -> Value {
-        spina::board::kept(
+        leash::board::kept(
             &self.board(),
             "",
             &Op::Notes {
@@ -478,7 +478,7 @@ fn two_runs_never_take_the_same_item() {
     let d = Desk::new("takes");
     let board = d.board();
     for s in ["a", "b", "c"] {
-        spina::board::kept(
+        leash::board::kept(
             &board,
             "",
             &Op::Put {
@@ -495,7 +495,7 @@ fn two_runs_never_take_the_same_item() {
     }
     let ids: Vec<(String, Value)> = ["a", "b", "c"].iter().map(|s| (s.to_string(), Value::Null)).collect();
     let take = |run: &str, limit| {
-        spina::board::kept(
+        leash::board::kept(
             &board,
             "",
             &Op::Take {
@@ -517,7 +517,7 @@ fn two_runs_never_take_the_same_item() {
     assert_eq!(take("two", None), ["c"]);
     assert!(take("three", None).is_empty());
     // A run that ends lets go of what it held.
-    spina::board::kept(
+    leash::board::kept(
         &board,
         "",
         &Op::Release {
@@ -559,14 +559,14 @@ fn a_note_that_no_longer_fits_the_program_stops_the_run_before_it_does_anything(
         .outcome;
     match out {
         Outcome::Failed(m) => assert!(
-            m.contains("note `runs` of `desk` holds 1, which is not a Text") && m.contains("spina notes"),
+            m.contains("note `runs` of `desk` holds 1, which is not a Text") && m.contains("leash notes"),
             "{m}"
         ),
         other => panic!("{other:?}"),
     }
     // Nothing was written, and clearing the note lets the run begin again.
     assert_eq!(d.notes("desk")["runs"]["value"], 1);
-    spina::keep_admin::note_clear(&d.board(), "desk", Some("runs")).unwrap();
+    leash::keep_admin::note_clear(&d.board(), "desk", Some("runs")).unwrap();
     let out = Engine::new(&p, Shop::default())
         .journal(&d.journal())
         .board(d.board())
@@ -575,7 +575,7 @@ fn a_note_that_no_longer_fits_the_program_stops_the_run_before_it_does_anything(
         .outcome;
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     // A value of the old shape that does fit the new type is simply read.
-    spina::keep_admin::note_set(&p.file, &d.board(), "desk", "runs", &json!("7")).unwrap();
+    leash::keep_admin::note_set(&p.file, &d.board(), "desk", "runs", &json!("7")).unwrap();
 }
 
 #[test]
@@ -585,35 +585,35 @@ fn a_person_reads_edits_and_clears_notes_and_items() {
     done(d.go(&shop, &d.journal(), "desk", json!({"scan": [fix("north")]}), 0));
     let f = &d.program.file;
     let b = d.board();
-    let n = spina::keep_admin::notes(f, &b, Some("desk")).unwrap();
+    let n = leash::keep_admin::notes(f, &b, Some("desk")).unwrap();
     assert_eq!(n["desk"]["runs"]["value"], 1);
     assert_eq!(n["desk"]["themes"]["declared"], true);
     // Set, held to the note's type.
-    spina::keep_admin::note_set(f, &b, "desk", "runs", &json!(41)).unwrap();
-    assert!(spina::keep_admin::note_set(f, &b, "desk", "runs", &json!("x")).is_err());
-    assert!(spina::keep_admin::note_set(f, &b, "desk", "nope", &json!(1)).is_err());
+    leash::keep_admin::note_set(f, &b, "desk", "runs", &json!(41)).unwrap();
+    assert!(leash::keep_admin::note_set(f, &b, "desk", "runs", &json!("x")).is_err());
+    assert!(leash::keep_admin::note_set(f, &b, "desk", "nope", &json!(1)).is_err());
     done(d.go(&shop, &d.journal(), "desk", json!({}), 0));
     assert_eq!(d.notes("desk")["runs"]["value"], 42);
-    spina::keep_admin::note_clear(&b, "desk", None).unwrap();
+    leash::keep_admin::note_clear(&b, "desk", None).unwrap();
     assert!(d.notes("desk").as_object().unwrap().is_empty());
     // Work: handed in from outside, made ready by hand, closed by hand.
-    spina::keep_admin::add(f, &b, "fixes", &fix("moon"), Some("2099-01-01"), "from the app").unwrap();
+    leash::keep_admin::add(f, &b, "fixes", &fix("moon"), Some("2099-01-01"), "from the app").unwrap();
     assert_eq!(d.item("moon")["state"], "deferred");
-    spina::keep_admin::act(f, &b, "fixes", "moon", "ready", true, "").unwrap();
+    leash::keep_admin::act(f, &b, "fixes", "moon", "ready", true, "").unwrap();
     assert_eq!(d.item("moon")["state"], "ready");
-    spina::keep_admin::act(f, &b, "fixes", "moon", "close", false, "nobody home").unwrap();
+    leash::keep_admin::act(f, &b, "fixes", "moon", "close", false, "nobody home").unwrap();
     assert_eq!(d.item("moon")["state"], "blocked");
-    assert!(spina::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "").is_err());
+    assert!(leash::keep_admin::add(f, &b, "fixes", &json!({"store": 1}), None, "").is_err());
     // The same through the server's routes.
-    let (s, body) = spina::keep_admin::route(f, &b, "GET", &["carried", "fixes"], "state=blocked", &Value::Null);
+    let (s, body) = leash::keep_admin::route(f, &b, "GET", &["carried", "fixes"], "state=blocked", &Value::Null);
     assert_eq!(s, 200);
     assert_eq!(body["items"][0]["reason"], "nobody home");
-    let (s, _) = spina::keep_admin::route(f, &b, "DELETE", &["carried", "fixes", "moon"], "", &Value::Null);
+    let (s, _) = leash::keep_admin::route(f, &b, "DELETE", &["carried", "fixes", "moon"], "", &Value::Null);
     assert_eq!(s, 200);
     assert!(d.items().iter().all(|i| i["id"] != "moon"));
-    let (s, _) = spina::keep_admin::route(f, &b, "PUT", &["notes", "desk", "runs"], "", &json!({"value": 3}));
+    let (s, _) = leash::keep_admin::route(f, &b, "PUT", &["notes", "desk", "runs"], "", &json!({"value": 3}));
     assert_eq!(s, 200);
-    let (s, _) = spina::keep_admin::route(f, &b, "PUT", &["notes", "desk", "runs"], "", &json!({"value": "x"}));
+    let (s, _) = leash::keep_admin::route(f, &b, "PUT", &["notes", "desk", "runs"], "", &json!({"value": "x"}));
     assert_eq!(s, 400);
 }
 
@@ -625,8 +625,8 @@ fn what_is_kept_is_kept_as_long_as_the_policy_says() {
     done(d.go(&shop, &d.journal(), "desk", json!({"scan": [json!({"store": "north", "problem": "write to ana@example.org"})]}), 0));
     // Closed done, with an email in what it carried and in its history.
     assert_eq!(d.item("north")["state"], "done");
-    spina::keep_admin::act(&d.program.file, &d.board(), "fixes", "north", "close", true, "told ana@example.org").unwrap();
-    let rules = spina::retention::Rules::of(&d.program.file);
+    leash::keep_admin::act(&d.program.file, &d.board(), "fixes", "north", "close", true, "told ana@example.org").unwrap();
+    let rules = leash::retention::Rules::of(&d.program.file);
     assert_eq!(rules.keep_notes, Some(std::time::Duration::from_secs(30 * 86_400)));
     let day = 86_400_000u64;
     let at = |ms: u64| {
@@ -639,7 +639,7 @@ fn what_is_kept_is_kept_as_long_as_the_policy_says() {
             + ms
     };
     // Two days on: the personal data goes, the item and the notes stay.
-    let r = spina::keep::sweep(&d.board(), &rules, at(2 * day), false).unwrap();
+    let r = leash::keep::sweep(&d.board(), &rules, at(2 * day), false).unwrap();
     assert!(r["scrubbed"].as_u64().unwrap() >= 1, "{r}");
     assert_eq!(r["dropped"], 0);
     let it = d.item("north");
@@ -647,14 +647,14 @@ fn what_is_kept_is_kept_as_long_as_the_policy_says() {
     assert!(d.notes("desk")["runs"]["value"] == 1);
     // A dry sweep changes nothing.
     let before = std::fs::read(d.dir.join("board.json")).unwrap();
-    spina::keep::sweep(&d.board(), &rules, at(40 * day), true).unwrap();
+    leash::keep::sweep(&d.board(), &rules, at(40 * day), true).unwrap();
     assert_eq!(std::fs::read(d.dir.join("board.json")).unwrap(), before);
     // Eight days on: the closed item is dropped. Thirty-one: the notes too.
-    let r = spina::keep::sweep(&d.board(), &rules, at(8 * day), false).unwrap();
+    let r = leash::keep::sweep(&d.board(), &rules, at(8 * day), false).unwrap();
     assert_eq!(r["dropped"], 1, "{r}");
     assert!(d.items().is_empty());
     assert_eq!(d.notes("desk")["runs"]["value"], 1);
-    let r = spina::keep::sweep(&d.board(), &rules, at(31 * day), false).unwrap();
+    let r = leash::keep::sweep(&d.board(), &rules, at(31 * day), false).unwrap();
     assert!(r["dropped"].as_u64().unwrap() >= 3, "{r}");
     assert!(d.notes("desk").as_object().unwrap().is_empty());
 }
@@ -664,18 +664,18 @@ fn ready_work_names_the_workflows_it_begins() {
     let d = Desk::new("ready");
     let b = d.board();
     let now = 1_000;
-    assert!(spina::keep::ready_listeners(&d.program.file, &b, now).is_empty());
+    assert!(leash::keep::ready_listeners(&d.program.file, &b, now).is_empty());
     // Deferred until a moment: ready once the clock is there. A rule is not
     // asked from here.
-    spina::keep_admin::add(&d.program.file, &b, "fixes", &fix("a"), Some("2099-01-01"), "").unwrap();
-    assert!(spina::keep::ready_listeners(&d.program.file, &b, now).is_empty());
+    leash::keep_admin::add(&d.program.file, &b, "fixes", &fix("a"), Some("2099-01-01"), "").unwrap();
+    assert!(leash::keep::ready_listeners(&d.program.file, &b, now).is_empty());
     let far = 5_000_000_000_000u64;
     assert_eq!(
-        spina::keep::ready_listeners(&d.program.file, &b, far),
+        leash::keep::ready_listeners(&d.program.file, &b, far),
         vec![("desk".to_string(), "ops".to_string(), "fixes".to_string())]
     );
-    spina::keep_admin::add(&d.program.file, &b, "fixes", &fix("b"), None, "").unwrap();
-    assert_eq!(spina::keep::ready_listeners(&d.program.file, &b, now).len(), 1);
+    leash::keep_admin::add(&d.program.file, &b, "fixes", &fix("b"), None, "").unwrap();
+    assert_eq!(leash::keep::ready_listeners(&d.program.file, &b, now).len(), 1);
 }
 
 #[test]

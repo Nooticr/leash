@@ -1,7 +1,7 @@
 //! What a program leaves to the engine. A short program is short because
 //! it does not say who does a task, what its result is held to, or what
 //! happens when it fails: the engine has a rule for each. A reader of the
-//! file alone cannot read those rules in it, so `spina explain` begins by
+//! file alone cannot read those rules in it, so `leash explain` begins by
 //! saying them, for this program, in the order it is written.
 
 use crate::ast::{Action, Ensure, File, Hook, Step, Task, Workflow};

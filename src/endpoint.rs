@@ -2,11 +2,11 @@
 //!
 //! `expose "/sdr" as visitor { ... }` in a workflow makes the server answer
 //! at that path. What it answers is the same for every endpoint of every
-//! Spina program: the endpoint contract, version 1. A caller that knows the
-//! contract can use any of them, and so can another Spina program: an agent
+//! Leash program: the endpoint contract, version 1. A caller that knows the
+//! contract can use any of them, and so can another Leash program: an agent
 //! whose provider is `remote` hands its tasks to one.
 //!
-//!   GET  /.well-known/spina.json   the endpoints this server has
+//!   GET  /.well-known/leash.json   the endpoints this server has
 //!   GET  /sdr                      the card: what it takes and answers
 //!   GET  /sdr/openapi.json         the same, as an OpenAPI 3.1 document
 //!   POST /sdr                      {inputs}  -> a run (201), or the run
@@ -28,7 +28,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-pub const CONTRACT: &str = "spina.endpoint/1";
+pub const CONTRACT: &str = "leash.endpoint/1";
 
 /// What the server itself answers at: an endpoint does not take its place.
 const RESERVED: [&str; 7] = [
@@ -221,7 +221,7 @@ pub fn openapi(file: &File, wf: &Workflow, e: &Expose, plan: &str) -> Value {
             "title": name,
             "version": plan.chars().take(12).collect::<String>(),
             "description": e.describe.clone().or(wf.body.label.clone()).unwrap_or_default(),
-            "x-spina-contract": CONTRACT,
+            "x-leash-contract": CONTRACT,
         },
         "paths": {
             p.as_str(): {

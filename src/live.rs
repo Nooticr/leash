@@ -1556,7 +1556,7 @@ impl LiveHost {
                 }
                 if card["contract"] != crate::endpoint::CONTRACT {
                     return Err(format!(
-                        "{url} is not a workflow a Spina server exposes (HTTP {code}, no card of `{}`)",
+                        "{url} is not a workflow a Leash server exposes (HTTP {code}, no card of `{}`)",
                         crate::endpoint::CONTRACT
                     ));
                 }
@@ -1810,7 +1810,7 @@ impl LiveHost {
             self.sessions.insert(set.to_string(), None);
             let hello = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": {"name": "spina", "version": env!("CARGO_PKG_VERSION")}}});
+                "clientInfo": {"name": "leash", "version": env!("CARGO_PKG_VERSION")}}});
             if let Ok(r) = self.post_within(&url, &headers, &hello, limit) {
                 let mut h = headers.clone();
                 if let Some(s) = &r.session {
@@ -1881,7 +1881,7 @@ impl Host for LiveHost {
             return Ok(());
         }
         Err(format!(
-            "{} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`spina tools check`), then `spina tools lock` to accept it.",
+            "{} tool(s) changed since tools.lock was written:\n  {}\nRead what changed (`leash tools check`), then `leash tools lock` to accept it.",
             drift.len(),
             drift.join("\n  ")
         ))
@@ -2215,7 +2215,7 @@ fn cache_key(a: &AgentDecl, task: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (&a.name, &a.model, task).hash(&mut h);
-    format!("spina-{:016x}", h.finish())
+    format!("leash-{:016x}", h.finish())
 }
 
 fn call_limit(ep: &Endpoint) -> Duration {

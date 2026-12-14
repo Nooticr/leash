@@ -24,17 +24,17 @@ pub const NAMES: [&str; 6] = [
 /// its journals, and git's own folder (whose hooks and settings run commands).
 fn kept(rel: &Path) -> bool {
     // Compared as a case-insensitive system that drops trailing dots and
-    // spaces (macOS, Windows) would see them: `.Git`, `MAIN.SPINA.`.
+    // spaces (macOS, Windows) would see them: `.Git`, `MAIN.LEASH.`.
     let plain = |s: &str| s.trim_end_matches(['.', ' ']).to_lowercase();
     let name = plain(rel.file_name().and_then(|n| n.to_str()).unwrap_or(""));
     let name = name.as_str();
     rel.components()
         .any(|c| matches!(c, Component::Normal(n) if plain(&n.to_string_lossy()) == ".git"))
         || matches!(name, "tools.lock" | ".env")
-        || name.ends_with(".spina")
+        || name.ends_with(".leash")
         || name.ends_with(".jsonl")
         || name.ends_with(".playing")
-        || name.contains(".spina-part")
+        || name.contains(".leash-part")
 }
 
 /// What a file may weigh to be read whole.
@@ -285,7 +285,7 @@ pub fn call(
             // own, then put in its place.
             let mut part = p.clone().into_os_string();
             part.push(format!(
-                ".spina-part-{}-{}",
+                ".leash-part-{}-{}",
                 std::process::id(),
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

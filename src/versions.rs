@@ -13,7 +13,7 @@
 //!     3fa9…/            the plan: a hash of the program's words and texts
 //!       version.json    its files with a checksum each, and when it was kept
 //!       tree/           the program's files, laid out as they were
-//!         main.spina
+//!         main.leash
 //!         prompts/brief.md
 //!         tools.lock
 //!         models.lock
@@ -22,7 +22,7 @@
 //! A version is kept the first time a run is played on it. It is read back as
 //! any program is (the same compiler, the same checks), from its own copy of
 //! the files, and held to its checksums: a copy that was touched is refused.
-//! What a version holds is what the program is: its `.spina` files, the texts
+//! What a version holds is what the program is: its `.leash` files, the texts
 //! they import, and its locks. The data it works on (the files its tools read
 //! and write) stay where they are.
 
@@ -70,7 +70,7 @@ fn relative(root: &Path, file: &Path) -> Option<String> {
 }
 
 /// Every file the program is made of, by its path inside its folder: the
-/// `.spina` files it read, and the texts they import.
+/// `.leash` files it read, and the texts they import.
 fn members(program: &Program) -> Result<Vec<String>, String> {
     let root = program
         .root
@@ -96,7 +96,7 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
                     continue;
                 }
                 let p = p.replace([crate::lexer::OPEN, crate::lexer::CLOSE], "");
-                if p.ends_with(".spina") {
+                if p.ends_with(".leash") {
                     continue;
                 }
                 let target = path.parent().unwrap_or(Path::new(".")).join(&p);
@@ -284,7 +284,7 @@ pub fn load(store: &Path, plan: &str, now: &Program) -> Result<Program, String> 
             ));
         }
     }
-    let entry = manifest["entry"].as_str().unwrap_or("main.spina");
+    let entry = manifest["entry"].as_str().unwrap_or("main.leash");
     let mut old = Program::load(&tree.join(entry).to_string_lossy()).map_err(|e| {
         format!(
             "kept version {} no longer reads: {}",
@@ -359,7 +359,7 @@ pub fn on(now: &Program, journal: &str) -> Result<Option<Program>, String> {
 pub struct Row {
     pub plan: String,
     /// Kept, and when (milliseconds since 1970). `None`: runs are on it
-    /// and the version was never kept (begun by a Spina that kept none).
+    /// and the version was never kept (begun by a Leash that kept none).
     pub kept_at: Option<u64>,
     pub workflows: Vec<String>,
     pub newest: bool,

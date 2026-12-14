@@ -7,7 +7,7 @@
 //! - **A key travels over a channel that protects it.** A request that
 //!   carries one goes to `https://`, or to this machine; to a plain
 //!   `http://` address of another machine only when the person who runs the
-//!   program says so (`SPINA_PLAIN_HTTP=allow`: a private network that has
+//!   program says so (`LEASH_PLAIN_HTTP=allow`: a private network that has
 //!   no certificates, a container beside its service).
 //! - **A key is sent where it was addressed.** A redirect is never followed
 //!   by a request that carries one: the service that answered does not get
@@ -48,7 +48,7 @@ fn scheme_of(url: &str) -> String {
 /// Whether plain `http://` may carry a key to another machine: only when
 /// the person who runs the program has said so.
 pub fn plain_http_allowed() -> bool {
-    std::env::var("SPINA_PLAIN_HTTP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("allow"))
+    std::env::var("LEASH_PLAIN_HTTP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("allow"))
 }
 
 /// Refuses to send a request that would put a key on the wire in the clear,
@@ -59,7 +59,7 @@ pub fn guard(url: &str, carries_a_key: bool) -> Result<(), String> {
         "http" => {
             if carries_a_key && !is_local(url) && !plain_http_allowed() {
                 Err(format!(
-                    "{}: a key is never sent over plain http to another machine; use an https:// address. (On a private network that has no certificates, `SPINA_PLAIN_HTTP=allow` says it is meant.)",
+                    "{}: a key is never sent over plain http to another machine; use an https:// address. (On a private network that has no certificates, `LEASH_PLAIN_HTTP=allow` says it is meant.)",
                     hide(url)
                 ))
             } else {

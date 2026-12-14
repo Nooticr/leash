@@ -6,7 +6,7 @@
 #![cfg(unix)]
 
 use serde_json::json;
-use spina::{Engine, Outcome, Program};
+use leash::{Engine, Outcome, Program};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,7 +36,7 @@ const MAIN: &str = r#"
 #include <unistd.h>
 #include <vector>
 int main(int argc, char **argv) {
-    const char *script = std::getenv("SPINA_TEST_SERVER");
+    const char *script = std::getenv("LEASH_TEST_SERVER");
     if (!script) return 2;
     std::vector<char *> args;
     args.push_back((char *)"python3");
@@ -54,9 +54,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .arg(dir)
         .args([
             "-c",
-            "user.name=spina",
+            "user.name=leash",
             "-c",
-            "user.email=spina@example.invalid",
+            "user.email=leash@example.invalid",
         ])
         .args([
             "-c",
@@ -115,9 +115,9 @@ fn recipe(
     program: &'static str,
     repo: &'static str,
     commit: &str,
-    nested: &'static [spina::server_build::Nested],
-) -> spina::server_build::Recipe {
-    spina::server_build::Recipe {
+    nested: &'static [leash::server_build::Nested],
+) -> leash::server_build::Recipe {
+    leash::server_build::Recipe {
         program,
         project: "a stand-in",
         repo,
@@ -200,11 +200,11 @@ fn run(dir: &Path, journal: &str) -> (Outcome, String) {
 
 #[test]
 fn a_server_the_machine_lacks_is_built_once_and_found_again() {
-    if !spina::server_build::missing_tools().is_empty() {
+    if !leash::server_build::missing_tools().is_empty() {
         eprintln!("not played: this machine has no build tools of its own");
         return;
     }
-    let root: PathBuf = std::env::temp_dir().join(format!("spina-build-{}", std::process::id()));
+    let root: PathBuf = std::env::temp_dir().join(format!("leash-build-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let (sources, servers, dir) = (
         root.join("sources"),
@@ -212,7 +212,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         root.join("desk"),
     );
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.spina"), DESK).unwrap();
+    std::fs::write(dir.join("main.leash"), DESK).unwrap();
     std::fs::write(dir.join("tiny.gguf"), "not a model").unwrap();
     std::fs::write(root.join("serve.py"), SERVER).unwrap();
     let commit = stand_in(&sources, "ggml-org/llama.cpp", "llama-server");
@@ -236,19 +236,19 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         })
         .collect();
     std::env::set_var("PATH", std::env::join_paths(path).unwrap());
-    std::env::set_var("SPINA_TEST_SERVER", root.join("serve.py"));
-    std::env::set_var("SPINA_SERVERS", &servers);
-    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
-    std::env::set_var("SPINA_GPU", "off");
-    std::env::remove_var("SPINA_TOOLS");
-    std::env::remove_var("SPINA_GIT");
+    std::env::set_var("LEASH_TEST_SERVER", root.join("serve.py"));
+    std::env::set_var("LEASH_SERVERS", &servers);
+    std::env::set_var("LEASH_SOURCES_URL", format!("file://{}", sources.display()));
+    std::env::set_var("LEASH_GPU", "off");
+    std::env::remove_var("LEASH_TOOLS");
+    std::env::remove_var("LEASH_GIT");
     // The stand-ins are not at the commits the engine names for the real
     // servers: the sources of the day, here.
-    std::env::set_var("SPINA_BUILD", "latest");
+    std::env::set_var("LEASH_BUILD", "latest");
 
     // Nothing is there yet, and doctor says what will happen.
-    assert!(spina::server_build::built("llama-server").is_none());
-    assert!(spina::server_build::state("llama-server")
+    assert!(leash::server_build::built("llama-server").is_none());
+    assert!(leash::server_build::state("llama-server")
         .contains("the engine builds it at the first run"));
 
     // The program names a model and is run: that is all.
@@ -260,15 +260,15 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     let built = servers.join("bin/llama-server");
     assert!(built.is_file());
     assert_eq!(
-        spina::server_build::built("llama-server"),
+        leash::server_build::built("llama-server"),
         Some(built.clone())
     );
     // What it was built from and for is kept beside it; its sources are not.
-    let (from, at) = spina::server_build::origin("llama-server").unwrap();
+    let (from, at) = leash::server_build::origin("llama-server").unwrap();
     assert!(from.ends_with("/ggml-org/llama.cpp"), "{from}");
     assert_eq!(at, commit);
     assert_eq!(
-        spina::server_build::built_for("llama-server").as_deref(),
+        leash::server_build::built_for("llama-server").as_deref(),
         Some("cpu")
     );
     assert!(!servers.join("src/llama-server").exists());
@@ -279,7 +279,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     let kept = std::fs::read_to_string(&record).unwrap();
     assert_eq!(
         kept.lines().nth(4),
-        Some(spina::server_build::cpu().join(" ").as_str()),
+        Some(leash::server_build::cpu().join(" ").as_str()),
         "{kept}"
     );
     if cfg!(target_arch = "x86_64") {
@@ -291,7 +291,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         );
     }
     // It is not the version this engine names, and doctor says so.
-    let state = spina::server_build::state("llama-server");
+    let state = leash::server_build::state("llama-server");
     assert!(state.starts_with("built by the engine"), "{state}");
     assert!(
         state.contains(&format!("version {}", &commit[..7])),
@@ -306,7 +306,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     // sources gone.
     let was = built.metadata().unwrap().modified().unwrap();
     std::env::set_var(
-        "SPINA_SOURCES_URL",
+        "LEASH_SOURCES_URL",
         format!("file://{}", root.join("nowhere").display()),
     );
     let (outcome, told) = run(&dir, "second.jsonl");
@@ -315,20 +315,20 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
 
     // A server built for a processor that had more than this one (a
     // folder carried from another machine) is not run: it is built again.
-    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
+    std::env::set_var("LEASH_SOURCES_URL", format!("file://{}", sources.display()));
     let mut lines: Vec<String> = kept.lines().map(String::from).collect();
     lines[4] = format!("{} AVX9000", lines[4]).trim().to_string();
     std::fs::write(&record, lines.join("\n") + "\n").unwrap();
-    assert!(spina::server_build::built("llama-server").is_none());
-    let state = spina::server_build::state("llama-server");
+    assert!(leash::server_build::built("llama-server").is_none());
+    let state = leash::server_build::state("llama-server");
     assert!(state.contains("for another processor"), "{state}");
     assert!(state.contains("AVX9000"), "{state}");
-    assert_eq!(spina::server_build::server("llama-server").unwrap(), built);
+    assert_eq!(leash::server_build::server("llama-server").unwrap(), built);
     assert_eq!(std::fs::read_to_string(&record).unwrap(), kept);
     let was = built.metadata().unwrap().modified().unwrap();
 
     // A server whose sources hold another repository is fetched with it.
-    let sd = spina::server_build::server("sd-server").unwrap();
+    let sd = leash::server_build::server("sd-server").unwrap();
     assert_eq!(sd, servers.join("bin/sd-server"));
     assert!(std::fs::read_to_string(servers.join("sd-server.log"))
         .unwrap()
@@ -336,14 +336,14 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
 
     // Asked for, it is built again, and the old one serves until then.
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    assert_eq!(spina::server_build::rebuild("llama-server").unwrap(), built);
+    assert_eq!(leash::server_build::rebuild("llama-server").unwrap(), built);
     assert!(built.metadata().unwrap().modified().unwrap() > was);
-    assert!(spina::server_build::rebuild("my-own-server")
+    assert!(leash::server_build::rebuild("my-own-server")
         .unwrap_err()
         .contains("not a server the engine builds"));
 
     // A version written down is the one fetched, whatever came after it.
-    std::env::remove_var("SPINA_BUILD");
+    std::env::remove_var("LEASH_BUILD");
     let llama = sources.join("ggml-org/llama.cpp");
     std::fs::write(llama.join("later.txt"), "a later day").unwrap();
     git(&llama, &["add", "."]);
@@ -351,21 +351,21 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     let later = git(&llama, &["rev-parse", "HEAD"]);
     assert_ne!(later, commit);
     git(&llama, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
-    spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
+    leash::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
     assert_eq!(
-        spina::server_build::origin("llama-server").unwrap().1,
+        leash::server_build::origin("llama-server").unwrap().1,
         commit
     );
     // The engine's version and the built one agree: doctor asks nothing.
     // (The real recipe names another commit, so this one still says so.)
-    assert!(spina::server_build::state("llama-server").contains(&commit[..7]));
+    assert!(leash::server_build::state("llama-server").contains(&commit[..7]));
 
     // A graphics card the machine cannot be built for after all: the
     // processor, and the log says why.
-    std::env::set_var("SPINA_GPU", "cuda");
-    spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
+    std::env::set_var("LEASH_GPU", "cuda");
+    leash::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
     assert_eq!(
-        spina::server_build::built_for("llama-server").as_deref(),
+        leash::server_build::built_for("llama-server").as_deref(),
         Some("cpu")
     );
     let log = std::fs::read_to_string(servers.join("llama-server.log")).unwrap();
@@ -373,14 +373,14 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     assert!(log.contains("no toolkit for that card here"), "{log}");
     assert!(log.contains("for the processor instead"), "{log}");
     // One it can be built for.
-    std::env::set_var("SPINA_GPU", "vulkan");
-    spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
+    std::env::set_var("LEASH_GPU", "vulkan");
+    leash::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[])).unwrap();
     assert_eq!(
-        spina::server_build::built_for("llama-server").as_deref(),
+        leash::server_build::built_for("llama-server").as_deref(),
         Some("vulkan")
     );
-    assert!(spina::server_build::state("llama-server").contains("for vulkan"));
-    std::env::set_var("SPINA_GPU", "off");
+    assert!(leash::server_build::state("llama-server").contains("for vulkan"));
+    std::env::set_var("LEASH_GPU", "off");
 
     // Without git, the same version comes as the archive its host makes of
     // it, and what its sources hold inside comes at the commit written down.
@@ -405,12 +405,12 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     }
     let served = serve(&archives);
     std::env::set_var(
-        "SPINA_SOURCES_URL",
+        "LEASH_SOURCES_URL",
         format!("http://127.0.0.1:{}", served.1),
     );
-    std::env::set_var("SPINA_GIT", "off");
-    let nested: &'static [spina::server_build::Nested] =
-        Box::leak(Box::new([spina::server_build::Nested {
+    std::env::set_var("LEASH_GIT", "off");
+    let nested: &'static [leash::server_build::Nested] =
+        Box::leak(Box::new([leash::server_build::Nested {
             path: "inner",
             repo: "leejet/ggml",
             commit: Box::leak(inner_commit.clone().into_boxed_str()),
@@ -418,7 +418,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
         }]));
     let before = built.metadata().unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    spina::server_build::make(&recipe(
+    leash::server_build::make(&recipe(
         "llama-server",
         "ggml-org/llama.cpp",
         &commit,
@@ -437,8 +437,8 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     );
     assert!(!log.contains("git"), "{log}");
     // The sources of the day have no archive to name.
-    std::env::set_var("SPINA_BUILD", "latest");
-    assert!(spina::server_build::make(&recipe(
+    std::env::set_var("LEASH_BUILD", "latest");
+    assert!(leash::server_build::make(&recipe(
         "sd-server",
         "leejet/stable-diffusion.cpp",
         &commit,
@@ -446,7 +446,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
     ))
     .unwrap_err()
     .contains("are fetched with git"));
-    std::env::remove_var("SPINA_GIT");
+    std::env::remove_var("LEASH_GIT");
 
     // A tool the engine fetches for itself is the file it names, or
     // nothing: laid out whole, its program still a program.
@@ -466,9 +466,9 @@ z.close()
     assert!(made.success());
     let url: &'static str =
         Box::leak(format!("http://127.0.0.1:{}/tool-1.0-any.whl", served.1).into_boxed_str());
-    let (os, arch, _) = spina::tools::platform();
-    let package = |sha256: &str| -> &'static [spina::tools::Package] {
-        Box::leak(Box::new([spina::tools::Package {
+    let (os, arch, _) = leash::tools::platform();
+    let package = |sha256: &str| -> &'static [leash::tools::Package] {
+        Box::leak(Box::new([leash::tools::Package {
             os,
             arch,
             libc: "",
@@ -477,7 +477,7 @@ z.close()
             sha256: Box::leak(sha256.to_string().into_boxed_str()),
         }]))
     };
-    let tool = |sha256: &str| spina::tools::Tool {
+    let tool = |sha256: &str| leash::tools::Tool {
         name: "tool",
         version: "1.0",
         program: "tool/bin/tool",
@@ -504,9 +504,9 @@ z.close()
 
     // A build that fails says where, with the end of its log, and leaves
     // nothing that would pass for a server.
-    std::env::set_var("SPINA_SERVERS", root.join("elsewhere"));
+    std::env::set_var("LEASH_SERVERS", root.join("elsewhere"));
     std::env::set_var(
-        "SPINA_SOURCES_URL",
+        "LEASH_SOURCES_URL",
         format!("file://{}", root.join("nowhere").display()),
     );
     let (outcome, told) = run(&dir, "third.jsonl");
@@ -515,42 +515,42 @@ z.close()
         told.contains("`llama-server` could not be built: fetching its sources failed"),
         "{told}"
     );
-    assert!(spina::server_build::built("llama-server").is_none());
+    assert!(leash::server_build::built("llama-server").is_none());
     assert!(!root.join("elsewhere/llama-server.lock").exists());
 
     // The same engine does not try a failed build again: a task's next
     // attempt is told the same at once.
     let log = root.join("elsewhere/llama-server.log");
     std::fs::remove_file(&log).unwrap();
-    assert!(spina::server_build::server("llama-server")
+    assert!(leash::server_build::server("llama-server")
         .unwrap_err()
         .contains("fetching its sources failed"));
     assert!(!log.exists());
 
-    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
+    std::env::set_var("LEASH_SOURCES_URL", format!("file://{}", sources.display()));
 
     // Told not to build, the engine says what to install and builds nothing.
-    std::env::set_var("SPINA_BUILD", "off");
+    std::env::set_var("LEASH_BUILD", "off");
     let (outcome, told) = run(&dir, "fourth.jsonl");
     assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
     assert!(
-        told.contains("`SPINA_BUILD` says not to build it"),
+        told.contains("`LEASH_BUILD` says not to build it"),
         "{told}"
     );
     assert!(
         told.contains("Install llama.cpp (its `llama-server`)"),
         "{told}"
     );
-    assert!(spina::server_build::built("llama-server").is_none());
+    assert!(leash::server_build::built("llama-server").is_none());
     assert!(
-        spina::server_build::state("llama-server").contains("`SPINA_BUILD` says not to build it")
+        leash::server_build::state("llama-server").contains("`LEASH_BUILD` says not to build it")
     );
 
     // A program the engine has no recipe for is the machine's to have.
-    assert!(spina::server_build::server("my-own-server")
+    assert!(leash::server_build::server("my-own-server")
         .unwrap_err()
         .contains("install it"));
-    assert!(spina::server_build::state("my-own-server").starts_with("NOT on this machine"));
+    assert!(leash::server_build::state("my-own-server").starts_with("NOT on this machine"));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -561,21 +561,21 @@ z.close()
 #[test]
 #[ignore = "fetches CMake, Ninja and a compiler from the network"]
 fn a_machine_without_tools_builds_with_the_engine_s_own() {
-    let root: PathBuf = std::env::temp_dir().join(format!("spina-own-{}", std::process::id()));
+    let root: PathBuf = std::env::temp_dir().join(format!("leash-own-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let sources = root.join("sources");
     let commit = stand_in(&sources, "ggml-org/llama.cpp", "llama-server");
     // The tools are kept where the test is told, to be fetched once.
-    let servers = std::env::var_os("SPINA_OWN_TOOLS_AT")
+    let servers = std::env::var_os("LEASH_OWN_TOOLS_AT")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("servers"));
-    std::env::set_var("SPINA_SERVERS", &servers);
-    std::env::set_var("SPINA_SOURCES_URL", format!("file://{}", sources.display()));
-    std::env::set_var("SPINA_TOOLS", "own");
-    std::env::set_var("SPINA_GPU", "cuda");
-    assert!(spina::server_build::state("llama-server").contains("the engine fetches"));
+    std::env::set_var("LEASH_SERVERS", &servers);
+    std::env::set_var("LEASH_SOURCES_URL", format!("file://{}", sources.display()));
+    std::env::set_var("LEASH_TOOLS", "own");
+    std::env::set_var("LEASH_GPU", "cuda");
+    assert!(leash::server_build::state("llama-server").contains("the engine fetches"));
     let built =
-        spina::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[]))
+        leash::server_build::make(&recipe("llama-server", "ggml-org/llama.cpp", &commit, &[]))
             .unwrap();
     assert!(built.is_file());
     let text = std::fs::read_to_string(servers.join("bin/llama-server.txt")).unwrap();
@@ -586,9 +586,9 @@ fn a_machine_without_tools_builds_with_the_engine_s_own() {
     assert!(log.contains("-DCMAKE_CXX_COMPILER_ARG1=c++"), "{log}");
     assert!(!log.contains("-DGGML_CUDA=ON"), "{log}");
     for tool in [
-        &spina::tools::CMAKE,
-        &spina::tools::NINJA,
-        &spina::tools::ZIG,
+        &leash::tools::CMAKE,
+        &leash::tools::NINJA,
+        &leash::tools::ZIG,
     ] {
         assert!(tool.fetched(&servers).is_some(), "{}", tool.name);
     }

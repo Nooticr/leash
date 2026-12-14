@@ -4,7 +4,7 @@
 #[test]
 fn the_example_program_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/outreach").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/outreach").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert!(reports.len() >= 7, "the example lost tests");
     for r in reports {
@@ -20,7 +20,7 @@ fn the_example_program_passes_its_own_tests() {
 #[test]
 fn the_team_example_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/company").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/company").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert!(reports.len() >= 7, "the example lost tests");
     for r in reports {
@@ -36,7 +36,7 @@ fn the_team_example_passes_its_own_tests() {
 #[test]
 fn the_hello_example_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/hello").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/hello").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     for r in program.test() {
         assert!(
             r.failures.is_empty(),
@@ -50,7 +50,7 @@ fn the_hello_example_passes_its_own_tests() {
 #[test]
 fn the_welcome_example_passes_its_own_test() {
     let program =
-        spina::Program::load("examples/welcome").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/welcome").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 1, "the README shows one test");
     for r in reports {
@@ -67,7 +67,7 @@ fn the_welcome_example_passes_its_own_test() {
 /// the README is showing something the language refuses.
 #[test]
 fn the_tour_the_readme_quotes_still_compiles() {
-    spina::Program::load("examples/tour").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    leash::Program::load("examples/tour").unwrap_or_else(|e| panic!("{}", e.join("\n")));
 }
 
 /// Its `tools.lock` is committed: without it, `tools verified only` refuses
@@ -75,7 +75,7 @@ fn the_tour_the_readme_quotes_still_compiles() {
 #[test]
 fn the_verified_tools_example_passes_its_own_test() {
     let program =
-        spina::Program::load("examples/verified").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/verified").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(program.file.verified_only());
     let reports = program.test();
     assert_eq!(reports.len(), 1);
@@ -93,7 +93,7 @@ fn the_verified_tools_example_passes_its_own_test() {
 #[test]
 fn the_small_model_example_passes_its_own_test() {
     let program =
-        spina::Program::load("examples/small").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/small").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 1);
     for r in reports {
@@ -111,7 +111,7 @@ fn the_small_model_example_passes_its_own_test() {
 #[test]
 fn the_machine_example_passes_its_own_test() {
     let program =
-        spina::Program::load("examples/machine").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/machine").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     for r in program.test() {
         assert!(
             r.failures.is_empty(),
@@ -128,7 +128,7 @@ fn the_machine_example_passes_its_own_test() {
 #[test]
 fn the_start_example_passes_its_own_test() {
     let program =
-        spina::Program::load("examples/start").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/start").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 1);
     for r in reports {
@@ -145,7 +145,7 @@ fn the_start_example_passes_its_own_test() {
 #[test]
 fn the_agents_example_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/agents").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/agents").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 4, "the example lost tests");
     for r in reports {
@@ -161,7 +161,7 @@ fn the_agents_example_passes_its_own_tests() {
 #[test]
 fn the_desk_that_sorts_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/triage").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/triage").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 4, "examples/triage lost tests");
     for r in reports {
@@ -177,7 +177,7 @@ fn the_desk_that_sorts_passes_its_own_tests() {
 #[test]
 fn the_outline_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/outline").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/outline").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 3, "examples/outline lost tests");
     for r in reports {
@@ -193,7 +193,7 @@ fn the_outline_passes_its_own_tests() {
 #[test]
 fn the_two_sides_of_a_door_pass_their_own_tests() {
     for (dir, tests) in [("examples/sdr", 2), ("examples/handoff", 2)] {
-        let program = spina::Program::load(dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let program = leash::Program::load(dir).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         let reports = program.test();
         assert_eq!(reports.len(), tests, "{dir} lost tests");
         for r in reports {
@@ -206,10 +206,10 @@ fn the_two_sides_of_a_door_pass_their_own_tests() {
         }
     }
     // What the server would hand a caller of /sdr.
-    let program = spina::Program::load("examples/sdr").unwrap();
-    let (wf, e, rest) = spina::endpoint::find(&program.file, "/sdr/runs/x").unwrap();
+    let program = leash::Program::load("examples/sdr").unwrap();
+    let (wf, e, rest) = leash::endpoint::find(&program.file, "/sdr/runs/x").unwrap();
     assert_eq!((wf.name.as_str(), rest), ("main", vec!["runs", "x"]));
-    let card = spina::endpoint::card(&program.file, wf, e, &program.plan);
+    let card = leash::endpoint::card(&program.file, wf, e, &program.plan);
     assert_eq!(card["auth"], "bearer");
     assert_eq!(card["input"]["required"], serde_json::json!(["goal"]));
     assert_eq!(
@@ -221,7 +221,7 @@ fn the_two_sides_of_a_door_pass_their_own_tests() {
 #[test]
 fn the_brief_example_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/brief").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/brief").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 2, "the example lost tests");
     for r in reports {
@@ -239,7 +239,7 @@ fn the_brief_example_passes_its_own_tests() {
 #[test]
 fn the_universal_example_passes_its_own_tests() {
     let program =
-        spina::Program::load("examples/universal").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        leash::Program::load("examples/universal").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = program.test();
     assert_eq!(reports.len(), 3, "the example lost tests");
     for r in reports {

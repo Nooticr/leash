@@ -3,7 +3,7 @@
 //! fail alone, and a run read as a trace. Each is a `test` block played on the
 //! real runtime, or a journal read back.
 
-use spina::Program;
+use leash::Program;
 
 const HEAD: &str = r#"
 agent a { provider: http url: "http://agent.invalid" }
@@ -226,8 +226,8 @@ test "the third turn is over the limit" {{
 // ------------------------------------------- the journal of an isolated loop
 
 use serde_json::{json, Value};
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome};
 
 /// Hands in "boom" for the thread named `bad`, "ok" for the others.
 struct Picky {
@@ -267,7 +267,7 @@ impl Host for Picky {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -276,7 +276,7 @@ impl Host for Picky {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-practices-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-practices-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name).to_string_lossy().to_string();
     let _ = std::fs::remove_file(&p);
@@ -376,8 +376,8 @@ fn a_journal_is_one_trace_of_nested_spans() {
     let p = accepted(&mailbox(""));
     let j = scratch("trace.jsonl");
     play(&p, &j, "t2");
-    let events = spina::trace::read(&j).unwrap();
-    let trace = spina::trace::otlp(&events, "support-desk").unwrap();
+    let events = leash::trace::read(&j).unwrap();
+    let trace = leash::trace::otlp(&events, "support-desk").unwrap();
     let spans = spans_of(&trace);
 
     // One trace; every parent is a span of it; one root.
@@ -430,7 +430,7 @@ fn a_journal_is_one_trace_of_nested_spans() {
     );
     assert_eq!(roots[0]["status"]["code"], 1);
     assert_eq!(
-        attr(roots[0], "spina.run.status").unwrap()["stringValue"],
+        attr(roots[0], "leash.run.status").unwrap()["stringValue"],
         "done"
     );
 
@@ -456,12 +456,12 @@ fn a_journal_is_one_trace_of_nested_spans() {
             .collect()
     };
     assert!(
-        events_of(wf).contains(&"spina.item.failed".to_string()),
+        events_of(wf).contains(&"leash.item.failed".to_string()),
         "{:?}",
         events_of(wf)
     );
     let all: Vec<String> = spans.iter().flat_map(|s| events_of(s)).collect();
-    assert!(all.contains(&"spina.notify".to_string()));
+    assert!(all.contains(&"leash.notify".to_string()));
 
     // The resource names the service and the version of the program that ran.
     let res = &trace["resourceSpans"][0]["resource"];
@@ -478,7 +478,7 @@ fn a_journal_is_one_trace_of_nested_spans() {
     );
 
     // The same journal is the same trace: ids come from the run, not from the clock.
-    assert_eq!(trace, spina::trace::otlp(&events, "support-desk").unwrap());
+    assert_eq!(trace, leash::trace::otlp(&events, "support-desk").unwrap());
 }
 
 #[test]
@@ -497,20 +497,20 @@ workflow main() -> Text {{
     let j = scratch("waiting.jsonl");
     let (out, _) = play(&p, &j, "none");
     assert!(matches!(out, Outcome::Waiting));
-    let trace = spina::trace::otlp(&spina::trace::read(&j).unwrap(), "spina").unwrap();
+    let trace = leash::trace::otlp(&leash::trace::read(&j).unwrap(), "leash").unwrap();
     let spans = spans_of(&trace);
     let ask = spans
         .iter()
         .find(|s| s["name"] == "ask owner")
         .expect("the question is a span");
-    assert_eq!(attr(ask, "spina.open").unwrap()["boolValue"], true);
+    assert_eq!(attr(ask, "leash.open").unwrap()["boolValue"], true);
     assert_eq!(
-        attr(ask, "spina.ask.message").unwrap()["stringValue"],
+        attr(ask, "leash.ask.message").unwrap()["stringValue"],
         "Send it?"
     );
     let root = spans.iter().find(|s| s["parentSpanId"].is_null()).unwrap();
     assert_eq!(
-        attr(root, "spina.run.status").unwrap()["stringValue"],
+        attr(root, "leash.run.status").unwrap()["stringValue"],
         "waiting"
     );
 }
@@ -521,7 +521,7 @@ fn a_trace_is_sent_to_a_collector_as_otlp_http() {
     let p = accepted(&mailbox(""));
     let j = scratch("sent.jsonl");
     play(&p, &j, "t2");
-    let trace = spina::trace::otlp(&spina::trace::read(&j).unwrap(), "spina").unwrap();
+    let trace = leash::trace::otlp(&leash::trace::read(&j).unwrap(), "leash").unwrap();
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -551,7 +551,7 @@ fn a_trace_is_sent_to_a_collector_as_otlp_http() {
             .unwrap();
         String::from_utf8_lossy(&got).to_string()
     });
-    spina::trace::send(&trace, &format!("http://127.0.0.1:{port}")).unwrap();
+    leash::trace::send(&trace, &format!("http://127.0.0.1:{port}")).unwrap();
     let request = collector.join().unwrap();
     assert!(request.starts_with("POST /v1/traces HTTP/1.1"), "{request}");
     assert!(request
@@ -614,7 +614,7 @@ fn a_parked_run_says_when_it_wakes_and_goes_on_from_its_journal() {
 
     // Parked is not ended: `on finalize` has not told anyone.
     assert!(!std::fs::read_to_string(&j).unwrap().contains("notify.sent"));
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["state"], "waiting");
     assert!(
         s["pending"].as_array().unwrap().is_empty(),
@@ -648,7 +648,7 @@ fn a_parked_run_says_when_it_wakes_and_goes_on_from_its_journal() {
         "{done:?}"
     );
     assert_eq!(turns, 1, "only the task after the wait is asked");
-    assert_eq!(spina::status(&j).unwrap()["state"], "done");
+    assert_eq!(leash::status(&j).unwrap()["state"], "done");
     assert!(
         std::fs::read_to_string(&j).unwrap().contains("notify.sent"),
         "`on finalize` plays at the end"
@@ -669,11 +669,11 @@ fn a_wait_is_held_to_ninety_days() {
 
 #[test]
 fn the_analyzer_says_when_nothing_reads_the_items_set_aside() {
-    let dir = std::env::temp_dir().join(format!("spina-practices-an-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-practices-an-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let make = |read: &str| {
         std::fs::write(
-            dir.join("main.spina"),
+            dir.join("main.leash"),
             format!(
                 r#"{HEAD}
 workflow main() -> Int {{
@@ -689,7 +689,7 @@ workflow main() -> Int {{
             ),
         )
         .unwrap();
-        spina::analyze::analyze(dir.to_str().unwrap()).text()
+        leash::analyze::analyze(dir.to_str().unwrap()).text()
     };
     assert!(make("0").contains("lists the items this loop set aside"));
     assert!(!make("lost.len").contains("lists the items this loop set aside"));

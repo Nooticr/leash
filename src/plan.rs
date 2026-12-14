@@ -12,7 +12,7 @@ pub fn plan_hash(src: &str) -> String {
     plan_hash_of(&[src], &[])
 }
 
-/// The fingerprint of a whole program: its `.spina` sources, read word by
+/// The fingerprint of a whole program: its `.leash` sources, read word by
 /// word, and the text files it imports, read as they are. A prompt in a
 /// Markdown file is part of the program: changing it changes the plan.
 pub fn plan_hash_of(sources: &[&str], texts: &[&str]) -> String {

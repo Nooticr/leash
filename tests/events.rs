@@ -4,15 +4,15 @@
 //! the inbox (`signals/`) of the runs it plays are kept.
 
 use serde_json::{json, Value};
-use spina::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
-use spina::inbox::{FileInbox, Inbox, Signal};
-use spina::{Engine, Outcome, Program};
+use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
+use leash::inbox::{FileInbox, Inbox, Signal};
+use leash::{Engine, Outcome, Program};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn dir(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("spina-events-{}", std::process::id())).join(name);
+    let d = std::env::temp_dir().join(format!("leash-events-{}", std::process::id())).join(name);
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -81,7 +81,7 @@ impl Host for Shop {
             other => Err(format!("no tool {other}")),
         }
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         None
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -101,7 +101,7 @@ impl Host for Nothing {
     fn tool(&mut self, full: &str, _: &Value) -> Result<Value, String> {
         panic!("tool {full} was called")
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         panic!("a judge was asked")
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -140,7 +140,7 @@ impl Host for Boxed<'_> {
     fn tool(&mut self, f: &str, a: &Value) -> Result<Value, String> {
         self.0.tool(f, a)
     }
-    fn judge(&mut self, a: &spina::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
+    fn judge(&mut self, a: &leash::ast::AgentDecl, t: &str, p: &str, o: &Value) -> Option<bool> {
         self.0.judge(a, t, p, o)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -158,8 +158,8 @@ fn play_at(p: &Program, j: &Path, host: &mut dyn Host, wf: &str, ahead_ms: u64) 
         .outcome
 }
 
-fn send(p: &Program, runs: &Path, signal: &str, value: Value, id: &str) -> spina::Received {
-    spina::receive_signal(p, runs, signal, &value, "owner", Some(id)).unwrap()
+fn send(p: &Program, runs: &Path, signal: &str, value: Value, id: &str) -> leash::Received {
+    leash::receive_signal(p, runs, signal, &value, "owner", Some(id)).unwrap()
 }
 
 // ------------------------------------------------------ wait for a signal
@@ -189,7 +189,7 @@ fn a_signal_that_fits_wakes_the_run_and_one_that_does_not_leaves_it_waiting() {
     let j = d.join("a.jsonl");
     assert!(matches!(play(&p, &j, &mut Nothing, "main"), Outcome::Waiting));
     // The run says what it waits for, and until when.
-    let s = spina::status(j.to_str().unwrap()).unwrap();
+    let s = leash::status(j.to_str().unwrap()).unwrap();
     assert_eq!(s["state"], "waiting");
     let w = &s["waits_for"][0];
     assert_eq!(w["signal"], "customer_replied");
@@ -372,8 +372,8 @@ fn a_run_stopped_while_it_waits_is_wound_up() {
     let d = dir("stop");
     let j = d.join("a.jsonl");
     play(&p, &j, &mut Nothing, "main");
-    spina::cancel(&p, j.to_str().unwrap(), "owner", "no longer needed").unwrap();
-    let s = spina::wind_up(&p, j.to_str().unwrap()).unwrap();
+    leash::cancel(&p, j.to_str().unwrap(), "owner", "no longer needed").unwrap();
+    let s = leash::wind_up(&p, j.to_str().unwrap()).unwrap();
     assert_eq!(s["state"], "cancelled");
     assert_eq!(s["waits_for"], json!([]));
     assert_eq!(count(&j, "run.cancelled"), 1);
@@ -464,7 +464,7 @@ fn review(id: &str, stars: i64, at: u64) -> Signal {
 
 /// A `begin` that remembers what it was asked and writes the journal's first
 /// line, as a begun run does.
-fn beginner(runs: &Path, log: Arc<Mutex<Vec<spina::runtime::Spawn>>>, fail_first: bool) -> impl Fn(&spina::runtime::Spawn) -> Result<(), String> {
+fn beginner(runs: &Path, log: Arc<Mutex<Vec<leash::runtime::Spawn>>>, fail_first: bool) -> impl Fn(&leash::runtime::Spawn) -> Result<(), String> {
     let runs = runs.to_path_buf();
     let failed = Arc::new(AtomicUsize::new(0));
     move |req| {
@@ -482,7 +482,7 @@ fn signals_within_the_window_are_gathered_into_one_run_that_gets_the_list() {
     let p = accepted(&format!("{HEAD}{GATHER}"));
     let d = dir("gather");
     let inbox = FileInbox(d.join("signals"));
-    let t0 = spina::inbox::now_ms() - 10_000_000;
+    let t0 = leash::inbox::now_ms() - 10_000_000;
     for (i, (id, stars, at)) in [("a", 1, 0), ("b", 5, 10_000), ("c", 2, 60_000)].iter().enumerate() {
         let _ = i;
         assert!(inbox.put(&review(id, *stars, t0 + at)).unwrap());
@@ -490,8 +490,8 @@ fn signals_within_the_window_are_gathered_into_one_run_that_gets_the_list() {
     let log = Arc::new(Mutex::new(vec![]));
     let begin = beginner(&d, log.clone(), false);
     // The window is two minutes from the first: not over at 119 seconds.
-    assert!(spina::events::tick(&p, &d, t0 + 119_000, &begin).unwrap().is_empty());
-    let began = spina::events::tick(&p, &d, t0 + 120_000, &begin).unwrap();
+    assert!(leash::events::tick(&p, &d, t0 + 119_000, &begin).unwrap().is_empty());
+    let began = leash::events::tick(&p, &d, t0 + 120_000, &begin).unwrap();
     assert_eq!(began.len(), 1);
     let run = log.lock().unwrap()[0].clone();
     assert_eq!(run.workflow, "triage");
@@ -501,7 +501,7 @@ fn signals_within_the_window_are_gathered_into_one_run_that_gets_the_list() {
     assert_eq!(run.origin["gathered"], 2);
     // Looked at again: nothing is begun twice, and what is in a batch is not
     // gathered again.
-    assert!(spina::events::tick(&p, &d, t0 + 130_000, &begin).unwrap().is_empty());
+    assert!(leash::events::tick(&p, &d, t0 + 130_000, &begin).unwrap().is_empty());
     assert_eq!(log.lock().unwrap().len(), 1);
 }
 
@@ -510,23 +510,23 @@ fn at_most_so_many_runs_an_hour_and_the_excess_rides_on_the_next() {
     let p = accepted(&format!("{HEAD}{GATHER}"));
     let d = dir("cap");
     let inbox = FileInbox(d.join("signals"));
-    let t0 = spina::inbox::now_ms() - 10_000_000;
+    let t0 = leash::inbox::now_ms() - 10_000_000;
     let log = Arc::new(Mutex::new(vec![]));
     let begin = beginner(&d, log.clone(), false);
     let batch = |n: &str, at: u64, now: u64| {
         inbox.put(&review(n, 1, t0 + at)).unwrap();
-        spina::events::tick(&p, &d, t0 + now, &begin).unwrap()
+        leash::events::tick(&p, &d, t0 + now, &begin).unwrap()
     };
     assert_eq!(batch("a", 0, 120_000).len(), 1);
     assert_eq!(batch("b", 600_000, 720_000).len(), 1);
     // The third inside the hour waits, and so does the fourth.
     assert!(batch("c", 1_200_000, 1_320_000).is_empty());
     assert!(batch("d", 1_300_000, 1_500_000).is_empty());
-    let held = spina::events::held(&p, &d, t0 + 1_500_000);
+    let held = leash::events::held(&p, &d, t0 + 1_500_000);
     assert_eq!(held[0]["waiting"], 2);
     assert_eq!(held[0]["runs_last_hour"], 2);
     // The hour after the first run: one run, with both that waited.
-    assert_eq!(spina::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin).unwrap().len(), 1);
+    assert_eq!(leash::events::tick(&p, &d, t0 + 3_600_000 + 130_000, &begin).unwrap().len(), 1);
     let last = log.lock().unwrap().last().unwrap().clone();
     let ids: Vec<&str> = last.inputs["batch"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["c", "d"]);
@@ -537,16 +537,16 @@ fn a_batch_made_before_the_process_died_is_begun_by_the_next_look_and_only_once(
     let p = accepted(&format!("{HEAD}{GATHER}"));
     let d = dir("gather_crash");
     let inbox = FileInbox(d.join("signals"));
-    let t0 = spina::inbox::now_ms() - 10_000_000;
+    let t0 = leash::inbox::now_ms() - 10_000_000;
     inbox.put(&review("a", 1, t0)).unwrap();
     let log = Arc::new(Mutex::new(vec![]));
     let begin = beginner(&d, log.clone(), true);
     // Dies when it is begun: the batch is already written.
-    assert!(spina::events::tick(&p, &d, t0 + 120_000, &begin).is_err());
+    assert!(leash::events::tick(&p, &d, t0 + 120_000, &begin).is_err());
     assert!(log.lock().unwrap().is_empty());
-    let again = spina::events::tick(&p, &d, t0 + 125_000, &begin).unwrap();
+    let again = leash::events::tick(&p, &d, t0 + 125_000, &begin).unwrap();
     assert_eq!(again.len(), 1);
-    assert!(spina::events::tick(&p, &d, t0 + 130_000, &begin).unwrap().is_empty());
+    assert!(leash::events::tick(&p, &d, t0 + 130_000, &begin).unwrap().is_empty());
     assert_eq!(log.lock().unwrap().len(), 1);
 }
 
@@ -628,7 +628,7 @@ fn reviews(ids: &[(&str, &str)]) -> Value {
 
 /// One look of the watcher, as its schedule would begin it: a journal of its
 /// own. Returns how many signals it sent and which runs they begin.
-fn look(p: &Program, d: &Path, n: usize, host: &mut dyn Host, seen: &Arc<spina::events::MemorySeen>, inbox: &Arc<spina::inbox::MemoryInbox>) -> (Outcome, Vec<String>) {
+fn look(p: &Program, d: &Path, n: usize, host: &mut dyn Host, seen: &Arc<leash::events::MemorySeen>, inbox: &Arc<leash::inbox::MemoryInbox>) -> (Outcome, Vec<String>) {
     let j = d.join(format!("look{n}.jsonl"));
     let begun: Arc<Mutex<Vec<String>>> = Arc::default();
     let log = begun.clone();
@@ -651,7 +651,7 @@ fn look(p: &Program, d: &Path, n: usize, host: &mut dyn Host, seen: &Arc<spina::
 fn a_watcher_sends_nothing_on_its_first_look_and_a_signal_for_each_new_item_after() {
     let p = accepted(&format!("{HEAD}{WATCH}"));
     let d = dir("watch");
-    let (seen, inbox) = (Arc::new(spina::events::MemorySeen::new()), Arc::new(spina::inbox::MemoryInbox::new()));
+    let (seen, inbox) = (Arc::new(leash::events::MemorySeen::new()), Arc::new(leash::inbox::MemoryInbox::new()));
     let mut shop = Shop::default();
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a"), ("r2", "b")]);
     // From now: what is there is only noted.
@@ -695,7 +695,7 @@ workflow triage(r: Review) -> Text {
 "#
     ));
     let d = dir("watch_start");
-    let (seen, inbox) = (Arc::new(spina::events::MemorySeen::new()), Arc::new(spina::inbox::MemoryInbox::new()));
+    let (seen, inbox) = (Arc::new(leash::events::MemorySeen::new()), Arc::new(leash::inbox::MemoryInbox::new()));
     let mut shop = Shop::default();
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a"), ("r2", "b")]);
     assert_eq!(look(&p, &d, 1, &mut shop, &seen, &inbox).1, ["r1", "r2"]);
@@ -708,7 +708,7 @@ workflow triage(r: Review) -> Text {
 fn a_watcher_that_died_after_deciding_tells_each_item_once_and_keeps_what_it_saw() {
     let p = accepted(&format!("{HEAD}{WATCH}"));
     let d = dir("watch_crash");
-    let (seen, inbox) = (Arc::new(spina::events::MemorySeen::new()), Arc::new(spina::inbox::MemoryInbox::new()));
+    let (seen, inbox) = (Arc::new(leash::events::MemorySeen::new()), Arc::new(leash::inbox::MemoryInbox::new()));
     let mut shop = Shop::default();
     *shop.reviews.lock().unwrap() = reviews(&[("r1", "a")]);
     look(&p, &d, 1, &mut shop, &seen, &inbox);
@@ -720,10 +720,10 @@ fn a_watcher_that_died_after_deciding_tells_each_item_once_and_keeps_what_it_saw
     let text = std::fs::read_to_string(&j).unwrap();
     let upto: Vec<&str> = text.lines().take_while(|l| !l.contains("\"signal.emitted\"")).collect();
     std::fs::write(&j, upto.join("\n") + "\n").unwrap();
-    let fresh = Arc::new(spina::events::MemorySeen::new());
-    use spina::events::Seen;
+    let fresh = Arc::new(leash::events::MemorySeen::new());
+    use leash::events::Seen;
     fresh.put("watch_review_received", &[("r1".to_string(), "x".to_string())].into()).unwrap();
-    let inbox2 = Arc::new(spina::inbox::MemoryInbox::new());
+    let inbox2 = Arc::new(leash::inbox::MemoryInbox::new());
     let (out, begun) = look(&p, &d, 2, &mut Nothing, &fresh, &inbox2);
     assert!(matches!(out, Outcome::Done(_)), "{out:?}");
     assert_eq!(begun, ["r2"], "told once, from the journal, with no tool called");
@@ -779,7 +779,7 @@ fn a_follow_looks_again_after_each_interval_until_the_condition_holds() {
     shop.prs = prs(&["pending", "pending", "green"]);
     // The first look is at once; not green, so the run waits and says so.
     assert!(matches!(play(&p, &j, &mut shop, "main"), Outcome::Waiting));
-    let s = spina::status(j.to_str().unwrap()).unwrap();
+    let s = leash::status(j.to_str().unwrap()).unwrap();
     assert_eq!(s["follows"][0]["tool"], "get_pr");
     assert_eq!(s["follows"][0]["looks"], 1);
     assert_eq!(s["follows"][0]["every"], "30m");
@@ -802,7 +802,7 @@ fn a_follow_looks_again_after_each_interval_until_the_condition_holds() {
     let done: Value = serde_json::from_str(std::fs::read_to_string(&j).unwrap().lines().find(|l| l.contains("follow.done")).unwrap()).unwrap();
     assert_eq!(done["data"]["reason"], "until");
     // No follow is open any more, and played again nothing is called.
-    assert_eq!(spina::status(j.to_str().unwrap()).unwrap()["follows"], json!([]));
+    assert_eq!(leash::status(j.to_str().unwrap()).unwrap()["follows"], json!([]));
     assert!(matches!(play_at(&p, &j, &mut Nothing, "main", 62 * MIN), Outcome::Done(_)));
 }
 
@@ -862,9 +862,9 @@ fn a_follow_stopped_while_it_waits_is_wound_up_and_no_longer_open() {
     let mut shop = Shop::default();
     shop.prs = prs(&["pending"]);
     play(&p, &j, &mut shop, "main");
-    assert_eq!(spina::status(j.to_str().unwrap()).unwrap()["follows"].as_array().unwrap().len(), 1);
-    spina::cancel(&p, j.to_str().unwrap(), "owner", "merged by hand").unwrap();
-    let s = spina::wind_up(&p, j.to_str().unwrap()).unwrap();
+    assert_eq!(leash::status(j.to_str().unwrap()).unwrap()["follows"].as_array().unwrap().len(), 1);
+    leash::cancel(&p, j.to_str().unwrap(), "owner", "merged by hand").unwrap();
+    let s = leash::wind_up(&p, j.to_str().unwrap()).unwrap();
     assert_eq!(s["state"], "cancelled");
     assert_eq!(s["follows"], json!([]));
 }

@@ -1,0 +1,113 @@
+// A sales development agent, with its tools, its tasks and its checks,
+// reached from outside at /sdr: by a person's page, by an application, or
+// by another Leash program that hands it a task (examples/handoff).
+//
+//   leash test  examples/sdr                 # the whole loop, with no model
+//   SDR_KEY=... leash serve examples/sdr     # then, from anywhere:
+//
+//   GET  /.well-known/leash.json             what this server exposes
+//   GET  /sdr                                what /sdr takes and answers
+//   GET  /sdr/openapi.json                   the same, as OpenAPI 3.1
+//   POST /sdr  {"inputs": {"goal": "..."}}   begin a run        (?wait=20)
+//   GET  /sdr/runs/{id}                      where it is        (?wait=20)
+//   GET  /sdr/runs/{id}/events               as it happens (server-sent events)
+//   POST /sdr/runs/{id}/answers              answer what it asks its caller
+//   GET  /sdr/socket                         all of it on one WebSocket
+
+use roles { owner, client }
+
+type Fit = "strong" | "weak"
+
+type Lead {
+  company: Text
+  fit:     Fit
+  reason:  Text
+}
+
+type Outreach {
+  lead:    Lead
+  message: Text
+}
+
+agent sdr(seller: Text) {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You are a sales development representative of {seller}. You write to one company at a time, from what you read of it, and you invent nothing."
+  on fail { retry 2  notify owner "The SDR of {seller} gave nothing"  abort }
+}
+
+tools web {
+  url: SDR_TOOLS_URL
+  tool fetch_page(url: Text) -> Text   "Read one page of a company's site."
+}
+
+// `goal` is what a caller asks in its own words. A program that hands this
+// workflow a task (a `remote` agent) has the task's goal arrive here.
+workflow main(
+  goal:   Text,
+  seller: Text = "Atelier Nord",
+  site:   Text = ""
+) -> Outreach {
+  // The door. Who calls acts as `client`, shows the token held in the
+  // server's variable SDR_KEY, begins at most thirty runs an hour, and may
+  // be a page served from the application's own address.
+  expose "/sdr" as client {
+    describe: "Qualifies one company and drafts the first message to it"
+    key:      SDR_KEY
+    limit:    30 per hour
+    origins:  ["https://app.example.com"]
+    wait:     20s
+  }
+  access { run: [owner, client]  decide: [owner] }
+  agent: sdr(seller)
+
+  say "Reading about the company"
+  lead: Lead = task qualify {
+    goal:  "Who is asked about, and is it a fit for {seller}? The request: {goal} Its site, if one was given: {site}"
+    tools: [fetch_page]
+    ensure lead.reason.words >= 4    else "a reason, not a word"
+    ensure lead.reason.words <= 40   else "one sentence of reason"
+    // What is computed holds the form of the reason. That it is about the
+    // company asked about is a meaning: a model reads it.
+    ensure judge "{lead.company} is the company this request asks about, and the reason says why it is or is not a fit for {seller}. The request: {goal}"
+  }
+
+  // A weak fit is the caller's to decide on: the run waits for its answer,
+  // shown to it as an `ask` on /sdr/runs/{id} and on the socket. A no
+  // ends the run.
+  if lead.fit == "weak" {
+    ask client -> go: Approval {
+      label: "This looks like a weak fit. Draft a message anyway?"
+      show:  lead
+    }
+  }
+
+  say "Writing to {lead.company}"
+  message: Text = task draft {
+    goal: "Write the first message from {seller} to {lead.company}. Why it fits: {lead.reason}"
+    ensure message.contains(lead.company)   else "the message names the company"
+    ensure message.words >= 8               else "a message, not a name"
+    ensure message.words <= 90              else "at most ninety words"
+  }
+
+  ensure message.exists
+  return Outreach { lead: lead, message: message }
+}
+
+test "a strong fit gets its message" {
+  run main(goal: "Forge Sud, they make bikes", site: "https://forgesud.example") as client
+  tool fetch_page returns "Forge Sud builds steel bikes in Lyon."
+  task qualify calls fetch_page(url: "https://forgesud.example")
+    returns { company: "Forge Sud", fit: "strong", reason: "They build by hand, as our customers do." }
+  judge qualify returns true
+  task draft returns "Hello Forge Sud, we saw your steel frames."
+  expect done
+  expect result.lead.fit == "strong"
+}
+
+test "a weak fit waits for its caller" {
+  run main(goal: "A bank") as client
+  task qualify returns { company: "Banque Est", fit: "weak", reason: "A bank is not a maker." }
+  judge qualify returns true
+  expect waiting
+}

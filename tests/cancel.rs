@@ -3,8 +3,8 @@
 //! a task handed to a remote agent each see of it.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 use std::sync::{Arc, Condvar, Mutex};
 
 const HEAD: &str = r#"
@@ -43,7 +43,7 @@ fn plays(src: &str) {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-cancel-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-cancel-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     for ext in ["", ".stop", ".playing", ".answering"] {
@@ -172,7 +172,7 @@ impl Host for Stage {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("fetched"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
@@ -259,7 +259,7 @@ fn told_to_stop_while_a_model_works_it_tries_nothing_again_and_asks_nobody() {
     );
     assert_eq!(count(&j, "notify.sent"), 1);
     // The word is spent, and the run stays ended however often it is played.
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["state"], "cancelled");
     assert_eq!(s["cancelling"], false);
     assert_eq!(s["cancelled"]["by"], "owner");
@@ -322,18 +322,18 @@ fn a_run_that_waits_on_a_person_is_stopped_from_outside_its_player() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
-    assert_eq!(spina::pending(&j).unwrap().len(), 1);
+    assert_eq!(leash::pending(&j).unwrap().len(), 1);
 
     // Who may: whoever began it, runs the workflow or decides in it.
-    let no = spina::cancel(&p, &j, "guest", "").unwrap_err();
+    let no = leash::cancel(&p, &j, "guest", "").unwrap_err();
     assert!(no.contains("role `guest` may not stop `main`"), "{no}");
     assert!(!std::path::Path::new(&format!("{j}.stop")).exists());
 
-    let s = spina::cancel(&p, &j, "member", "the customer left").unwrap();
+    let s = leash::cancel(&p, &j, "member", "the customer left").unwrap();
     assert_eq!(s["state"], "waiting");
     assert_eq!(s["cancelling"], true);
     // Told twice: the first word stands, and it is no error.
-    let s = spina::cancel(&p, &j, "owner", "another reason").unwrap();
+    let s = leash::cancel(&p, &j, "owner", "another reason").unwrap();
     assert_eq!(s["cancelling"], true);
 
     // Played again by anyone, it is wound up: nothing new is done.
@@ -351,17 +351,17 @@ fn a_run_that_waits_on_a_person_is_stopped_from_outside_its_player() {
     }
     assert!(host.turns.lock().unwrap().is_empty());
     assert!(!std::path::Path::new(&format!("{j}.stop")).exists());
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     assert_eq!(s["state"], "cancelled");
     assert_eq!(s["reason"], "the customer left");
     assert_eq!(s["pending"], json!([]));
     assert_eq!(count(&j, "notify.sent"), 1);
     // The question it had asked is closed with it.
-    let late = spina::answer(&j, "1.2", "approve", None, "owner").unwrap_err();
+    let late = leash::answer(&j, "1.2", "approve", None, "owner").unwrap_err();
     assert!(late.contains("nothing is waiting"), "{late}");
     // Cancelled is cancelled: told again, it says so and changes nothing.
     let before = events(&j).len();
-    let s = spina::cancel(&p, &j, "owner", "again").unwrap();
+    let s = leash::cancel(&p, &j, "owner", "again").unwrap();
     assert_eq!(s["state"], "cancelled");
     assert_eq!(s["cancelled"]["reason"], "the customer left");
     assert_eq!(events(&j).len(), before);
@@ -377,9 +377,9 @@ fn a_run_that_ended_is_not_stopped() {
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
     assert!(matches!(r.outcome, Outcome::Done(_)), "{:?}", r.outcome);
-    let no = spina::cancel(&p, &j, "owner", "too late").unwrap_err();
+    let no = leash::cancel(&p, &j, "owner", "too late").unwrap_err();
     assert_eq!(no, "the run has already ended: done");
-    assert_eq!(spina::status(&j).unwrap()["state"], "done");
+    assert_eq!(leash::status(&j).unwrap()["state"], "done");
     assert!(!std::path::Path::new(&format!("{j}.stop")).exists());
 }
 
@@ -470,7 +470,7 @@ fn every_workflow_under_way_is_wound_up_once_whatever_it_was_doing() {
         assert_eq!(seen, want, "forks {forks}");
         assert!(!host.turns.lock().unwrap().iter().any(|t| t == "never"));
         assert!(r.pending.is_empty());
-        assert_eq!(spina::pending(&j).unwrap().len(), 0);
+        assert_eq!(leash::pending(&j).unwrap().len(), 0);
         assert_eq!(kinds(&j).last().unwrap(), "run.cancelled");
         // Played again: nothing more is written, no hook plays twice.
         let before = events(&j).len();
@@ -513,14 +513,14 @@ workflow main() -> Text {
             }
             assert!(began.elapsed().as_secs() < 10, "the wait never began");
         }
-        let s = spina::cancel(p, j, "owner", "not worth the hour").unwrap();
+        let s = leash::cancel(p, j, "owner", "not worth the hour").unwrap();
         assert_eq!(s["cancelling"], true);
         run.join().unwrap()
     });
     assert!(matches!(outcome, Outcome::Cancelled(_)), "{outcome:?}");
     assert!(began.elapsed().as_secs() < 10, "took {:?}", began.elapsed());
     assert!(!kinds(&j).iter().any(|k| k == "wait.done"));
-    assert_eq!(spina::status(&j).unwrap()["state"], "cancelled");
+    assert_eq!(leash::status(&j).unwrap()["state"], "cancelled");
 }
 
 #[test]
@@ -616,7 +616,7 @@ fn what_the_compiler_says_of_stopping() {
 
 // ------------------------------------------------------------ over the wire
 
-use spina::live::LiveHost;
+use leash::live::LiveHost;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
@@ -664,7 +664,7 @@ workflow parent() -> Text {
 fn far_runs() -> String {
     static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("spina-cancel-far-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-cancel-far-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.to_string_lossy().to_string()
     })
@@ -674,7 +674,7 @@ fn far_runs() -> String {
 fn far() -> String {
     static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     URL.get_or_init(|| {
-        std::env::remove_var("SPINA_TOKEN");
+        std::env::remove_var("LEASH_TOKEN");
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -683,7 +683,7 @@ fn far() -> String {
         let runs = far_runs();
         let program = accepted(FAR);
         std::thread::spawn(move || {
-            spina::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
+            leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
         });
         for _ in 0..200 {
             if TcpStream::connect(("127.0.0.1", port)).is_ok() {
@@ -754,7 +754,7 @@ fn far_runs_of(workflow: &str) -> Vec<Value> {
         if p.extension().is_none_or(|x| x != "jsonl") {
             continue;
         }
-        if let Ok(s) = spina::status(&p.to_string_lossy()) {
+        if let Ok(s) = leash::status(&p.to_string_lossy()) {
             if s["workflow"] == workflow {
                 out.push(s);
             }
@@ -1049,7 +1049,7 @@ fn the_owner_stops_a_run_and_the_runs_it_began() {
     let s = until_status(&id, "cancelled");
     assert_eq!(s["cancelled"]["reason"], "too slow today");
     assert_eq!(
-        spina::status(&far_journal(&child)).unwrap()["state"],
+        leash::status(&far_journal(&child)).unwrap()["state"],
         "running"
     );
     // Tidied: it would otherwise wait its hour.
@@ -1066,7 +1066,7 @@ fn the_owner_stops_a_run_and_the_runs_it_began() {
 fn until_status(id: &str, state: &str) -> Value {
     let began = std::time::Instant::now();
     loop {
-        let s = spina::status(&far_journal(id)).unwrap();
+        let s = leash::status(&far_journal(id)).unwrap();
         if s["state"] == state {
             return s;
         }
@@ -1319,10 +1319,10 @@ fn a_task_handed_over_lets_go_of_the_run_it_began() {
 
 // ------------------------------------------------------- from the command line
 
-fn spina(args: &[&str]) -> (i32, String) {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+fn leash(args: &[&str]) -> (i32, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(args)
-        .env_remove("SPINA_TOKEN")
+        .env_remove("LEASH_TOKEN")
         .output()
         .unwrap();
     (
@@ -1333,7 +1333,7 @@ fn spina(args: &[&str]) -> (i32, String) {
 
 #[test]
 fn a_run_is_stopped_from_the_command_line() {
-    let dir = std::env::temp_dir().join(format!("spina-cancel-cli-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-cancel-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("asks")).unwrap();
     std::fs::create_dir_all(dir.join("waits")).unwrap();
@@ -1341,7 +1341,7 @@ fn a_run_is_stopped_from_the_command_line() {
 
     // A run that waits on a person, and the run it began on its own.
     std::fs::write(
-        at("asks/p.spina"),
+        at("asks/p.leash"),
         r#"use roles { owner, guest }
 
 workflow child(goal: Text = "rest") -> Text {
@@ -1363,8 +1363,8 @@ main() {
 "#,
     )
     .unwrap();
-    let (p, j) = (at("asks/p.spina"), at("asks/r.jsonl"));
-    let (code, out) = spina(&["run", &p, "--journal", &j, "--as", "owner"]);
+    let (p, j) = (at("asks/p.leash"), at("asks/r.jsonl"));
+    let (code, out) = leash(&["run", &p, "--journal", &j, "--as", "owner"]);
     assert_eq!(code, 2, "{out}");
     let child = events(&j)
         .iter()
@@ -1383,12 +1383,12 @@ main() {
         assert!(began.elapsed().as_secs() < 10);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let (code, out) = spina(&["cancel", &p, &j, "--as", "guest"]);
+    let (code, out) = leash(&["cancel", &p, &j, "--as", "guest"]);
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("role `guest` may not stop `main`"), "{out}");
-    let (code, out) = spina(&["cancel", &p, &j]);
+    let (code, out) = leash(&["cancel", &p, &j]);
     assert_eq!(code, 1, "{out}");
-    let (code, out) = spina(&[
+    let (code, out) = leash(&[
         "cancel",
         &p,
         &j,
@@ -1403,7 +1403,7 @@ main() {
     assert_eq!(out.matches("cancelled: ").count(), 2, "{out}");
     assert_eq!(logs(&j), ["main_stopped"]);
     assert_eq!(logs(&child), ["child_stopped"]);
-    let (_, out) = spina(&["status", &j]);
+    let (_, out) = leash(&["status", &j]);
     assert!(out.contains("run: cancelled"), "{out}");
     assert!(
         out.contains("stopped by: owner (no longer needed)"),
@@ -1412,15 +1412,15 @@ main() {
     assert!(!out.contains("waiting"), "{out}");
     // Told twice is told once; played again, it is what it was.
     let before = events(&j).len();
-    assert_eq!(spina(&["cancel", &p, &j, "--as", "owner"]).0, 0);
-    let (code, out) = spina(&["run", &p, "--journal", &j, "--as", "owner"]);
+    assert_eq!(leash(&["cancel", &p, &j, "--as", "owner"]).0, 0);
+    let (code, out) = leash(&["run", &p, "--journal", &j, "--as", "owner"]);
     assert_eq!(code, 3, "{out}");
     assert!(
         out.contains("cancelled by owner: no longer needed"),
         "{out}"
     );
     assert_eq!(events(&j).len(), before);
-    let (code, out) = spina(&["answer", &j, "1.2", "approve", "--as", "owner"]);
+    let (code, out) = leash(&["answer", &j, "1.2", "approve", "--as", "owner"]);
     assert_eq!(code, 1, "{out}");
     assert!(
         out.contains("cancelled by owner: no longer needed"),
@@ -1429,7 +1429,7 @@ main() {
 
     // A run another process is playing: it is that process that stops.
     std::fs::write(
-        at("waits/w.spina"),
+        at("waits/w.leash"),
         r#"use roles { owner }
 main() {
   access { run: [owner]  decide: [owner] }
@@ -1442,8 +1442,8 @@ main() {
 "#,
     )
     .unwrap();
-    let (p, j) = (at("waits/w.spina"), at("waits/w.jsonl"));
-    let player = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+    let (p, j) = (at("waits/w.leash"), at("waits/w.jsonl"));
+    let player = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(["run", &p, "--journal", &j, "--as", "owner"])
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -1453,7 +1453,7 @@ main() {
         assert!(began.elapsed().as_secs() < 10);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let (code, out) = spina(&["cancel", &p, &j, "--as", "owner", "--reason", "enough"]);
+    let (code, out) = leash(&["cancel", &p, &j, "--as", "owner", "--reason", "enough"]);
     assert_eq!(code, 0, "{out}");
     let done = player.wait_with_output().unwrap();
     assert_eq!(done.status.code(), Some(3));
@@ -1462,6 +1462,6 @@ main() {
     assert_eq!(logs(&j), ["main_stopped"]);
     assert!(!std::path::Path::new(&format!("{j}.stop")).exists());
     // One that ended is not stopped.
-    let (code, out) = spina(&["cancel", &p, &j, "--as", "owner"]);
+    let (code, out) = leash(&["cancel", &p, &j, "--as", "owner"]);
     assert_eq!(code, 0, "{out}");
 }

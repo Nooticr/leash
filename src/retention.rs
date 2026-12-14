@@ -1,6 +1,6 @@
 //! How long what a run held is kept: `keep journals 90d` and `redact emails,
 //! cards after 7d` in a program's `policy`, carried out on the journals of
-//! finished runs by `spina prune` and, hourly, by `spina serve`.
+//! finished runs by `leash prune` and, hourly, by `leash serve`.
 //!
 //! Only a run that has ended is touched: a run that waits for a person is
 //! read again when they answer. A journal is not edited as it is written;
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_finished_run_loses_its_personal_data_and_keeps_its_shape() {
-        let dir = std::env::temp_dir().join(format!("spina-retention-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-retention-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let done = journal(&dir, "done.jsonl", true, "ada@example.org");
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn a_finished_run_is_deleted_with_what_goes_with_it() {
-        let dir = std::env::temp_dir().join(format!("spina-keep-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let done = journal(&dir, "r1.jsonl", true, "x");

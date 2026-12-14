@@ -50,7 +50,7 @@ pub fn looks_like_a_key(name: &str) -> bool {
         || ["API_KEY", "ACCESS_KEY", "SECRET_KEY", "PRIVATE_KEY"]
             .iter()
             .any(|s| n.contains(s))
-        || matches!(n.as_str(), "HF_TOKEN" | "SPINA_TOKEN" | "PGPASSWORD")
+        || matches!(n.as_str(), "HF_TOKEN" | "LEASH_TOKEN" | "PGPASSWORD")
 }
 
 /// What is a key on this machine now: `(name, value)`, the longest first, so

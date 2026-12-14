@@ -1,6 +1,6 @@
-//! Spina: a workflow language for agents.
+//! Leash: a workflow language for agents.
 //!
-//! A project is a `main.spina` that imports as many files of workflows as it
+//! A project is a `main.leash` that imports as many files of workflows as it
 //! likes. [`Program::load`] reads and checks all of it once. From there a
 //! program is tested ([`Program::test`]), run ([`Engine`]) or served over HTTP
 //! ([`serve::serve`]).
@@ -265,9 +265,9 @@ fn with_texts(
             j += 1;
         }
         let path = path.replace([lexer::OPEN, lexer::CLOSE], "");
-        if path.ends_with(".spina") {
+        if path.ends_with(".leash") {
             return Err(vec![format!(
-                "{at}: `as {name}(...)` is for text files; an .spina file is imported whole"
+                "{at}: `as {name}(...)` is for text files; an .leash file is imported whole"
             )]);
         }
         let target = dir.join(&path);
@@ -350,7 +350,7 @@ pub(crate) fn read_source(p: &Path) -> std::io::Result<String> {
 
 thread_local! {
     /// Whether the last `merge` stopped on a file that could not be read as
-    /// Spina at all, rather than on what the files say of each other.
+    /// Leash at all, rather than on what the files say of each other.
     static SYNTAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -390,11 +390,11 @@ pub(crate) fn stopped_on_syntax() -> bool {
 pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
     SYNTAX.with(|s| s.set(false));
     let entry = if Path::new(path).is_dir() {
-        Path::new(path).join("main.spina")
+        Path::new(path).join("main.leash")
     } else {
         PathBuf::from(path)
     };
-    // From the entry's full path: `main.spina` alone has the empty path
+    // From the entry's full path: `main.leash` alone has the empty path
     // for its folder, which names no folder at all.
     let root = entry
         .canonicalize()
@@ -408,9 +408,9 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         })
         .unwrap_or_default();
     // First the files and the names they declare: the entry, what it
-    // imports, and every `.spina` under the program's directory (a
-    // folder with a `main.spina` of its own is another program).
-    // `workflows/email.spina` is the module `workflows::email`.
+    // imports, and every `.leash` under the program's directory (a
+    // folder with a `main.leash` of its own is another program).
+    // `workflows/email.leash` is the module `workflows::email`.
     let mut order: Vec<(PathBuf, String, String, String)> = vec![];
     // The texts of the files imported with inputs (`as brief(ticket: Text)`).
     let mut given_texts: Vec<String> = vec![];
@@ -429,7 +429,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
             }
             walked = true;
             let mut found = vec![];
-            spina_files(&root, &mut found);
+            leash_files(&root, &mut found);
             found.sort();
             for p in found.into_iter().rev() {
                 queue.push((p, String::new()));
@@ -499,7 +499,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
                     import.path
                 )]);
             }
-            if import.alias.is_none() && import.path.ends_with(".spina") {
+            if import.alias.is_none() && import.path.ends_with(".leash") {
                 queue.push((target, format!("{at}: import: ")));
             }
         }
@@ -662,9 +662,9 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
             match &import.alias {
                 // A text file: its words, under a name.
                 Some(name) => {
-                    if import.path.ends_with(".spina") {
+                    if import.path.ends_with(".leash") {
                         return Err(vec![format!(
-                            "{at}: `as {name}` is for text files; an .spina file is imported whole"
+                            "{at}: `as {name}` is for text files; an .leash file is imported whole"
                         )]);
                     }
                     let content = std::fs::read_to_string(&target)
@@ -676,7 +676,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
                         line: import.line,
                     });
                 }
-                None if !import.path.ends_with(".spina") => {
+                None if !import.path.ends_with(".leash") => {
                     return Err(vec![format!(
                         "{at}: a text file is imported under a name: import \"{}\" as some_name",
                         import.path
@@ -1059,7 +1059,7 @@ impl Program {
         })
     }
 
-    /// A file, or a directory holding a `main.spina`, with everything it imports.
+    /// A file, or a directory holding a `main.leash`, with everything it imports.
     pub fn load(path: &str) -> Result<Program, Vec<String>> {
         Program::load_with(path, false)
     }
@@ -1294,7 +1294,7 @@ impl<'a> Engine<'a> {
 
     /// The run ends `cancelled` at its next step once `stopper.stop(..)` is
     /// called, from any thread. A run with a journal on disk is also
-    /// stopped by `spina::cancel`, from any process.
+    /// stopped by `leash::cancel`, from any process.
     pub fn stopper(mut self, stopper: &host::Stopper) -> Self {
         self.halt = self.halt.or(stopper.halt());
         self
@@ -1441,14 +1441,14 @@ impl<'a> Engine<'a> {
             if old != self.program.plan {
                 let kept = match self.journal.as_deref() {
                     Some(path) if versions::is_kept(path, &old) => {
-                        "That version is kept: `spina run`, `spina serve` and the other commands read it back and play the run on it."
+                        "That version is kept: `leash run`, `leash serve` and the other commands read it back and play the run on it."
                     }
-                    _ => "That version was not kept (the run began on a Spina that kept none).",
+                    _ => "That version was not kept (the run began on a Leash that kept none).",
                 };
                 return Err(format!(
                     "this run is on plan {} and the program is now plan {}.\n\
                      A run finishes on the plan it started with. {kept}\n\
-                     If the change only touches steps not played yet, `spina migrate <program> <journal>` carries the run over.",
+                     If the change only touches steps not played yet, `leash migrate <program> <journal>` carries the run over.",
                     old.get(..12).unwrap_or(&old),
                     &self.program.plan[..12]
                 ));
@@ -1605,7 +1605,7 @@ fn stop_word(journal: &str) -> Option<host::Stopped> {
 /// before its next step, model turn or tool call, plays the `on cancel` of
 /// every workflow that was under way, and writes `run.cancelled`. A run
 /// nobody is playing (it waits on a person) is wound up the next time it is
-/// played: the server does so at once, and so does `spina cancel`.
+/// played: the server does so at once, and so does `leash cancel`.
 ///
 /// Who may: whoever began the run, whoever may run its workflow, whoever
 /// decides in it. Telling a run that is already cancelled, or already told,
@@ -1673,7 +1673,7 @@ pub fn cancelling(journal: &str) -> bool {
 ///
 /// A run begun on an earlier version of the program is walked on that
 /// version, kept beside its journal, and plays its hooks. One whose version
-/// was not kept (it began on a Spina that kept none) is marked `cancelled`
+/// was not kept (it began on a Leash that kept none) is marked `cancelled`
 /// all the same, and its hooks, which only that version could play, are not
 /// played.
 pub fn wind_up(program: &Program, journal: &str) -> Result<Value, String> {
@@ -1979,7 +1979,7 @@ pub fn with_source(err: &str) -> String {
     }
 }
 
-/// Where each variable set from a file came from, for `spina doctor`.
+/// Where each variable set from a file came from, for `leash doctor`.
 static FROM_FILE: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// Names a file given on the command line has spoken for, even to say "empty".
@@ -2057,7 +2057,7 @@ pub fn load_dotenv(program: &str) -> Result<Option<String>, String> {
     // Keys written where every account of the machine can read them.
     if private::readable_by_others(&file) {
         eprintln!(
-            "spina: {shown} holds keys and can be read by other accounts of this machine: `chmod 600 {shown}`"
+            "leash: {shown} holds keys and can be read by other accounts of this machine: `chmod 600 {shown}`"
         );
     }
     load_env(&shown, false)?;
@@ -2188,7 +2188,7 @@ impl Program {
                 self.root.join(".env").to_string_lossy().to_string()
             };
             format!(
-                "this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`spina doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
+                "this machine is missing {} variable(s):\n{}\nSet them in the environment, in a `.env` file beside the program, or in a file given with --env-file. For instance:\n  echo '{}=...' >> {env}\n(`leash doctor` lists what a program needs and where each comes from; keep `.env` out of version control.)",
                 missing.len(),
                 missing.join("\n"),
                 first.unwrap_or_default()
@@ -2198,7 +2198,7 @@ impl Program {
 }
 
 /// For a `build.rs`: checks the program at `path` (a file, or a directory with
-/// a `main.spina`) and plays its tests. The build fails on the first refusal,
+/// a `main.leash`) and plays its tests. The build fails on the first refusal,
 /// so a Rust binary never ships a workflow the compiler or its tests reject.
 pub fn build_check(path: &str) {
     println!("cargo:rerun-if-changed={path}");
@@ -2449,9 +2449,9 @@ pub fn receive_signal(
     })
 }
 
-/// Every `.spina` file under `dir`, but not in a folder that is a program of
-/// its own (it has a `main.spina`), nor in hidden or build folders.
-fn spina_files(dir: &Path, out: &mut Vec<PathBuf>) {
+/// Every `.leash` file under `dir`, but not in a folder that is a program of
+/// its own (it has a `main.leash`), nor in hidden or build folders.
+fn leash_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -2462,19 +2462,19 @@ fn spina_files(dir: &Path, out: &mut Vec<PathBuf>) {
         if t.is_dir() {
             if name.starts_with('.')
                 || matches!(name.as_str(), "target" | "node_modules")
-                || p.join("main.spina").exists()
+                || p.join("main.leash").exists()
             {
                 continue;
             }
-            spina_files(&p, out);
-        } else if t.is_file() && name.ends_with(".spina") {
+            leash_files(&p, out);
+        } else if t.is_file() && name.ends_with(".leash") {
             out.push(p);
         }
     }
 }
 
 /// The module a file is: empty at the program's top, else its folders and
-/// its name (`workflows/email.spina` is `workflows::email`).
+/// its name (`workflows/email.leash` is `workflows::email`).
 fn module_of(root: &Path, file: &Path) -> String {
     let Ok(rel) = file.strip_prefix(root) else {
         return String::new();

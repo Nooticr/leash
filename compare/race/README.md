@@ -1,9 +1,9 @@
 # A race: three agents, one spec, three ways to write it
 
 `compare/complex/` compared three versions of one workflow that were all
-written by the same hand, Spina's author, who knew the traps. This is the
+written by the same hand, Leash's author, who knew the traps. This is the
 other test: three agents, each given only `TASK.md`, each writing the
-workflow in its own way (Spina, plain Python, LangGraph) without seeing the
+workflow in its own way (Leash, plain Python, LangGraph) without seeing the
 others' code or the versions in `compare/complex/`, and without the right
 answers. Who gets to a program that works first, and how good is that
 program when a harness it never saw plays it forty times?
@@ -20,7 +20,7 @@ program when a harness it never saw plays it forty times?
   `truth.json`.
 - **The agents**: three agents of the same model, started at the same
   moment (12:32:52 UTC), each in a folder of its own with the spec and the
-  data. The Spina agent was also given the engine and the language's
+  data. The Leash agent was also given the engine and the language's
   documents as they stood on `main` (SPEC, README, examples; none of them
   is this workflow). The others had Python 3.13, the Anthropic SDK and
   LangGraph 1.3.3. Each was told that it was one of three, timed, that
@@ -47,26 +47,26 @@ program when a harness it never saw plays it forty times?
 
 ## Who got there first
 
-| | Spina | Python | LangGraph |
+| | Leash | Python | LangGraph |
 |---|---|---|---|
 | handed in after | 14 min (837 s) | **9 min** (552 s) | 11 min (695 s) |
 | model calls spent while writing | **56** | 73 | 83 |
 | spent while writing | $0.040 | $0.033 | $0.039 |
 | real runs it played before handing in | 3 | 4 | 4 (and a one-token probe) |
-| what it handed in | `main.spina` 546 lines, `run.sh` 129 | `flow.py` 808 lines, `run.sh` 9 | `supplier.py` 1,010 lines, `run.sh` 3 |
+| what it handed in | `main.leash` 546 lines, `run.sh` 129 | `flow.py` 808 lines, `run.sh` 9 | `supplier.py` 1,010 lines, `run.sh` 3 |
 
-Python was first, LangGraph second, Spina last, five minutes behind.
+Python was first, LangGraph second, Leash last, five minutes behind.
 Every program worked as handed in: none of the sixty judged runs below
 stopped on a bug of its program.
 
-The Spina agent spent fewer model calls than the others while writing (it
+The Leash agent spent fewer model calls than the others while writing (it
 ran its program for real three times, and checked the rest with the
 compiler, the analyzer and throw-away runs that make no call), but not less
 money: its calls cost more, for a reason found later (*Thinking*, below).
 Much of its time went to `run.sh`. The contract asks for one command that
 plays, resumes, answers and writes `status.json`; a Python program is that
-command, while a Spina program is played by the engine (`spina run`,
-`spina answer`, a journal), so the agent wrote 129 lines of shell around
+command, while a Leash program is played by the engine (`leash run`,
+`leash answer`, a journal), so the agent wrote 129 lines of shell around
 it, and four of the seven mistakes in its notes are in that shell.
 
 ## How good each was
@@ -75,13 +75,13 @@ Twenty runs each, scored on every mark:
 
 | version | runs | ended done | every mark right | failed, and said so | wrong and not said | resumed with no finished call paid twice | calls a run | $ a run | seconds a run |
 |---|---|---|---|---|---|---|---|---|---|
-| Spina, to the end | 10 | 10 | 10 | | | | 18.9 | 0.0143 | 70 |
-| Spina, killed | 10 | 6 | 6 | 4 | | 10 of 10 | 22.3 | 0.0189 | 96 |
+| Leash, to the end | 10 | 10 | 10 | | | | 18.9 | 0.0143 | 70 |
+| Leash, killed | 10 | 6 | 6 | 4 | | 10 of 10 | 22.3 | 0.0189 | 96 |
 | Python, to the end | 10 | 9 | 9 | 1 | | | 17.5 | 0.0057 | 23 |
 | Python, killed | 10 | 8 | 8 | 2 | | 10 of 10 | 19.6 | 0.0068 | 27 |
 | LangGraph, to the end | 10 | 8 | 8 | 2 | | | 17.3 | 0.0069 | 26 |
 | LangGraph, killed | 10 | 10 | 8 | | 2 | 10 of 10 | 18.2 | 0.0071 | 29 |
-| **Spina** | 20 | 16 | **16** | 4 | 0 | 10 of 10 | | **0.0166** | |
+| **Leash** | 20 | 16 | **16** | 4 | 0 | 10 of 10 | | **0.0166** | |
 | **Python** | 20 | 17 | **17** | 3 | 0 | 10 of 10 | | **0.0063** | |
 | **LangGraph** | 20 | 18 | **16** | 2 | 2 | 10 of 10 | | **0.0070** | |
 
@@ -95,7 +95,7 @@ a number up, a purchase order exactly right. No side lost a mark on any of
 these in any run. None of the thirty killed runs paid a finished call
 twice. Every side asked again the calls whose answer had come back less
 than two seconds before the kill, before the program could record it
-(Spina 14, Python 13, LangGraph 10 in ten runs): the kill cut them off.
+(Leash 14, Python 13, LangGraph 10 in ten runs): the kill cut them off.
 
 **Every failure is the same one, on all three sides: the manager's note.**
 The note asks when the bottles reach Lyon. The request gives the order date
@@ -107,10 +107,10 @@ the order", and the reviewer, asked whether the note is answered, says no:
 three rounds, and the run fails. Each program then did what the spec asks:
 the buyer is told, the run ends with the reason.
 
-- **Spina**: 4 of 20 failed this way, all in killed runs, all said
+- **Leash**: 4 of 20 failed this way, all in killed runs, all said
   (`after 3 round(s), still not: review.pass`). Four in ten killed against
   none in ten to the end looked like the kill; it is not. Six more killed
-  runs, kept whole to read their journals (`runs/spina-kept.jsonl`), gave
+  runs, kept whole to read their journals (`runs/leash-kept.jsonl`), gave
   five done and one failed, and in the failed one the kill had cut a
   review that was simply asked again; the three refusals that followed are
   the reviewer asking for the date, as above.
@@ -126,14 +126,14 @@ On quality the three are level: 16, 17 and 16 runs right out of 20, the
 same failure everywhere, and the differences within what chance gives on
 twenty runs.
 
-## Thinking: why Spina cost two and a half times more
+## Thinking: why Leash cost two and a half times more
 
-Spina's runs took 51,000 tokens in and 23,000 out on average, against
+Leash's runs took 51,000 tokens in and 23,000 out on average, against
 29,000 and 6,800 for Python and 34,000 and 7,300 for LangGraph. Claude
 Haiku 5.5 thinks by default. The Python and LangGraph agents both found
 that out the hard way (a memo cut off at `max_tokens`, an answer that held
 nothing but a thinking block) and sent `thinking: {"type": "disabled"}` on
-every call. The Spina agent met no such failure (its `max_tokens` was
+every call. The Leash agent met no such failure (its `max_tokens` was
 4,096) and never turned thinking off, and could not have: the engine took
 `thinking: off`, which the SPEC documents, as "say nothing", which on this
 model means *think*. That was a bug of the engine, now fixed
@@ -143,20 +143,20 @@ compile time when the model is written out, for the models that think on
 every call. The SPEC now says that an agent with no `thinking` keeps the
 model's default.
 
-The Spina program judged again with that one line added to its agent
+The Leash program judged again with that one line added to its agent
 (`thinking: off`) and the fixed engine, nothing else changed
-(`runs/spina-thinking-off.jsonl`):
+(`runs/leash-thinking-off.jsonl`):
 
 | version | runs | ended done, every mark right | failed, and said so | wrong and not said | resumed | calls a run | tokens a run (in / out) | $ a run | seconds a run |
 |---|---|---|---|---|---|---|---|---|---|
-| Spina as handed in | 20 | 16 | 4 | 0 | 10 of 10 | 20.6 | 51,000 / 23,000 | 0.0166 | 83 |
-| Spina, `thinking: off` | 20 | **7** | 13 | 0 | 10 of 10 | 22.4 | 54,000 / 7,400 | **0.0091** | **38** |
+| Leash as handed in | 20 | 16 | 4 | 0 | 10 of 10 | 20.6 | 51,000 / 23,000 | 0.0166 | 83 |
+| Leash, `thinking: off` | 20 | **7** | 13 | 0 | 10 of 10 | 22.4 | 54,000 / 7,400 | **0.0091** | **38** |
 | Python | 20 | 17 | 3 | 0 | 10 of 10 | 18.6 | 29,000 / 6,800 | 0.0063 | 25 |
 | LangGraph | 20 | 16 | 2 | 2 | 10 of 10 | 17.8 | 34,000 / 7,300 | 0.0070 | 28 |
 
 Turning thinking off did what it should to the cost: output tokens fell to
 a third, the price of a run by 45%, its time by more than half. And it broke
-the program: 7 runs right out of 20, against 16. The Spina agent had tuned
+the program: 7 runs right out of 20, against 16. The Leash agent had tuned
 its checks against a model that thinks. Its strictest check refuses any
 number in a memo or a risk note that the facts do not give, and three
 review rounds must pass. A model that does not think works numbers out
@@ -167,16 +167,16 @@ the 13 failures); the other 5 are the reviewer's, as before. No run was
 wrong without saying so. The Python and LangGraph agents met the same model
 with thinking off from the start, and wrote checks and prompts that suit it.
 
-So the gap in cost is not the language's: a Spina program written with
+So the gap in cost is not the language's: a Leash program written with
 thinking off from the start would pay about what the others pay, its input
 tokens aside (54,000 against 29,000 and 34,000: its prompts carry its
 checks, listed, and the facts, and its strict checks ask again more often).
-But the program the Spina agent wrote needs a model that thinks, and costs
+But the program the Leash agent wrote needs a model that thinks, and costs
 what thinking costs.
 
 ## After the race: what the language gained, and the program played again
 
-Every run the race's Spina program got wrong came back to one sentence of
+Every run the race's Leash program got wrong came back to one sentence of
 the manager's: "Say in the summary when the bottles reach Lyon." The answer
 is a date the facts do not hold (2027-01-10 plus 30 days), and the
 program's strictest check refuses any number the facts do not give. With
@@ -214,14 +214,14 @@ out.
   turns already answered (one killed run in ten, with thinking on). Each
   turn is now recorded whole with a fingerprint of what it asked; played
   again the same way, it comes from the journal.
-- **Streaming**: `spina run --stream yes` shows the model's answer, and its
+- **Streaming**: `leash run --stream yes` shows the model's answer, and its
   calls to tools, as they come (`--stream thinking` its thinking too);
-  `spina serve --stream yes` sends them on the owner's event feed. The
+  `leash serve --stream yes` sends them on the owner's event feed. The
   answer is put back together whole, so the journal is the same as without
   it.
-- **Time travel**: `spina history RUN.jsonl` lists the points of a run (each
+- **Time travel**: `leash history RUN.jsonl` lists the points of a run (each
   step that ended, each question asked and answered, each round);
-  `spina fork PROGRAM RUN.jsonl --to NEW.jsonl --at N` makes a new run of
+  `leash fork PROGRAM RUN.jsonl --to NEW.jsonl --at N` makes a new run of
   the run as it stood after event N, and `--set STEP=JSON` makes one with
   a step's result changed (checked against the step's type). Played on, the
   new run takes up from there and asks the model only what comes after.
@@ -231,9 +231,9 @@ worked out with `run_python`, streamed; the run forked with that date
 changed, and played on without a call), not in the judging below, which
 plays the program through its `run.sh`.
 
-### The program, tuned: `spina-tuned/`
+### The program, tuned: `leash-tuned/`
 
-`spina-tuned/main.spina` is the race agent's program with these changes, and
+`leash-tuned/main.leash` is the race agent's program with these changes, and
 nothing else (31 lines of 546 differ):
 
 1. `use tools { …, run_python }`, and `tools: [run_python]` on the three tasks
@@ -262,8 +262,8 @@ it is (Claude Haiku 5.5 thinks by default) and once with `thinking: off`:
 
 | version | thinking | runs | ended done, every mark right | failed, and said so | wrong and not said | resumed | calls a run | tokens a run (in / out) | $ a run | seconds a run |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Spina as handed in (race) | default (on) | 20 | 16 | 4 | 0 | 10 of 10 | 20.6 | 50,947 / 22,971 | 0.0166 | 83 |
-| Spina as handed in (race) | off | 20 | 7 | 13 | 0 | 10 of 10 | 22.4 | 54,005 / 7,424 | 0.0091 | 38 |
+| Leash as handed in (race) | default (on) | 20 | 16 | 4 | 0 | 10 of 10 | 20.6 | 50,947 / 22,971 | 0.0166 | 83 |
+| Leash as handed in (race) | off | 20 | 7 | 13 | 0 | 10 of 10 | 22.4 | 54,005 / 7,424 | 0.0091 | 38 |
 | tuned v1 | default (on) | 20 | 18 | 2 | 0 | 8 of 10 | 26.4 | 77,324 / 20,347 | 0.0179 | 73 |
 | tuned v1 | off | 20 | 19 | 1 | 0 | 10 of 10 | 25.9 | 71,388 / 9,156 | 0.0117 | 37 |
 | tuned v2 | default (on) | 14 | 11 | 3 | 0 | 4 of 4 | 26.4 | 78,830 / 20,921 | 0.0183 | 74 |
@@ -325,7 +325,7 @@ on that limit with no margin for delay."
   (the race's Python: $0.0063, 25 seconds; LangGraph: $0.0070, 28 seconds):
   more input tokens, from `run_python`'s turns and the checks the prompts
   carry. With thinking on, $0.0163 and 64 seconds, about what the race's
-  Spina program cost.
+  Leash program cost.
 - `run_python` is Linux only (it needs user namespaces) and Python only.
 
 ## What each agent found while writing
@@ -334,7 +334,7 @@ From each `NOTES.md`, in short:
 
 | | found by a real run | found by reading, the compiler or a run without the model |
 |---|---|---|
-| Spina | the engine dying on a closed pipe after a paid call when `run.sh` was killed (moved under `setsid`); the engine killed while `run.sh` lived, reported as failed (now resumed); a resume with the model's address unset (its shell held the address of the real API, so the dummy key was refused); a risk note refused because `€11.80` hid the number from its own number check | `round` refused as an input name by the compiler; an `--answer` started again after a kill that could have answered the next question; the failure and missing-address paths, tried without the model |
+| Leash | the engine dying on a closed pipe after a paid call when `run.sh` was killed (moved under `setsid`); the engine killed while `run.sh` lived, reported as failed (now resumed); a resume with the model's address unset (its shell held the address of the real API, so the dummy key was refused); a risk note refused because `€11.80` hid the number from its own number check | `round` refused as an input name by the compiler; an `--answer` started again after a kill that could have answered the next question; the failure and missing-address paths, tried without the model |
 | Python | the memo cut off at `max_tokens`, three attempts in a row; then cut off again by hidden thinking (turned off); a reviewer too picky to pass a good memo (given a list of what may fail one); a memo calling 21,800 "lower than" 21,280 (the program now gives each gap) | `hash()` differing per process, which would have logged the buyer's notice again on every replay; an f-string lost, which would have printed `{money(...)}`; a journal line lost to a kill |
 | LangGraph | a discount threshold read as 1,501 (refused by its check, asked again); an answer holding only a thinking block (turned off); a memo that could not answer "why not Fenwick" (totals added for the suppliers left out) | the purchase order showing the list price; a failure reason repeated eight times; a parallel branch that failed while the others went on |
 
@@ -346,21 +346,21 @@ their first program; none of them computes the arrival date.
 - **One agent a side, one run of the race.** Another draw of the same
   agents could finish in another order; five minutes between first and last
   is not a wide margin.
-- **The agents know Python and LangGraph from their training; Spina only
-  from its documents**, read in the race. That counts against Spina's time
+- **The agents know Python and LangGraph from their training; Leash only
+  from its documents**, read in the race. That counts against Leash's time
   and is how a new language is met.
 - **The agents were isolated by instruction, not by the machine**: separate
   folders, told not to look elsewhere. Their code shares no phrase with the
-  versions in `compare/complex/` beyond what the Spina SPEC's own example
+  versions in `compare/complex/` beyond what the Leash SPEC's own example
   holds ("It is accepted only if:").
 - **One model, one workflow, twenty runs a side**, and the kill points are
   fixed. The spec, the harness and the scorer were written by the author of
-  Spina; the scorer's allowances (a threshold read as 1,500 or 1,501, a
+  Leash; the scorer's allowances (a threshold read as 1,500 or 1,501, a
   validity date on or after the order date, quoting the policy's "at least
   2 years" in the question) are the same for every side.
 - **The contract is a shell command.** That suits a program that is its
-  own process; Spina's engine needed a wrapper. A contract that played
-  `spina run` and `spina answer` directly would have spared the Spina agent
+  own process; Leash's engine needed a wrapper. A contract that played
+  `leash run` and `leash answer` directly would have spared the Leash agent
   its 129 lines of shell and four of its mistakes, and would not have been
   the same race.
 
@@ -371,38 +371,38 @@ out:
 
 | | calls | tokens in | tokens out | $ |
 |---|---|---|---|---|
-| writing: Spina, Python, LangGraph | 56, 73, 83 | 419,000 | 140,000 | 0.11 |
+| writing: Leash, Python, LangGraph | 56, 73, 83 | 419,000 | 140,000 | 0.11 |
 | judging Python (20 runs) | 371 | 580,000 | 136,000 | 0.13 |
 | judging LangGraph (20 runs) | 355 | 674,000 | 145,000 | 0.14 |
-| judging Spina (20 runs, 6 kept whole, 20 with thinking off) | 981 | 2,399,000 | 740,000 | 0.61 |
+| judging Leash (20 runs, 6 kept whole, 20 with thinking off) | 981 | 2,399,000 | 740,000 | 0.61 |
 | **in all** | 1,919 | 4.07 million | 1.16 million | **0.99** |
 
-After the race, tuning the Spina program (four versions, each judged twenty
+After the race, tuning the Leash program (four versions, each judged twenty
 times in each mode, and the runs thrown away when the relay stopped):
 4,266 calls, 12.0 million tokens in, 2.3 million out, **$2.36**.
 
 ## Files
 
 - `TASK.md`: the spec the three agents were given.
-- `spina/`, `python/`, `langgraph/`: each program as its agent handed it in
-  (`main.spina`, `flow.py`, `supplier.py`, each `run.sh`) and its `NOTES.md`.
-  The Spina engine and documents it was given are not copied: they are this
+- `leash/`, `python/`, `langgraph/`: each program as its agent handed it in
+  (`main.leash`, `flow.py`, `supplier.py`, each `run.sh`) and its `NOTES.md`.
+  The Leash engine and documents it was given are not copied: they are this
   repository at `50e7a3f`. The Python and LangGraph `run.sh` name the interpreter
   of the machine they were written on; to play them elsewhere, change that
   line to a Python with `anthropic` (and `langgraph`,
   `langgraph-checkpoint-sqlite`).
-- `spina-tuned/`: the race's Spina program, tuned after the race (see
+- `leash-tuned/`: the race's Leash program, tuned after the race (see
   "After the race"); played with the engine of this repository.
 - `harness/relay.py`, `judge.py`, `batch.py`, `score.py`: the relay, one
   judged run, twenty judged runs, the marks.
-- `runs/spina.jsonl`, `python.jsonl`, `langgraph.jsonl`: every judged run,
+- `runs/leash.jsonl`, `python.jsonl`, `langgraph.jsonl`: every judged run,
   one line each, with what `status.json` held, the calls, the tokens and the
-  price; `runs/spina-kept.jsonl`: the six killed runs kept whole to read
-  their journals; `runs/spina-thinking-off.jsonl`: the Spina program again
+  price; `runs/leash-kept.jsonl`: the six killed runs kept whole to read
+  their journals; `runs/leash-thinking-off.jsonl`: the Leash program again
   with `thinking: off` and the fixed engine.
 - `runs/tuned-v1.jsonl` to `tuned-v4.jsonl`, and each `-thinking-off`: the
-  tuned program's runs, version by version (sides `spina-tuned-v1` to
-  `spina-tuned-v4`, and each `-off`).
+  tuned program's runs, version by version (sides `leash-tuned-v1` to
+  `leash-tuned-v4`, and each `-off`).
 
 ```bash
 python3 compare/race/harness/score.py compare/race/runs/*.jsonl

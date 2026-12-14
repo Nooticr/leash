@@ -1,4 +1,4 @@
-"""The tests of the held Spina programs, for the Python: no model is asked,
+"""The tests of the held Leash programs, for the Python: no model is asked,
 each answer is written here.
 
     python3 -m pytest compare/python-held

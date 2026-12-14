@@ -1,11 +1,11 @@
-//! What `spina docker` writes for a program: an image that is not built
+//! What `leash docker` writes for a program: an image that is not built
 //! when the program is refused, that holds no key, and that keeps its runs
 //! outside itself.
 
-use spina::container::{container, image_name};
-use spina::Program;
+use leash::container::{container, image_name};
+use leash::Program;
 
-fn file<'a>(c: &'a spina::container::Container, name: &str) -> &'a str {
+fn file<'a>(c: &'a leash::container::Container, name: &str) -> &'a str {
     c.files
         .iter()
         .find(|(n, _)| *n == name)
@@ -30,9 +30,9 @@ fn the_files_serve_the_program_and_keep_its_keys_out() {
 
     let dockerfile = file(&c, "Dockerfile");
     // On the engine's image, whichever tag it was built under.
-    assert!(dockerfile.contains("ARG SPINA_IMAGE=spina\nFROM ${SPINA_IMAGE}"));
+    assert!(dockerfile.contains("ARG LEASH_IMAGE=leash\nFROM ${LEASH_IMAGE}"));
     // A program the compiler refuses, or whose tests fail, has no image.
-    assert!(dockerfile.contains("RUN spina check /app && spina test /app"));
+    assert!(dockerfile.contains("RUN leash check /app && leash test /app"));
     assert!(dockerfile.contains("VOLUME /runs"));
     assert!(dockerfile.contains("EXPOSE 7700"));
     assert!(dockerfile.contains(
@@ -61,7 +61,7 @@ fn the_files_serve_the_program_and_keep_its_keys_out() {
     assert!(compose.contains("init: true"));
     assert!(compose.contains("- \"7700:7700\""));
     assert!(compose.contains("- runs:/runs"));
-    assert!(compose.contains("- SPINA_TOKEN"));
+    assert!(compose.contains("- LEASH_TOKEN"));
     assert!(compose.contains("- MODEL_URL"));
     assert!(compose.contains("- ANTHROPIC_API_KEY"));
     assert!(!compose.contains("ANTHROPIC_API_KEY="));
@@ -80,7 +80,7 @@ fn another_name_and_port_are_written_everywhere() {
     assert!(compose.contains("- \"8080:8080\""));
     // A program that names no model on this machine is given no place for one.
     assert!(!compose.contains("models"));
-    assert!(!file(&c, "Dockerfile").contains("SPINA_MODELS"));
+    assert!(!file(&c, "Dockerfile").contains("LEASH_MODELS"));
 }
 
 #[test]
@@ -116,12 +116,12 @@ fn what_would_not_work_in_a_container_is_said() {
     );
     assert!(!note.contains("on its PATH"), "{note}");
     let dockerfile = file(&c, "Dockerfile");
-    assert!(dockerfile.contains("ENV SPINA_MODELS=/models"));
+    assert!(dockerfile.contains("ENV LEASH_MODELS=/models"));
     assert!(dockerfile.contains("install -y --no-install-recommends git cmake make g++"));
-    assert!(dockerfile.contains("USER spina\nENV SPINA_SERVERS=/models/servers"));
+    assert!(dockerfile.contains("USER leash\nENV LEASH_SERVERS=/models/servers"));
     assert!(file(&c, "compose.yaml").contains("- models:/models"));
     // A program that only writes makes no file to keep.
-    assert!(!dockerfile.contains("SPINA_OUT"));
+    assert!(!dockerfile.contains("LEASH_OUT"));
     // A program with no model of its own builds nothing.
     let hello = Program::load("examples/hello").unwrap_or_else(|e| panic!("{}", e.join("\n")));
     assert!(!file(&container(&hello, "hello", 7700), "Dockerfile").contains("cmake"));
@@ -166,7 +166,7 @@ workflow main() -> Text {
         "{note}"
     );
     assert!(file(&c, "Dockerfile").contains("(whisper-server, llama-server, sd-server)"));
-    assert!(file(&c, "Dockerfile").contains("ENV SPINA_OUT=/out"));
+    assert!(file(&c, "Dockerfile").contains("ENV LEASH_OUT=/out"));
     assert!(file(&c, "compose.yaml").contains("- out:/out"));
     assert!(file(&c, "compose.yaml").contains("  out:\n"));
     assert!(file(&c, ".dockerignore").contains("out/"));

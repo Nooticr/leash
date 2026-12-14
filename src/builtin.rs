@@ -5,13 +5,13 @@
 //! use. These are things a program does exactly. Each tool here is a few
 //! lines of the engine, with no server behind it: nothing to reach, nothing
 //! to lock, and the same answer every time. They are tools like any other
-//! to a task (`tools: [calc]`), to a `call` and to the policy (`spina.calc`).
+//! to a task (`tools: [calc]`), to a `call` and to the policy (`leash.calc`).
 
 use crate::ast::{ApiTool, Endpoint, Type};
 use serde_json::{json, Value};
 
-/// The set they live in: `spina.calc`.
-pub const SET: &str = "spina";
+/// The set they live in: `leash.calc`.
+pub const SET: &str = "leash";
 
 type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
 

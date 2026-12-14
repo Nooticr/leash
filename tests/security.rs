@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use spina::{Engine, Outcome, Program};
+use leash::{Engine, Outcome, Program};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -20,7 +20,7 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir()
-        .join(format!("spina-security-{}", std::process::id()))
+        .join(format!("leash-security-{}", std::process::id()))
         .join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -134,10 +134,10 @@ fn a_model_is_held_to_the_checksum_the_hub_keeps() {
         }
     });
     let cache = scratch("hub-cache");
-    std::env::set_var("SPINA_HUB_URL", &hub);
-    std::env::set_var("SPINA_MODELS", &cache);
+    std::env::set_var("LEASH_HUB_URL", &hub);
+    std::env::set_var("LEASH_MODELS", &cache);
 
-    let path = spina::hub::download("someone/tiny-GGUF", "tiny-q4_k_m").unwrap();
+    let path = leash::hub::download("someone/tiny-GGUF", "tiny-q4_k_m").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), good);
     {
         let all = seen.lock().unwrap();
@@ -162,7 +162,7 @@ fn a_model_is_held_to_the_checksum_the_hub_keeps() {
     }
 
     // A file that is not what the hub lists is not kept, nor handed on.
-    let why = spina::hub::download("someone/tiny-GGUF", "forged").unwrap_err();
+    let why = leash::hub::download("someone/tiny-GGUF", "forged").unwrap_err();
     assert!(
         why.contains("checksum") && why.contains("Nothing of it was kept"),
         "{why}"
@@ -180,7 +180,7 @@ fn a_model_is_held_to_the_checksum_the_hub_keeps() {
 
     // A mirror that lists no checksum is taken as it comes, and said so; the
     // hub itself is not (see `hub.rs`).
-    let loose = spina::hub::download("someone/tiny-GGUF", "plain-q5").unwrap();
+    let loose = leash::hub::download("someone/tiny-GGUF", "plain-q5").unwrap();
     assert!(std::fs::metadata(loose).is_ok());
 }
 
@@ -207,18 +207,18 @@ fn a_locked_model_is_the_one_that_was_looked_at() {
             }
         })
     };
-    std::env::set_var("SPINA_HUB_URL", &hub);
+    std::env::set_var("LEASH_HUB_URL", &hub);
     let dir = scratch("lock-program");
 
     // Locked: from the listing alone, nothing downloaded.
-    let (key, entry) = spina::hub::lock_entry("someone/m-GGUF", "q4").unwrap();
+    let (key, entry) = leash::hub::lock_entry("someone/m-GGUF", "q4").unwrap();
     assert_eq!(key, "someone/m-GGUF::q4");
     assert_eq!(entry.revision, REVISION);
     assert_eq!(entry.file, "m-q4.gguf");
-    let mut lock = spina::hub::Lock::default();
+    let mut lock = leash::hub::Lock::default();
     lock.0.insert(key, entry.clone());
     lock.write(&dir).unwrap();
-    assert_eq!(spina::hub::Lock::read(&dir).unwrap(), Some(lock));
+    assert_eq!(leash::hub::Lock::read(&dir).unwrap(), Some(lock));
     assert!(!seen
         .lock()
         .unwrap()
@@ -227,9 +227,9 @@ fn a_locked_model_is_the_one_that_was_looked_at() {
 
     // A run on a fresh cache fetches the locked commit, and does not ask for
     // a listing: the lock says which file.
-    std::env::set_var("SPINA_MODELS", scratch("lock-cache-1"));
+    std::env::set_var("LEASH_MODELS", scratch("lock-cache-1"));
     let asked = seen.lock().unwrap().len();
-    let path = spina::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).unwrap();
+    let path = leash::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"GGUF version one");
     {
         let all = seen.lock().unwrap();
@@ -244,33 +244,33 @@ fn a_locked_model_is_the_one_that_was_looked_at() {
     // bytes. The lock does not follow it.
     *content.lock().unwrap() = b"GGUF version TWO!".to_vec();
     *revision.lock().unwrap() = OTHER_REVISION.to_string();
-    std::env::set_var("SPINA_MODELS", scratch("lock-cache-2"));
-    let why = spina::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).unwrap_err();
+    std::env::set_var("LEASH_MODELS", scratch("lock-cache-2"));
+    let why = leash::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).unwrap_err();
     assert!(
         why.contains("bytes came") || why.contains("not the file that was asked for"),
         "{why}"
     );
     assert!(!scratch_has_model("lock-cache-2"));
     // Without the lock, the program would have taken it.
-    let path = spina::hub::download("someone/m-GGUF", "q4").unwrap();
+    let path = leash::hub::download("someone/m-GGUF", "q4").unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"GGUF version TWO!");
 
     // A cache that holds another file under the locked name is not trusted.
     let cache = scratch("lock-cache-3");
-    std::env::set_var("SPINA_MODELS", &cache);
+    std::env::set_var("LEASH_MODELS", &cache);
     std::fs::create_dir_all(cache.join("someone/m-GGUF")).unwrap();
     std::fs::write(cache.join("someone/m-GGUF/m-q4.gguf"), b"GGUF version one").unwrap();
     // (the right bytes: kept, and no request is made for them)
     let before = seen.lock().unwrap().len();
-    spina::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).unwrap();
+    leash::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).unwrap();
     assert_eq!(seen.lock().unwrap().len(), before);
     std::fs::write(cache.join("someone/m-GGUF/m-q4.gguf"), b"GGUF tampered!!!").unwrap();
-    assert!(spina::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).is_err());
+    assert!(leash::hub::download_in("someone/m-GGUF", "q4", Some(&dir)).is_err());
 
     // A model the lock does not name was let in after it was written.
-    let why = spina::hub::download_in("someone/other-GGUF", "q4", Some(&dir)).unwrap_err();
+    let why = leash::hub::download_in("someone/other-GGUF", "q4", Some(&dir)).unwrap_err();
     assert!(
-        why.contains("no entry") && why.contains("spina models lock"),
+        why.contains("no entry") && why.contains("leash models lock"),
         "{why}"
     );
 
@@ -280,12 +280,12 @@ fn a_locked_model_is_the_one_that_was_looked_at() {
         r#"{"models": {"a::b": {"file": "../x", "revision": "main", "sha256": "z", "size": 1}}}"#,
     )
     .unwrap();
-    assert!(spina::hub::Lock::read(&dir).is_err());
+    assert!(leash::hub::Lock::read(&dir).is_err());
 }
 
 fn scratch_has_model(name: &str) -> bool {
     let dir = std::env::temp_dir()
-        .join(format!("spina-security-{}", std::process::id()))
+        .join(format!("leash-security-{}", std::process::id()))
         .join(name);
     fn any(dir: &std::path::Path) -> bool {
         std::fs::read_dir(dir)
@@ -435,7 +435,7 @@ workflow main(note: Text) -> Text {
     .unwrap();
     let dir = scratch("journal");
     let runs = dir.join("runs");
-    spina::private::create_dir_all(&runs).unwrap();
+    leash::private::create_dir_all(&runs).unwrap();
     let journal = runs.join("r.jsonl");
     let o = Engine::live(&p)
         .journal(journal.to_str().unwrap())
@@ -479,7 +479,7 @@ fn call(method: &str, url: &str, headers: &[(&str, &str)], body: Option<&str>) -
 #[test]
 fn a_page_in_a_browser_cannot_use_a_server_that_has_no_token() {
     let _alone = alone();
-    std::env::remove_var("SPINA_TOKEN");
+    std::env::remove_var("LEASH_TOKEN");
     let src = r#"
 use roles { owner }
 workflow main() -> Text {
@@ -497,7 +497,7 @@ workflow main() -> Text {
     {
         let runs = runs.to_str().unwrap().to_string();
         std::thread::spawn(move || {
-            spina::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
+            leash::serve::serve(program, &runs, &format!("127.0.0.1:{port}")).unwrap();
         });
     }
     for _ in 0..200 {
@@ -561,8 +561,8 @@ workflow main() -> Text {
 #[test]
 fn a_server_beyond_this_machine_has_a_token_or_says_it_is_meant() {
     let _alone = alone();
-    std::env::remove_var("SPINA_TOKEN");
-    std::env::remove_var("SPINA_OPEN");
+    std::env::remove_var("LEASH_TOKEN");
+    std::env::remove_var("LEASH_OPEN");
     let src = r#"
 use roles { owner }
 workflow main() -> Text {
@@ -571,14 +571,14 @@ workflow main() -> Text {
   return hello
 }"#;
     let runs = scratch("serve-open");
-    let why = spina::serve::serve(
+    let why = leash::serve::serve(
         Program::parse(src).unwrap(),
         runs.to_str().unwrap(),
         "0.0.0.0:0",
     )
     .unwrap_err();
     assert!(
-        why.contains("SPINA_TOKEN") && why.contains("--open yes"),
+        why.contains("LEASH_TOKEN") && why.contains("--open yes"),
         "{why}"
     );
 }
@@ -590,7 +590,7 @@ fn the_policy_says_how_long_journals_live_and_prune_does_it() {
     let _alone = alone();
     let dir = scratch("prune");
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         r#"
 use roles { owner }
 policy {
@@ -618,7 +618,7 @@ workflow main(to: Text) -> Text {
         .contains("ada@example.org"));
 
     // Too young for any of it: nothing happens.
-    let bin = env!("CARGO_BIN_EXE_spina");
+    let bin = env!("CARGO_BIN_EXE_leash");
     let run = |args: &[&str]| {
         let o = std::process::Command::new(bin)
             .args(args)

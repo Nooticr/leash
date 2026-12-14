@@ -2078,11 +2078,11 @@ impl Names {
 }
 
 /// The program a file belongs to: the nearest folder above it that holds a
-/// `main.spina`, or the file alone.
+/// `main.leash`, or the file alone.
 pub fn program_of(file: &Path) -> PathBuf {
     let mut dir = file.parent();
     while let Some(d) = dir {
-        if d.join("main.spina").is_file() {
+        if d.join("main.leash").is_file() {
             return d.to_path_buf();
         }
         dir = d.parent();

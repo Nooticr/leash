@@ -4,8 +4,8 @@
 //! the same thing under its new names.
 
 use serde_json::{json, Value};
-use spina::names::{references, renamable, rename, Edit};
-use spina::Program;
+use leash::names::{references, renamable, rename, Edit};
+use leash::Program;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -117,14 +117,14 @@ test "an outline is measured" {
 "##;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-names-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(&p).unwrap();
     std::fs::create_dir_all(p.join("report")).unwrap();
-    std::fs::write(p.join("report/parts.spina"), MODEL).unwrap();
-    std::fs::write(p.join("main.spina"), MAIN).unwrap();
+    std::fs::write(p.join("report/parts.leash"), MODEL).unwrap();
+    std::fs::write(p.join("main.leash"), MAIN).unwrap();
     p
 }
 
@@ -207,112 +207,112 @@ fn the_program_plays_as_written() {
 #[test]
 fn a_declaration_is_renamed_in_every_file() {
     let dir = scratch("declarations");
-    let parts = "report/parts.spina";
+    let parts = "report/parts.leash";
     // A type, from where another file uses it by its path.
     assert_eq!(
-        renamed(&dir, "main.spina", "parts::Section,", 0, 7, "Chapter"),
+        renamed(&dir, "main.leash", "parts::Section,", 0, 7, "Chapter"),
         10
     );
     assert!(read(&dir, parts).contains("public type Chapter { title: Text, parts: List<Chapter> }"));
     assert!(read(&dir, parts).contains("impl Summary for Chapter {"));
-    assert!(read(&dir, "main.spina").contains("report::parts::Chapter { title, parts: [] }"));
+    assert!(read(&dir, "main.leash").contains("report::parts::Chapter { title, parts: [] }"));
     // An `fn`, a workflow, an agent, a rule, a trait.
     renamed(&dir, parts, "fn listed", 0, 3, "bulleted");
-    assert!(read(&dir, "main.spina").contains("{report::parts::bulleted(sources)}"));
-    renamed(&dir, "main.spina", "run titled", 0, 4, "headed");
-    assert!(read(&dir, "main.spina").contains("workflow headed(section:"));
-    renamed(&dir, "main.spina", "agent writer", 0, 6, "author");
-    assert!(read(&dir, "main.spina").contains("agent: author(tone: \"dry\")"));
+    assert!(read(&dir, "main.leash").contains("{report::parts::bulleted(sources)}"));
+    renamed(&dir, "main.leash", "run titled", 0, 4, "headed");
+    assert!(read(&dir, "main.leash").contains("workflow headed(section:"));
+    renamed(&dir, "main.leash", "agent writer", 0, 6, "author");
+    assert!(read(&dir, "main.leash").contains("agent: author(tone: \"dry\")"));
     renamed(&dir, parts, "rule long", 0, 5, "lengthy");
-    assert!(read(&dir, "main.spina").contains("ensure report::parts::lengthy(outline, 2)"));
+    assert!(read(&dir, "main.leash").contains("ensure report::parts::lengthy(outline, 2)"));
     renamed(&dir, parts, "trait Summary", 0, 6, "Brief");
     assert!(read(&dir, parts).contains("fn bulleted<T: Brief>(items: List<T>)"));
     assert!(read(&dir, parts).contains("impl Brief for Source {"));
     // An enum, from the middle of a path; then one of its shapes.
-    renamed(&dir, "main.spina", "Checked::Off", 0, 0, "Verdict");
+    renamed(&dir, "main.leash", "Checked::Off", 0, 0, "Verdict");
     assert!(read(&dir, parts).contains("-> Verdict<Chapter> {"));
     assert!(read(&dir, parts).contains("Verdict::Fine(s)"));
-    renamed(&dir, "main.spina", "Verdict::Off", 0, 9, "Refused");
+    renamed(&dir, "main.leash", "Verdict::Off", 0, 9, "Refused");
     assert!(read(&dir, parts).contains("  Refused(why: Text)"));
     assert!(read(&dir, parts).contains("Refused(why: \"fewer than {least} parts\")"));
-    assert!(read(&dir, "main.spina").contains("report::parts::Verdict::Refused(why) => why"));
+    assert!(read(&dir, "main.leash").contains("report::parts::Verdict::Refused(why) => why"));
 }
 
 #[test]
 fn an_input_is_renamed_where_it_is_given_by_name() {
     let dir = scratch("inputs");
-    let parts = "report/parts.spina";
+    let parts = "report/parts.leash";
     // In its header, in its body, in a string, and where a caller gives it.
     assert_eq!(renamed(&dir, parts, "least: Int = 2", 0, 0, "fewest"), 4);
     assert!(read(&dir, parts).contains("\"fewer than {fewest} parts\""));
-    assert!(read(&dir, "main.spina").contains("checked(outline, fewest: 2)"));
+    assert!(read(&dir, "main.leash").contains("checked(outline, fewest: 2)"));
     // Another declaration's input of the same name is another name.
     assert!(read(&dir, parts)
         .contains("public rule long(s: Section, least: Int) = s.parts.len >= least"));
     // From where a caller gives it.
-    renamed(&dir, "main.spina", "tone: \"dry\"", 0, 0, "voice");
-    assert!(read(&dir, "main.spina").contains("agent writer(voice: Text = \"plain\") {"));
-    assert!(read(&dir, "main.spina").contains("system: \"Write in a {voice} tone.\""));
-    renamed(&dir, "main.spina", "sources: List", 0, 0, "cited");
-    assert!(read(&dir, "main.spina").contains("run main(topic: \"Heat pumps\", cited: ["));
-    assert!(read(&dir, "main.spina").contains("{cited.map(s => s.line()).join(\"; \")}"));
-    renamed(&dir, "main.spina", "section: named", 0, 0, "part");
-    assert!(read(&dir, "main.spina").contains("workflow titled(part: report::parts::Section,"));
-    assert!(read(&dir, "main.spina").contains("\"{mark}{part.title}\""));
+    renamed(&dir, "main.leash", "tone: \"dry\"", 0, 0, "voice");
+    assert!(read(&dir, "main.leash").contains("agent writer(voice: Text = \"plain\") {"));
+    assert!(read(&dir, "main.leash").contains("system: \"Write in a {voice} tone.\""));
+    renamed(&dir, "main.leash", "sources: List", 0, 0, "cited");
+    assert!(read(&dir, "main.leash").contains("run main(topic: \"Heat pumps\", cited: ["));
+    assert!(read(&dir, "main.leash").contains("{cited.map(s => s.line()).join(\"; \")}"));
+    renamed(&dir, "main.leash", "section: named", 0, 0, "part");
+    assert!(read(&dir, "main.leash").contains("workflow titled(part: report::parts::Section,"));
+    assert!(read(&dir, "main.leash").contains("\"{mark}{part.title}\""));
     // A part of a shape.
     assert_eq!(renamed(&dir, parts, "Off(why: Text)", 0, 4, "reason"), 2);
     assert!(read(&dir, parts).contains("Off(reason: \"fewer than {fewest} parts\")"));
     // What an arm calls it is the arm's own.
-    assert!(read(&dir, "main.spina").contains("Off(why) => why"));
+    assert!(read(&dir, "main.leash").contains("Off(why) => why"));
 }
 
 #[test]
 fn a_local_name_is_renamed_inside_its_item_only() {
     let dir = scratch("locals");
-    let main = || read(&dir, "main.spina");
+    let main = || read(&dir, "main.leash");
     // What a task gives: where it is named and where it is read. The same
     // word in a text is a word.
-    assert_eq!(renamed(&dir, "main.spina", "-> outline", 0, 3, "sketch"), 6);
+    assert_eq!(renamed(&dir, "main.leash", "-> outline", 0, 3, "sketch"), 6);
     assert!(main().contains("task draft -> sketch: report::parts::Section {"));
     assert!(main().contains("The outline could not be written"));
     assert!(main().contains("Write the outline of a short report"));
     // A field given the value of the same name keeps its own.
-    assert_eq!(renamed(&dir, "main.spina", "let title", 0, 4, "heading"), 2);
+    assert_eq!(renamed(&dir, "main.leash", "let title", 0, 4, "heading"), 2);
     assert!(main().contains("let heading = sketch.title"));
     assert!(main().contains("Section { title: heading, parts: [] }"));
     // What a run gives, what an arm takes, what a workflow gives back.
-    renamed(&dir, "main.spina", "-> head", 0, 3, "top");
+    renamed(&dir, "main.leash", "-> head", 0, 3, "top");
     assert!(main().contains("return \"{top}: {verdict}"));
-    renamed(&dir, "main.spina", "Fine(s)", 0, 5, "found");
+    renamed(&dir, "main.leash", "Fine(s)", 0, 5, "found");
     assert!(main().contains("Fine(found) => \"{found.size()} sections, {found.deeper(1)}\""));
     // (The `s` of a function written inside a text is that function's.)
     assert!(main().contains("sources.map(s => s.line())"));
-    renamed(&dir, "main.spina", "s => s.line()", 0, 0, "source");
+    renamed(&dir, "main.leash", "s => s.line()", 0, 0, "source");
     assert!(main().contains("sources.map(source => source.line())"));
-    assert_eq!(renamed(&dir, "main.spina", "-> text", 0, 3, "shown"), 4);
+    assert_eq!(renamed(&dir, "main.leash", "-> text", 0, 3, "shown"), 4);
     assert!(main().contains("let shown = \"{mark}{section.title}\""));
     // In a method: the same name in the method beside it is another.
-    renamed(&dir, "report/parts.spina", "p => p.size()", 0, 0, "each");
-    assert!(read(&dir, "report/parts.spina").contains("self.parts.map(each => each.size())"));
-    renamed(&dir, "report/parts.spina", "by: Int", 0, 0, "more");
-    assert!(read(&dir, "report/parts.spina")
+    renamed(&dir, "report/parts.leash", "p => p.size()", 0, 0, "each");
+    assert!(read(&dir, "report/parts.leash").contains("self.parts.map(each => each.size())"));
+    renamed(&dir, "report/parts.leash", "by: Int", 0, 0, "more");
+    assert!(read(&dir, "report/parts.leash")
         .contains("fn deeper(self, more: Int) -> Int = self.size() + more"));
 }
 
 #[test]
 fn a_method_is_renamed_where_it_is_said_and_called() {
     let dir = scratch("methods");
-    let parts = "report/parts.spina";
-    assert_eq!(renamed(&dir, "main.spina", "s.size()", 0, 2, "sections"), 5);
+    let parts = "report/parts.leash";
+    assert_eq!(renamed(&dir, "main.leash", "s.size()", 0, 2, "sections"), 5);
     assert!(read(&dir, parts)
         .contains("fn sections(self) -> Int = 1 + self.parts.map(p => p.sections()).sum"));
     // A method of a trait: said by the trait, written by each type.
     assert_eq!(renamed(&dir, parts, "fn line", 0, 3, "one_line"), 5);
     assert!(read(&dir, parts).contains("\"- {self.one_line()}\""));
-    assert!(read(&dir, "main.spina").contains("sources.map(s => s.one_line())"));
+    assert!(read(&dir, "main.leash").contains("sources.map(s => s.one_line())"));
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         ".map(s",
         0,
         1,
@@ -334,8 +334,8 @@ fn a_method_is_renamed_where_it_is_said_and_called() {
 #[test]
 fn a_field_is_renamed_for_its_type() {
     let dir = scratch("fields");
-    let parts = "report/parts.spina";
-    let main = || read(&dir, "main.spina");
+    let parts = "report/parts.leash";
+    let main = || read(&dir, "main.leash");
     // Where it is declared, read, given, and handed in by a test.
     assert_eq!(renamed(&dir, parts, "title: Text", 0, 0, "heading"), 11);
     assert!(read(&dir, parts).contains("\"{self.heading} ({self.size() - 1} below)\""));
@@ -347,13 +347,13 @@ fn a_field_is_renamed_for_its_type() {
     assert!(main().contains("{ heading: \"How\", parts: [{ heading: \"Air\", parts: [] }] }"));
     // From where it is read; a value written without its type's name is
     // known by what it is given to.
-    renamed(&dir, "main.spina", "first.name", 0, 6, "label");
+    renamed(&dir, "main.leash", "first.name", 0, 6, "label");
     assert!(read(&dir, parts).contains("public type Source { label: Text, year: Int }"));
     assert!(
         main().contains("Source { label: \"IEA\", year: 2024 }, { label: \"ADEME\", year: 2023 }")
     );
     // Of a type that takes a type.
-    renamed(&dir, "main.spina", "page.more", 0, 5, "left");
+    renamed(&dir, "main.leash", "page.more", 0, 5, "left");
     assert!(read(&dir, parts).contains("public type Page<T> { items: List<T>, left: Int }"));
     assert!(read(&dir, parts).contains("Page { items: all.take(n), left: max(all.len - n, 0) }"));
     // A field named as a folder is: the folder keeps its name.
@@ -365,7 +365,7 @@ fn a_field_is_renamed_for_its_type() {
 #[test]
 fn a_rename_that_would_confuse_two_names_is_refused() {
     let dir = scratch("refused");
-    let parts = "report/parts.spina";
+    let parts = "report/parts.leash";
     refused(
         &dir,
         parts,
@@ -386,7 +386,7 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "let title",
         0,
         4,
@@ -395,7 +395,7 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "let title",
         0,
         4,
@@ -404,7 +404,7 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "let title",
         0,
         4,
@@ -413,7 +413,7 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "let title",
         0,
         4,
@@ -443,7 +443,7 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
     // What is not a name of the program.
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "provider",
         0,
         0,
@@ -452,17 +452,17 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "report::parts",
         0,
         0,
         "x",
         "a folder or a file",
     );
-    refused(&dir, "main.spina", "Heat pumps", 0, 0, "x", "no name here");
+    refused(&dir, "main.leash", "Heat pumps", 0, 0, "x", "no name here");
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "ensure",
         0,
         0,
@@ -470,7 +470,7 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
         "a word of the language",
     );
     // Nothing was written.
-    assert_eq!(read(&dir, "main.spina"), MAIN);
+    assert_eq!(read(&dir, "main.leash"), MAIN);
     assert_eq!(read(&dir, parts), MODEL);
 }
 
@@ -478,14 +478,14 @@ fn a_rename_that_would_confuse_two_names_is_refused() {
 fn a_field_the_server_cannot_place_is_not_renamed() {
     // One step reads `.name` of two types.
     let dir = scratch("two-types");
-    let parts = "report/parts.spina";
+    let parts = "report/parts.leash";
     let model = format!("{MODEL}\npublic type Person {{ name: Text }}\n");
     std::fs::write(dir.join(parts), &model).unwrap();
     let both = MAIN.replace(
         "  let title = outline.title\n",
         "  let title = outline.title\n  let ana = report::parts::Person { name: \"Ana\" }\n  let both = \"{ana.name} {sources.first.name}\"\n  ensure both.exists\n",
     );
-    std::fs::write(dir.join("main.spina"), &both).unwrap();
+    std::fs::write(dir.join("main.leash"), &both).unwrap();
     plays(&dir);
     refused(
         &dir,
@@ -501,10 +501,10 @@ fn a_field_the_server_cannot_place_is_not_renamed() {
         "  let both = \"{ana.name} {sources.first.name}\"\n",
         "  let hers = ana.name\n  let both = \"{hers} {sources.first.name}\"\n",
     );
-    std::fs::write(dir.join("main.spina"), &apart).unwrap();
+    std::fs::write(dir.join("main.leash"), &apart).unwrap();
     renamed(&dir, parts, "name: Text, year", 0, 0, "label");
-    assert!(read(&dir, "main.spina").contains("let hers = ana.name\n"));
-    assert!(read(&dir, "main.spina").contains("{sources.first.label}"));
+    assert!(read(&dir, "main.leash").contains("let hers = ana.name\n"));
+    assert!(read(&dir, "main.leash").contains("{sources.first.label}"));
     assert!(read(&dir, parts).contains("public type Person { name: Text }"));
 
     // A value with no type named, given to nothing that says its type.
@@ -513,7 +513,7 @@ fn a_field_the_server_cannot_place_is_not_renamed() {
         "  let title = outline.title\n",
         "  let title = outline.title\n  let loose = { name: \"x\" }\n  ensure loose.exists\n",
     );
-    std::fs::write(dir.join("main.spina"), &loose).unwrap();
+    std::fs::write(dir.join("main.leash"), &loose).unwrap();
     plays(&dir);
     refused(
         &dir,
@@ -530,8 +530,8 @@ fn a_field_the_server_cannot_place_is_not_renamed() {
 fn a_program_with_errors_says_where_a_name_is_and_keeps_it() {
     let dir = scratch("errors");
     let broken = MAIN.replace("let title = outline.title", "let title = outline.titel");
-    std::fs::write(dir.join("main.spina"), &broken).unwrap();
-    let (path, line, character) = at(&dir, "report/parts.spina", "type Section", 0, 5);
+    std::fs::write(dir.join("main.leash"), &broken).unwrap();
+    let (path, line, character) = at(&dir, "report/parts.leash", "type Section", 0, 5);
     assert_eq!(references(&path, line, character).len(), 10);
     let why = renamable(&path, line, character).unwrap_err();
     assert!(why.contains("the program has errors"), "{why}");
@@ -543,14 +543,14 @@ fn a_program_with_errors_says_where_a_name_is_and_keeps_it() {
 /// `é` is one and two bytes, `🎉` is two and four bytes.
 #[test]
 fn a_name_in_any_alphabet_is_placed_as_an_editor_counts() {
-    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-names-{}", std::process::id()));
     let dir = dir.join("accents");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let src = "use roles { owner }\nfn salut(rédacteur: Text) -> Text = \"🎉 é {rédacteur}\"\nworkflow main(nom: Text = \"Zoé\") -> Text {\n  access { decide: [owner] }\n  let dit = salut(rédacteur: nom)\n  ensure dit.exists\n  return dit\n}\ntest \"salut\" {\n  run main() as owner\n  expect done\n  expect result == \"🎉 é Zoé\"\n}\n";
-    std::fs::write(dir.join("main.spina"), src).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
     plays(&dir);
-    let (path, line, character) = at(&dir, "main.spina", "{rédacteur}", 0, 1);
+    let (path, line, character) = at(&dir, "main.leash", "{rédacteur}", 0, 1);
     assert_eq!((line, character), (1, 43));
     let found = references(&path, line, character);
     let places: Vec<(usize, usize, usize, bool)> = found
@@ -566,8 +566,8 @@ fn a_name_in_any_alphabet_is_placed_as_an_editor_counts() {
     let edits = rename(&path, line, character, "auteur").unwrap();
     apply(&edits);
     plays(&dir);
-    assert!(read(&dir, "main.spina").contains("fn salut(auteur: Text) -> Text = \"🎉 é {auteur}\""));
-    assert!(read(&dir, "main.spina").contains("salut(auteur: nom)"));
+    assert!(read(&dir, "main.leash").contains("fn salut(auteur: Text) -> Text = \"🎉 é {auteur}\""));
+    assert!(read(&dir, "main.leash").contains("salut(auteur: nom)"));
 }
 
 // ------------------------------------------------------------- an editor
@@ -580,7 +580,7 @@ struct Editor {
 
 impl Editor {
     fn start() -> Editor {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_spina"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_leash"))
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -640,8 +640,8 @@ impl Editor {
 #[test]
 fn an_editor_asks_where_a_name_is_and_gives_it_another() {
     let dir = scratch("editor");
-    let main_uri = spina::lsp::uri_of(&dir.join("main.spina"));
-    let parts_uri = spina::lsp::uri_of(&dir.join("report/parts.spina"));
+    let main_uri = leash::lsp::uri_of(&dir.join("main.leash"));
+    let parts_uri = leash::lsp::uri_of(&dir.join("report/parts.leash"));
     let mut ed = Editor::start();
     let hello = ed.ask("initialize", json!({"capabilities": {}}));
     let can = &hello["result"]["capabilities"];
@@ -650,9 +650,9 @@ fn an_editor_asks_where_a_name_is_and_gives_it_another() {
     ed.say("initialized", json!({}));
     ed.say(
         "textDocument/didOpen",
-        json!({"textDocument": {"uri": main_uri, "languageId": "spina", "version": 1, "text": MAIN}}),
+        json!({"textDocument": {"uri": main_uri, "languageId": "leash", "version": 1, "text": MAIN}}),
     );
-    let (_, line, character) = at(&dir, "main.spina", "parts::Section,", 0, 7);
+    let (_, line, character) = at(&dir, "main.leash", "parts::Section,", 0, 7);
     let here = json!({"textDocument": {"uri": main_uri}, "position": {"line": line, "character": character}});
 
     // Where the name is written: with the declaration, then without.
@@ -677,7 +677,7 @@ fn an_editor_asks_where_a_name_is_and_gives_it_another() {
 
     // Where a name that is not a declaration's is given: an input, from
     // where a text reads it.
-    let (_, l, c) = at(&dir, "main.spina", "{tone}", 0, 1);
+    let (_, l, c) = at(&dir, "main.leash", "{tone}", 0, 1);
     let home = ed.ask(
         "textDocument/definition",
         json!({"textDocument": {"uri": main_uri}, "position": {"line": l, "character": c}}),
@@ -696,7 +696,7 @@ fn an_editor_asks_where_a_name_is_and_gives_it_another() {
         json!({"start": {"line": line, "character": character}, "end": {"line": line, "character": character + 7}})
     );
     // A word of the language cannot: the editor is told why.
-    let (_, l, c) = at(&dir, "main.spina", "ensure", 0, 0);
+    let (_, l, c) = at(&dir, "main.leash", "ensure", 0, 0);
     let no = ed.ask(
         "textDocument/prepareRename",
         json!({"textDocument": {"uri": main_uri}, "position": {"line": l, "character": c}}),
@@ -716,7 +716,7 @@ fn an_editor_asks_where_a_name_is_and_gives_it_another() {
     let changes = reply["result"]["changes"].as_object().unwrap().clone();
     assert_eq!(changes.len(), 2, "{reply}");
     for (uri, edits) in &changes {
-        let path = spina::lsp::path_of(uri).unwrap();
+        let path = leash::lsp::path_of(uri).unwrap();
         let mut text = std::fs::read_to_string(&path).unwrap();
         let mut edits = edits.as_array().unwrap().clone();
         edits.sort_by_key(|e| {
@@ -737,13 +737,13 @@ fn an_editor_asks_where_a_name_is_and_gives_it_another() {
         }
         std::fs::write(&path, text).unwrap();
     }
-    assert!(read(&dir, "report/parts.spina").contains("public type Chapter {"));
-    assert!(!read(&dir, "main.spina").contains("Section"));
+    assert!(read(&dir, "report/parts.leash").contains("public type Chapter {"));
+    assert!(!read(&dir, "main.leash").contains("Section"));
     plays(&dir);
 
     // A rename that cannot be made is an error with its reason, and what
     // the editor holds unsaved is what is renamed.
-    let held = read(&dir, "main.spina")
+    let held = read(&dir, "main.leash")
         .replace("let title", "let heading")
         .replace("{ title, parts: [] }", "{ title: heading, parts: [] }");
     ed.say(
@@ -795,7 +795,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             sources(&p, out);
-        } else if p.extension().is_some_and(|x| x == "spina") {
+        } else if p.extension().is_some_and(|x| x == "leash") {
             out.push(p);
         }
     }
@@ -819,7 +819,7 @@ fn every_name(example: &str) -> usize {
     let from = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join(example);
-    let base = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("leash-names-{}", std::process::id()));
     let seed = base.join(format!("every-{example}"));
     let _ = std::fs::remove_dir_all(&seed);
     copy(&from, &seed);
@@ -968,11 +968,11 @@ test "a question" {
 "##;
 
 fn desk(name: &str, src: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-names-{}", std::process::id()));
     let dir = dir.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.spina"), src).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
     plays(&dir);
     dir
 }
@@ -982,17 +982,17 @@ fn desk(name: &str, src: &str) -> PathBuf {
 #[test]
 fn what_a_test_says_of_a_run_follows_a_rename() {
     let dir = desk("desk", DESK);
-    let main = || read(&dir, "main.spina");
+    let main = || read(&dir, "main.leash");
     // An input: where the test gives it, and where the test reads it back.
     assert_eq!(
-        renamed(&dir, "main.spina", "message: Text", 0, 0, "letter"),
+        renamed(&dir, "main.leash", "message: Text", 0, 0, "letter"),
         5
     );
     assert!(main().contains("run main(letter: \"When are you open?\") as owner"));
     assert!(main().contains("task echo returns letter"));
     // A shape: where it is declared, taken, and said as a text.
     assert_eq!(
-        renamed(&dir, "main.spina", "Answer(reply)", 0, 0, "Reply"),
+        renamed(&dir, "main.leash", "Answer(reply)", 0, 0, "Reply"),
         4
     );
     assert!(main().contains("  Reply(reply: Text)"));
@@ -1000,14 +1000,14 @@ fn what_a_test_says_of_a_run_follows_a_rename() {
     assert!(main().contains("verdict: { is: \"Reply\", reply: \"Nine to five\" }"));
     // A part of a shape, from where a test hands it in.
     assert_eq!(
-        renamed(&dir, "main.spina", "reply: \"Nine", 0, 0, "words"),
+        renamed(&dir, "main.leash", "reply: \"Nine", 0, 0, "words"),
         2
     );
     assert!(main().contains("  Reply(words: Text)"));
     assert!(main().contains("Reply(reply) => \"answer: {reply}\""));
     // A field, from where a test hands it in.
     assert_eq!(
-        renamed(&dir, "main.spina", "kind: \"question\"", 0, 0, "sort"),
+        renamed(&dir, "main.leash", "kind: \"question\"", 0, 0, "sort"),
         3
     );
     assert!(main().contains("ensure sorted.sort.exists"));
@@ -1023,7 +1023,7 @@ fn what_only_a_run_could_tell_is_not_renamed() {
     let dir = desk("desk-text", &src);
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "Answer(reply)",
         0,
         0,
@@ -1033,7 +1033,7 @@ fn what_only_a_run_could_tell_is_not_renamed() {
     // Where the program starts.
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "workflow main",
         0,
         9,
@@ -1042,7 +1042,7 @@ fn what_only_a_run_could_tell_is_not_renamed() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "run main",
         0,
         4,
@@ -1057,14 +1057,14 @@ fn what_only_a_run_could_tell_is_not_renamed() {
     let dir = desk("desk-spread", &src);
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "type Kept { kind",
         0,
         12,
         "sort",
         "the program would be refused",
     );
-    assert_eq!(read(&dir, "main.spina"), src);
+    assert_eq!(read(&dir, "main.leash"), src);
 }
 
 /// What the naming of a module must not take for one of its declarations:
@@ -1072,7 +1072,7 @@ fn what_only_a_run_could_tell_is_not_renamed() {
 /// type built by its path.
 #[test]
 fn a_declaration_is_not_taken_for_a_field_or_an_input_of_the_same_name() {
-    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-names-{}", std::process::id()));
     let dir = dir.join("same-name");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("m")).unwrap();
@@ -1097,16 +1097,16 @@ test "names" {
   expect result == "b none x true"
 }
 "##;
-    std::fs::write(dir.join("m/a.spina"), a).unwrap();
-    std::fs::write(dir.join("main.spina"), main).unwrap();
+    std::fs::write(dir.join("m/a.leash"), a).unwrap();
+    std::fs::write(dir.join("main.leash"), main).unwrap();
     plays(&dir);
     // And each is renamed apart from the other.
-    renamed(&dir, "m/a.spina", "rule company", 0, 5, "has_company");
-    assert!(read(&dir, "m/a.spina").contains("l?.company ?? \"none\""));
-    assert!(read(&dir, "m/a.spina").contains("{ \"at {company}\" } else { company }"));
-    renamed(&dir, "m/a.spina", "shown(company", 0, 6, "firm_name");
-    assert!(read(&dir, "m/a.spina").contains("{ \"at {firm_name}\" } else { firm_name }"));
-    assert!(read(&dir, "m/a.spina").contains("public type Lead { name: Text, company: Text? }"));
+    renamed(&dir, "m/a.leash", "rule company", 0, 5, "has_company");
+    assert!(read(&dir, "m/a.leash").contains("l?.company ?? \"none\""));
+    assert!(read(&dir, "m/a.leash").contains("{ \"at {company}\" } else { company }"));
+    renamed(&dir, "m/a.leash", "shown(company", 0, 6, "firm_name");
+    assert!(read(&dir, "m/a.leash").contains("{ \"at {firm_name}\" } else { firm_name }"));
+    assert!(read(&dir, "m/a.leash").contains("public type Lead { name: Text, company: Text? }"));
 }
 
 const TWO: &str = r##"use roles { owner }
@@ -1161,16 +1161,16 @@ test "both are greeted" {
 #[test]
 fn a_name_two_types_share_is_renamed_for_one_of_them() {
     let dir = desk("two", TWO);
-    let main = || read(&dir, "main.spina");
+    let main = || read(&dir, "main.leash");
     // The method of one type: said once, called once.
-    assert_eq!(renamed(&dir, "main.spina", "lead.label()", 0, 5, "tag"), 2);
+    assert_eq!(renamed(&dir, "main.leash", "lead.label()", 0, 5, "tag"), 2);
     assert!(main().contains("impl Lead {\n  fn tag(self) -> Text"));
     assert!(main().contains("impl Firm {\n  fn label(self) -> Text"));
     assert!(main().contains("\"{lead.tag()} {firm.label()}\""));
     // The field of one type: in its type, where a value is built, in the
     // goal that reads both, and in the test that reads the run's `firm`.
     assert_eq!(
-        renamed(&dir, "main.spina", "type Firm { name", 0, 12, "title"),
+        renamed(&dir, "main.leash", "type Firm { name", 0, 12, "title"),
         5
     );
     assert!(main().contains("type Lead { name: Text, company: Text }"));
@@ -1180,7 +1180,7 @@ fn a_name_two_types_share_is_renamed_for_one_of_them() {
     assert!(main().contains("fn label(self) -> Text = \"F:{self.title}\""));
     // And the other's, from where the test reads it.
     assert_eq!(
-        renamed(&dir, "main.spina", "hi {lead.name}", 0, 9, "first_name"),
+        renamed(&dir, "main.leash", "hi {lead.name}", 0, 9, "first_name"),
         5
     );
     assert!(main().contains("run main(lead: { first_name: \"Ana\", company: \"Nord\" })"));
@@ -1254,29 +1254,29 @@ test "two letters" {
 #[test]
 fn a_step_is_renamed_where_a_test_says_it() {
     let dir = desk("letters", LETTERS);
-    let main = || read(&dir, "main.spina");
+    let main = || read(&dir, "main.leash");
     // A task, from where it is written.
-    assert_eq!(renamed(&dir, "main.spina", "task plan", 0, 5, "outline"), 3);
+    assert_eq!(renamed(&dir, "main.leash", "task plan", 0, 5, "outline"), 3);
     assert!(main().contains("  task outline -> order: Text {"));
     assert!(main().contains("  task outline returns \"As given\""));
     assert!(main().contains("  expect event task.done in outline"));
     // A task of a workflow inside a workflow, from where a test says it.
     assert_eq!(
-        renamed(&dir, "main.spina", "task draft returns", 0, 5, "write"),
+        renamed(&dir, "main.leash", "task draft returns", 0, 5, "write"),
         3
     );
     assert!(main().contains("      task write -> text: Text {"));
     assert!(main().contains("  expect event task.done in write"));
     // What an `ask` gives is a name of the workflow and the step's at once.
-    assert_eq!(renamed(&dir, "main.spina", "answer ok", 0, 7, "yes"), 2);
+    assert_eq!(renamed(&dir, "main.leash", "answer ok", 0, 7, "yes"), 2);
     assert!(main().contains("  ask owner -> yes: Approval {"));
     assert!(main().contains("  answer yes with approve"));
     // The workflow inside the workflow is a step too.
-    assert_eq!(renamed(&dir, "main.spina", "workflow one", 0, 9, "each"), 1);
+    assert_eq!(renamed(&dir, "main.leash", "workflow one", 0, 9, "each"), 1);
     // A test says a step by its name alone: two steps cannot share one.
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "task write ->",
         0,
         5,
@@ -1284,7 +1284,7 @@ fn a_step_is_renamed_where_a_test_says_it() {
         "a step is already named `outline`",
     );
     // What a task gives is not the task: each has its own name.
-    assert_eq!(renamed(&dir, "main.spina", "-> order", 0, 3, "sequence"), 2);
+    assert_eq!(renamed(&dir, "main.leash", "-> order", 0, 3, "sequence"), 2);
     assert!(main().contains("  task outline -> sequence: Text {"));
 }
 
@@ -1296,7 +1296,7 @@ fn two_steps_of_one_name_are_told_apart_or_left() {
     let dir = desk("letters-twice", &format!("{LETTERS}{again}"));
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "task draft ->",
         1,
         5,
@@ -1305,8 +1305,8 @@ fn two_steps_of_one_name_are_told_apart_or_left() {
     );
     let both = "\nworkflow first(topic: Text) -> Text {\n  agent: desk\n  access { run: [owner] }\n  task look -> text: Text {\n    goal: \"Look into {topic}\"\n    ensure text.exists\n  }\n  ensure text.exists\n  return text\n}\n\nworkflow second(topic: Text) -> Text {\n  agent: desk\n  access { run: [owner] }\n  task look -> text: Text {\n    goal: \"Look again into {topic}\"\n    ensure text.exists\n  }\n  ensure text.exists\n  return text\n}\n";
     let dir = desk("letters-apart", &format!("{LETTERS}{both}"));
-    assert_eq!(renamed(&dir, "main.spina", "task look", 1, 5, "search"), 1);
-    let main = read(&dir, "main.spina");
+    assert_eq!(renamed(&dir, "main.leash", "task look", 1, 5, "search"), 1);
+    let main = read(&dir, "main.leash");
     assert!(main.contains("  task look -> text: Text {\n    goal: \"Look into {topic}\""));
     assert!(main.contains("  task search -> text: Text {\n    goal: \"Look again into {topic}\""));
 }
@@ -1316,9 +1316,9 @@ fn two_steps_of_one_name_are_told_apart_or_left() {
 #[test]
 fn a_figure_of_the_team_is_renamed_where_it_is_kept_and_read() {
     let dir = desk("letters-figure", LETTERS);
-    let main = || read(&dir, "main.spina");
+    let main = || read(&dir, "main.leash");
     assert_eq!(
-        renamed(&dir, "main.spina", "post letters_sent", 0, 5, "sent_out"),
+        renamed(&dir, "main.leash", "post letters_sent", 0, 5, "sent_out"),
         5
     );
     assert!(main().contains("  metric sent_out: Int = 0"));
@@ -1329,7 +1329,7 @@ fn a_figure_of_the_team_is_renamed_where_it_is_kept_and_read() {
     // A name of the workflow would hide it.
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "metric sent_out",
         0,
         7,
@@ -1338,7 +1338,7 @@ fn a_figure_of_the_team_is_renamed_where_it_is_kept_and_read() {
     );
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "let sent",
         0,
         4,
@@ -1351,7 +1351,7 @@ fn a_figure_of_the_team_is_renamed_where_it_is_kept_and_read() {
 /// of its tools: the lock follows, and the tools stay the ones looked at.
 #[test]
 fn a_set_of_tools_is_renamed_in_the_lock_too() {
-    let dir = std::env::temp_dir().join(format!("spina-names-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-names-{}", std::process::id()));
     let dir = dir.join("locked");
     let _ = std::fs::remove_dir_all(&dir);
     copy(
@@ -1359,15 +1359,15 @@ fn a_set_of_tools_is_renamed_in_the_lock_too() {
         &dir,
     );
     plays(&dir);
-    assert_eq!(renamed(&dir, "main.spina", "tools web", 0, 6, "site"), 2);
-    assert!(read(&dir, "main.spina").contains("tools site {"));
+    assert_eq!(renamed(&dir, "main.leash", "tools web", 0, 6, "site"), 2);
+    assert!(read(&dir, "main.leash").contains("tools site {"));
     let lock = read(&dir, "tools.lock");
     assert!(lock.contains("\"site.fetch_page\": {"));
     assert!(!lock.contains("web.fetch_page"));
     // The tool's own name is its server's.
     refused(
         &dir,
-        "main.spina",
+        "main.leash",
         "tool fetch_page",
         0,
         5,
@@ -1383,7 +1383,7 @@ fn a_set_of_tools_is_renamed_in_the_lock_too() {
     );
     refused(
         &tour,
-        "main.spina",
+        "main.leash",
         "tool add_note",
         0,
         5,

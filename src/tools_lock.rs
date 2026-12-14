@@ -29,7 +29,7 @@ pub fn read(root: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
         serde_json::from_str(&text).map_err(|e| format!("{}: not JSON: {e}", path.display()))?;
     let Some(tools) = v["tools"].as_object() else {
         return Err(format!(
-            "{}: no `tools`: write it again with `spina tools lock`",
+            "{}: no `tools`: write it again with `leash tools lock`",
             path.display()
         ));
     };
@@ -40,7 +40,7 @@ pub fn read(root: &Path) -> Result<Option<BTreeMap<String, String>>, String> {
             .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()));
         let Some(sha) = sha else {
             return Err(format!(
-                "{}: `{name}` has no fingerprint: write it again with `spina tools lock`",
+                "{}: `{name}` has no fingerprint: write it again with `leash tools lock`",
                 path.display()
             ));
         };

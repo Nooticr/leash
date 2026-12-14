@@ -1,0 +1,260 @@
+{
+  "name": "Leash",
+  "scopeName": "source.leash",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#macro"
+    },
+    {
+      "include": "#path"
+    },
+    {
+      "include": "#step"
+    },
+    {
+      "include": "#action"
+    },
+    {
+      "include": "#setting"
+    },
+    {
+      "include": "#call"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#constant"
+    },
+    {
+      "include": "#env"
+    },
+    {
+      "include": "#type"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#operator"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.double-slash.leash",
+      "match": "//.*$"
+    },
+    "string": {
+      "name": "string.quoted.double.leash",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.leash",
+          "match": "\\\\[n\"\\\\{}]"
+        },
+        {
+          "name": "meta.interpolation.leash",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.leash"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.leash"
+            }
+          },
+          "patterns": [
+            {
+              "name": "variable.other.leash",
+              "match": "[\\p{L}_][\\p{L}\\p{N}_.]*"
+            }
+          ]
+        }
+      ]
+    },
+    "declaration": {
+      "patterns": [
+        {
+          "match": "\\b(type|enum|trait)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.leash storage.type.leash"
+            },
+            "2": {
+              "name": "entity.name.type.leash"
+            }
+          }
+        },
+        {
+          "match": "\\b(impl)\\b(?:\\s*<[^>]*>)?\\s+([\\p{L}_][\\p{L}\\p{N}_:]*)(?:\\s+(for)\\s+([\\p{L}_][\\p{L}\\p{N}_:]*))?",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.leash storage.type.leash"
+            },
+            "2": {
+              "name": "entity.name.type.leash"
+            },
+            "3": {
+              "name": "keyword.control.leash"
+            },
+            "4": {
+              "name": "entity.name.type.leash"
+            }
+          }
+        },
+        {
+          "match": "\\b(self|Self)\\b",
+          "name": "variable.language.leash"
+        },
+        {
+          "match": "\\b(signal)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.leash storage.type.leash"
+            },
+            "2": {
+              "name": "entity.name.type.leash"
+            }
+          }
+        },
+        {
+          "match": "\\b(workflow|task|rule|fn|tool|test)\\s+([\\p{L}_][\\p{L}\\p{N}_]*(?:::[\\p{L}_][\\p{L}\\p{N}_]*)*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.fn.leash storage.type.leash"
+            },
+            "2": {
+              "name": "entity.name.function.leash"
+            }
+          }
+        },
+        {
+          "match": "\\b(agent|tools|api|handlers)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.struct.leash storage.type.leash"
+            },
+            "2": {
+              "name": "entity.name.type.struct.leash"
+            }
+          }
+        },
+        {
+          "match": "\\b(let)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.let.leash storage.type.leash"
+            },
+            "2": {
+              "name": "variable.other.leash"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(main)\\b",
+          "captures": {
+            "1": {
+              "name": "entity.name.function.main.leash"
+            }
+          }
+        },
+        {
+          "match": "\\b(team|policy)\\b(?=\\s*\\{)",
+          "name": "keyword.declaration.struct.leash storage.type.leash"
+        },
+        {
+          "match": "\\b(use|import)\\b",
+          "name": "keyword.other.use.leash"
+        },
+        {
+          "match": "\\b(public|private)\\b",
+          "name": "storage.modifier.visibility.leash"
+        },
+        {
+          "match": "^\\s*(test)\\b(?=\\s*\")",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.fn.leash storage.type.leash"
+            }
+          }
+        }
+      ]
+    },
+    "step": {
+      "name": "keyword.control.leash",
+      "match": "\\b(if|else|match|for|in|parallel|repeat|up|to|until|yield|return|await|fail|abort|retry|then|wait)\\b"
+    },
+    "setting": {
+      "match": "(?<![\\p{L}\\p{N}_.])([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*:(?!:))",
+      "captures": {
+        "1": {
+          "name": "variable.other.member.leash"
+        }
+      }
+    },
+    "keyword": {
+      "name": "storage.modifier.leash",
+      "match": "\\b(verified|only|once|untrusted|acts|reads|require|total|local|within|most|per|metric|target)\\b"
+    },
+    "constant": {
+      "name": "constant.language.leash",
+      "match": "\\b(true|false|none|auto|done|failed|waiting|refused|reject|anthropic|openai|http|remote|off|low|medium|high|xhigh|max|speech_to_text|text_to_speech|text_to_image)\\b"
+    },
+    "type": {
+      "name": "entity.name.type.leash",
+      "match": "\\b(\\p{Lu}[\\p{L}\\p{N}_]*)\\b"
+    },
+    "number": {
+      "name": "constant.numeric.leash",
+      "match": "\\b\\d+(\\.\\d+)?(s|m|h|d)?\\b"
+    },
+    "operator": {
+      "name": "keyword.operator.leash",
+      "match": "->|=>|==|!=|>=|<=|&&|\\|\\||\\?\\?|\\?\\.|[<>!+\\-*=?]"
+    },
+    "action": {
+      "name": "keyword.other.leash",
+      "match": "\\b(run|call|start|spawn|ask|expose|ensure|check|judge|emit|post|notify|escalate|backoff|fails|schedule|cron|every|zone|overlap|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|calls|called|as)\\b"
+    },
+    "macro": {
+      "name": "entity.name.function.macro.leash",
+      "match": "\\b(say|huggingface::download|huggingface|hub(?=::))\\b"
+    },
+    "call": {
+      "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.leash"
+        }
+      }
+    },
+    "path": {
+      "match": "\\b([\\p{L}_][\\p{L}\\p{N}_]*)(::)",
+      "captures": {
+        "1": {
+          "name": "entity.name.namespace.leash"
+        },
+        "2": {
+          "name": "keyword.operator.namespace.leash"
+        }
+      }
+    },
+    "env": {
+      "name": "constant.other.caps.leash",
+      "match": "\\b[A-Z][A-Z0-9_]{2,}\\b"
+    }
+  }
+}

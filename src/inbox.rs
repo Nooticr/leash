@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn the_same_id_is_kept_once_and_the_earliest_comes_first() {
-        let dir = std::env::temp_dir().join(format!("spina-inbox-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("leash-inbox-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let inboxes: Vec<Box<dyn Inbox>> =
             vec![Box::new(MemoryInbox::new()), Box::new(FileInbox(dir.clone()))];

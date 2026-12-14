@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Run Spina programs on real models, many times, breaking things on the way,
+"""Run Leash programs on real models, many times, breaking things on the way,
 and check after every run what must hold whatever happened.
 
 What must hold (a breach is a VIOLATION, and the only thing this kit calls a
 bug in the engine):
   1. A run ends done, failed or waiting on a person. Nothing else.
-  2. Done means the whole plan was played: `spina audit` agrees.
+  2. Done means the whole plan was played: `leash audit` agrees.
   3. Failed means someone was told: a `notify.sent` or an `ask` is on record.
   4. A tool that writes wrote each thing once: no order is in the ledger twice,
      whatever was retried, cut or resumed; and a done ledger run has all four.
@@ -18,7 +18,7 @@ bug in the engine):
 What is only measured: how often a model gets to done, with how many refused
 attempts, how long, for how much, and whether the result is the right one.
 
-  run.py --spina target/release/spina --env-file .env --out out \\
+  run.py --leash target/release/leash --env-file .env --out out \\
          --tools http://127.0.0.1:7900/mcp --db ledger.sqlite --plan plan.json
 
 plan.json is a list of {"model", "price": [in, out], "program", "chaos", "runs"}.
@@ -93,7 +93,7 @@ def one(args, job, i):
     for f in (journal,):
         if os.path.exists(f):
             os.remove(f)
-    src = open(os.path.join(HERE, "programs", program, "main.spina"), encoding="utf-8").read()
+    src = open(os.path.join(HERE, "programs", program, "main.leash"), encoding="utf-8").read()
     agent = 'price { input: "%s" output: "%s" currency: USD }' % tuple(job["price"])
     if job.get("thinking"):
         agent += "\n  thinking: " + job["thinking"]
@@ -114,7 +114,7 @@ def one(args, job, i):
         src = src.replace("key:        ANT_API_KEY", 'url:        "%s"\n  tool_calls: json' % job["local"])
     src = src.replace("__MODEL__", model).replace("__TOOLS__", tools).replace("__AGENT__", agent)
     src = src.replace("__SERVICE__", service)
-    open(os.path.join(work, "main.spina"), "w", encoding="utf-8").write(src)
+    open(os.path.join(work, "main.leash"), "w", encoding="utf-8").write(src)
 
     book = "book-" + uuid.uuid4().hex[:12]
     company = COMPANIES[i % len(COMPANIES)]
@@ -126,7 +126,7 @@ def one(args, job, i):
         "desk": {"email": "%s-%s@example.org" % (["ana.roy", "bo.lund", "cy.marsh"][i % 3], uuid.uuid4().hex[:10])},
         "team": {"site": "%s-%s" % (HOURS[i % len(HOURS)], uuid.uuid4().hex[:10])},
     }[program]
-    cmd = [args.spina, "run", work, "--as", "owner", "--input", json.dumps(inputs), "--journal", journal, "--env-file", args.env_file]
+    cmd = [args.leash, "run", work, "--as", "owner", "--input", json.dumps(inputs), "--journal", journal, "--env-file", args.env_file]
     if program == "team":
         cmd += ["--workflow", "watch"]
 
@@ -158,7 +158,7 @@ def one(args, job, i):
         ask = open_ask(evs)
         if ask is None:
             break  # neither ended nor waiting: reported below
-        subprocess.run([args.spina, "answer", journal, ask, "approve", "--as", "owner"], capture_output=True, text=True)
+        subprocess.run([args.leash, "answer", journal, ask, "approve", "--as", "owner"], capture_output=True, text=True)
         answers += 1
 
     evs = events(journal)
@@ -168,7 +168,7 @@ def one(args, job, i):
         state = "waiting" if open_ask(evs) else "stuck"
         if state == "stuck":
             violations.append("the run neither ended nor waits on anyone: " + last_out.strip().splitlines()[-1][:200] if last_out.strip() else "no output")
-    audit = subprocess.run([args.spina, "audit", work, journal], capture_output=True, text=True)
+    audit = subprocess.run([args.leash, "audit", work, journal], capture_output=True, text=True)
     audit_ok = audit.returncode == 0 and re.search(r"(\d+) of \1 planned", audit.stdout) is not None
     if state == "done" and not audit_ok:
         violations.append("done, but the audit disagrees: " + audit.stdout.strip()[:200])
@@ -225,9 +225,9 @@ def one(args, job, i):
                 # Only once its process has stopped on the question.
                 if ask and not any(e["kind"] == "ask.answered" and e["data"].get("id") == ask for e in cevs):
                     time.sleep(1.5)
-                    subprocess.run([args.spina, "answer", cj, ask, "approve", "--as", "owner"], capture_output=True, text=True)
+                    subprocess.run([args.leash, "answer", cj, ask, "approve", "--as", "owner"], capture_output=True, text=True)
                     answers += 1
-                    subprocess.run([args.spina, "run", work, "--as", "owner", "--journal", cj, "--env-file", args.env_file], capture_output=True, text=True, timeout=600)
+                    subprocess.run([args.leash, "run", work, "--as", "owner", "--journal", cj, "--env-file", args.env_file], capture_output=True, text=True, timeout=600)
             if set(children) >= expected and not pending:
                 break
             time.sleep(1)
@@ -238,7 +238,7 @@ def one(args, job, i):
             cevs = events(cj)
             if cstate == "open":
                 violations.append("`%s`, begun by a signal, never ended" % wf)
-            a = subprocess.run([args.spina, "audit", work, cj], capture_output=True, text=True)
+            a = subprocess.run([args.leash, "audit", work, cj], capture_output=True, text=True)
             if cstate == "done" and not re.search(r"(\d+) of \1 planned", a.stdout):
                 violations.append("`%s` is done, but its audit disagrees" % wf)
             if cstate == "failed" and not any(e["kind"] in ("notify.sent", "ask.waiting") for e in cevs):
@@ -324,7 +324,7 @@ def one(args, job, i):
             while time.time() < deadline and state_of(events(child_journal)) == "open":
                 time.sleep(2)
             child_state = state_of(events(child_journal))
-            child_audit = subprocess.run([args.spina, "audit", work, child_journal], capture_output=True, text=True)
+            child_audit = subprocess.run([args.leash, "audit", work, child_journal], capture_output=True, text=True)
             if child is None:
                 violations.append("done, but nothing was spawned")
             elif child_state == "open":
@@ -361,7 +361,7 @@ def one(args, job, i):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--spina", required=True)
+    ap.add_argument("--leash", required=True)
     ap.add_argument("--env-file", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--tools", required=True)

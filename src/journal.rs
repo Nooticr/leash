@@ -324,7 +324,7 @@ impl Journal {
                     if let Some(who) = held_by_another(&mark) {
                         return Err(format!(
                             "{p}: this run is being played by another process ({who}). \
-                             One process plays a run at a time; `spina status` shows where it is."
+                             One process plays a run at a time; `leash status` shows where it is."
                         ));
                     }
                     // Left by a process that is gone. Only one of those who

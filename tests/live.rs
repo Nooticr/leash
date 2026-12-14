@@ -4,14 +4,14 @@
 //! Not played by `cargo test`: it downloads some 25 GB and takes an hour.
 //!
 //!   cargo test --test live -- --ignored --nocapture
-//!   SPINA_LIVE_ONLY=qwen_0_5b,whisper_tiny cargo test --test live -- --ignored --nocapture
+//!   LEASH_LIVE_ONLY=qwen_0_5b,whisper_tiny cargo test --test live -- --ignored --nocapture
 //!
-//! `SPINA_LIVE_CLEAN=yes` removes each model it had to fetch once it has
-//! been played. `SPINA_LIVE_REPORT=<file>` writes a line a model.
+//! `LEASH_LIVE_CLEAN=yes` removes each model it had to fetch once it has
+//! been played. `LEASH_LIVE_REPORT=<file>` writes a line a model.
 
 use serde_json::json;
-use spina::catalogue::{Kind, MODELS};
-use spina::{Engine, Outcome, Program};
+use leash::catalogue::{Kind, MODELS};
+use leash::{Engine, Outcome, Program};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -68,7 +68,7 @@ fn program(kind: Kind, path: &str) -> String {
 fn play(dir: &Path, src: &str, inputs: serde_json::Value) -> Result<String, String> {
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join("main.spina"), src).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
     let p = Program::load(dir.to_str().unwrap()).map_err(|e| e.join("\n"))?;
     let journal = dir.join("run.jsonl");
     let r = Engine::live(&p).journal(journal.to_str().unwrap()).run(
@@ -100,13 +100,13 @@ fn play(dir: &Path, src: &str, inputs: serde_json::Value) -> Result<String, Stri
 #[test]
 #[ignore = "downloads every model of the catalogue and runs each for real"]
 fn every_model_of_the_catalogue_runs() {
-    let only: Vec<String> = std::env::var("SPINA_LIVE_ONLY")
+    let only: Vec<String> = std::env::var("LEASH_LIVE_ONLY")
         .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
         .unwrap_or_default();
-    let clean = std::env::var("SPINA_LIVE_CLEAN").is_ok_and(|v| v == "yes");
-    let report = std::env::var_os("SPINA_LIVE_REPORT").map(PathBuf::from);
-    let root = std::env::temp_dir().join(format!("spina-live-{}", std::process::id()));
-    let cache = spina::hub::cache();
+    let clean = std::env::var("LEASH_LIVE_CLEAN").is_ok_and(|v| v == "yes");
+    let report = std::env::var_os("LEASH_LIVE_REPORT").map(PathBuf::from);
+    let root = std::env::temp_dir().join(format!("leash-live-{}", std::process::id()));
+    let cache = leash::hub::cache();
     let wanted = |name: &str| only.is_empty() || only.iter().any(|o| o == name);
 
     // A recording to hear, and a model to check what was said: the

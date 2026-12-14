@@ -13,9 +13,9 @@ use std::time::Duration;
 /// taken without a lock.
 const HUB: &str = "https://huggingface.co";
 
-/// Where models are kept: `SPINA_MODELS`, or `~/.cache/spina/models`.
+/// Where models are kept: `LEASH_MODELS`, or `~/.cache/leash/models`.
 pub fn cache() -> PathBuf {
-    if let Some(d) = std::env::var_os("SPINA_MODELS") {
+    if let Some(d) = std::env::var_os("LEASH_MODELS") {
         return PathBuf::from(d);
     }
     // Without a home, the system's temporary folder: never a folder named
@@ -23,13 +23,13 @@ pub fn cache() -> PathBuf {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
-        .unwrap_or_else(|| std::env::temp_dir().join("spina"));
-    home.join(".cache").join("spina").join("models")
+        .unwrap_or_else(|| std::env::temp_dir().join("leash"));
+    home.join(".cache").join("leash").join("models")
 }
 
-/// The hub's address: `SPINA_HUB_URL`, for a mirror, or the hub itself.
+/// The hub's address: `LEASH_HUB_URL`, for a mirror, or the hub itself.
 pub fn base() -> String {
-    std::env::var("SPINA_HUB_URL")
+    std::env::var("LEASH_HUB_URL")
         .unwrap_or_else(|_| "https://huggingface.co".into())
         .trim_end_matches('/')
         .to_string()
@@ -79,7 +79,7 @@ fn get(url: &str) -> Result<ureq::Response, String> {
     if url.starts_with("http://") && !crate::net::is_local(url) && !crate::net::plain_http_allowed()
     {
         return Err(format!(
-            "{}: the hub's address is not https, and what it says of a file's checksum could be changed on the way. Use an https:// address (`SPINA_HUB_URL`); on a private network, `SPINA_PLAIN_HTTP=allow` says it is meant",
+            "{}: the hub's address is not https, and what it says of a file's checksum could be changed on the way. Use an https:// address (`LEASH_HUB_URL`); on a private network, `LEASH_PLAIN_HTTP=allow` says it is meant",
             crate::net::hide(url)
         ));
     }
@@ -271,7 +271,7 @@ fn cached(repo: &str, pattern: &str) -> Option<String> {
 
 /// `models.lock`, beside a program: for each model of the hub it names, the
 /// file the pattern meant, the commit of the repository it was read at and
-/// the checksum of the file. Written by `spina models lock`, read at every
+/// the checksum of the file. Written by `leash models lock`, read at every
 /// run, like `Cargo.lock` or `go.sum`: the model that runs is the model that
 /// was looked at, whatever the repository says today.
 pub const LOCK: &str = "models.lock";
@@ -302,7 +302,7 @@ impl Lock {
         };
         let bad = |why: String| {
             format!(
-                "{}: {why}: write it again with `spina models lock`",
+                "{}: {why}: write it again with `leash models lock`",
                 path.display()
             )
         };
@@ -471,7 +471,7 @@ pub fn download_in(repo: &str, pattern: &str, root: Option<&Path>) -> Result<Str
     let locked = match &lock {
         Some(l) => Some(l.get(repo, pattern).cloned().ok_or_else(|| {
             format!(
-                "{LOCK} has no entry for `{repo}` `{pattern}`: the model was let in after the lock was written. Read what it is, then `spina models lock`"
+                "{LOCK} has no entry for `{repo}` `{pattern}`: the model was let in after the lock was written. Read what it is, then `leash models lock`"
             )
         })?),
         None => None,
@@ -517,7 +517,7 @@ pub fn download_in(repo: &str, pattern: &str, root: Option<&Path>) -> Result<Str
 /// Whether a file the hub gave no checksum for may be kept: from a mirror
 /// the person chose, yes, said once; from the hub itself, no.
 fn unverified_ok() -> bool {
-    let off = std::env::var("SPINA_HUB_VERIFY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    let off = std::env::var("LEASH_HUB_VERIFY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off"));
     off || base() != HUB
 }
 
@@ -554,7 +554,7 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
         Some(n) => format!(" ({} MB)", n / 1_000_000),
         None => String::new(),
     };
-    eprintln!("spina: fetching the model {repo}/{file}{size}, once");
+    eprintln!("leash: fetching the model {repo}/{file}{size}, once");
     let began = std::time::Instant::now();
     let mut hash = Sha256::new();
     let copied = (|| -> std::io::Result<u64> {
@@ -573,11 +573,11 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
                 told = std::time::Instant::now();
                 match expected {
                     Some(all) if all > 0 => eprintln!(
-                        "spina: fetching the model: {} of {} MB",
+                        "leash: fetching the model: {} of {} MB",
                         got / 1_000_000,
                         all / 1_000_000
                     ),
-                    _ => eprintln!("spina: fetching the model: {} MB", got / 1_000_000),
+                    _ => eprintln!("leash: fetching the model: {} MB", got / 1_000_000),
                 }
             }
         }
@@ -587,7 +587,7 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
         format!("downloading `{file}`: {e}")
     })?;
     if began.elapsed() >= Duration::from_secs(15) {
-        eprintln!("spina: the model is fetched");
+        eprintln!("leash: the model is fetched");
     }
     out.flush().map_err(|e| e.to_string())?;
     // Without a size announced, a download cut short could not be told
@@ -618,12 +618,12 @@ fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
         }
         Some(_) => {}
         None if unverified_ok() => eprintln!(
-            "spina: the hub gave no checksum for {repo}/{file}: the file is not verified (its checksum is {sum})"
+            "leash: the hub gave no checksum for {repo}/{file}: the file is not verified (its checksum is {sum})"
         ),
         None => {
             let _ = std::fs::remove_file(&part);
             return Err(format!(
-                "the hub gave no checksum for `{repo}/{file}`, so what came cannot be verified; nothing was kept. (`SPINA_HUB_VERIFY=off` takes the file as it comes.)"
+                "the hub gave no checksum for `{repo}/{file}`, so what came cannot be verified; nothing was kept. (`LEASH_HUB_VERIFY=off` takes the file as it comes.)"
             ));
         }
     }
@@ -644,17 +644,17 @@ mod tests {
     /// named, and never from the hub itself unless the person says so.
     #[test]
     fn the_hub_itself_is_never_taken_unverified() {
-        std::env::remove_var("SPINA_HUB_VERIFY");
-        std::env::remove_var("SPINA_HUB_URL");
+        std::env::remove_var("LEASH_HUB_VERIFY");
+        std::env::remove_var("LEASH_HUB_URL");
         assert!(!unverified_ok());
-        std::env::set_var("SPINA_HUB_URL", "https://huggingface.co/");
+        std::env::set_var("LEASH_HUB_URL", "https://huggingface.co/");
         assert!(!unverified_ok());
-        std::env::set_var("SPINA_HUB_URL", "https://mirror.example.com");
+        std::env::set_var("LEASH_HUB_URL", "https://mirror.example.com");
         assert!(unverified_ok());
-        std::env::remove_var("SPINA_HUB_URL");
-        std::env::set_var("SPINA_HUB_VERIFY", "off");
+        std::env::remove_var("LEASH_HUB_URL");
+        std::env::set_var("LEASH_HUB_VERIFY", "off");
         assert!(unverified_ok());
-        std::env::remove_var("SPINA_HUB_VERIFY");
+        std::env::remove_var("LEASH_HUB_VERIFY");
     }
 
     fn pick<'a>(pattern: &str, files: &'a [String]) -> Vec<&'a str> {

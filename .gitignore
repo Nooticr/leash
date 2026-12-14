@@ -5,4 +5,5 @@ runs/
 out/
 compare/.work/
 __pycache__/
+.leash/
 .spina/

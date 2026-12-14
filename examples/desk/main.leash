@@ -1,0 +1,90 @@
+// A support desk run every morning on a mailbox, written for what goes wrong
+// in a real one: an email whose reply never gets past its checks, a refund the
+// owner turns down, a customer who does not write back. It shows three things
+// a production workflow asks of a language:
+//
+//   `isolated as lost`   each email fails alone: the others are answered
+//   `wait 3d`            a run parked for days on its journal, not a process asleep
+//   `leash trace`        the run as OpenTelemetry spans, for the tools a team already has
+//
+//   leash test examples/desk
+//   leash run  examples/desk tickets='[{"id":"t1","text":"Where is my order 1042?"}]' --journal run.jsonl
+//   leash trace run.jsonl --to http://localhost:4318 --service support-desk
+
+use roles { owner }
+
+agent writer {
+  provider:   anthropic
+  model:      "claude-haiku-5-5"
+  key:        ANTHROPIC_API_KEY
+  max_tokens: 1024
+  on fail {
+    retry 2
+    notify owner "An email could not be answered after three attempts; it is left for a person"
+    abort
+  }
+}
+
+type Ticket { id: Text, text: Text }
+type Report { sent: List<Text>, left: List<Text> }
+
+main(tickets: List<Ticket>) -> Report {
+  agent: writer
+  access { run: [owner]  watch: [owner]  decide: [owner] }
+
+  // Each email is its own item. One that fails (the checks refuse three
+  // drafts, the owner says no) is set aside in `lost`; the run goes on, and
+  // the owner is told how many and why.
+  let sent = for t in tickets parallel 4 isolated as lost {
+    task draft -> reply: Text {
+      goal: "Write the reply to this customer email, in its language, under 80 words. Promise nothing about money.\n{t.text}"
+      tools: []
+      ensure reply.words >= 5 && reply.words <= 80            else "five to eighty words"
+      ensure !reply.lower.contains("refund")                   else "no word of money back: a person decides that"
+    }
+    ask owner -> ok: Approval { label: "Send this reply?"  show: reply  timeout 48h then notify owner "{t.id} is still unanswered" }
+    yield t.id
+  }
+
+  // The customer has three days. The run is parked on the journal meanwhile:
+  // nothing sleeps, a restart changes nothing, `leash serve` goes on with it.
+  wait 3d
+  say "{sent.len} repl(ies) sent three days ago; {lost.len} left for a person"
+
+  return Report { sent: sent, left: lost.map((n, why) => "{tickets.at(n).id}: {why.first_words(25)}") }
+}
+
+fn two() -> List<Ticket> = [Ticket { id: "t1", text: "Where is my order 1042? I ordered on the 5th." }, Ticket { id: "t2", text: "I want my money back for the broken glass, order 1037." }]
+
+test "every reply is sent when each is good and approved; the run parks for three days" {
+  run main(tickets: two()) as owner
+  task draft returns "Your order 1042 is on its way, thank you for your patience."
+  answer ok with approve
+  answer ok with approve
+  expect waiting
+  expect event wait.started
+}
+
+test "an email whose reply the checks keep refusing is left for a person, and the other is answered" {
+  run main(tickets: two()) as owner
+  task draft when t.id == "t2" returns "We will refund the glass at once, thank you for writing."
+  task draft returns "Your order 1042 is on its way, thank you for your patience."
+  answer ok with approve
+  later 3d
+  expect done
+  expect result.sent == ["t1"]
+  expect result.left.len == 1 && result.left.first.starts_with("t2:")
+  expect event item.failed in main
+  expect event notify.sent
+}
+
+test "a refusal by the owner fails that email only" {
+  run main(tickets: two()) as owner
+  task draft returns "Your order is on its way, thank you for your patience."
+  answer ok with reject
+  answer ok with approve
+  later 3d
+  expect done
+  expect result.sent == ["t2"]
+  expect result.left.first.starts_with("t1:")
+}

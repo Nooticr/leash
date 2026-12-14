@@ -1,4 +1,4 @@
-//! What a person does with notes and carried work: `spina notes`, `spina
+//! What a person does with notes and carried work: `leash notes`, `leash
 //! carried`, and the server's `/notes` and `/carried` routes. Both go
 //! through the same few functions, so that they cannot disagree.
 
@@ -320,7 +320,7 @@ fn print_notes(n: &Value) {
     }
 }
 
-/// `spina notes <program> [workflow] [set NAME JSON | clear [NAME]]`
+/// `leash notes <program> [workflow] [set NAME JSON | clear [NAME]]`
 pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, String> {
     match args {
         [] => print_notes(&notes(file, board, None)?),
@@ -340,13 +340,13 @@ pub fn notes_command(file: &File, board: &dyn Board, args: &[String]) -> Result<
             println!("cleared {} note(s) of `{wf}`", r["cleared"]);
         }
         _ => {
-            return Err("usage: spina notes <program> [workflow] [set NAME JSON | clear [NAME]]".into())
+            return Err("usage: leash notes <program> [workflow] [set NAME JSON | clear [NAME]]".into())
         }
     }
     Ok(0)
 }
 
-/// `spina carried <program> [queue [state] | queue add JSON [until DATE] |
+/// `leash carried <program> [queue [state] | queue add JSON [until DATE] |
 /// queue release|ready|drop ID | queue close ID done|blocked [reason]]`
 pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Result<i32, String> {
     match args {
@@ -395,7 +395,7 @@ pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Resul
             let until = match rest {
                 [u, date] if u == "until" => Some(date.as_str()),
                 [] => None,
-                _ => return Err("usage: spina carried <program> <queue> add JSON [until DATE]".into()),
+                _ => return Err("usage: leash carried <program> <queue> add JSON [until DATE]".into()),
             };
             let r = add_item(file, board, q, &item, until)?;
             println!("{}", r);
@@ -412,7 +412,7 @@ pub fn carried_command(file: &File, board: &dyn Board, args: &[String]) -> Resul
             act(file, board, q, id, "close", how == "done", &reason)?;
             println!("`{id}` of `{q}` is {how}");
         }
-        _ => return Err("usage: spina carried <program> [queue [state] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
+        _ => return Err("usage: leash carried <program> [queue [state] | queue add JSON [until DATE] | queue release|ready|drop ID | queue close ID done|blocked [reason]]".into()),
     }
     Ok(0)
 }

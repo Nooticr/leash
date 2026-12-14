@@ -1,4 +1,4 @@
-//! `spina fmt`: one layout for every program, so people read each other's
+//! `leash fmt`: one layout for every program, so people read each other's
 //! files without effort. It only moves the start of lines and removes spare
 //! blank ones; it never touches what a line says, and it refuses to write
 //! anything that would change the program.

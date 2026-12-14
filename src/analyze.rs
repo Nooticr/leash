@@ -1,4 +1,4 @@
-//! `spina analyze`: everything there is to say about a program before it
+//! `leash analyze`: everything there is to say about a program before it
 //! runs. What the compiler refuses, from every pass that can still be made
 //! once one has spoken; then, on a program it accepts, what is legal and
 //! probably not meant. Each remark has a code, a severity and a place, as
@@ -46,7 +46,7 @@ pub struct Diagnostic {
 /// The codes, and what each is about. An error's code is the pass that
 /// spoke; a warning's or a hint's is the thing it found.
 pub const CODES: &[(&str, &str)] = &[
-    ("syntax", "the file cannot be read as Spina"),
+    ("syntax", "the file cannot be read as Leash"),
     ("load", "the files of the program do not fit together"),
     ("rules", "a rule of the language is broken"),
     ("types", "a value is not of the type its place wants"),
@@ -199,8 +199,8 @@ fn located(err: &str) -> (String, usize, String) {
         }
         from = at + 1;
     }
-    match err.split_once(".spina: ") {
-        Some((file, msg)) => (format!("{file}.spina"), 0, msg.to_string()),
+    match err.split_once(".leash: ") {
+        Some((file, msg)) => (format!("{file}.leash"), 0, msg.to_string()),
         None => (String::new(), 0, err.to_string()),
     }
 }
@@ -213,7 +213,7 @@ fn pass<T>(f: impl FnOnce() -> T) -> Option<T> {
 }
 
 /// Everything there is to say about the program at `path`: a file, or a
-/// directory holding a `main.spina`.
+/// directory holding a `main.leash`.
 pub fn analyze(path: &str) -> Report {
     // Whatever the program holds, the analyzer answers: an editor asks at
     // every keystroke, of texts that are half written.
@@ -228,7 +228,7 @@ pub fn analyze(path: &str) -> Report {
             end_column: 2,
             severity: Severity::Error,
             code: "internal",
-            message: "the analyzer stopped on this program without a reason to give: `spina check` has the compiler's own word".into(),
+            message: "the analyzer stopped on this program without a reason to give: `leash check` has the compiler's own word".into(),
         }],
         file: None,
     })
@@ -325,7 +325,7 @@ fn read(path: &str) -> Report {
     if broke && found.is_empty() {
         found.push((
             "internal",
-            "the analyzer stopped on this program without a reason to give: `spina check` has the compiler's own word".into(),
+            "the analyzer stopped on this program without a reason to give: `leash check` has the compiler's own word".into(),
         ));
     }
     let mut seen = HashSet::new();

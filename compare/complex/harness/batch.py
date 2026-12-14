@@ -1,7 +1,7 @@
 """Plays one version N times to the end and N times killed, two at a time,
 and appends each run's JSON line to a file.
 
-    python3 compare/complex/harness/batch.py spina runs/spina.jsonl [--n 10] [--python PATH]
+    python3 compare/complex/harness/batch.py leash runs/leash.jsonl [--n 10] [--python PATH]
 """
 import argparse
 import os

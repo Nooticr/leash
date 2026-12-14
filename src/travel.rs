@@ -147,7 +147,7 @@ pub fn fork(
             )
         }
         (None, None) => {
-            return Err("say where to go back to: `--at <event>` (see `spina history`) or `--set <step>=<value>`".into())
+            return Err("say where to go back to: `--at <event>` (see `leash history`) or `--set <step>=<value>`".into())
         }
         (Some(n), None) => {
             if n == 0 || n > total {

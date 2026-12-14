@@ -1,7 +1,7 @@
 {
-  "name": "spina-language",
-  "displayName": "Spina",
-  "description": "Spina, the workflow language for agents: colours, and the analyzer as you type",
+  "name": "leash-language",
+  "displayName": "Leash",
+  "description": "Leash, the workflow language for agents: colours, and the analyzer as you type",
   "version": "0.3.0",
   "engines": {
     "vscode": "^1.80.0"
@@ -12,35 +12,35 @@
   "contributes": {
     "languages": [
       {
-        "id": "spina",
+        "id": "leash",
         "aliases": [
-          "Spina",
-          "spina"
+          "Leash",
+          "leash"
         ],
         "extensions": [
-          ".spina"
+          ".leash"
         ],
         "configuration": "./language-configuration.json",
         "icon": {
-          "light": "./icons/spina.png",
-          "dark": "./icons/spina.png"
+          "light": "./icons/leash.png",
+          "dark": "./icons/leash.png"
         }
       }
     ],
     "grammars": [
       {
-        "language": "spina",
-        "scopeName": "source.spina",
-        "path": "./syntaxes/spina.tmLanguage.json"
+        "language": "leash",
+        "scopeName": "source.leash",
+        "path": "./syntaxes/leash.tmLanguage.json"
       }
     ],
     "configuration": {
-      "title": "Spina",
+      "title": "Leash",
       "properties": {
-        "spina.path": {
+        "leash.path": {
           "type": "string",
-          "default": "spina",
-          "description": "The `spina` command: its name when it is on the PATH, or its full path."
+          "default": "leash",
+          "description": "The `leash` command: its name when it is on the PATH, or its full path."
         }
       }
     }
@@ -48,7 +48,7 @@
   "icon": "icons/extension.png",
   "main": "./extension.js",
   "activationEvents": [
-    "onLanguage:spina"
+    "onLanguage:leash"
   ],
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

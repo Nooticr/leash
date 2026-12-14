@@ -7,7 +7,7 @@ It runs three programs on any list of models, many times, and after every run
 checks four things that must hold whatever happened:
 
 1. A run ends `done`, `failed`, or waiting on a person. Nothing else.
-2. `done` means the whole plan was played: `spina audit` agrees.
+2. `done` means the whole plan was played: `leash audit` agrees.
 3. `failed` means someone was told.
 4. A tool that writes wrote each thing once. No order is in the ledger twice,
    whatever was retried, cut or resumed; a `done` ledger run has all four.
@@ -46,7 +46,7 @@ cargo build --release
 .venv/bin/python stress/chaos.py 7911 http://127.0.0.1:7900 0.25 &     # tools, 1 request in 4 broken
 .venv/bin/python stress/chaos.py 7912 https://api.anthropic.com 0.25 & # the model API, likewise
 
-python3 stress/run.py --spina target/release/spina --env-file .env --out /tmp/stress \
+python3 stress/run.py --leash target/release/leash --env-file .env --out /tmp/stress \
   --tools http://127.0.0.1:7900/mcp --tools-chaos http://127.0.0.1:7911/mcp \
   --api-chaos http://127.0.0.1:7912 --db /tmp/ledger.sqlite --plan plan.json
 ```
@@ -128,7 +128,7 @@ By hand, each once or a few times:
 | The owner says no | the task failed at once, no model called, nothing written, the owner told |
 | `limit money "0.0002" USD` | the run stopped, 0.000273 USD spent: one turn past, as documented |
 | `limit turns 3`, three times | exactly 3 turns each time |
-| `spina serve` with `schedule every 1m` | the run began at its minute, was approved over HTTP, ended; its spawned run ended on the same server |
+| `leash serve` with `schedule every 1m` | the run began at its minute, was approved over HTTP, ended; its spawned run ended on the same server |
 | `--background yes` | the command returned at once; the run went on and waited for its yes |
 
 Then through the kit: 50 runs (20 clean, 10 with the engine killed, 10 with
@@ -177,7 +177,7 @@ number in letters, and was refused three times without being told that 60 was
 what was looked for. An agent is now told what such a text comes to (`"{what.
 errors}" is "60"`), before it starts and in every refusal.
 
-On `spina serve`, once: two watchers begun over HTTP, a spike and an incident;
+On `leash serve`, once: two watchers begun over HTTP, a spike and an incident;
 the writer waited for its yes, given over HTTP; `GET /team` gave 220 sign-ups,
 one post, one open incident; every run's audit whole.
 
@@ -209,11 +209,11 @@ By hand, once each:
 
 | What was tried | What happened |
 |---|---|
-| `spina run email=…` in the program's directory, no other option | it ran as the owner and waited for its yes |
+| `leash run email=…` in the program's directory, no other option | it ran as the owner and waited for its yes |
 | Two processes playing the same run at once | one finished it, the other was refused and told which process held it; one note |
 | A yes nobody gave, time limit one minute | failed after the minute, the owner told, nothing written |
 | `limit money "0.0008" USD per day`, two runs | the first stopped at 0.000808; the second took no turn at all |
-| `spina emit signup_spike` with a value | the listener began, waited for its yes, published once; `spina team` shows it begun from outside |
+| `leash emit signup_spike` with a value | the listener began, waited for its yes, published once; `leash team` shows it begun from outside |
 | The same with a value of the wrong type | refused: `Spike.day: expected Text, got 3` |
 
 What these runs found, each fixed and under a test:
@@ -231,7 +231,7 @@ and a real third-party API.
 
 | What was tried | What happened |
 |---|---|
-| `spina serve` with `schedule cron "38 22 * * *" zone "Europe/Paris"` and `schedule at "…T22:39"`, set for the next two minutes | each began its run at its minute, once; afterwards the cron's next moment was the day after and the one-time schedule had none |
+| `leash serve` with `schedule cron "38 22 * * *" zone "Europe/Paris"` and `schedule at "…T22:39"`, set for the next two minutes | each began its run at its minute, once; afterwards the cron's next moment was the day after and the one-time schedule had none |
 | `wait 20s`, the process killed at 7 seconds and started again at once | the second life waited 13 seconds: 20 in all, each line said once |
 | Two public services called as plain HTTP (`api`), one with `header: "X-Api-Key"` | the service saw the key in that header and no `Authorization`; the `Idempotency-Key` travelled; a record was read into its type |
 | A Claude Haiku 5.5 agent given a third-party `api` tool, twice | it called the tool, handed in the title, which matched what the engine's own `call` had read |

@@ -3,8 +3,8 @@
 //! models that hear, speak and draw.
 
 use serde_json::{json, Value};
-use spina::catalogue::{self, Kind, MODELS};
-use spina::{Engine, Outcome, Program};
+use leash::catalogue::{self, Kind, MODELS};
+use leash::{Engine, Outcome, Program};
 use std::path::PathBuf;
 
 fn refused(src: &str, why: &str) {
@@ -23,7 +23,7 @@ fn accepted(src: &str) -> Program {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-models-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-models-test-{}", std::process::id()));
     let p = dir.join(name);
     let _ = std::fs::remove_dir_all(&p);
     let _ = std::fs::remove_file(&p);
@@ -58,7 +58,7 @@ fn one_file<'a>(
 ) -> Result<&'a (String, String, u64), String> {
     let mut found: Vec<_> = files
         .iter()
-        .filter(|(r, f, _)| r == repo && spina::hub::matches(pattern, f))
+        .filter(|(r, f, _)| r == repo && leash::hub::matches(pattern, f))
         .collect();
     if found.len() > 1 && found.iter().any(|(_, f, _)| f.ends_with(".gguf")) {
         found.retain(|(_, f, _)| f.ends_with(".gguf"));
@@ -196,15 +196,15 @@ fn a_model_is_named_from_the_catalogue_or_written_out() {
     let voice = p.file.agent("voice").unwrap();
     assert_eq!(voice.does, Some(Kind::TextToSpeech));
     assert_eq!(voice.with.as_deref(), Some("mmproj-*"));
-    assert!(spina::serve_local::command(voice).contains("-mm {with}"));
-    assert!(spina::serve_local::command(p.file.agent("ear").unwrap()).starts_with("whisper-server"));
-    assert!(spina::serve_local::command(p.file.agent("here").unwrap()).starts_with("llama-server"));
+    assert!(leash::serve_local::command(voice).contains("-mm {with}"));
+    assert!(leash::serve_local::command(p.file.agent("ear").unwrap()).starts_with("whisper-server"));
+    assert!(leash::serve_local::command(p.file.agent("here").unwrap()).starts_with("llama-server"));
     // The agent's own `serve` is the last word.
     let p = accepted(&format!(
         "agent here {{ provider: local model: hub::text::qwen_0_5b serve: \"mine {{model}} {{port}}\" }}\n{DESK}"
     ));
     assert_eq!(
-        spina::serve_local::command(p.file.agent("here").unwrap()),
+        leash::serve_local::command(p.file.agent("here").unwrap()),
         "mine {model} {port}"
     );
 }
@@ -258,7 +258,7 @@ fn a_name_the_catalogue_does_not_have_is_refused_with_what_it_has() {
     refused("let x = 3", "at the top of a file, `let` names a model");
     refused(
         &format!("agent here {{ provider: local }}\n{DESK}"),
-        "`spina models` lists them",
+        "`leash models` lists them",
     );
 }
 
@@ -417,7 +417,7 @@ fn what_such_an_agent_may_say_of_itself_is_held_to_its_kind() {
 
 #[test]
 fn a_recording_and_a_picture_are_files_by_their_names() {
-    use spina::media::{decode64, named_as, sniff, AUDIO, IMAGE};
+    use leash::media::{decode64, named_as, sniff, AUDIO, IMAGE};
     assert!(named_as("memo.wav", &AUDIO) && named_as("/a b/Memo.MP3", &AUDIO));
     assert!(!named_as("memo.png", &AUDIO) && !named_as("memo", &AUDIO));
     assert!(!named_as(".wav", &AUDIO) && !named_as("a/.wav", &AUDIO));
@@ -509,7 +509,7 @@ fn a_memo_is_heard_answered_read_aloud_and_drawn_by_four_servers() {
     let memo = b"RIFF\x24\0\0\0WAVEfmt the memo itself".to_vec();
     std::fs::write(dir.join("memo.wav"), &memo).unwrap();
     let files = dir.join("made");
-    std::env::set_var("SPINA_OUT", &files);
+    std::env::set_var("LEASH_OUT", &files);
     let serve = |mode: &str| {
         format!(
             "python3 {} {{port}} {} {mode}",
@@ -540,7 +540,7 @@ workflow main(memo: Audio) -> Card {{
         serve("voice"),
         serve("brush"),
     );
-    std::fs::write(dir.join("main.spina"), &src).unwrap();
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let journal = dir.join("run.jsonl");
     let r = Engine::live(&p)
@@ -637,7 +637,7 @@ workflow main(memo: Audio) -> Card {{
     // An answer that is not a picture is not handed in: the attempt fails,
     // is made again, and the task's `on fail` is played.
     let junk = src.replace(&serve("brush"), &serve("junk"));
-    std::fs::write(dir.join("main.spina"), &junk).unwrap();
+    std::fs::write(dir.join("main.leash"), &junk).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let journal = dir.join("junk.jsonl");
     let r = Engine::live(&p)
@@ -653,7 +653,7 @@ workflow main(memo: Audio) -> Card {{
     assert_eq!(sent(&log).iter().filter(|s| s["mode"] == "junk").count(), 2);
 
     // A recording that is not there is said before any server is asked.
-    std::fs::write(dir.join("main.spina"), &src).unwrap();
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let journal = dir.join("gone.jsonl");
     let before = sent(&log).len();
@@ -736,7 +736,7 @@ fn a_service_that_speaks_that_api_is_asked_with_its_key() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("memo.mp3"), b"ID3 a memo").unwrap();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         format!(
             r#"
 use roles {{ owner }}
@@ -816,10 +816,10 @@ fn a_model_of_two_files_is_fetched_whole_and_served_with_both() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("serve.py"), SERVER).unwrap();
     let log = dir.join("sent.jsonl");
-    std::env::set_var("SPINA_HUB_URL", &hub);
-    std::env::set_var("SPINA_MODELS", dir.join("cache"));
+    std::env::set_var("LEASH_HUB_URL", &hub);
+    std::env::set_var("LEASH_MODELS", dir.join("cache"));
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         format!(
             r#"
 use roles {{ owner }}
@@ -899,7 +899,7 @@ workflow main(line: Text) -> Audio {
 
 /// A program that compiles, and whose run fails for `why`.
 fn refused_at_run(dir: &std::path::Path, src: &str, why: &str) {
-    std::fs::write(dir.join("main.spina"), src).unwrap();
+    std::fs::write(dir.join("main.leash"), src).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let journal = dir.join("refused.jsonl");
     let _ = std::fs::remove_file(&journal);

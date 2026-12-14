@@ -2,7 +2,7 @@
 streamable HTTP), whose tools read files and write a SQLite ledger.
 
 `record_entry` is the tool with an effect. It honours the idempotency key
-Spina sends in `_meta.idempotencyKey`: the same key twice writes once. It does
+Leash sends in `_meta.idempotencyKey`: the same key twice writes once. It does
 NOT otherwise refuse a second row for the same order, so that a duplicate, if
 the engine ever causes one, is there to be counted.
 """
@@ -34,7 +34,7 @@ def data(name):
         return json.load(f)
 
 
-server = MCPServer("spina-stress")
+server = MCPServer("leash-stress")
 
 
 @server.tool()

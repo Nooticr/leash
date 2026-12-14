@@ -1,5 +1,5 @@
-//! Spina as a server. An application starts a run, follows it, and passes on
-//! what humans answer, with four calls. It keeps nothing of Spina in its own
+//! Leash as a server. An application starts a run, follows it, and passes on
+//! what humans answer, with four calls. It keeps nothing of Leash in its own
 //! process: the journals on disk are the runs.
 //!
 //!   POST /runs                 {workflow?, inputs, context?, as}  -> {id}
@@ -43,7 +43,7 @@ struct Server {
     /// guess the id of a run that is not theirs.
     secret: Vec<u8>,
     /// Ask the models for their answers as they come, and keep the pieces
-    /// beside each journal for the owner's feed (`spina serve --stream yes`).
+    /// beside each journal for the owner's feed (`leash serve --stream yes`).
     stream: bool,
     /// The server listens on this machine's own address only.
     loopback: bool,
@@ -122,7 +122,7 @@ pub fn serve_streaming(
     stream: bool,
 ) -> Result<(), String> {
     crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
-    let token = std::env::var("SPINA_TOKEN").ok().filter(|t| !t.is_empty());
+    let token = std::env::var("LEASH_TOKEN").ok().filter(|t| !t.is_empty());
     let loopback = {
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
         let host = host.trim_matches(['[', ']']);
@@ -136,10 +136,10 @@ pub fn serve_streaming(
     if !loopback
         && token.is_none()
         && endpoint::all(&program.file).is_empty()
-        && !std::env::var("SPINA_OPEN").is_ok_and(|v| matches!(v.as_str(), "yes" | "1" | "true"))
+        && !std::env::var("LEASH_OPEN").is_ok_and(|v| matches!(v.as_str(), "yes" | "1" | "true"))
     {
         return Err(format!(
-            "{addr} is beyond this machine, and the server has no `SPINA_TOKEN`: anyone who can reach it could start runs and answer what they ask of people. Set `SPINA_TOKEN` (callers present it as a bearer token), or say it is meant with `--open yes`"
+            "{addr} is beyond this machine, and the server has no `LEASH_TOKEN`: anyone who can reach it could start runs and answer what they ask of people. Set `LEASH_TOKEN` (callers present it as a bearer token), or say it is meant with `--open yes`"
         ));
     }
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
@@ -162,13 +162,13 @@ pub fn serve_streaming(
         }
     }
     println!(
-        "spina: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
+        "leash: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
         program.file.workflows.len(),
         &program.plan[..12],
         if token.is_some() || !endpoint::all(&program.file).is_empty() {
             ""
         } else {
-            "  (no SPINA_TOKEN: open to anyone who can reach it)"
+            "  (no LEASH_TOKEN: open to anyone who can reach it)"
         }
     );
     let server = Arc::new(Server {
@@ -187,7 +187,7 @@ pub fn serve_streaming(
     });
     for (w, e) in endpoint::all(&server.program.file) {
         println!(
-            "spina: `{}` is exposed at http://{addr}{} as {}{}",
+            "leash: `{}` is exposed at http://{addr}{} as {}{}",
             w.name,
             e.path,
             e.role,
@@ -200,7 +200,7 @@ pub fn serve_streaming(
     }
     if server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
         println!(
-            "spina: no SPINA_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
+            "leash: no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
         );
     }
     resume_unfinished(&server);
@@ -211,10 +211,10 @@ pub fn serve_streaming(
     ) {
         if !row.newest && !row.live.is_empty() {
             println!(
-                "spina: {} run(s) are still on the earlier version {}{}: they finish on it; new runs begin on {}",
+                "leash: {} run(s) are still on the earlier version {}{}: they finish on it; new runs begin on {}",
                 row.live.len(),
                 &row.plan[..12],
-                if row.kept() { "" } else { " (not kept: it began on a Spina that kept none)" },
+                if row.kept() { "" } else { " (not kept: it began on a Leash that kept none)" },
                 &server.program.plan[..12]
             );
         }
@@ -231,10 +231,10 @@ pub fn serve_streaming(
             let rules = crate::retention::Rules::of(&sweeper.program.file);
             let done = crate::retention::sweep(std::path::Path::new(&sweeper.runs), &rules, false);
             for p in &done.deleted {
-                eprintln!("spina: kept long enough: deleted {}", p.display());
+                eprintln!("leash: kept long enough: deleted {}", p.display());
             }
             for p in &done.redacted {
-                eprintln!("spina: personal data taken out of {}", p.display());
+                eprintln!("leash: personal data taken out of {}", p.display());
             }
             // The versions no journal is on any more go with the journals.
             let gone = crate::versions::prune(
@@ -245,7 +245,7 @@ pub fn serve_streaming(
             );
             for plan in &gone.removed {
                 eprintln!(
-                    "spina: no run is on version {} any more: removed",
+                    "leash: no run is on version {} any more: removed",
                     &plan[..12.min(plan.len())]
                 );
             }
@@ -255,7 +255,7 @@ pub fn serve_streaming(
             let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
             if let Ok(r) = crate::keep::sweep(&board, &rules, now, false) {
                 if r["dropped"].as_u64().unwrap_or(0) + r["scrubbed"].as_u64().unwrap_or(0) > 0 {
-                    eprintln!("spina: kept notes and carried work swept: {r}");
+                    eprintln!("leash: kept notes and carried work swept: {r}");
                 }
             }
         }
@@ -325,7 +325,7 @@ pub fn serve_streaming(
                     },
                 );
                 if let Err(m) = tick {
-                    eprintln!("spina: gathering signals: {m}");
+                    eprintln!("leash: gathering signals: {m}");
                 }
             }
             for w in &clock.program.file.workflows {
@@ -344,7 +344,7 @@ pub fn serve_streaming(
                     if now() - at > 90_000 {
                         last.insert(key.clone(), now());
                         eprintln!(
-                            "spina: schedule of `{}`: the moment of {} is past, it is not made up for",
+                            "leash: schedule of `{}`: the moment of {} is past, it is not made up for",
                             w.name,
                             crate::schedule::show(s, at)
                         );
@@ -371,7 +371,7 @@ pub fn serve_streaming(
                     });
                     if busy && !s.overlap {
                         eprintln!(
-                            "spina: schedule of `{}` skipped at {}: its last run has not ended",
+                            "leash: schedule of `{}` skipped at {}: its last run has not ended",
                             w.name,
                             crate::schedule::show(s, at)
                         );
@@ -383,16 +383,16 @@ pub fn serve_streaming(
                         match crate::runtime::plain_inputs(&clock.program.file, w, &s.inputs) {
                             Ok(inputs) => inputs,
                             Err(m) => {
-                                eprintln!("spina: schedule of `{}`: {m}", w.name);
+                                eprintln!("leash: schedule of `{}`: {m}", w.name);
                                 continue;
                             }
                         };
                     match begin(&clock, &id, &w.name, inputs, json!({}), &s.role, origin) {
                         Ok(()) => {
-                            eprintln!("spina: schedule began `{}` as run {id}", w.name);
+                            eprintln!("leash: schedule began `{}` as run {id}", w.name);
                             previous.insert(key, id);
                         }
-                        Err(m) => eprintln!("spina: schedule of `{}`: {m}", w.name),
+                        Err(m) => eprintln!("leash: schedule of `{}`: {m}", w.name),
                     }
                 }
             }
@@ -449,8 +449,8 @@ fn begin_ready(server: &Arc<Server>) {
         let id = format!("{prefix}{now}");
         let origin = json!({"ready": queue});
         match begin(server, &id, &wf, json!({}), json!({}), &role, origin) {
-            Ok(()) => eprintln!("spina: work ready in `{queue}` began `{wf}` as run {id}"),
-            Err(m) => eprintln!("spina: work ready in `{queue}`: {m}"),
+            Ok(()) => eprintln!("leash: work ready in `{queue}` began `{wf}` as run {id}"),
+            Err(m) => eprintln!("leash: work ready in `{queue}`: {m}"),
         }
     }
 }
@@ -603,7 +603,7 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     };
     // The endpoints of the program, for whoever looks for them: each is
     // listed to those it would let in.
-    if req.method == "GET" && req.path.trim_end_matches('/') == "/.well-known/spina.json" {
+    if req.method == "GET" && req.path.trim_end_matches('/') == "/.well-known/leash.json" {
         let list: Vec<Value> = endpoint::all(file)
             .into_iter()
             .filter(|(_, e)| allowed(server, e, req.token.as_deref()))
@@ -635,7 +635,7 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
         let why = if server.token.is_some() {
             "missing or wrong bearer token"
         } else {
-            "this server exposes endpoints and has no SPINA_TOKEN: its own routes answer only on its machine"
+            "this server exposes endpoints and has no LEASH_TOKEN: its own routes answer only on its machine"
         };
         return respond(&stream, 401, &json!({"error": why}));
     }
@@ -1128,7 +1128,7 @@ fn resume_unfinished(server: &Arc<Server>) {
         if state.is_some_and(|s| {
             s["state"] == "running" || s["state"] == "held" || s["cancelling"] == true
         }) {
-            println!("spina: resuming run {id}");
+            println!("leash: resuming run {id}");
             spawn_run(server, id, None);
         }
     }
@@ -1275,7 +1275,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                 let program = match on_version(&server, &path) {
                     Ok(p) => p,
                     Err(m) => {
-                        eprintln!("spina: run {id}: {m}");
+                        eprintln!("leash: run {id}: {m}");
                         break;
                     }
                 };
@@ -1314,7 +1314,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     Ok(r) if matches!(r.outcome, Outcome::Waiting) => r.pending.len(),
                     Ok(_) => break,
                     Err(m) => {
-                        eprintln!("spina: run {id}: {m}");
+                        eprintln!("leash: run {id}: {m}");
                         break;
                     }
                 };

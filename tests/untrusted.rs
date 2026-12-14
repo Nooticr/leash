@@ -8,8 +8,8 @@
 //! to what the program allows, whoever makes it.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 
 fn refused(src: &str, why: &str) {
     match Program::parse(src) {
@@ -506,7 +506,7 @@ struct Refunds {
 
 impl Host for &mut Refunds {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
-        if let Some(spina::host::Msg::ToolResults(rs)) = req.messages.last() {
+        if let Some(leash::host::Msg::ToolResults(rs)) = req.messages.last() {
             self.told.extend(rs.iter().map(|r| r.content.clone()));
         }
         if let Some(spec) = req.tools.iter().find(|t| t.name == "refund") {
@@ -533,7 +533,7 @@ impl Host for &mut Refunds {
         self.made.push(args.clone());
         Ok(json!("refunded"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -542,7 +542,7 @@ impl Host for &mut Refunds {
 }
 
 fn journal(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-untrusted-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-untrusted-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name).to_string_lossy().to_string();
     let _ = std::fs::remove_file(&p);
@@ -804,11 +804,11 @@ fn a_run_says_every_call_it_made_to_a_tool_that_acts_and_who_agreed() {
     assert!(matches!(play(&mut host), Outcome::Waiting));
     // Asked, not made: nothing is on the trail yet.
     assert!(p.actions(&j).unwrap().is_empty());
-    let id = spina::pending(&j).unwrap()[0]["data"]["id"]
+    let id = leash::pending(&j).unwrap()[0]["data"]["id"]
         .as_str()
         .unwrap()
         .to_string();
-    spina::answer(&j, &id, "approve", None, "owner").unwrap();
+    leash::answer(&j, &id, "approve", None, "owner").unwrap();
     assert!(matches!(play(&mut host), Outcome::Done(_)));
     let trail = p.actions(&j).unwrap();
     assert_eq!(trail.len(), 1, "{trail:?}");
@@ -818,7 +818,7 @@ fn a_run_says_every_call_it_made_to_a_tool_that_acts_and_who_agreed() {
         trail[0].asked,
         Some(("approve".to_string(), "owner".to_string()))
     );
-    let said = spina::audit::actions_said(&trail).join("\n");
+    let said = leash::audit::actions_said(&trail).join("\n");
     assert!(
         said.contains("shop.refund(order: A-12, cents: 4500)  approved by owner"),
         "{said}"
@@ -826,7 +826,7 @@ fn a_run_says_every_call_it_made_to_a_tool_that_acts_and_who_agreed() {
     // A tool that only reads is not on it, and a run that acted on nothing
     // says so.
     assert_eq!(
-        spina::audit::actions_said(&[]),
+        leash::audit::actions_said(&[]),
         ["no call to a tool that acts"]
     );
 }
@@ -850,7 +850,7 @@ fn the_inbox_example_passes_its_tests_and_cannot_be_made_to_leak() {
     }
     // Each of these is one edit away from the example, and each lets what the
     // customer wrote reach a tool that acts.
-    let src = std::fs::read_to_string("examples/inbox/main.spina").unwrap();
+    let src = std::fs::read_to_string("examples/inbox/main.leash").unwrap();
     // The owner's yes is what lets any value through to the refund: without
     // it, the order the mail names is refused too.
     let unasked = src.replace(

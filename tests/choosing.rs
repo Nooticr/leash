@@ -3,7 +3,7 @@
 //! the models were. Stand-in servers answer; no model is asked.
 
 use serde_json::{json, Value};
-use spina::{Engine, Outcome, Program};
+use leash::{Engine, Outcome, Program};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +27,7 @@ fn scratch(name: &str) -> String {
 }
 
 fn scratch_path(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-choosing-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-choosing-test-{}", std::process::id()));
     let p = dir.join(name);
     let _ = std::fs::remove_dir_all(&p);
     let _ = std::fs::remove_file(&p);
@@ -112,8 +112,8 @@ eval "which model sorts" {{
 
 const AGAINST: &str = "against brain: [big, small]";
 
-fn options(dir: &std::path::Path) -> spina::evaluate::Options {
-    spina::evaluate::Options {
+fn options(dir: &std::path::Path) -> leash::evaluate::Options {
+    leash::evaluate::Options {
         dir: Some(dir.to_path_buf()),
         parallel: 1,
         ..Default::default()
@@ -130,7 +130,7 @@ fn an_eval_against_several_agents_plays_each_and_sets_them_side_by_side() {
     let (small, small_seen) = server(vec![said("positive"), said("positive")], 5);
     let p = accepted(&comparison(&big, &small, "", AGAINST));
     let dir = scratch_path("against");
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
     // Two cases each, two agents: 4 runs, every one done.
     assert_eq!(
         (r["runs"].clone(), r["done"].clone()),
@@ -167,7 +167,7 @@ fn an_eval_against_several_agents_plays_each_and_sets_them_side_by_side() {
     // A journal for each agent's run, kept apart.
     assert!(dir.join("big").join("case1-run1.jsonl").exists());
     assert!(dir.join("small").join("case2-run1.jsonl").exists());
-    let text = spina::evaluate::text(&r);
+    let text = leash::evaluate::text(&r);
     for needle in [
         "`brain` one of: big, small",
         "big-one",
@@ -194,18 +194,18 @@ fn the_choice_is_the_cheapest_agent_that_holds_every_bar() {
     let (small, _) = server(vec![said("positive"), said("negative")], 0);
     let p = accepted(&comparison(&big, &small, "", AGAINST));
     let dir = scratch_path("cheapest");
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
     assert_eq!(r["choice"]["agent"], "small", "{r}");
     assert_eq!(r["choice"]["by"], "cost");
     assert_eq!(r["choice"]["fit"], json!(["big", "small"]));
-    assert!(spina::evaluate::text(&r).contains("the cheapest of the 2 that do"));
+    assert!(leash::evaluate::text(&r).contains("the cheapest of the 2 that do"));
 
     // The order the eval names them in does not decide it.
     let (big, _) = server(vec![said("positive"), said("negative")], 0);
     let (small, _) = server(vec![said("positive"), said("negative")], 0);
     let flipped = comparison(&big, &small, "", "against brain: [small, big]");
     let p = accepted(&flipped);
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
     assert_eq!(r["choice"]["agent"], "small", "{r}");
 
     // No `at least`: nothing says what is good enough.
@@ -213,12 +213,12 @@ fn the_choice_is_the_cheapest_agent_that_holds_every_bar() {
     let (small, _) = server(vec![said("positive"), said("negative")], 0);
     let loose = comparison(&big, &small, "", AGAINST).replace(" at least 90%", "");
     let p = accepted(&loose);
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
     assert!(r["choice"]["agent"].is_null(), "{r}");
     assert!(
-        spina::evaluate::text(&r).contains("choice: none: no score has an `at least`"),
+        leash::evaluate::text(&r).contains("choice: none: no score has an `at least`"),
         "{}",
-        spina::evaluate::text(&r)
+        leash::evaluate::text(&r)
     );
 
     // No price: the faster of those that hold the bar.
@@ -234,7 +234,7 @@ fn the_choice_is_the_cheapest_agent_that_holds_every_bar() {
             "",
         );
     let p = accepted(&unpriced);
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
     assert_eq!(r["choice"]["agent"], "small", "{r}");
     assert_eq!(r["choice"]["by"], "time", "{r}");
 
@@ -242,7 +242,7 @@ fn the_choice_is_the_cheapest_agent_that_holds_every_bar() {
     let (wrong_a, _) = server(vec![said("negative"), said("positive")], 0);
     let (wrong_b, _) = server(vec![said("negative"), said("positive")], 0);
     let p = accepted(&comparison(&wrong_a, &wrong_b, "", AGAINST));
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &options(&dir)).unwrap();
     assert!(r["choice"]["agent"].is_null(), "{r}");
     assert_eq!(r["met"], false);
     let _ = std::fs::remove_dir_all(&dir);
@@ -258,13 +258,13 @@ fn the_agents_of_an_against_can_be_replaced_from_outside() {
     let dir = scratch_path("replaced");
     let mut opts = options(&dir);
     opts.against = Some(vec!["small".into(), "big".into()]);
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
     assert_eq!(r["agents"][0]["agent"], "small");
     assert_eq!(r["agents"][1]["agent"], "big");
     assert_eq!(big_seen.lock().unwrap().len(), 2);
     assert_eq!(small_seen.lock().unwrap().len(), 2);
     opts.against = Some(vec!["big".into(), "huge".into()]);
-    let e = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap_err();
+    let e = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap_err();
     assert!(
         e.contains(
             "--against names `huge`, which is not an agent of the program (there is: big, small)"
@@ -278,7 +278,7 @@ fn the_agents_of_an_against_can_be_replaced_from_outside() {
         "run classify(text: case.text, brain: small)",
     ));
     opts.against = Some(vec!["big".into(), "small".into()]);
-    let e = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap_err();
+    let e = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap_err();
     assert!(e.contains("it has no `against`"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -460,7 +460,7 @@ agent e { provider: openai url: "http://x.invalid" model: "m" context: 32000 }
     assert_eq!(holds("d"), None);
     assert_eq!(holds("e"), Some(32000));
     let command =
-        |n: &str| spina::serve_local::command(p.file.agents.iter().find(|a| a.name == n).unwrap());
+        |n: &str| leash::serve_local::command(p.file.agents.iter().find(|a| a.name == n).unwrap());
     assert!(command("a").contains("--ctx-size 8192"), "{}", command("a"));
     assert!(command("b").contains("--ctx-size 4096"), "{}", command("b"));
     assert!(!command("b").contains("8192"));
@@ -562,15 +562,15 @@ workflow main() -> Text {{
         .journal(&j)
         .run(None, &json!({}), &json!({}), "owner")
         .unwrap();
-    let s = spina::status(&j).unwrap();
+    let s = leash::status(&j).unwrap();
     let c = &s["cost"];
     assert!(c["model_ms"].as_u64().unwrap() >= 30, "{c}");
-    let said = spina::evaluate::speed(c).unwrap();
+    let said = leash::evaluate::speed(c).unwrap();
     assert!(said.contains("tokens/s written"), "{said}");
     // Ten tokens in at least 30 ms: no more than a third of a thousand a second.
-    let per = spina::evaluate::tokens_per_second(c).unwrap();
+    let per = leash::evaluate::tokens_per_second(c).unwrap();
     assert!(per > 0.0 && per <= 333.4, "{per}");
-    assert!(spina::evaluate::speed(&json!({"model_ms": 0})).is_none());
+    assert!(leash::evaluate::speed(&json!({"model_ms": 0})).is_none());
 }
 
 // ------------------------------------------------------------ one load
@@ -634,11 +634,11 @@ eval "two on this machine" {{
         serve("first"),
         serve("second")
     );
-    std::fs::write(dir.join("main.spina"), &src).unwrap();
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let mut opts = options(&dir.join("journals"));
     opts.parallel = 2;
-    let r = spina::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
+    let r = leash::evaluate::run(&p, &p.file.evals[0], &opts).unwrap();
     assert_eq!(r["done"], 8, "{r}");
     assert_eq!(r["met"], true);
     let said: Vec<String> = std::fs::read_to_string(&log)

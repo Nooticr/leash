@@ -3,7 +3,7 @@
 //! quotes or a file with places for values; a long text is read in pieces
 //! and held to its headings; and what an agent is sent is shown on request.
 
-use spina::Program;
+use leash::Program;
 
 fn program(src: &str) -> Program {
     Program::parse(src).unwrap_or_else(|e| panic!("{}\n{src}", e.join("\n")))
@@ -18,14 +18,14 @@ fn refused(src: &str, why: &str) {
 
 /// A folder of its own for a program on disk.
 fn folder(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-short-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-short-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-fn spina(args: &[&str]) -> (Option<i32>, String) {
-    let o = std::process::Command::new(env!("CARGO_BIN_EXE_spina"))
+fn leash(args: &[&str]) -> (Option<i32>, String) {
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
         .args(args)
         .output()
         .unwrap();
@@ -202,8 +202,8 @@ test "t" {
     let dir = folder("block");
     let src =
         "main {\n  let a = \"\"\"\n      deep \"quoted\" {\n    shallow\n    \"\"\"\n  say a\n}\n";
-    std::fs::write(dir.join("main.spina"), src).unwrap();
-    let (code, said) = spina(&["fmt", dir.to_str().unwrap(), "--check", "yes"]);
+    std::fs::write(dir.join("main.leash"), src).unwrap();
+    let (code, said) = leash(&["fmt", dir.to_str().unwrap(), "--check", "yes"]);
     assert_eq!(code, Some(0), "{said}");
     refused(
         "main { say \"\"\"never closed\n }",
@@ -245,7 +245,7 @@ test "t" {{
 "#
         )
     };
-    let at = dir.join("main.spina");
+    let at = dir.join("main.leash");
     std::fs::write(&at, main("ticket: Text, team: Text")).unwrap();
     let p = Program::load(dir.to_str().unwrap()).unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let r = &p.test()[0];
@@ -288,7 +288,7 @@ test "t" {
     assert!(r.failures.is_empty(), "{:?}", r.failures);
     // Paragraphs are kept whole while they fit, and nothing is lost.
     let doc = "a b c\n\nd e\n\nf g h i j k l\n\nm";
-    let got = spina::expr::pieces(doc, 5);
+    let got = leash::expr::pieces(doc, 5);
     assert_eq!(got, ["a b c\n\nd e", "f g h i j", "k l\n\nm"]);
     refused(
         "main(doc: Text) { return doc.pieces(\"six\").first }",
@@ -331,27 +331,27 @@ test "t" {{
 fn an_input_is_read_from_a_file() {
     let dir = folder("file");
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         "main(doc: Text) { return \"{doc.words} words: {doc.trim}\" }\n",
     )
     .unwrap();
     std::fs::write(dir.join("notes.md"), "one two\nthree\n").unwrap();
     let at = dir.to_str().unwrap();
     let file = format!("doc=@{}", dir.join("notes.md").display());
-    let (code, said) = spina(&["run", at, &file, "--quiet", "yes"]);
+    let (code, said) = leash(&["run", at, &file, "--quiet", "yes"]);
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("3 words: one two\nthree"), "{said}");
     // A text that begins with `@` is written with two.
-    let (_, said) = spina(&["run", at, "doc=@@ana", "--quiet", "yes"]);
+    let (_, said) = leash(&["run", at, "doc=@@ana", "--quiet", "yes"]);
     assert!(said.contains("1 words: @ana"), "{said}");
-    let (code, said) = spina(&["run", at, "doc=@nowhere.md", "--quiet", "yes"]);
+    let (code, said) = leash(&["run", at, "doc=@nowhere.md", "--quiet", "yes"]);
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("`doc=@file` reads a file"), "{said}");
 }
 
 #[test]
 fn what_an_agent_is_sent_is_shown_word_for_word() {
-    let (code, said) = spina(&["explain", "compare/spina/route"]);
+    let (code, said) = leash(&["explain", "compare/leash/route"]);
     assert_eq!(code, Some(0), "{said}");
     for part in [
         // The task as the engine words it, and the shape it is held to.
@@ -369,7 +369,7 @@ fn what_an_agent_is_sent_is_shown_word_for_word() {
         assert!(said.contains(part), "{part}\n{said}");
     }
     assert_eq!(said.matches("What you can read:").count(), 2, "{said}");
-    let (_, said) = spina(&["explain", "compare/spina/route", "--task", "select"]);
+    let (_, said) = leash(&["explain", "compare/leash/route", "--task", "select"]);
     assert!(!said.contains("main/answer"), "{said}");
 }
 
@@ -378,12 +378,12 @@ fn what_an_agent_is_sent_is_shown_word_for_word() {
 /// small model asked to reason first sorted every ticket to one team.
 #[test]
 fn what_a_type_lists_is_said_in_words() {
-    let (_, said) = spina(&["explain", "compare/spina-short/basic", "--task", "choice"]);
+    let (_, said) = leash(&["explain", "compare/leash-short/basic", "--task", "choice"]);
     assert!(
         said.contains("    | - `choice.team` is one of these, written exactly: billing, technical, account, product"),
         "{said}"
     );
-    let (_, said) = spina(&["explain", "compare/spina/route", "--task", "select"]);
+    let (_, said) = leash(&["explain", "compare/leash/route", "--task", "select"]);
     assert!(
         said.contains(
             "    | - `team` is one of these, written exactly: billing, technical, account, product"
@@ -391,9 +391,9 @@ fn what_a_type_lists_is_said_in_words() {
         "{said}"
     );
     // A list of records: each item's field.
-    let (_, said) = spina(&[
+    let (_, said) = leash(&[
         "explain",
-        "compare/spina-short/evaluator",
+        "compare/leash-short/evaluator",
         "--task",
         "verdict",
     ]);
@@ -405,12 +405,12 @@ fn what_a_type_lists_is_said_in_words() {
     );
 }
 
-/// What a short program does not say, the engine does by a rule: `spina
+/// What a short program does not say, the engine does by a rule: `leash
 /// explain` says each of those rules for the program at hand. Fresh readers
 /// of the file alone guessed exactly these.
 #[test]
 fn what_a_program_leaves_to_the_engine_is_said() {
-    let (code, said) = spina(&["explain", "compare/spina-short/basic", "--unsaid", "yes"]);
+    let (code, said) = leash(&["explain", "compare/leash-short/basic", "--unsaid", "yes"]);
     assert_eq!(code, Some(0), "{said}");
     for part in [
         "workflow chain: no `agent:` written, its tasks are done by `model`, the program's only agent",
@@ -425,9 +425,9 @@ fn what_a_program_leaves_to_the_engine_is_said() {
     }
     // Nothing is played: that part needs no test.
     assert!(!said.contains("test \""), "{said}");
-    let (_, said) = spina(&[
+    let (_, said) = leash(&[
         "explain",
-        "compare/spina-short/evaluator",
+        "compare/leash-short/evaluator",
         "--unsaid",
         "yes",
     ]);
@@ -437,14 +437,14 @@ fn what_a_program_leaves_to_the_engine_is_said() {
         "{said}"
     );
     // What is written is not said again.
-    let (_, said) = spina(&["explain", "compare/spina/orchestrator", "--unsaid", "yes"]);
+    let (_, said) = leash(&["explain", "compare/leash/orchestrator", "--unsaid", "yes"]);
     assert!(!said.contains("no `agent:` written"), "{said}");
     assert!(
         said.contains("when it fails, agent `writer`'s `on fail`: 3 attempts in all, then `owner` is told, then the run fails"),
         "{said}"
     );
     // The whole command begins with it.
-    let (_, said) = spina(&["explain", "compare/spina-short/basic"]);
+    let (_, said) = leash(&["explain", "compare/leash-short/basic"]);
     assert!(
         said.starts_with("what this program leaves to the engine"),
         "{said}"
@@ -495,7 +495,7 @@ fn an_answer_cut_at_the_models_limit_is_said_as_such() {
     let dir = folder("cut");
     let url = cut_server();
     std::fs::write(
-        dir.join("main.spina"),
+        dir.join("main.leash"),
         format!(
             r#"agent writer {{ provider: openai url: "{url}" model: "m" tool_calls: json max_tokens: 50 }}
 main {{
@@ -506,7 +506,7 @@ main {{
         ),
     )
     .unwrap();
-    let (code, said) = spina(&["run", dir.to_str().unwrap()]);
+    let (code, said) = leash(&["run", dir.to_str().unwrap()]);
     assert_eq!(code, Some(1), "{said}");
     assert!(
         said.contains("the model's answer was cut at `max_tokens: 50`, before its end: raise `max_tokens` on agent `writer`"),
@@ -517,7 +517,7 @@ main {{
 #[test]
 fn the_notebooks_as_published_are_shorter_than_them_and_pass_their_tests() {
     for (name, tests) in [("basic", 3), ("evaluator", 2), ("orchestrator", 1)] {
-        let p = Program::load(&format!("compare/spina-short/{name}"))
+        let p = Program::load(&format!("compare/leash-short/{name}"))
             .unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
         let reports = p.test();
         assert_eq!(reports.len(), tests, "{name}");
@@ -532,7 +532,7 @@ fn the_notebooks_as_published_are_shorter_than_them_and_pass_their_tests() {
 /// writer is told the loop, and on the next round the verdict whole.
 #[test]
 fn a_loop_judged_by_a_task_does_not_ask_its_judge_to_say_yes() {
-    let p = Program::load("compare/spina-short/evaluator")
+    let p = Program::load("compare/leash-short/evaluator")
         .unwrap_or_else(|e| panic!("{}", e.join("\n")));
     let reports = p.test();
     let said = &reports[0].said;

@@ -13,8 +13,8 @@
 //! is what waits; `at most 6 per hour` counts the batches of the last hour,
 //! and what arrives over it waits for the next.
 //!
-//! Who looks: `spina serve` every few seconds, `spina tick` when asked, and
-//! `spina emit` after it has kept a signal. A signal waits at most a day to be
+//! Who looks: `leash serve` every few seconds, `leash tick` when asked, and
+//! `leash emit` after it has kept a signal. A signal waits at most a day to be
 //! gathered.
 
 use crate::ast::{Expr, File, Listen, Workflow};
@@ -291,7 +291,7 @@ pub fn tick(
 /// holds is not gathered again.
 const KEEP_BATCH_MS: u64 = crate::inbox::KEPT_MS;
 
-/// For `spina status` and the server: what each gathering listener holds
+/// For `leash status` and the server: what each gathering listener holds
 /// back now.
 pub fn held(program: &Program, runs: &Path, now: u64) -> Vec<Value> {
     gatherers(&program.file)

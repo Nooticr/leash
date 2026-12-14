@@ -5,8 +5,8 @@
 //! new types, and what the analyzer says.
 
 use serde_json::{json, Value};
-use spina::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program};
+use leash::host::{open_spec, Call, Host, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program};
 
 const HEAD: &str = r#"use roles { owner }
 type Lead { name: Text, size: Int, note: Text? }
@@ -935,7 +935,7 @@ test "each its own" {
 // ----------------------------------------------------------------- folders
 
 fn scratch(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-generic-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-generic-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_file(&p);
@@ -1050,9 +1050,9 @@ fn folders(name: &str, shapes: &str, main: &str) -> Result<Program, Vec<String>>
     let dir = scratch(name);
     std::fs::create_dir_all(dir.join("model")).unwrap();
     std::fs::create_dir_all(dir.join("flows")).unwrap();
-    std::fs::write(dir.join("model/shapes.spina"), shapes).unwrap();
-    std::fs::write(dir.join("flows/count.spina"), COUNT).unwrap();
-    std::fs::write(dir.join("main.spina"), main).unwrap();
+    std::fs::write(dir.join("model/shapes.leash"), shapes).unwrap();
+    std::fs::write(dir.join("flows/count.leash"), COUNT).unwrap();
+    std::fs::write(dir.join("main.leash"), main).unwrap();
     Program::load(&dir.to_string_lossy())
 }
 
@@ -1155,7 +1155,7 @@ impl Host for &mut Fixed {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("page"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -1218,7 +1218,7 @@ fn what_is_given_from_outside_is_held_to_the_new_types() {
 fn an_endpoint_and_an_agent_are_told_the_shape_of_the_new_types() {
     let p = accepted(DESK);
     let wf = p.workflow(None).unwrap();
-    let schema = spina::endpoint::inputs_schema(&p.file, wf);
+    let schema = leash::endpoint::inputs_schema(&p.file, wf);
     let page = &schema["properties"]["page"];
     assert_eq!(
         page["properties"]["items"]["items"]["required"],
@@ -1235,7 +1235,7 @@ fn an_endpoint_and_an_agent_are_told_the_shape_of_the_new_types() {
 
     // A tree: its shapes, and inside the one that holds trees, trees
     // again, down to where the description says so in words.
-    let tree = spina::expr::schema(&wf.params[2].ty, &p.file);
+    let tree = leash::expr::schema(&wf.params[2].ty, &p.file);
     let shapes = tree["anyOf"].as_array().unwrap();
     assert_eq!(shapes.len(), 2, "{tree}");
     let node = &shapes[1];
@@ -1260,8 +1260,8 @@ fn the_analyzer_says_what_of_the_new_declarations_is_never_used() {
         "impl Lead {\n  fn label(self) -> Text = self.name\n  fn spare(self) -> Int = 1\n}\nimpl Describe for Lead { fn describe(self) -> Text = self.label() }\nfn show<T: Describe>(x: T) -> Text = x.describe()",
         "  let s = show(leads.first)",
     );
-    std::fs::write(dir.join("main.spina"), &src).unwrap();
-    let report = spina::analyze::analyze(&dir.to_string_lossy());
+    std::fs::write(dir.join("main.leash"), &src).unwrap();
+    let report = leash::analyze::analyze(&dir.to_string_lossy());
     let said: Vec<String> = report
         .diagnostics
         .iter()

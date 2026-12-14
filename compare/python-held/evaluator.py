@@ -8,7 +8,7 @@ import sys
 from held import Failed, ask, notify
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CHECK = os.path.join(HERE, "..", "spina", "evaluator", "check_stack.py")
+CHECK = os.path.join(HERE, "..", "leash", "evaluator", "check_stack.py")
 JOB = "Implement a Stack with push(x), pop() and getMin(). All operations should be O(1)."
 
 

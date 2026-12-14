@@ -780,7 +780,7 @@ pub fn migrate_by(
             _ => continue,
         };
         let Some(was) = d[field].as_u64() else {
-            let p = "this run was recorded by an older Spina that kept no fingerprints: it cannot be carried over".to_string();
+            let p = "this run was recorded by an older Leash that kept no fingerprints: it cannot be carried over".to_string();
             if !problems.contains(&p) {
                 problems.push(p);
             }

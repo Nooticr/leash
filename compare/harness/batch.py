@@ -1,21 +1,21 @@
 """Plays one side several times over, for real, and appends what each run
 gave to a file.
 
-    python3 compare/harness/batch.py spina    qwen_3b 5 results.jsonl chain route ...
+    python3 compare/harness/batch.py leash    qwen_3b 5 results.jsonl chain route ...
     python3 compare/harness/batch.py original qwen_3b 5 results.jsonl chain route ...
     python3 compare/harness/batch.py short    qwen_3b 5 results.jsonl chain route ...
 
-`spina`: the programs of compare/spina are copied, and played with the
+`leash`: the programs of compare/leash are copied, and played with the
 engine built in target/release on the model named (one of the catalogue's).
-`short`: the same with the programs of compare/spina-short, the notebooks
+`short`: the same with the programs of compare/leash-short, the notebooks
 as published with no check added.
 `original`: the published cells fetched under compare/.work/orig are played
 by `run_original.py` against the server `util.py` names, which has to be
 running; the model's name is only written down.
 `held`: the Python of compare/python-held, the published workflows with the
-checks of compare/spina written by hand, played by `run_held.py`.
+checks of compare/leash written by hand, played by `run_held.py`.
 
-A model named `claude-...` is one of Anthropic's: the Spina programs are
+A model named `claude-...` is one of Anthropic's: the Leash programs are
 given an agent of `provider: anthropic` with that model and the room the
 published `util.py` gives an answer (4096 tokens), and the Python sides
 call the same model through `util.py`. The key is read from
@@ -43,13 +43,13 @@ def main(side: str, model: str, n: int, out: str, workflows: list[str]) -> None:
         # Three attempts a step, where the published code asks once.
         os.environ.setdefault("COMPARE_CALLS", "40")
         cmd = [sys.executable, os.path.join(HERE, "run_held.py")]
-    elif side in ("spina", "short"):
+    elif side in ("leash", "short"):
         run = os.path.join(WORK, side + "-run")
         shutil.rmtree(run, ignore_errors=True)
-        shutil.copytree(os.path.join(os.path.dirname(HERE), "spina" if side == "spina" else "spina-short"), run)
+        shutil.copytree(os.path.join(os.path.dirname(HERE), "leash" if side == "leash" else "leash-short"), run)
         if model != "qwen_3b":
             for wf in os.listdir(run):
-                p = os.path.join(run, wf, "main.spina")
+                p = os.path.join(run, wf, "main.leash")
                 src = open(p).read()
                 if claude:
                     src = re.sub(r"provider:(\s+)local", r"provider:\1anthropic", src)
@@ -58,9 +58,9 @@ def main(side: str, model: str, n: int, out: str, workflows: list[str]) -> None:
                 else:
                     src = src.replace("hub::text::qwen_3b", "hub::text::" + model)
                 open(p, "w").write(src)
-        cmd = [sys.executable, os.path.join(HERE, "run_spina.py"), os.path.join(ROOT, "target", "release", "spina"), run]
+        cmd = [sys.executable, os.path.join(HERE, "run_leash.py"), os.path.join(ROOT, "target", "release", "leash"), run]
     else:
-        raise SystemExit("a side is `spina`, `short`, `original` or `held`")
+        raise SystemExit("a side is `leash`, `short`, `original` or `held`")
     more = ["short"] if side == "short" else []
     for wf in workflows:
         for i in range(n):

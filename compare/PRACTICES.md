@@ -1,7 +1,7 @@
-# What other agent-workflow tools do well, and where Spina stands
+# What other agent-workflow tools do well, and where Leash stands
 
 A survey of practices, not of products: for each thing the frameworks below
-do that a production agent workflow leans on, whether Spina has it, lacks it,
+do that a production agent workflow leans on, whether Leash has it, lacks it,
 or has a smaller version. The yardstick is [`care/`](care/README.md): a
 support desk played every morning on a mailbox, fourteen emails, a person
 asked about money, a report at the end. What it needs is not what a demo
@@ -19,10 +19,10 @@ worded as what they are known for.
 
 ## The comparison
 
-| Practice | Where it is done well | Spina |
+| Practice | Where it is done well | Leash |
 |---|---|---|
 | A typed function around a prompt: inputs, a result type, the call parsed into it | BAML, DSPy signatures, Pydantic AI, Prompty | **has**: `task name(inputs) -> out: Type`, prompts in imported files with their inputs checked (§1), a result refused until it has the type and every `ensure` holds |
-| A place to try a prompt before shipping it | BAML playground, Prompty, DSPy | **has, smaller**: `spina test` (no model), `spina explain` (the prompt as sent, word for word), `eval` (real models, scored). No browser playground |
+| A place to try a prompt before shipping it | BAML playground, Prompty, DSPy | **has, smaller**: `leash test` (no model), `leash explain` (the prompt as sent, word for word), `eval` (real models, scored). No browser playground |
 | Prompts tuned by a machine against a metric | DSPy optimisers (MIPRO, bootstrap few-shot) | **lacks**: `eval` scores a program; nothing searches prompts or examples for a better one. `care` v1 to v6 were tuned by hand against its eval |
 | Checks on what the model returns, with a retry that tells it why | Pydantic AI validators, OpenAI guardrails (output), BAML asserts | **has, and it is the point**: `ensure`, refusals fed back, `fix`, `requires`, what no check read is said (§5) |
 | Input guardrails that run beside the agent and stop it early | OpenAI Agents SDK | **partly**: typed inputs, `gate`, `policy`; no check that runs in parallel with the model and cancels it |
@@ -30,16 +30,16 @@ worded as what they are known for.
 | Checkpoints and resume after a crash | LangGraph, Temporal, Inngest | **has**: every event is a journal line, a resumed run reads back what is done and pays for nothing twice; killed ten times in `compare/` |
 | Deterministic replay, and what happens when the code changes | Temporal (replay, `patched`), Inngest (memoised steps) | **has, stricter**: a plan fingerprint, `migrate` when what was played is unchanged, `fork`. No "replay the journal on the new version and compare" |
 | Human in the loop that waits days and resumes | LangGraph `interrupt`, Mastra suspend, Pydantic AI approvals, Temporal signals | **has**: `ask`, `approve`, `timeout 48h then ...`, answered from the CLI or HTTP; no model runs while it waits |
-| Time travel: go back to a step and change it | LangGraph | **has**: `spina history`, `spina fork --at / --set` |
+| Time travel: go back to a step and change it | LangGraph | **has**: `leash history`, `leash fork --at / --set` |
 | Durable timers (sleep for days, survive restarts) | Temporal, Inngest `step.sleep`, Mastra `sleep` | **lacked** (`wait` was an hour at most). **Now has**: `wait 3d` parks the run on the journal |
 | Wait for an event, with a timeout | Inngest `waitForEvent`, Temporal signals with timers | **lacks**: a run can wait for a person or a time, not for "the customer wrote back" (a signal begins a new run; it does not wake this one) |
 | Schedules | Temporal, Inngest cron, Prefect, Dagster | **has**: `schedule cron/every/at`, zones, overlap policy |
 | Retries with backoff, per step | Temporal, Inngest, Prefect | **partly**: attempts and `escalate to` per task; the service's own 429/5xx are retried honouring `Retry-After`; no declared backoff for a tool |
 | One item failing without stopping the batch | Prefect mapped tasks, Inngest per-step errors, Temporal try/catch around a child | **lacked** (the first failure ended the loop and the run; `care` worked around it with a value). **Now has**: `for ... isolated as lost` |
-| Traces in OpenTelemetry | Pydantic AI + Logfire, OpenAI Agents tracing, Mastra, Prefect | **lacked** (the journal was readable only by Spina's own tools). **Now has**: `spina trace`, OTLP/JSON with `gen_ai.*` attributes |
-| A live view of a run | Prefect and Dagster UIs, LangGraph Studio, Temporal UI | **has, smaller**: the tree in the terminal, `spina status --watch`, the server's SSE feed, `GET /runs`. No web UI |
+| Traces in OpenTelemetry | Pydantic AI + Logfire, OpenAI Agents tracing, Mastra, Prefect | **lacked** (the journal was readable only by Leash's own tools). **Now has**: `leash trace`, OTLP/JSON with `gen_ai.*` attributes |
+| A live view of a run | Prefect and Dagster UIs, LangGraph Studio, Temporal UI | **has, smaller**: the tree in the terminal, `leash status --watch`, the server's SSE feed, `GET /runs`. No web UI |
 | Cost, tokens and limits per run | Logfire, Prefect, OpenAI usage | **has**: per run in `status`, `limit money/turns`, `budget` |
-| Data-quality checks on what a step produced | Dagster asset checks | **has**: `ensure`, and `spina test` says which wrong results the checks let through |
+| Data-quality checks on what a step produced | Dagster asset checks | **has**: `ensure`, and `leash test` says which wrong results the checks let through |
 | Cross-run memory (what was said to this customer before) | LangGraph store, Mastra memory, OpenAI sessions, MCP resources | **lacks**: a run starts from what its inputs and tools give; `care` left "memory between runs" out for this reason |
 | Caching a step's result across runs | Prefect cache keys, Dagster assets, Temporal activity results (within a run only) | **lacks** across runs; within a run, the journal is the cache |
 | Dependency injection of services, for tests | Pydantic AI `deps`, Semantic Kernel plugins | **has, another way**: `tool x returns ...` and `task t returns ...` in a `test`; agents take inputs; handlers are the application's |
@@ -57,14 +57,14 @@ In the order the mailbox run feels it:
 1. **One email must not stop thirteen.** An email whose reply the checks
    refuse three times, or a refund the owner turns down, failed the whole
    run. Every orchestrator in the table isolates the failure of one mapped
-   item; Spina did not.
+   item; Leash did not.
 2. **The run must be readable where the team already looks.** A journal is
    complete and no one else reads it. Every framework with a production story
    exports OpenTelemetry; "which email took four minutes, and was it the model
    or the owner?" is a question for a trace.
 3. **Waiting in days.** The owner is asked about money and has 48 hours; the
    customer is given three days. Both are durable in Temporal and Inngest.
-   Spina had the first (`ask ... timeout`) and not the second.
+   Leash had the first (`ask ... timeout`) and not the second.
 4. **A customer's reply should wake the run that is waiting for it**, not
    begin another. Inngest's `waitForEvent` and Temporal's signals do this.
 5. **Memory across mornings** (the customer wrote on Monday and again today).
@@ -84,7 +84,7 @@ test of `compare/care`) and an example (`examples/desk`):
   item's failure and still end the run. `care` now uses it: a thread whose
   reply never passes is under "Not answered yet", and the thirteen others are
   answered.
-- **`spina trace`** (SPEC §11) and `spina run --trace URL`. The journal as
+- **`leash trace`** (SPEC §11) and `leash run --trace URL`. The journal as
   OTLP/JSON: run, workflow, task (`invoke_agent`), attempt, model turn
   (`chat`, tokens), tool call (`execute_tool`), question to a person (its
   length is the owner's latency) and `wait`, with errors, refused checks,
@@ -92,8 +92,8 @@ test of `compare/care`) and an example (`examples/desk`):
   program's fingerprint. Ids are derived from the run, so exporting twice
   gives the same trace. No prompt or answer leaves.
 - **`wait 3d`** (SPEC §6). A wait over an hour, up to 90 days, parks the run:
-  `status` says `waiting` with `wakes_at`, no process sleeps, `spina serve`
-  picks it up within half a minute of its moment (`spina run` by hand does the
+  `status` says `waiting` with `wakes_at`, no process sleeps, `leash serve`
+  picks it up within half a minute of its moment (`leash run` by hand does the
   same), and what came before is read back, not done again. In a test,
   `later 3d` brings the moment on.
 

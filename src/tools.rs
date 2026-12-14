@@ -325,9 +325,9 @@ impl Tool {
 }
 
 /// Where an archive is fetched from: where PyPI keeps it, or a mirror that
-/// holds the same files by name (`SPINA_TOOLS_URL`).
+/// holds the same files by name (`LEASH_TOOLS_URL`).
 fn address(package: &Package) -> String {
-    match std::env::var("SPINA_TOOLS_URL") {
+    match std::env::var("LEASH_TOOLS_URL") {
         Ok(base) if !base.is_empty() => {
             format!("{}/{}", base.trim_end_matches('/'), package.file)
         }
@@ -369,11 +369,11 @@ pub fn download(url: &str, to: &Path, what: &str) -> Result<String, String> {
             told = Instant::now();
             match expected {
                 Some(all) if all > 0 => eprintln!(
-                    "spina: fetching {what}: {} of {} MB",
+                    "leash: fetching {what}: {} of {} MB",
                     got / 1_000_000,
                     all / 1_000_000
                 ),
-                _ => eprintln!("spina: fetching {what}: {} MB", got / 1_000_000),
+                _ => eprintln!("leash: fetching {what}: {} MB", got / 1_000_000),
             }
         }
     }
@@ -428,7 +428,7 @@ pub fn fetch(tool: &Tool, package: &Package, home: &Path) -> Result<PathBuf, Str
     std::fs::create_dir_all(&tools).map_err(|e| format!("{}: {e}", tools.display()))?;
     let what = format!("{} {}", tool.name, tool.version);
     let url = address(package);
-    eprintln!("spina: fetching {what} for the build ({url}), once");
+    eprintln!("leash: fetching {what} for the build ({url}), once");
     let archive = tools.join(format!("{}.part-{}", package.file, std::process::id()));
     let sum = download(&url, &archive, &what);
     let sum = match sum {

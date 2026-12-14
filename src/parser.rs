@@ -616,7 +616,7 @@ pub fn parse_file_at(src: &str, line_off: usize) -> PResult<File> {
     parse_module(src, line_off, None)
 }
 
-/// A file read as part of a module (`workflows/email.spina` is
+/// A file read as part of a module (`workflows/email.leash` is
 /// `workflows::email`): each name is given its full path by `resolve`, so
 /// that the merged program has one name for each thing.
 pub fn parse_module<'a>(
@@ -3813,7 +3813,7 @@ impl<'s> Parser<'s> {
     }
 
     /// `main { ... }`, or `main(name: Text = "Ana") -> Int { ... }`: the
-    /// workflow `spina run` plays. Without `->`, it hands back a text.
+    /// workflow `leash run` plays. Without `->`, it hands back a text.
     fn main_block(&mut self) -> PResult<Workflow> {
         let at = self.pos;
         let here = self.toks[at].clone();
@@ -5086,7 +5086,7 @@ impl<'s> Parser<'s> {
             };
             // Up to an hour a process sleeps through it. Longer, the run is
             // parked on the journal until the moment comes (`wait 3d`), and
-            // whoever plays runs again (`spina serve`, `spina run`) picks it up.
+            // whoever plays runs again (`leash serve`, `leash run`) picks it up.
             if !crate::expr::duration_ms(&time)
                 .is_some_and(|ms| (0..=90 * 86_400_000).contains(&ms))
             {
@@ -6042,7 +6042,7 @@ impl<'s> Parser<'s> {
             self.expect_sym("}")?;
         }
         // Short, and with no check of its own: it is held to its type and
-        // to having something in it. `spina test` says what that lets by.
+        // to having something in it. `leash test` says what that lets by.
         if short && t.ensures.is_empty() {
             let out = t.out_name.clone();
             t.ensures.push(Ensure::Expr(

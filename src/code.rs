@@ -44,7 +44,7 @@ pub fn run_python(code: &str, inputs: &Value) -> Result<String, String> {
         return Err("no code was given: write the Python to run in `code`".into());
     }
     let dir = std::env::temp_dir().join(format!(
-        "spina-code-{}-{}",
+        "leash-code-{}-{}",
         std::process::id(),
         crate::code::stamp()
     ));

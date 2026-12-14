@@ -272,7 +272,7 @@ impl Servers {
         // A log of its own, created new: a name taken in advance by a link
         // is refused, not followed.
         let log = std::env::temp_dir().join(format!(
-            "spina-model-{}-{port}-{}.log",
+            "leash-model-{}-{port}-{}.log",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -299,7 +299,7 @@ impl Servers {
         }
         // Nor does it need the keys of the machine: what a program names as
         // a key stays with the engine, not with every server it starts.
-        if !std::env::var("SPINA_SERVE_ENV").is_ok_and(|v| v.trim() == "inherit") {
+        if !std::env::var("LEASH_SERVE_ENV").is_ok_and(|v| v.trim() == "inherit") {
             for (var, _) in std::env::vars_os() {
                 let Some(var) = var.to_str().map(String::from) else {
                     continue;

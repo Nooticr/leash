@@ -6,7 +6,7 @@
 //! it into the OTLP/JSON a collector takes (`POST /v1/traces`), with the
 //! attribute names of OpenTelemetry's generative-AI conventions
 //! (`gen_ai.operation.name`, `gen_ai.usage.input_tokens`, `gen_ai.tool.name`...)
-//! where one exists and `spina.*` where none does.
+//! where one exists and `leash.*` where none does.
 //!
 //! It reads a journal and nothing else: no program, no model, no network
 //! unless `--to` is given. Ids come from the run's id and the events' own
@@ -216,10 +216,10 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
     };
     let root = t.span(&["run"], None, format!("run {workflow}"), 1, t0);
     t.run = root;
-    t.attr(root, "spina.run.id", run_id.clone());
-    t.attr(root, "spina.workflow", workflow.clone());
+    t.attr(root, "leash.run.id", run_id.clone());
+    t.attr(root, "leash.workflow", workflow.clone());
     if let Some(e) = started {
-        t.attr(root, "spina.run.role", e["data"]["by"].clone());
+        t.attr(root, "leash.run.role", e["data"]["by"].clone());
     }
     let (mut turns, mut tokens_in, mut tokens_out) = (0i64, 0i64, 0i64);
 
@@ -245,8 +245,8 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     1,
                     ts,
                 );
-                t.attr(s, "spina.addr", addr);
-                t.attr(s, "spina.label", d["label"].clone());
+                t.attr(s, "leash.addr", addr);
+                t.attr(s, "leash.label", d["label"].clone());
                 t.workflows.insert(addr.to_string(), s);
             }
             "workflow.done" | "workflow.failed" | "workflow.cancelled" => {
@@ -275,11 +275,11 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                         );
                         t.attr(s, "gen_ai.operation.name", "invoke_agent");
                         t.attr(s, "gen_ai.agent.name", d["agent"].clone());
-                        t.attr(s, "spina.task", name_of(path));
-                        t.attr(s, "spina.addr", addr);
+                        t.attr(s, "leash.task", name_of(path));
+                        t.attr(s, "leash.addr", addr);
                         // Inside a loop: which item it is (`[2]` is the third).
                         if let Some(i) = addr.find('[') {
-                            t.attr(s, "spina.item", &addr[i..]);
+                            t.attr(s, "leash.item", &addr[i..]);
                         }
                         t.tasks.insert(addr.to_string(), s);
                         s
@@ -296,16 +296,16 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     1,
                     ts,
                 );
-                t.attr(at, "spina.attempt", attempt as i64);
+                t.attr(at, "leash.attempt", attempt as i64);
                 t.attempts.insert((addr.to_string(), attempt), at);
                 t.open_attempt.insert(addr.to_string(), at);
             }
             "task.attempt_failed" | "task.attempt_interrupted" => {
                 if let Some(at) = t.open_attempt.remove(addr) {
                     t.close(at, ts);
-                    t.attr(at, "spina.failure.kind", d["kind"].clone());
-                    t.attr(at, "spina.failure.source", d["source"].clone());
-                    t.attr(at, "spina.failure.status", d["status"].clone());
+                    t.attr(at, "leash.failure.kind", d["kind"].clone());
+                    t.attr(at, "leash.failure.source", d["source"].clone());
+                    t.attr(at, "leash.failure.status", d["status"].clone());
                     t.spans[at].error = Some(match kind {
                         "task.attempt_interrupted" => "the process died during this attempt".into(),
                         _ => d["reason"].as_str().unwrap_or("failed").to_string(),
@@ -322,7 +322,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 if let Some(&s) = t.tasks.get(addr) {
                     t.close(s, ts);
                     if kind == "task.done" {
-                        t.attr(s, "spina.attempts", d["attempt"].clone());
+                        t.attr(s, "leash.attempts", d["attempt"].clone());
                     } else {
                         t.spans[s].error = Some(d["reason"].as_str().unwrap_or("failed").into());
                     }
@@ -361,16 +361,16 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 t.attr(s, "gen_ai.request.model", model);
                 t.attr(s, "gen_ai.usage.input_tokens", d["input_tokens"].clone());
                 t.attr(s, "gen_ai.usage.output_tokens", d["output_tokens"].clone());
-                t.attr(s, "spina.cache_read_tokens", d["cache_read"].clone());
-                t.attr(s, "spina.cache_write_tokens", d["cache_write"].clone());
+                t.attr(s, "leash.cache_read_tokens", d["cache_read"].clone());
+                t.attr(s, "leash.cache_write_tokens", d["cache_write"].clone());
                 if !d["money"].is_null() {
-                    t.attr(s, "spina.money", d["money"].to_string());
+                    t.attr(s, "leash.money", d["money"].to_string());
                 }
                 if d["replayed"] == true {
-                    t.attr(s, "spina.replayed", true);
+                    t.attr(s, "leash.replayed", true);
                 }
                 if d["judge"] == true {
-                    t.attr(s, "spina.judge", true);
+                    t.attr(s, "leash.judge", true);
                 }
                 t.close(s, ts);
                 turns += 1;
@@ -393,7 +393,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 );
                 t.attr(s, "gen_ai.operation.name", "execute_tool");
                 t.attr(s, "gen_ai.tool.name", tool.clone());
-                t.attr(s, "spina.by", d["by"].clone());
+                t.attr(s, "leash.by", d["by"].clone());
                 t.calls.entry((addr.to_string(), tool)).or_default().push(s);
             }
             "tool.returned" => {
@@ -403,8 +403,8 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     let s = open.remove(0);
                     t.close(s, ts);
                     if d["ok"] == false {
-                        t.attr(s, "spina.failure.kind", d["kind"].clone());
-                        t.attr(s, "spina.failure.status", d["status"].clone());
+                        t.attr(s, "leash.failure.kind", d["kind"].clone());
+                        t.attr(s, "leash.failure.status", d["status"].clone());
                         t.spans[s].error = Some(d["result"].as_str().unwrap_or("failed").into());
                     }
                 }
@@ -415,37 +415,37 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                 let s = t.owner(addr);
                 let (name, attrs): (&str, Vec<(&str, Value)>) = match kind {
                     "notify.sent" => (
-                        "spina.notify",
+                        "leash.notify",
                         vec![
-                            ("spina.to", d["to"].clone()),
-                            ("spina.message", d["message"].clone()),
+                            ("leash.to", d["to"].clone()),
+                            ("leash.message", d["message"].clone()),
                         ],
                     ),
                     "ensure.failed" => (
-                        "spina.ensure.failed",
-                        vec![("spina.ensure", d["ensure"].clone())],
+                        "leash.ensure.failed",
+                        vec![("leash.ensure", d["ensure"].clone())],
                     ),
                     "item.failed" => (
-                        "spina.item.failed",
+                        "leash.item.failed",
                         vec![
-                            ("spina.item", json!(d["item"].as_u64().unwrap_or(0) + 1)),
-                            ("spina.reason", d["reason"].clone()),
+                            ("leash.item", json!(d["item"].as_u64().unwrap_or(0) + 1)),
+                            ("leash.reason", d["reason"].clone()),
                         ],
                     ),
-                    "branch.taken" => ("spina.branch", vec![("spina.taken", d["taken"].clone())]),
+                    "branch.taken" => ("leash.branch", vec![("leash.taken", d["taken"].clone())]),
                     _ => (
                         match kind {
-                            "tool.denied" => "spina.tool.denied",
-                            "gate.blocked" => "spina.gate.blocked",
-                            "output.rejected" => "spina.output.rejected",
-                            "budget.exceeded" => "spina.budget.exceeded",
-                            "handler.failed" => "spina.handler.failed",
-                            _ => "spina.run.spawned",
+                            "tool.denied" => "leash.tool.denied",
+                            "gate.blocked" => "leash.gate.blocked",
+                            "output.rejected" => "leash.output.rejected",
+                            "budget.exceeded" => "leash.budget.exceeded",
+                            "handler.failed" => "leash.handler.failed",
+                            _ => "leash.run.spawned",
                         },
                         vec![
-                            ("spina.reason", d["reason"].clone()),
-                            ("spina.tool", d["tool"].clone()),
-                            ("spina.child", d["child"].clone()),
+                            ("leash.reason", d["reason"].clone()),
+                            ("leash.tool", d["tool"].clone()),
+                            ("leash.child", d["child"].clone()),
                         ],
                     ),
                 };
@@ -465,17 +465,17 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     1,
                     ts,
                 );
-                t.attr(s, "spina.ask.id", id.clone());
-                t.attr(s, "spina.ask.roles", roles.join(","));
-                t.attr(s, "spina.ask.message", d["message"].clone());
+                t.attr(s, "leash.ask.id", id.clone());
+                t.attr(s, "leash.ask.roles", roles.join(","));
+                t.attr(s, "leash.ask.message", d["message"].clone());
                 t.asks.insert(id, s);
                 t.ask_addrs.insert(s, addr.to_string());
             }
             "ask.answered" => {
                 if let Some(&s) = d["id"].as_str().and_then(|i| t.asks.get(i)) {
                     t.close(s, ts);
-                    t.attr(s, "spina.ask.answer", d["answer"].clone());
-                    t.attr(s, "spina.ask.by", d["by"].clone());
+                    t.attr(s, "leash.ask.answer", d["answer"].clone());
+                    t.attr(s, "leash.ask.by", d["by"].clone());
                 }
             }
             "ask.timeout" | "ask.rejected" => {
@@ -492,7 +492,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     t.close(s, ts);
                     t.attr(
                         s,
-                        "spina.ask.answer",
+                        "leash.ask.answer",
                         if kind == "ask.timeout" {
                             "timeout"
                         } else {
@@ -519,16 +519,16 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
             }
             "run.done" => {
                 t.close(root, ts);
-                t.attr(root, "spina.run.status", "done");
+                t.attr(root, "leash.run.status", "done");
             }
             "run.failed" => {
                 t.close(root, ts);
-                t.attr(root, "spina.run.status", "failed");
+                t.attr(root, "leash.run.status", "failed");
                 t.spans[root].error = Some(d["reason"].as_str().unwrap_or("failed").into());
             }
             "run.cancelled" => {
                 t.close(root, ts);
-                t.attr(root, "spina.run.status", "cancelled");
+                t.attr(root, "leash.run.status", "cancelled");
                 t.spans[root].error = Some(format!(
                     "cancelled by {}: {}",
                     d["by"].as_str().unwrap_or(""),
@@ -539,9 +539,9 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
         }
     }
     if t.spans[root].end.is_none() {
-        t.attr(root, "spina.run.status", "waiting");
+        t.attr(root, "leash.run.status", "waiting");
     }
-    t.attr(root, "spina.turns", turns);
+    t.attr(root, "leash.turns", turns);
     t.attr(root, "gen_ai.usage.input_tokens", tokens_in);
     t.attr(root, "gen_ai.usage.output_tokens", tokens_out);
 
@@ -551,7 +551,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
     for s in &mut t.spans {
         if s.end.is_none() {
             s.end = Some(end.max(s.start));
-            s.attrs.push(("spina.open".into(), json!(true)));
+            s.attrs.push(("leash.open".into(), json!(true)));
         }
     }
     let plan = first["plan"].as_str().unwrap_or("");
@@ -587,11 +587,11 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
         "resource": {"attributes": attrs(&[
             ("service.name".to_string(), json!(service)),
             ("service.version".to_string(), json!(plan.chars().take(12).collect::<String>())),
-            ("spina.workflow".to_string(), json!(workflow)),
-            ("spina.run.id".to_string(), json!(run_id)),
+            ("leash.workflow".to_string(), json!(workflow)),
+            ("leash.run.id".to_string(), json!(run_id)),
         ])},
         "scopeSpans": [{
-            "scope": {"name": "spina", "version": env!("CARGO_PKG_VERSION")},
+            "scope": {"name": "leash", "version": env!("CARGO_PKG_VERSION")},
             "spans": spans,
         }],
     }]}))

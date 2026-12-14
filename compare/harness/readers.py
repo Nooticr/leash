@@ -4,12 +4,12 @@ files alone. Its answers are printed for a person to mark against the key:
 nothing here marks them.
 
     python3 compare/harness/readers.py python  claude-haiku-5-5 3 answers.jsonl
-    python3 compare/harness/readers.py spina   claude-haiku-5-5 3 answers.jsonl
+    python3 compare/harness/readers.py leash   claude-haiku-5-5 3 answers.jsonl
     python3 compare/harness/readers.py unsaid  claude-haiku-5-5 3 answers.jsonl
 
-`python`: compare/python-held, its helper and its tests included. `spina`:
-the five programs of compare/spina, tests included. `unsaid`: the same,
-each followed by what `spina explain --unsaid yes` prints for it.
+`python`: compare/python-held, its helper and its tests included. `leash`:
+the five programs of compare/leash, tests included. `unsaid`: the same,
+each followed by what `leash explain --unsaid yes` prints for it.
 """
 import json
 import os
@@ -31,12 +31,12 @@ def files(arm: str) -> str:
             out.append(f"=== {name} ===\n" + open(os.path.join(folder, name)).read())
     else:
         for w in FIVE:
-            folder = os.path.join(HERE, "..", "spina", w)
-            out.append(f"=== {w}/main.spina ===\n" + open(os.path.join(folder, "main.spina")).read())
+            folder = os.path.join(HERE, "..", "leash", w)
+            out.append(f"=== {w}/main.leash ===\n" + open(os.path.join(folder, "main.leash")).read())
             if arm == "unsaid":
-                spina = os.path.join(ROOT, "target", "release", "spina")
-                said = subprocess.run([spina, "explain", folder, "--unsaid", "yes"], capture_output=True, text=True).stdout
-                out.append(f"=== what `spina explain {w} --unsaid yes` prints ===\n" + said)
+                leash = os.path.join(ROOT, "target", "release", "leash")
+                said = subprocess.run([leash, "explain", folder, "--unsaid", "yes"], capture_output=True, text=True).stdout
+                out.append(f"=== what `leash explain {w} --unsaid yes` prints ===\n" + said)
     return "\n\n".join(out)
 
 

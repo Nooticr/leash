@@ -1,7 +1,7 @@
 """Plays one version of the supplier choice once, for real, to its end, and
 prints what it did as one JSON line.
 
-    python3 compare/complex/harness/play.py spina   [--kill-at N] [--spina PATH]
+    python3 compare/complex/harness/play.py leash   [--kill-at N] [--leash PATH]
     python3 compare/complex/harness/play.py python  [--kill-at N]
     python3 compare/complex/harness/play.py langgraph [--kill-at N] [--python PATH]
 
@@ -12,7 +12,7 @@ recommendation is sent back with a note, the next approved. With
 finished, and started again with the same command; a run waiting for the
 manager is a process that has ended, on the three sides.
 
-What each version records of itself is read back: the journal for Spina,
+What each version records of itself is read back: the journal for Leash,
 `steps.jsonl` (written by the Python and LangGraph versions, one line per
 model call) for the others.
 """
@@ -47,10 +47,10 @@ def lines(path):
     return out
 
 
-class Spina:
+class Leash:
     def __init__(self, work, binary):
         self.work, self.binary = work, binary
-        shutil.copy(os.path.join(ROOT, "spina", "main.spina"), os.path.join(work, "main.spina"))
+        shutil.copy(os.path.join(ROOT, "leash", "main.leash"), os.path.join(work, "main.leash"))
         self.journal = os.path.join(work, "run.jsonl")
 
     def command(self):
@@ -211,9 +211,9 @@ def play(side, kill_at):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("side", choices=["spina", "python", "langgraph"])
+    ap.add_argument("side", choices=["leash", "python", "langgraph"])
     ap.add_argument("--kill-at", type=int)
-    ap.add_argument("--spina", default=os.path.join(ROOT, "..", "..", "target", "release", "spina"))
+    ap.add_argument("--leash", default=os.path.join(ROOT, "..", "..", "target", "release", "leash"))
     ap.add_argument("--python", default=sys.executable)
     ap.add_argument("--keep", help="a folder to play in, kept afterwards")
     a = ap.parse_args()
@@ -221,7 +221,7 @@ def main():
     os.makedirs(work, exist_ok=True)
     shutil.copytree(os.path.join(ROOT, "data"), os.path.join(work, "data"), dirs_exist_ok=True)
     os.remove(os.path.join(work, "data", "truth.json"))
-    side = Spina(work, os.path.abspath(a.spina)) if a.side == "spina" else Steps(work, a.side, a.python)
+    side = Leash(work, os.path.abspath(a.leash)) if a.side == "leash" else Steps(work, a.side, a.python)
     out = play(side, a.kill_at)
     out.update(side=a.side, kill_at=a.kill_at)
     print(json.dumps(out, ensure_ascii=False))

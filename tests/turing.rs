@@ -1,13 +1,13 @@
-//! Spina computes whatever can be computed. These tests show it: a
-//! Brainfuck interpreter and a counter machine written in Spina and played on
+//! Leash computes whatever can be computed. These tests show it: a
+//! Brainfuck interpreter and a counter machine written in Leash and played on
 //! programs given as input, recursion a hundred thousand calls deep on a
 //! thread with a small stack, an Ackermann function, loops that end on what
 //! the data says, and, for each limit a run still has, that it says which one
 //! it hit.
 
 use serde_json::json;
-use spina::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
-use spina::{Engine, Outcome, Program, Value};
+use leash::host::{open_spec, Call, Host, Stopper, ToolCall, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program, Value};
 
 fn accepted(src: &str) -> Program {
     Program::parse(src).unwrap_or_else(|e| panic!("refused:\n{}\n{src}", e.join("\n")))
@@ -28,7 +28,7 @@ fn plays(src: &str) {
 }
 
 fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("spina-turing-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-turing-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     let _ = std::fs::remove_file(&p);
@@ -72,7 +72,7 @@ fn run_workflow(src: &str, workflow: Option<&str>, inputs: Value) -> Result<Valu
 
 /// The interpreter of the example program, which is the one the tests play.
 fn universal() -> String {
-    std::fs::read_to_string("examples/universal/main.spina").unwrap()
+    std::fs::read_to_string("examples/universal/main.leash").unwrap()
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn a_brainfuck_program_reads_its_input_and_loops_until_the_data_says_stop() {
     // Reads a text and writes it back in reverse: it loops as long as the
     // input has letters, whatever their number, and the tape grows with it.
     let reverse = ">,[>,]<[.<]";
-    for text in ["a", "spina", "a longer text, to reverse"] {
+    for text in ["a", "leash", "a longer text, to reverse"] {
         let out = run_workflow(&universal(), Some("brainfuck"), json!({"program": reverse, "input": text})).unwrap();
         let back: String = text.chars().rev().collect();
         assert_eq!(out, json!(back));
@@ -432,7 +432,7 @@ impl Host for Says {
     fn tool(&mut self, _: &str, _: &Value) -> Result<Value, String> {
         Ok(json!("fetched"))
     }
-    fn judge(&mut self, _: &spina::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
         Some(true)
     }
     fn handler(&mut self, _: &Call) -> Result<(), String> {
@@ -573,11 +573,11 @@ workflow main() -> Int {
             .run(None, &json!({}), &json!({}), "owner")
             .unwrap();
         assert!(matches!(r.outcome, Outcome::Waiting), "{:?}", r.outcome);
-        let asks = spina::pending(&j).unwrap();
+        let asks = leash::pending(&j).unwrap();
         assert_eq!(asks.len(), 1);
         said.push(asks[0]["data"].to_string());
         let id = asks[0]["data"]["id"].as_str().unwrap().to_string();
-        spina::answer(&j, &id, "provide", Some(json!({"more": more})), "owner").unwrap();
+        leash::answer(&j, &id, "provide", Some(json!({"more": more})), "owner").unwrap();
     }
     let p = accepted(src);
     let r = Engine::live(&p)

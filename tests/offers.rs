@@ -2,7 +2,7 @@
 //! the type of the value before a `.`.
 
 use serde_json::{json, Value};
-use spina::offers::offers;
+use leash::offers::offers;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -75,14 +75,14 @@ test "one lead" {
 "##;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("spina-offers-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("leash-offers-{}", std::process::id()));
     let dir = dir.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("main.spina"), OFFICE).unwrap();
+    std::fs::write(dir.join("main.leash"), OFFICE).unwrap();
     // As an editor does: the program is read whole before a line of it
     // is typed again.
-    offers(&dir.join("main.spina"), 0, 0);
+    offers(&dir.join("main.leash"), 0, 0);
     dir
 }
 
@@ -93,7 +93,7 @@ fn offered(dir: &Path, old: &str, new: &str) -> Vec<String> {
     let text = OFFICE.replacen(old, new, 1);
     let off = text.find('§').expect("no place is marked");
     let text = text.replacen('§', "", 1);
-    let file = dir.join("main.spina");
+    let file = dir.join("main.leash");
     std::fs::write(&file, &text).unwrap();
     let line = text[..off].matches('\n').count();
     let start = text[..off].rfind('\n').map_or(0, |n| n + 1);
@@ -367,7 +367,7 @@ fn a_program_that_is_half_typed_is_answered_from_what_it_was() {
     let text = OFFICE
         .replace("ensure line.exists", "ensure (")
         .replace("agent: desk", "agent: ");
-    let file = dir.join("main.spina");
+    let file = dir.join("main.leash");
     std::fs::write(&file, &text).unwrap();
     let off = text.find("agent: ").unwrap() + "agent: ".len();
     let line = text[..off].matches('\n').count();
@@ -389,7 +389,7 @@ struct Editor {
 
 impl Editor {
     fn start() -> Editor {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_spina"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_leash"))
             .arg("lsp")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -484,7 +484,7 @@ impl Editor {
 #[test]
 fn an_editor_is_offered_what_fits_the_place() {
     let dir = scratch("wire");
-    let uri = spina::lsp::uri_of(&dir.join("main.spina"));
+    let uri = leash::lsp::uri_of(&dir.join("main.leash"));
     let mut ed = Editor::start();
     let hello = ed.ask("initialize", json!({"capabilities": {}}));
     assert_eq!(
@@ -546,7 +546,7 @@ fn every_place_of_the_examples_has_an_answer() {
             .unwrap()
             .flatten()
             .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "spina"))
+            .filter(|p| p.extension().is_some_and(|x| x == "leash"))
             .collect();
         files.sort();
         for file in files {
