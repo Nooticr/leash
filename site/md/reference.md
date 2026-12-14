@@ -100,6 +100,7 @@ What to notice:
 | `approve` | in a policy: a person says yes to each call | [policy](#policy) |
 | `ask` | a question to a person (a step, or an `on fail` action) | [ask](#ask) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [autonomy](#autonomy) |
+| `always` | `answer t with approve always`: yes, and from now on | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `await` | wait for a workflow begun with `start` | [start and await](#start-and-await) |
 | `before` | a hook played before each task or the workflow | [before and after](#before-and-after) |
 | `budget` | credits and time for one workflow | [Workflow settings](#workflow-settings) |
@@ -141,9 +142,12 @@ What to notice:
 | `on event` | a hook on the run's events | [on event](#on-event) |
 | `on ready` | begin a run when a queue has work ready | [on ready](#on-ready) |
 | `on signal` | begin a run when a signal is emitted | [on signal](#on-signal) |
+| `never` | in a rule of the policy: the call is refused | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
+| `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `policy` | what holds for every run | [policy](#policy) |
 | `post` | set or add to a team metric | [post](#post) |
+| `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
@@ -151,7 +155,7 @@ What to notice:
 | `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
-| `rule` | a named condition | [rule](#rule) |
+| `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
@@ -3631,6 +3635,7 @@ main(name: Text = "Ana") {
 policy {
   approve tool_call <pattern> by <role> [timeout <duration>]
   gate tool_call <pattern> { require <condition> }
+  rule <name> for <pattern> { ... }        // see Rules the owner can adjust
   limit tool_call <pattern> to <N>
   limit total <set>.<tool>.<input> to <N>
   limit turns <N>
@@ -3714,6 +3719,109 @@ main(order: Text = "A-17") {
 ```
 
 [SPEC §8, The policy](https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run), [SPEC §3, What the engine fetches, sends and keeps](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-engine-fetches-sends-and-keeps)
+
+### Rules the owner can adjust
+
+```leash
+policy {
+  rule <name> for <pattern> {
+    <level> when <condition>
+    ...
+    <level> otherwise
+    <role> may change it up to <level> [when <condition>]
+    ...
+  }
+}
+```
+
+`<level>` is `auto`, `notify`, `ask <role>` or `never`, from the loosest to
+the strictest. A step: `propose rule <name> <level> [when <condition>]
+because "<why>"`.
+
+**Meaning.** For each call to the tools `<pattern>` names (a tool, or
+`set.*`), the first arm whose condition holds says how far the agent goes
+alone. A condition reads the call's arguments by name, as a `require` does.
+
+| Level | Meaning |
+|---|---|
+| `auto` | the call is made |
+| `notify` | the call is made, and the workflow's `decide` roles are told |
+| `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again |
+| `never` | the call is refused, as by a shut gate |
+
+The last arm is `otherwise`. A `may change` line says which role may loosen
+the rule while the program runs, how far, and for which calls; anything else
+can only be tightened, and what the code says `never` to stays `never`. The
+setting is kept on the board beside the runs, versioned, with its history:
+`leash rules <program>` shows it, `leash rules <program> set <rule> <level>
+[when <condition>] --as ROLE [--reason TEXT]` and `… reset <rule> --as ROLE`
+change it (`GET /rules`, `POST /rules/{name}` on the server). A change
+counts from the next call; the level each call went at is on the journal
+(`rule.applied`), so a run played again never reads the setting. A setting
+looser than the code allows is held to the ceiling call by call; a change
+beyond any ceiling the role has is refused, naming the ceiling.
+
+The strictest line wins: a rule, `approve`, a `gate` and a limit must each
+let a call through. Answering a rule's question with `leash answer RUN ID
+approve --always [--when COND]` lets this call through and sets the rule to
+`auto` for calls like it (the same arm, and the `when`), if the person's role
+may loosen it that far; `reject --always` sets `never`. A `propose rule`
+step asks the roles of the `may change` lines; only a yes sets the rule.
+
+The compiler refuses a rule with no `otherwise`, an arm after it, a role not
+in `use roles`, a condition that reads what the tool does not take, a ceiling
+of `never`, a ceiling no looser than the arms, and a ceiling that reaches the
+calls the code says `never` to. In a test: `rule refunds set auto [as owner]
+[when cents <= 10000]`, `rule refunds reset`, `answer t with approve always`,
+and `expect rule refunds notify` (the level of the last call the rule
+weighed).
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+policy {
+  rule refunds for shop.refund {
+    auto       when cents <= 2000
+    notify     when cents <= 10000
+    ask owner  when cents <= 50000
+    never      otherwise
+    owner may change it up to auto when cents <= 20000
+  }
+}
+
+main(order: Text = "A-17", cents: Int = 1500) {
+  agent: desk
+  access { run: [owner, clerk]  decide: [owner] }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for {cents} cents with refund"
+    tools: [refund]
+    ensure receipt.exists
+  }
+  propose rule refunds auto when cents <= 5000 because "small refunds have all gone well"
+  return receipt
+}
+
+test "a small refund goes alone" {
+  run main(cents: 1500) as clerk
+  task pay calls refund(order: "A-17", cents: 1500) returns "refunded"
+  tool refund returns "ok"
+  answer propose_refunds with reject
+  expect done
+  expect rule refunds auto
+}
+```
+
+[SPEC §8, Rules the owner can adjust](https://github.com/nooticr/leash/blob/main/SPEC.md#rules-the-owner-can-adjust)
 
 ## Teams, signals and work over time
 
@@ -4663,6 +4771,10 @@ no program, `leash run` uses the current directory.
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |
 | `leash status <RUN.jsonl> [program] [--watch yes]` | the state of a run |
 | `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--value JSON]` | answers a run's question |
+| `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on |
+| `leash rules <program> [--runs DIR]` | the rules the owner can adjust: the code, what is set now, the history |
+| `leash rules <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, within the bounds in the code |
+| `leash rules <program> reset <rule> --as ROLE` | gives a rule back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
 | `leash audit <program> <RUN.jsonl>` | was the whole plan played? |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |

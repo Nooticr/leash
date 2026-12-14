@@ -1938,224 +1938,244 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-autonomy">autonomy</a></td>
 </tr>
 <tr class="even">
+<td><code>always</code></td>
+<td><code>answer t with approve always</code>: yes, and from now on</td>
+<td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
+</tr>
+<tr class="odd">
 <td><code>await</code></td>
 <td>wait for a workflow begun with <code>start</code></td>
 <td><a href="#ref-start-and-await">start and await</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>before</code></td>
 <td>a hook played before each task or the workflow</td>
 <td><a href="#ref-before-and-after">before and after</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>budget</code></td>
 <td>credits and time for one workflow</td>
 <td><a href="#ref-workflow-settings">Workflow settings</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>by</code></td>
 <td>the agent of one task; the key of a queue or a watch</td>
 <td><a href="#ref-task-settings">Task settings</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>call</code></td>
 <td>the engine calls a tool itself; a hook calls a handler</td>
 <td><a href="#ref-call">call</a>, <a href="#ref-hook-actions">Hook actions</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>check</code></td>
 <td>inside <code>ensure</code>: the engine calls a tool to check</td>
 <td><a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>close</code></td>
 <td>end an item of a queue, <code>done</code> or <code>blocked</code></td>
 <td><a href="#ref-queue-steps-add-defer-close">Queue steps</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>defer</code></td>
 <td>put an item in a queue, ready later</td>
 <td><a href="#ref-queue-steps-add-defer-close">Queue steps</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>else</code></td>
 <td>the other branch; the words of an <code>ensure</code> or a <code>require</code></td>
 <td><a href="#ref-if">if</a>, <a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>emit</code></td>
 <td>say that a signal happened</td>
 <td><a href="#ref-emit">emit</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>ensure</code></td>
 <td>a condition the result must meet</td>
 <td><a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>enum</code></td>
 <td>a type that is one of several shapes</td>
 <td><a href="#ref-enum">enum</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>escalate to</code></td>
 <td>hand a failed task to another agent</td>
 <td><a href="#ref-escalate-to">escalate to</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>eval</code></td>
 <td>measure how often real models get it right</td>
 <td><a href="#ref-eval">eval</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expose</code></td>
 <td>put a workflow at a path of the server</td>
 <td><a href="#ref-expose">expose</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>fail</code></td>
 <td>stop the workflow, failed, with a reason</td>
 <td><a href="#ref-fail">fail</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>fails</code></td>
 <td>in a tool contract: how a failure is classed</td>
 <td><a href="#ref-fails">fails</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>fn</code></td>
 <td>a pure function</td>
 <td><a href="#ref-fn">fn</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>follow</code></td>
 <td>call a tool again and again until a condition holds</td>
 <td><a href="#ref-follow">follow</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>for</code></td>
 <td>a loop over a list</td>
 <td><a href="#ref-for">for</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>from</code></td>
 <td>an agent that starts from another</td>
 <td><a href="#ref-from">from</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>gate</code></td>
 <td>a condition every matching tool call must meet</td>
 <td><a href="#ref-gate">gate</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>goal</code></td>
 <td>what a task asks; what a team works towards</td>
 <td><a href="#ref-task-settings">Task settings</a>, <a href="#ref-team">team</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>handlers</code></td>
 <td>the application's own hooks, reached by POST</td>
 <td><a href="#ref-handlers">handlers</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>if</code></td>
 <td>a branch, or a value</td>
 <td><a href="#ref-if">if</a>, <a href="#ref-if-and-match-as-values">if and match as values</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>impl</code></td>
 <td>methods of a type</td>
 <td><a href="#ref-impl">impl</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>import</code></td>
 <td>bring in a file</td>
 <td><a href="#ref-import">import</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>isolated as</code></td>
 <td>a loop whose items fail alone</td>
 <td><a href="#ref-for">for</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>judge</code></td>
 <td>inside <code>ensure</code>: a model judges</td>
 <td><a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>let</code></td>
 <td>give a value a name; at the top, name a model</td>
 <td><a href="#ref-let">let</a>, <a href="#ref-models-by-name">Models by name</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>limit</code></td>
 <td>in a policy: a ceiling on calls, turns, money, rounds</td>
 <td><a href="#ref-policy">policy</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>match</code></td>
 <td>choose by pattern, as a step or a value</td>
 <td><a href="#ref-match">match</a>, <a href="#ref-if-and-match-as-values">if and match as values</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>metric</code></td>
 <td>a figure the team reads and moves</td>
 <td><a href="#ref-team">team</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>note</code></td>
 <td>write a value kept for the next run</td>
 <td><a href="#ref-note">note</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>notes</code></td>
 <td>declare the values a workflow keeps between runs</td>
 <td><a href="#ref-notes">notes</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>notify</code></td>
 <td>tell a role (an action of a hook or <code>on fail</code>)</td>
 <td><a href="#ref-hook-actions">Hook actions</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on fail</code></td>
 <td>what happens when a task fails</td>
 <td><a href="#ref-on-fail">on fail</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on error</code>, <code>on finalize</code>, <code>on cancel</code></td>
 <td>hooks at the end of a workflow</td>
 <td><a href="#ref-on-error-on-finalize-on-cancel">on error, on finalize, on cancel</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on event</code></td>
 <td>a hook on the run's events</td>
 <td><a href="#ref-on-event">on event</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on ready</code></td>
 <td>begin a run when a queue has work ready</td>
 <td><a href="#ref-on-ready">on ready</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on signal</code></td>
 <td>begin a run when a signal is emitted</td>
 <td><a href="#ref-on-signal">on signal</a></td>
 </tr>
+<tr class="even">
+<td><code>never</code></td>
+<td>in a rule of the policy: the call is refused</td>
+<td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
+</tr>
 <tr class="odd">
+<td><code>may change</code></td>
+<td>in a rule of the policy: who may move it, and how far</td>
+<td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
+</tr>
+<tr class="even">
 <td><code>parallel</code></td>
 <td>steps side by side; <code>for … parallel N</code></td>
 <td><a href="#ref-parallel">parallel</a>, <a href="#ref-for">for</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>policy</code></td>
 <td>what holds for every run</td>
 <td><a href="#ref-policy">policy</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>post</code></td>
 <td>set or add to a team metric</td>
 <td><a href="#ref-post">post</a></td>
+</tr>
+<tr class="odd">
+<td><code>propose rule</code></td>
+<td>a step: the run proposes a change to a rule; a person decides</td>
+<td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
 <tr class="even">
 <td><code>previous</code></td>
@@ -2194,8 +2214,8 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 </tr>
 <tr class="odd">
 <td><code>rule</code></td>
-<td>a named condition</td>
-<td><a href="#ref-rule">rule</a></td>
+<td>a named condition; in a policy, how far an agent acts alone on a tool</td>
+<td><a href="#ref-rule">rule</a>, <a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
 <tr class="even">
 <td><code>run</code></td>
@@ -5135,6 +5155,7 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">policy</span> {
   <span class="t-k">approve</span> tool_call &lt;pattern&gt; <span class="t-k">by</span> &lt;role&gt; [<span class="t-k">timeout</span> &lt;duration&gt;]
   <span class="t-k">gate</span> tool_call &lt;pattern&gt; { require &lt;condition&gt; }
+  <span class="t-k">rule</span> &lt;name&gt; <span class="t-k">for</span> &lt;pattern&gt; { ... }        <span class="t-c">// see Rules the owner can adjust</span>
   <span class="t-k">limit</span> tool_call &lt;pattern&gt; <span class="t-k">to</span> &lt;<span class="t-t">N</span>&gt;
   <span class="t-k">limit</span> total &lt;set&gt;.&lt;<span class="t-k">tool</span>&gt;.&lt;input&gt; <span class="t-k">to</span> &lt;<span class="t-t">N</span>&gt;
   <span class="t-k">limit</span> turns &lt;<span class="t-t">N</span>&gt;
@@ -5243,6 +5264,89 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
   <span class="t-k">return</span> receipt
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run">SPEC §8, The policy</a>, <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-engine-fetches-sends-and-keeps">SPEC §3, What the engine fetches, sends and keeps</a></p>
+<h4 id="ref-rules-the-owner-can-adjust"><a class="anchor" href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">policy</span> {
+  <span class="t-k">rule</span> &lt;name&gt; <span class="t-k">for</span> &lt;pattern&gt; {
+    &lt;level&gt; <span class="t-k">when</span> &lt;condition&gt;
+    ...
+    &lt;level&gt; otherwise
+    &lt;role&gt; may change it <span class="t-k">up</span> <span class="t-k">to</span> &lt;level&gt; [<span class="t-k">when</span> &lt;condition&gt;]
+    ...
+  }
+}</code></pre></div>
+<p><code>&lt;level&gt;</code> is <code>auto</code>, <code>notify</code>, <code>ask &lt;role&gt;</code> or <code>never</code>, from the loosest to the strictest. A step: <code>propose rule &lt;name&gt; &lt;level&gt; [when &lt;condition&gt;] because "&lt;why&gt;"</code>.</p>
+<p><strong>Meaning.</strong> For each call to the tools <code>&lt;pattern&gt;</code> names (a tool, or <code>set.*</code>), the first arm whose condition holds says how far the agent goes alone. A condition reads the call's arguments by name, as a <code>require</code> does.</p>
+<div class="tablewrap"><table>
+<thead>
+<tr class="header">
+<th>Level</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>auto</code></td>
+<td>the call is made</td>
+</tr>
+<tr class="even">
+<td><code>notify</code></td>
+<td>the call is made, and the workflow's <code>decide</code> roles are told</td>
+</tr>
+<tr class="odd">
+<td><code>ask owner</code></td>
+<td>as <code>approve</code>: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again</td>
+</tr>
+<tr class="even">
+<td><code>never</code></td>
+<td>the call is refused, as by a shut gate</td>
+</tr>
+</tbody>
+</table></div>
+<p>The last arm is <code>otherwise</code>. A <code>may change</code> line says which role may loosen the rule while the program runs, how far, and for which calls; anything else can only be tightened, and what the code says <code>never</code> to stays <code>never</code>. The setting is kept on the board beside the runs, versioned, with its history: <code>leash rules &lt;program&gt;</code> shows it, <code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [when &lt;condition&gt;] --as ROLE [--reason TEXT]</code> and <code>… reset &lt;rule&gt; --as ROLE</code> change it (<code>GET /rules</code>, <code>POST /rules/{name}</code> on the server). A change counts from the next call; the level each call went at is on the journal (<code>rule.applied</code>), so a run played again never reads the setting. A setting looser than the code allows is held to the ceiling call by call; a change beyond any ceiling the role has is refused, naming the ceiling.</p>
+<p>The strictest line wins: a rule, <code>approve</code>, a <code>gate</code> and a limit must each let a call through. Answering a rule's question with <code>leash answer RUN ID approve --always [--when COND]</code> lets this call through and sets the rule to <code>auto</code> for calls like it (the same arm, and the <code>when</code>), if the person's role may loosen it that far; <code>reject --always</code> sets <code>never</code>. A <code>propose rule</code> step asks the roles of the <code>may change</code> lines; only a yes sets the rule.</p>
+<p>The compiler refuses a rule with no <code>otherwise</code>, an arm after it, a role not in <code>use roles</code>, a condition that reads what the tool does not take, a ceiling of <code>never</code>, a ceiling no looser than the arms, and a ceiling that reaches the calls the code says <code>never</code> to. In a test: <code>rule refunds set auto [as owner] [when cents &lt;= 10000]</code>, <code>rule refunds reset</code>, <code>answer t with approve always</code>, and <code>expect rule refunds notify</code> (the level of the last call the rule weighed).</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, clerk }
+
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">api</span> shop {
+  url: <span class="t-s">"https://api.shop.example/v1"</span>
+  key: <span class="t-t">SHOP_TOKEN</span>
+  <span class="t-k">tool</span> refund(order: <span class="t-t">Text</span>, cents: <span class="t-t">Int</span>) -&gt; <span class="t-t">Text</span> <span class="t-k">once</span> <span class="t-k">post</span> <span class="t-s">"/orders/{order}/refund"</span> <span class="t-s">"Refund an order, in cents."</span>
+}
+
+<span class="t-k">policy</span> {
+  <span class="t-k">rule</span> refunds <span class="t-k">for</span> shop.refund {
+    auto       <span class="t-k">when</span> cents &lt;= <span class="t-n">2000</span>
+    <span class="t-k">notify</span>     <span class="t-k">when</span> cents &lt;= <span class="t-n">10000</span>
+    <span class="t-k">ask</span> owner  <span class="t-k">when</span> cents &lt;= <span class="t-n">50000</span>
+    never      otherwise
+    owner may change it <span class="t-k">up</span> <span class="t-k">to</span> auto <span class="t-k">when</span> cents &lt;= <span class="t-n">20000</span>
+  }
+}
+
+<span class="t-k">main</span>(order: <span class="t-t">Text</span> = <span class="t-s">"A-17"</span>, cents: <span class="t-t">Int</span> = <span class="t-n">1500</span>) {
+  <span class="t-k">agent</span>: desk
+  <span class="t-k">access</span> { <span class="t-k">run</span>: [owner, clerk]  <span class="t-k">decide</span>: [owner] }
+  receipt: <span class="t-t">Text</span> = <span class="t-k">task</span> pay {
+    <span class="t-k">goal</span>:  <span class="t-s">"Refund order {order} for {cents} cents with refund"</span>
+    <span class="t-k">tools</span>: [refund]
+    <span class="t-k">ensure</span> receipt.exists
+  }
+  propose <span class="t-k">rule</span> refunds auto <span class="t-k">when</span> cents &lt;= <span class="t-n">5000</span> because <span class="t-s">"small refunds have all gone well"</span>
+  <span class="t-k">return</span> receipt
+}
+
+<span class="t-k">test</span> <span class="t-s">"a small refund goes alone"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(cents: <span class="t-n">1500</span>) <span class="t-k">as</span> clerk
+  <span class="t-k">task</span> pay calls refund(order: <span class="t-s">"A-17"</span>, cents: <span class="t-n">1500</span>) <span class="t-k">returns</span> <span class="t-s">"refunded"</span>
+  <span class="t-k">tool</span> refund <span class="t-k">returns</span> <span class="t-s">"ok"</span>
+  <span class="t-k">answer</span> propose_refunds <span class="t-k">with</span> reject
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> <span class="t-k">rule</span> refunds auto
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#rules-the-owner-can-adjust">SPEC §8, Rules the owner can adjust</a></p>
 <h3 id="ref-teams-signals-and-work-over-time"><a class="anchor" href="#ref-teams-signals-and-work-over-time">Teams, signals and work over time</a></h3>
 <h4 id="ref-signal"><a class="anchor" href="#ref-signal">signal</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">signal</span> &lt;name&gt;: &lt;<span class="t-k">type</span>&gt;</code></pre></div>
@@ -5953,6 +6057,22 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
 <td>answers a run's question</td>
 </tr>
 <tr class="odd">
+<td><code>leash answer &lt;RUN.jsonl&gt; &lt;ask-id&gt; approve|reject --always [--when COND] --as ROLE [--program DIR]</code></td>
+<td>answers a rule's question, and sets the rule for calls like it from now on</td>
+</tr>
+<tr class="even">
+<td><code>leash rules &lt;program&gt; [--runs DIR]</code></td>
+<td>the rules the owner can adjust: the code, what is set now, the history</td>
+</tr>
+<tr class="odd">
+<td><code>leash rules &lt;program&gt; set &lt;rule&gt; &lt;level&gt; [when &lt;cond&gt;] --as ROLE [--reason TEXT]</code></td>
+<td>changes a rule while the program runs, within the bounds in the code</td>
+</tr>
+<tr class="even">
+<td><code>leash rules &lt;program&gt; reset &lt;rule&gt; --as ROLE</code></td>
+<td>gives a rule back to the code</td>
+</tr>
+<tr class="odd">
 <td><code>leash cancel &lt;program&gt; &lt;RUN.jsonl&gt; --as ROLE [--reason TEXT] [--spawned yes]</code></td>
 <td>tells a run to stop</td>
 </tr>
@@ -6207,6 +6327,7 @@ What to notice:
 | `approve` | in a policy: a person says yes to each call | [policy](#policy) |
 | `ask` | a question to a person (a step, or an `on fail` action) | [ask](#ask) |
 | `autonomy` | `auto`, `notify` or `ask` before a task runs | [autonomy](#autonomy) |
+| `always` | `answer t with approve always`: yes, and from now on | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `await` | wait for a workflow begun with `start` | [start and await](#start-and-await) |
 | `before` | a hook played before each task or the workflow | [before and after](#before-and-after) |
 | `budget` | credits and time for one workflow | [Workflow settings](#workflow-settings) |
@@ -6248,9 +6369,12 @@ What to notice:
 | `on event` | a hook on the run's events | [on event](#on-event) |
 | `on ready` | begin a run when a queue has work ready | [on ready](#on-ready) |
 | `on signal` | begin a run when a signal is emitted | [on signal](#on-signal) |
+| `never` | in a rule of the policy: the call is refused | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
+| `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `policy` | what holds for every run | [policy](#policy) |
 | `post` | set or add to a team metric | [post](#post) |
+| `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
@@ -6258,7 +6382,7 @@ What to notice:
 | `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
-| `rule` | a named condition | [rule](#rule) |
+| `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
@@ -9738,6 +9862,7 @@ main(name: Text = "Ana") {
 policy {
   approve tool_call <pattern> by <role> [timeout <duration>]
   gate tool_call <pattern> { require <condition> }
+  rule <name> for <pattern> { ... }        // see Rules the owner can adjust
   limit tool_call <pattern> to <N>
   limit total <set>.<tool>.<input> to <N>
   limit turns <N>
@@ -9821,6 +9946,109 @@ main(order: Text = "A-17") {
 ```
 
 [SPEC §8, The policy](https://github.com/nooticr/leash/blob/main/SPEC.md#the-policy-what-holds-for-every-run), [SPEC §3, What the engine fetches, sends and keeps](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-engine-fetches-sends-and-keeps)
+
+### Rules the owner can adjust
+
+```leash
+policy {
+  rule <name> for <pattern> {
+    <level> when <condition>
+    ...
+    <level> otherwise
+    <role> may change it up to <level> [when <condition>]
+    ...
+  }
+}
+```
+
+`<level>` is `auto`, `notify`, `ask <role>` or `never`, from the loosest to
+the strictest. A step: `propose rule <name> <level> [when <condition>]
+because "<why>"`.
+
+**Meaning.** For each call to the tools `<pattern>` names (a tool, or
+`set.*`), the first arm whose condition holds says how far the agent goes
+alone. A condition reads the call's arguments by name, as a `require` does.
+
+| Level | Meaning |
+|---|---|
+| `auto` | the call is made |
+| `notify` | the call is made, and the workflow's `decide` roles are told |
+| `ask owner` | as `approve`: a person of that role says yes to this very call first; no model is called while the run waits; a no fails the task, not tried again |
+| `never` | the call is refused, as by a shut gate |
+
+The last arm is `otherwise`. A `may change` line says which role may loosen
+the rule while the program runs, how far, and for which calls; anything else
+can only be tightened, and what the code says `never` to stays `never`. The
+setting is kept on the board beside the runs, versioned, with its history:
+`leash rules <program>` shows it, `leash rules <program> set <rule> <level>
+[when <condition>] --as ROLE [--reason TEXT]` and `… reset <rule> --as ROLE`
+change it (`GET /rules`, `POST /rules/{name}` on the server). A change
+counts from the next call; the level each call went at is on the journal
+(`rule.applied`), so a run played again never reads the setting. A setting
+looser than the code allows is held to the ceiling call by call; a change
+beyond any ceiling the role has is refused, naming the ceiling.
+
+The strictest line wins: a rule, `approve`, a `gate` and a limit must each
+let a call through. Answering a rule's question with `leash answer RUN ID
+approve --always [--when COND]` lets this call through and sets the rule to
+`auto` for calls like it (the same arm, and the `when`), if the person's role
+may loosen it that far; `reject --always` sets `never`. A `propose rule`
+step asks the roles of the `may change` lines; only a yes sets the rule.
+
+The compiler refuses a rule with no `otherwise`, an arm after it, a role not
+in `use roles`, a condition that reads what the tool does not take, a ceiling
+of `never`, a ceiling no looser than the arms, and a ceiling that reaches the
+calls the code says `never` to. In a test: `rule refunds set auto [as owner]
+[when cents <= 10000]`, `rule refunds reset`, `answer t with approve always`,
+and `expect rule refunds notify` (the level of the last call the rule
+weighed).
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+agent desk { provider: local  model: hub::text::qwen_0_5b }
+
+api shop {
+  url: "https://api.shop.example/v1"
+  key: SHOP_TOKEN
+  tool refund(order: Text, cents: Int) -> Text once post "/orders/{order}/refund" "Refund an order, in cents."
+}
+
+policy {
+  rule refunds for shop.refund {
+    auto       when cents <= 2000
+    notify     when cents <= 10000
+    ask owner  when cents <= 50000
+    never      otherwise
+    owner may change it up to auto when cents <= 20000
+  }
+}
+
+main(order: Text = "A-17", cents: Int = 1500) {
+  agent: desk
+  access { run: [owner, clerk]  decide: [owner] }
+  receipt: Text = task pay {
+    goal:  "Refund order {order} for {cents} cents with refund"
+    tools: [refund]
+    ensure receipt.exists
+  }
+  propose rule refunds auto when cents <= 5000 because "small refunds have all gone well"
+  return receipt
+}
+
+test "a small refund goes alone" {
+  run main(cents: 1500) as clerk
+  task pay calls refund(order: "A-17", cents: 1500) returns "refunded"
+  tool refund returns "ok"
+  answer propose_refunds with reject
+  expect done
+  expect rule refunds auto
+}
+```
+
+[SPEC §8, Rules the owner can adjust](https://github.com/nooticr/leash/blob/main/SPEC.md#rules-the-owner-can-adjust)
 
 ## Teams, signals and work over time
 
@@ -10770,6 +10998,10 @@ no program, `leash run` uses the current directory.
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, and what each agent is sent, word for word |
 | `leash status <RUN.jsonl> [program] [--watch yes]` | the state of a run |
 | `leash answer <RUN.jsonl> <ask-id> <approve\|reject\|retry\|provide\|abort> --as ROLE [--value JSON]` | answers a run's question |
+| `leash answer <RUN.jsonl> <ask-id> approve\|reject --always [--when COND] --as ROLE [--program DIR]` | answers a rule's question, and sets the rule for calls like it from now on |
+| `leash rules <program> [--runs DIR]` | the rules the owner can adjust: the code, what is set now, the history |
+| `leash rules <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, within the bounds in the code |
+| `leash rules <program> reset <rule> --as ROLE` | gives a rule back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
 | `leash audit <program> <RUN.jsonl>` | was the whole plan played? |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
