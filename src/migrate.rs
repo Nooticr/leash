@@ -275,6 +275,7 @@ pub fn seal(file: &mut File) {
                 Step::For(f) => steps(&mut f.steps, types),
                 Step::Parallel(list, _) | Step::Seq(list) => steps(list, types),
                 Step::Repeat(r) => steps(&mut r.steps, types),
+                Step::Follow(f) => steps(&mut f.steps, types),
                 Step::If(i) => {
                     steps(&mut i.then, types);
                     steps(&mut i.els, types);
@@ -346,6 +347,27 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     format!("{addr}.{}{idx}", w.num),
                     (format!("wait {}", w.time), w.def),
                 );
+            }
+            Step::WaitSignal(w) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", w.num),
+                    (format!("wait for signal {}", w.signal), w.def),
+                );
+            }
+            Step::Follow(f) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", f.num),
+                    (format!("follow until {}", f.until_src), f.def),
+                );
+                places(file, &f.look, addr, &format!("{idx}[]"), out);
+                places(file, &f.steps, addr, &format!("{idx}[]"), out);
+            }
+            Step::Watch(w) => {
+                out.insert(
+                    format!("{addr}.{}{idx}", w.num),
+                    (format!("watch {}", w.signal), w.def),
+                );
+                places(file, &w.look, addr, idx, out);
             }
             Step::Workflow(w) => {
                 let a = format!("{addr}.{}{idx}", w.num);

@@ -489,6 +489,7 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
             match s {
                 TestStep::Given(_, e)
                 | TestStep::Tool(_, e, _)
+                | TestStep::Signal(_, e, _)
                 | TestStep::Answer(_, _, Some(e)) => read(e, test.line, &mut t),
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
@@ -3882,6 +3883,58 @@ impl<'a> Typer<'a> {
                     if let Some(b) = &r.bind {
                         bind(scopes, b, made, yielded_mix);
                     }
+                }
+                Step::WaitSignal(w) => {
+                    let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
+                    if let Some(c) = &w.cond {
+                        let mut inner = scopes.clone();
+                        inner.push(HashMap::from([(w.out_name.clone(), sig.clone())]));
+                        let cond = self.expr(c, &mut inner, &mut vec![], w.line);
+                        self.boolean(&cond, w.line, &format!("`where {}`", w.cond_src));
+                    }
+                    bind(
+                        scopes,
+                        &w.out_name,
+                        sig.map(|t| Type::Optional(Box::new(t))),
+                        None,
+                    );
+                }
+                Step::Follow(f) => {
+                    self.steps(&f.look, scopes, out, wf);
+                    let cond = self.expr(&f.until, scopes, &mut vec![], f.line);
+                    self.boolean(&cond, f.line, &format!("`until {}`", f.until_src));
+                    if let Some(w) = &f.wake {
+                        if let Some(c) = &w.cond {
+                            let sig = self.f.signal(&w.signal).map(|s| s.ty.clone());
+                            let mut inner = scopes.clone();
+                            inner.push(HashMap::from([(w.bind.clone(), sig)]));
+                            let cond = self.expr(c, &mut inner, &mut vec![], f.line);
+                            self.boolean(&cond, f.line, &format!("`where {}`", w.cond_src));
+                        }
+                    }
+                    scopes.push(HashMap::new());
+                    self.steps(&f.steps, scopes, out, wf);
+                    scopes.pop();
+                }
+                Step::Watch(w) => {
+                    self.steps(&w.look, scopes, out, wf);
+                    let item = match scopes.iter().rev().find_map(|s| s.get("seen_now")) {
+                        Some(Some(Type::List(t))) => Some((**t).clone()),
+                        _ => None,
+                    };
+                    let mut inner = scopes.clone();
+                    inner.push(HashMap::from([(w.item.clone(), item)]));
+                    self.expr(&w.key, &mut inner, &mut vec![], w.line);
+                    let got = self.expr(&w.value, &mut inner, &mut vec![], w.line);
+                    if let Some(sig) = self.f.signal(&w.signal) {
+                        self.fits(
+                            &got,
+                            &sig.ty,
+                            w.line,
+                            &format!("what the watch emits as `{}`", w.signal),
+                        );
+                    }
+                    bind(scopes, "sent", Some(Type::Int), None);
                 }
                 Step::Seq(list) => self.steps(list, scopes, out, wf),
                 Step::Let(name, e, line, ty) => {

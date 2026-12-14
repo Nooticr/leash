@@ -31,6 +31,9 @@ struct Walker<'a> {
     branches: HashMap<(String, u64), String>,
     /// (address, block number) -> for each round played, whether its condition was met.
     rounds: HashMap<(String, u64), Vec<bool>>,
+    /// (address, step number) -> for each look a `follow` made, whether its
+    /// steps were played after it.
+    looks: HashMap<(String, u64), Vec<bool>>,
     expected: HashSet<String>,
     audit: Audit,
 }
@@ -44,6 +47,7 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
         set_aside: HashSet::new(),
         branches: HashMap::new(),
         rounds: HashMap::new(),
+        looks: HashMap::new(),
         expected: HashSet::new(),
         audit: Audit {
             planned: 0,
@@ -81,6 +85,11 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
                     ev["data"]["taken"].as_str().unwrap_or("").to_string(),
                 );
             }
+            "follow.looked" => w
+                .looks
+                .entry(at_line)
+                .or_default()
+                .push(ev["data"]["body"] == true),
             "repeat.round" => w
                 .rounds
                 .entry(at_line)
@@ -178,6 +187,42 @@ impl Walker<'_> {
                 Step::Wait(w) => {
                     let a = format!("{addr}.{}{idx}", w.num);
                     if let Some(pos) = self.step(&a, "wait", "wait.done", after) {
+                        after = pos;
+                    }
+                }
+                Step::WaitSignal(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    let kind = if self.at.contains_key(&(a.clone(), "signal.timeout".to_string())) {
+                        "signal.timeout"
+                    } else {
+                        "signal.received"
+                    };
+                    if let Some(pos) = self.step(&a, "wait for signal", kind, after) {
+                        after = pos;
+                    }
+                }
+                Step::Follow(f) => {
+                    let a = format!("{addr}.{}{idx}", f.num);
+                    let at = format!("{addr}{idx}");
+                    let looks = self
+                        .looks
+                        .get(&(at, f.num as u64))
+                        .cloned()
+                        .unwrap_or_default();
+                    for (i, body) in looks.iter().enumerate() {
+                        after = self.steps(&f.look, addr, &format!("{idx}[{i}]"), after);
+                        if *body {
+                            after = self.steps(&f.steps, addr, &format!("{idx}[{i}]"), after);
+                        }
+                    }
+                    if let Some(pos) = self.step(&a, "follow", "follow.done", after) {
+                        after = pos;
+                    }
+                }
+                Step::Watch(w) => {
+                    let a = format!("{addr}.{}{idx}", w.num);
+                    after = self.steps(&w.look, addr, idx, after);
+                    if let Some(pos) = self.step(&a, "watch", "watch.done", after) {
                         after = pos;
                     }
                 }

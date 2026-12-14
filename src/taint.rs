@@ -107,6 +107,9 @@ struct Taint<'f> {
     f: &'f File,
     /// The workflows' inputs: what comes in from outside, and from `run`.
     params: HashMap<(String, String), T>,
+    /// What each signal has been said with, by an `emit` or a `watch`: what a
+    /// run that waits for it receives.
+    signals: HashMap<String, T>,
     /// What each workflow hands back.
     rets: HashMap<String, T>,
     changed: bool,
@@ -153,6 +156,7 @@ pub fn analyze(f: &File) -> Vec<String> {
     let mut t = Taint {
         f,
         params: HashMap::new(),
+        signals: HashMap::new(),
         rets: HashMap::new(),
         changed: false,
         report: false,
@@ -759,9 +763,44 @@ impl<'f> Taint<'f> {
                         }
                     }
                 }
+                Step::WaitSignal(w) => {
+                    self.line = w.line;
+                    let t = self.signals.get(&w.signal).cloned().unwrap_or_default();
+                    let ty = self
+                        .f
+                        .signal(&w.signal)
+                        .map(|s| Type::Optional(Box::new(s.ty.clone())));
+                    self.bind(&w.out_name, V { t, ty });
+                }
+                Step::Follow(f) => {
+                    self.line = f.line;
+                    self.steps(&f.look, ret, &mut None);
+                    self.steps(&f.steps, ret, &mut None);
+                }
+                Step::Watch(w) => {
+                    self.line = w.line;
+                    self.steps(&w.look, ret, &mut None);
+                    let mut loc = vec![];
+                    let items = self.vars.get("seen_now").cloned().unwrap_or_default();
+                    self.bind(
+                        &w.item,
+                        V {
+                            t: items.t.clone(),
+                            ty: Self::item_type(&items.ty),
+                        },
+                    );
+                    let v = self.ev(&w.value, &mut loc);
+                    self.give_signal(&w.signal, &v.t);
+                    for (l, _) in self.f.listeners(&w.signal) {
+                        if let Some(p) = l.params.first() {
+                            self.give(&l.name, &p.name, &v.t);
+                        }
+                    }
+                }
                 Step::Emit(em) => {
                     self.line = em.line;
                     let v = self.ev(&em.value, &mut vec![]);
+                    self.give_signal(&em.signal, &v.t);
                     for (l, _) in self.f.listeners(&em.signal) {
                         if let Some(p) = l.params.first() {
                             self.give(&l.name, &p.name, &v.t);
@@ -849,6 +888,18 @@ impl<'f> Taint<'f> {
                 | Step::Fail(..)
                 | Step::Post(_) => {}
             }
+        }
+    }
+
+    fn give_signal(&mut self, signal: &str, t: &T) {
+        if t.is_clean() {
+            return;
+        }
+        let slot = self.signals.entry(signal.to_string()).or_default();
+        let before = slot.clone();
+        slot.join(t);
+        if *slot != before {
+            self.changed = true;
         }
     }
 

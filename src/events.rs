@@ -1,0 +1,312 @@
+//! What keeps events from flooding a program: signals gathered into one run,
+//! a cap on the runs an hour, a condition that skips a signal before any
+//! model is asked, and what a `watch` has seen.
+//!
+//! A listener that says `gather 2m` does not begin a run for each signal. The
+//! signals are kept in the inbox (the folder `signals/` beside the journals);
+//! once the first of them has waited its window, a **batch** is made of all
+//! that are waiting, and one run is begun with the list. A batch is a file,
+//! written whole and once (`signals/batches/<run id>.json`) before the run is
+//! begun, and the run's id is made from the batch: a process that dies between
+//! the two begins the run the next time anyone looks, and a batch is never
+//! made twice for one signal. What is in no batch of a workflow and not skipped
+//! is what waits; `at most 6 per hour` counts the batches of the last hour,
+//! and what arrives over it waits for the next.
+//!
+//! Who looks: `spina serve` every few seconds, `spina tick` when asked, and
+//! `spina emit` after it has kept a signal. A signal waits at most a day to be
+//! gathered.
+
+use crate::ast::{Expr, File, Listen, Workflow};
+use crate::inbox::{FileInbox, Inbox, Signal};
+use crate::runtime::Spawn;
+use crate::Program;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// A signal that has waited longer than this is not gathered any more.
+pub const HORIZON_MS: u64 = 86_400_000;
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn hash_of(v: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    hex(&Sha256::digest(v.to_string().as_bytes())[..8])
+}
+
+fn plain(t: &str) -> String {
+    t.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// Whether a listener's `skip` condition holds for this signal. Read with
+/// the signal and the program's own values only: nothing is asked of a model,
+/// a tool or a person.
+pub fn skips(file: &File, bound: &str, cond: &Expr, src: &str, value: &Value) -> Result<bool, String> {
+    match crate::testing::eval_in(file, cond, &json!({ bound: value })) {
+        Ok(Value::Bool(b)) => Ok(b),
+        Ok(v) => Err(format!("`skip {bound} when {src}` is {v}, not true or false")),
+        Err(m) => Err(format!("`skip {bound} when {src}`: {m}")),
+    }
+}
+
+// ---------------------------------------------------------------- watch
+
+/// What the `watch` workflows have seen: for each, the key of every item and
+/// a hash of what it held. Kept between runs, and only added to.
+pub trait Seen: Send + Sync {
+    fn get(&self, name: &str) -> Result<Option<BTreeMap<String, String>>, String>;
+    fn put(&self, name: &str, items: &BTreeMap<String, String>) -> Result<(), String>;
+}
+
+impl<T: Seen + ?Sized> Seen for std::sync::Arc<T> {
+    fn get(&self, name: &str) -> Result<Option<BTreeMap<String, String>>, String> {
+        (**self).get(name)
+    }
+    fn put(&self, name: &str, items: &BTreeMap<String, String>) -> Result<(), String> {
+        (**self).put(name, items)
+    }
+}
+
+#[derive(Default)]
+pub struct MemorySeen(Mutex<BTreeMap<String, BTreeMap<String, String>>>);
+
+impl MemorySeen {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Seen for MemorySeen {
+    fn get(&self, name: &str) -> Result<Option<BTreeMap<String, String>>, String> {
+        Ok(self.0.lock().unwrap_or_else(|e| e.into_inner()).get(name).cloned())
+    }
+    fn put(&self, name: &str, items: &BTreeMap<String, String>) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.to_string(), items.clone());
+        Ok(())
+    }
+}
+
+/// In a folder (`watch/<workflow>.json`), written whole and renamed into
+/// place.
+pub struct FileSeen(pub PathBuf);
+
+impl FileSeen {
+    /// Beside a run's journal.
+    pub fn beside(journal: &str) -> FileSeen {
+        let dir = Path::new(journal)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .map(|d| d.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        FileSeen(dir.join("watch"))
+    }
+}
+
+impl Seen for FileSeen {
+    fn get(&self, name: &str) -> Result<Option<BTreeMap<String, String>>, String> {
+        let path = self.0.join(format!("{}.json", plain(name)));
+        match std::fs::read_to_string(&path) {
+            Ok(t) => serde_json::from_str(&t)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+    fn put(&self, name: &str, items: &BTreeMap<String, String>) -> Result<(), String> {
+        crate::private::create_dir_all(&self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
+        let path = self.0.join(format!("{}.json", plain(name)));
+        let tmp = self.0.join(format!(".{}.{}.tmp", plain(name), std::process::id()));
+        crate::private::write(&tmp, serde_json::to_string(items).unwrap_or_default())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+// --------------------------------------------------------------- gather
+
+/// The gathering listeners of the program: the workflow and what it says.
+pub fn gatherers(file: &File) -> Vec<(&Workflow, &Listen)> {
+    file.workflows
+        .iter()
+        .flat_map(|w| w.body.listens.iter().map(move |l| (w, l)))
+        .filter(|(_, l)| l.gather.is_some())
+        .collect()
+}
+
+fn batches_dir(runs: &Path) -> PathBuf {
+    runs.join("signals").join("batches")
+}
+
+fn skipped_dir(runs: &Path) -> PathBuf {
+    runs.join("signals").join("skipped")
+}
+
+/// The batches made for a workflow: (file, ids, made at).
+fn batches_of(runs: &Path, workflow: &str) -> Vec<(PathBuf, Value)> {
+    let Ok(dir) = std::fs::read_dir(batches_dir(runs)) else {
+        return vec![];
+    };
+    dir.flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).ok()?).ok()?;
+            (v["workflow"] == workflow).then_some((e.path(), v))
+        })
+        .collect()
+}
+
+/// Writes a file whole, and only if there is none by that name.
+fn create_once(path: &Path, text: &str) -> Result<bool, String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    crate::private::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
+    crate::private::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// What waits for each gathering listener, as it stands at `now`: the signals
+/// that are in no batch of its workflow and were not skipped. Skipped ones are
+/// marked on the way.
+fn waiting(
+    program: &Program,
+    runs: &Path,
+    w: &Workflow,
+    l: &Listen,
+    now: u64,
+) -> Result<Vec<Signal>, String> {
+    let inbox = FileInbox(runs.join("signals"));
+    let mut all = inbox.list(
+        &l.signal,
+        now.saturating_sub(HORIZON_MS),
+        now,
+        &HashSet::new(),
+    )?;
+    let batched: HashSet<String> = batches_of(runs, &w.name)
+        .iter()
+        .flat_map(|(_, b)| b["ids"].as_array().cloned().unwrap_or_default())
+        .filter_map(|i| i.as_str().map(String::from))
+        .collect();
+    all.retain(|s| !batched.contains(&s.id));
+    let mut keep = vec![];
+    for s in all {
+        let mark = skipped_dir(runs).join(format!("{}.{}", plain(&w.name), hash_of(&json!(s.id))));
+        if mark.exists() {
+            continue;
+        }
+        if let Some((bound, cond, src)) = &l.skip {
+            if skips(&program.file, bound, cond, src, &s.value)? {
+                create_once(&mark, &s.id)?;
+                continue;
+            }
+        }
+        keep.push(s);
+    }
+    Ok(keep)
+}
+
+/// One look: the batches that are due are made, and every batch whose run has
+/// not begun is begun. `begin` is given each run to begin (the server starts a
+/// thread, the command line a process); it is told of a run that may be begun
+/// already and must then begin nothing twice. Returns the ids of the runs it
+/// was asked to begin.
+pub fn tick(
+    program: &Program,
+    runs: &Path,
+    now: u64,
+    begin: &dyn Fn(&Spawn) -> Result<(), String>,
+) -> Result<Vec<String>, String> {
+    let mut asked = vec![];
+    for (w, l) in gatherers(&program.file) {
+        let window = crate::expr::duration_ms(l.gather.as_deref().unwrap_or("0s")).unwrap_or(0) as u64;
+        let pending = waiting(program, runs, w, l, now)?;
+        if let Some(first) = pending.first() {
+            let due = first.at + window <= now;
+            let made = batches_of(runs, &w.name)
+                .iter()
+                .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
+                .count() as i64;
+            let room = l.cap.is_none_or(|cap| made < cap);
+            if due && room {
+                let id = format!("gather-{}-{}", plain(&w.name), hash_of(&json!(first.id)));
+                let ids: Vec<&str> = pending.iter().map(|s| s.id.as_str()).collect();
+                let values: Vec<&Value> = pending.iter().map(|s| &s.value).collect();
+                let batch = json!({
+                    "id": id, "workflow": w.name, "role": l.role, "signal": l.signal,
+                    "ids": ids, "at": now,
+                    "inputs": {w.params[0].name.clone(): values},
+                    "origin": {"signal": l.signal, "from": "gather", "gathered": pending.len(),
+                               "first": first.at, "last": pending.last().map(|s| s.at)},
+                });
+                create_once(&batches_dir(runs).join(format!("{id}.json")), &batch.to_string())?;
+            }
+        }
+        // Every batch of the workflow whose run has not begun, begins.
+        for (path, b) in batches_of(runs, &w.name) {
+            let at = b["at"].as_u64().unwrap_or(0);
+            if at + KEEP_BATCH_MS < now {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            let id = b["id"].as_str().unwrap_or("").to_string();
+            let journal = runs.join(format!("{id}.jsonl"));
+            if id.is_empty() || std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+                continue;
+            }
+            let req = Spawn {
+                id: id.clone(),
+                workflow: w.name.clone(),
+                inputs: b["inputs"].clone(),
+                role: b["role"].as_str().unwrap_or("").to_string(),
+                origin: b["origin"].clone(),
+            };
+            begin(&req)?;
+            asked.push(id);
+        }
+    }
+    Ok(asked)
+}
+
+/// A batch is remembered for as long as a signal is kept, so that what it
+/// holds is not gathered again.
+const KEEP_BATCH_MS: u64 = crate::inbox::KEPT_MS;
+
+/// For `spina status` and the server: what each gathering listener holds
+/// back now.
+pub fn held(program: &Program, runs: &Path, now: u64) -> Vec<Value> {
+    gatherers(&program.file)
+        .into_iter()
+        .filter_map(|(w, l)| {
+            let pending = waiting(program, runs, w, l, now).ok()?;
+            let made = batches_of(runs, &w.name)
+                .iter()
+                .filter(|(_, b)| b["at"].as_u64().unwrap_or(0) + 3_600_000 > now)
+                .count();
+            Some(json!({
+                "workflow": w.name, "signal": l.signal, "waiting": pending.len(),
+                "since": pending.first().map(|s| s.at),
+                "runs_last_hour": made, "at_most_per_hour": l.cap,
+            }))
+        })
+        .collect()
+}

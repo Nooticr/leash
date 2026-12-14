@@ -176,6 +176,8 @@ pub fn serve_streaming(
             }
         }
         sweeps = sweeps.wrapping_add(1);
+        // Signals no run took are not kept for ever either.
+        crate::inbox::FileInbox(std::path::Path::new(&sweeper.runs).join("signals")).forget_old();
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
             continue;
         };
@@ -195,8 +197,12 @@ pub fn serve_streaming(
             let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
             let waiting = crate::status(&path.to_string_lossy()).is_ok_and(|s| {
                 let open = s["pending"].as_array().is_some_and(|p| !p.is_empty());
+                // A signal that came while the run was not being played (the
+                // server was down, the delivery was cut short) is taken now.
+                let signalled = s["waits_for"].as_array().is_some_and(|w| !w.is_empty())
+                    && crate::signal_ready(&path.to_string_lossy());
                 (s["state"] == "waiting"
-                    && (open || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
+                    && (open || signalled || s["wakes_at"].as_u64().is_none_or(|t| t <= now)))
                     || s["state"] == "held"
             });
             if waiting {
@@ -215,6 +221,29 @@ pub fn serve_streaming(
         let began = now();
         loop {
             std::thread::sleep(Duration::from_secs(5));
+            // Signals that are gathered: the runs whose window is over begin.
+            if !crate::events::gatherers(&clock.program.file).is_empty() {
+                let again = clock.clone();
+                let tick = crate::events::tick(
+                    &clock.program,
+                    std::path::Path::new(&clock.runs),
+                    chrono::Utc::now().timestamp_millis().max(0) as u64,
+                    &move |req| {
+                        begin(
+                            &again,
+                            &req.id,
+                            &req.workflow,
+                            req.inputs.clone(),
+                            json!({}),
+                            &req.role,
+                            req.origin.clone(),
+                        )
+                    },
+                );
+                if let Err(m) = tick {
+                    eprintln!("spina: gathering signals: {m}");
+                }
+            }
             for w in &clock.program.file.workflows {
                 for (i, s) in w.body.schedules.iter().enumerate() {
                     let key = (w.name.clone(), i);
@@ -577,27 +606,85 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
                     &json!({"error": format!("role `{by}` is not one of this program's")}),
                 );
             }
-            match crate::signal_from_outside(&server.program, signal, &b["value"], by) {
+            // The sender's own name for the event: a retry of the same
+            // webhook says the same id, in the body or as `Idempotency-Key`.
+            let id = b["id"]
+                .as_str()
+                .or_else(|| req.headers.get("idempotency-key").map(String::as_str));
+            match crate::receive_signal(
+                &server.program,
+                std::path::Path::new(&server.runs),
+                signal,
+                &b["value"],
+                by,
+                id,
+            ) {
                 Err(m) => respond(&stream, 400, &json!({"error": m})),
-                Ok(list) => {
+                Ok(received) => {
+                    // Kept before anything else is done: the runs that wait
+                    // for it are played now, and one that cannot be played yet
+                    // takes it when it is (the sweep looks too).
+                    let mut woke = vec![];
+                    for path in &received.waiting {
+                        if let Some(run) = path.file_stem().and_then(|s| s.to_str()) {
+                            spawn_run(server, run.to_string(), None);
+                            woke.push(run.to_string());
+                        }
+                    }
                     let mut begun = vec![];
-                    for req in list {
+                    for r in &received.begun {
                         if let Err(m) = begin(
                             server,
-                            &req.id,
-                            &req.workflow,
-                            req.inputs,
+                            &r.id,
+                            &r.workflow,
+                            r.inputs.clone(),
                             json!({}),
-                            &req.role,
-                            req.origin,
+                            &r.role,
+                            r.origin.clone(),
                         ) {
                             return respond(&stream, 500, &json!({"error": m, "begun": begun}));
                         }
-                        begun.push(json!({"workflow": req.workflow, "id": req.id}));
+                        begun.push(json!({"workflow": r.workflow, "id": r.id}));
                     }
-                    respond(&stream, 201, &json!({"signal": signal, "begun": begun}))
+                    respond(
+                        &stream,
+                        if received.duplicate { 200 } else { 201 },
+                        &json!({"signal": signal, "id": received.signal.id,
+                                "duplicate": received.duplicate, "begun": begun, "woke": woke,
+                                "skipped": received.skipped, "gathered": received.gathered}),
+                    )
                 }
             }
+        }
+        // What the runs are following, and what the gathering listeners hold.
+        ("GET", ["follows"]) => {
+            let mut list = vec![];
+            if let Ok(dir) = std::fs::read_dir(&server.runs) {
+                let mut paths: Vec<_> = dir.flatten().map(|e| e.path()).collect();
+                paths.sort();
+                for path in paths {
+                    if path.extension().is_none_or(|x| x != "jsonl") {
+                        continue;
+                    }
+                    let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                    if !text.contains("\"follow.started\"") {
+                        continue;
+                    }
+                    if let Ok(s) = crate::status(&path.to_string_lossy()) {
+                        for f in s["follows"].as_array().into_iter().flatten() {
+                            let mut f = f.clone();
+                            f["run"] = json!(path.file_stem().and_then(|s| s.to_str()));
+                            list.push(f);
+                        }
+                    }
+                }
+            }
+            respond(
+                &stream,
+                200,
+                &json!({"follows": list,
+                        "gathering": crate::events::held(&server.program, std::path::Path::new(&server.runs), crate::inbox::now_ms())}),
+            )
         }
         ("GET", ["runs", id]) => match readable(server, id, &req) {
             Ok(path) => match crate::status(&path) {
@@ -965,6 +1052,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
             loop {
                 // A `spawn` step begins another run on this same server.
                 let again = server.clone();
+                let told = server.clone();
                 let mut engine = Engine::live(&server.program);
                 if server.stream {
                     engine = engine.stream(crate::stream_file(&path));
@@ -984,6 +1072,14 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                             &req.role,
                             req.origin.clone(),
                         )
+                    })
+                    // What this run emits wakes the runs that wait for it.
+                    .on_signal(move |sig| {
+                        for p in crate::inbox::waiting_for(std::path::Path::new(&told.runs), sig) {
+                            if let Some(run) = p.file_stem().and_then(|s| s.to_str()) {
+                                spawn_run(&told, run.to_string(), None);
+                            }
+                        }
                     })
                     .origin(origin.clone())
                     .run(Some(&wf), &inputs, &context, &role);

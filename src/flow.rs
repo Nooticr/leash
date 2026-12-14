@@ -311,10 +311,16 @@ impl<'f> Walk<'f> {
                     inner.yields = r.bind.clone();
                     self.steps(&r.steps, &inner);
                 }
+                Step::Follow(f) => {
+                    self.steps(&f.look, at);
+                    self.steps(&f.steps, at);
+                }
+                Step::Watch(w) => self.steps(&w.look, at),
                 Step::Parallel(list, _) | Step::Seq(list) => self.steps(list, at),
                 Step::Ensure(..)
                 | Step::Say(_)
                 | Step::Wait(_)
+                | Step::WaitSignal(_)
                 | Step::Fail(..)
                 | Step::Post(_) => {}
             }
