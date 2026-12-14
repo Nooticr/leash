@@ -2238,6 +2238,16 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-signal">signal</a></td>
 </tr>
 <tr class="even">
+<td><code>skill</code></td>
+<td>declare a skill: a folder with a SKILL.md, in the format of Agent Skills</td>
+<td><a href="#ref-skill">skill</a></td>
+</tr>
+<tr class="odd">
+<td><code>skills</code></td>
+<td>an agent's setting: the skills it may load</td>
+<td><a href="#ref-skill">skill</a></td>
+</tr>
+<tr class="even">
 <td><code>spawn</code></td>
 <td>begin a separate run and go on</td>
 <td><a href="#ref-spawn">spawn</a></td>
@@ -2360,7 +2370,7 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <p><strong>Meaning.</strong> A name is letters, digits and <code>_</code>, and starts with a letter or <code>_</code>. Any alphabet works (<code>rédacteur</code>). Types, enum shapes and traits start with a capital by convention, and an <code>fn</code> must start with a small letter.</p>
 <p>These words are the language's and are never names:</p>
 <p><code>workflow</code> <code>task</code> <code>agent</code> <code>type</code> <code>enum</code> <code>fn</code> <code>rule</code> <code>tools</code> <code>api</code> <code>handlers</code> <code>signal</code> <code>policy</code> <code>team</code> <code>test</code> <code>use</code> <code>import</code> <code>public</code> <code>private</code> <code>let</code> <code>run</code> <code>call</code> <code>ask</code> <code>say</code> <code>wait</code> <code>fail</code> <code>ensure</code> <code>return</code> <code>yield</code> <code>if</code> <code>else</code> <code>match</code> <code>for</code> <code>in</code> <code>parallel</code> <code>repeat</code> <code>until</code> <code>start</code> <code>await</code> <code>spawn</code> <code>emit</code> <code>post</code> <code>expose</code> <code>access</code> <code>on</code> <code>notify</code> <code>retry</code> <code>abort</code> <code>escalate</code> <code>goal</code> <code>by</code> <code>check</code> <code>judge</code> <code>none</code> <code>true</code> <code>false</code> <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code> <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
-<p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>, <code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>limit</code>, <code>then</code>, <code>returns</code>, <code>label</code>, <code>system</code> …) and are plain names anywhere else.</p>
+<p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>, <code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>limit</code>, <code>then</code>, <code>returns</code>, <code>label</code>, <code>system</code>, <code>skill</code>, <code>skills</code>, <code>loaded</code> …) and are plain names anywhere else.</p>
 <p>Some names are given by the engine: <code>today</code> and <code>started</code> (the day and the moment the run began), <code>round</code> inside a <code>repeat</code>, <code>case</code> and <code>result</code> in an eval, <code>worked_out</code> in a task's checks, and <code>failure</code>, <code>source</code>, <code>failed_tool</code>, <code>failure_status</code>, <code>failure_reason</code> in an <code>on fail</code> message.</p>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program">SPEC §1</a></p>
 <h4 id="ref-modules-public-and-private"><a class="anchor" href="#ref-modules-public-and-private">Modules, public and private</a></h4>
@@ -3442,51 +3452,56 @@ private <span class="t-k">rule</span> polite(t: <span class="t-t">Text</span>) =
 <td>a model that cannot call tools: it is asked for its result directly</td>
 </tr>
 <tr class="odd">
+<td><code>skills:</code></td>
+<td><code>[name, ...]</code>, or <code>none</code></td>
+<td>the skills the agent may load (see <a href="#ref-skill">skill</a>); in an agent written <code>from</code> another, they add to the base's</td>
+</tr>
+<tr class="even">
 <td><code>context:</code></td>
 <td>a number</td>
 <td>tokens the model holds; a turn that cannot fit is not sent</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>max_tokens:</code>, <code>max_turns:</code></td>
 <td>a number</td>
 <td>the reply's limit; model turns in one attempt</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>url:</code></td>
 <td><code>"https://…"</code>, or a VARIABLE</td>
 <td>an endpoint other than the default</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>key:</code></td>
 <td>a VARIABLE</td>
 <td>the name of the variable that holds the key</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>timeout:</code></td>
 <td>a duration, 1s to 24h</td>
 <td>for a <code>remote</code> agent only (10m if unset)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>does:</code></td>
 <td><code>speech_to_text</code>, <code>text_to_speech</code>, <code>text_to_image</code></td>
 <td>a model that hears, speaks or draws</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>serve:</code></td>
 <td><code>"cmd … {model} … {port}"</code></td>
 <td>the command that serves a <code>local</code> model</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>voice:</code>, <code>size:</code>, <code>language:</code></td>
 <td>a text</td>
 <td>for models that speak, draw, hear</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>price { … }</code></td>
 <td><code>input</code>, <code>output</code>, optional <code>cached</code>, <code>currency</code></td>
 <td>per million tokens, for cost and money limits</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on fail { … }</code></td>
 <td>actions</td>
 <td>the agent's own failure policy (see <a href="#ref-on-fail">on fail</a>)</td>
@@ -3555,6 +3570,56 @@ private <span class="t-k">rule</span> polite(t: <span class="t-t">Text</span>) =
   <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A short reply to: {mail}"</span>
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-that-starts-from-another">SPEC §2, An agent that starts from another</a></p>
+<h4 id="ref-skill"><a class="anchor" href="#ref-skill">skill</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>skill &lt;name&gt; <span class="t-k">from</span> <span class="t-s">"&lt;folder&gt;"</span>
+
+<span class="t-k">agent</span> &lt;name&gt; {
+  skills: [&lt;skill&gt;, ...]          <span class="t-c">// or: skills: none</span>
+}</code></pre></div>
+<p><strong>Meaning.</strong> A skill is a folder in the format of Anthropic's Agent Skills: a <code>SKILL.md</code> whose YAML front matter says a <code>name</code> and a <code>description</code>, followed by instructions in Markdown, and any files beside it (references, templates, examples). An agent that has skills is told, in its system text, only each skill's name and description. It loads a skill's instructions with the engine's <code>load_skill(name)</code>, and one of the skill's other files with <code>read_skill_file(name, path)</code>, when it decides the skill fits: a prompt stays small however many skills an agent carries. Both work with native tool calls and with <code>tool_calls: json</code>.</p>
+<ul>
+<li>The folder is written from the folder of the file that declares it, and is inside the program's directory. Every file of it is part of the program: it is read once, with the program, and the plan's fingerprint covers each one, so changing, adding or removing a file is another plan. The version kept beside a run holds the folder too.</li>
+<li>Refused at compile time: a missing folder, a folder outside the program or holding a link, no <code>SKILL.md</code>, a front matter that is missing, not closed, or without a <code>name</code> or a <code>description</code>, a <code>name</code> the format refuses (lowercase letters, digits and hyphens, at most 64, not holding <code>claude</code> or <code>anthropic</code>), a <code>description</code> over 1024 characters, an XML tag in either, a skill declared or listed twice, a name in <code>skills:</code> that no <code>skill</code> declares, an agent with skills that says <code>tools: none</code>.</li>
+<li><code>agent b from a</code> has <code>a</code>'s skills, then its own; <code>skills: none</code> leaves them behind.</li>
+<li><code>path</code> is from the skill's folder, with <code>/</code>. An absolute path, a <code>..</code>, a file the skill does not have, a file that is not text and one over 64 KiB are refused, and the agent is told what the skill does have.</li>
+<li>Each call is on the journal (<code>tool.called</code>, <code>tool.returned</code>, marked <code>by: skill</code>) with the skill, the file and its hash. A run played again after a crash reads no file: it is answered from the journal and the program. <code>leash audit</code> checks each hash against the program's skill.</li>
+<li><strong>A file of a skill is never run</strong>, whatever it is: a script is text the agent may read. To let an agent run a script of a skill, declare it as a tool of the program (a <code>tools</code> set with <code>allow:</code>), with its gates, limits and approvals.</li>
+<li>In a test, <code>task t calls load_skill(name: "refund-policy") returns ...</code> plays the call for real; <code>expect loaded &lt;skill&gt;</code> and <code>expect read &lt;skill&gt; "&lt;path&gt;"</code> check it. <code>leash explain</code> lists the skills and shows what the agent is sent.</li>
+</ul>
+<p><strong>Example.</strong> Two skills in <code>skills/</code>, the first with a reference file (<code>skills/refunds/SKILL.md</code>, <code>skills/refunds/references/windows.md</code>, <code>skills/shipping/SKILL.md</code>):</p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+skill refunds  <span class="t-k">from</span> <span class="t-s">"skills/refunds"</span>
+skill shipping <span class="t-k">from</span> <span class="t-s">"skills/shipping"</span>
+
+<span class="t-k">agent</span> care {
+  <span class="t-k">provider</span>: local
+  model:    hub::text::qwen_3b
+  skills:   [refunds, shipping]
+}
+
+<span class="t-k">agent</span> careful <span class="t-k">from</span> care { max_turns: <span class="t-n">6</span> }    <span class="t-c">// has both skills too</span>
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(message: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: care
+  <span class="t-k">task</span> <span class="t-k">answer</span> -&gt; reply: <span class="t-t">Text</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"Answer this customer message: {message}"</span>
+    <span class="t-k">ensure</span> reply.words &gt;= <span class="t-n">3</span> <span class="t-k">else</span> <span class="t-s">"a sentence, not a word"</span>
+  }
+  <span class="t-k">return</span> reply
+}
+
+<span class="t-k">test</span> <span class="t-s">"it loads the refund skill and a file of it"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>(message: <span class="t-s">"May I send my shoes back?"</span>) <span class="t-k">as</span> owner
+  <span class="t-k">task</span> <span class="t-k">answer</span>
+    calls load_skill(name: <span class="t-s">"refund-policy"</span>)
+    calls read_skill_file(name: <span class="t-s">"refund-policy"</span>, path: <span class="t-s">"references/windows.md"</span>)
+    <span class="t-k">returns</span> <span class="t-s">"Shoes can go back within 30 days."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> loaded refunds
+  <span class="t-k">expect</span> read refunds <span class="t-s">"references/windows.md"</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#skills-instructions-an-agent-loads-when-it-needs-them">SPEC §2, Skills</a>, <a href="https://github.com/nooticr/leash/tree/main/examples/skills/"><code>examples/skills</code></a></p>
 <h4 id="ref-models-by-name"><a class="anchor" href="#ref-models-by-name">Models by name</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">let</span> &lt;name&gt; = <span class="t-k">await</span> hub::&lt;kind&gt;::&lt;catalogue name&gt;
 <span class="t-k">let</span> &lt;name&gt; = <span class="t-k">await</span> hub::&lt;kind&gt;(<span class="t-s">"&lt;owner&gt;/&lt;repo&gt;"</span>, <span class="t-s">"&lt;file part&gt;"</span>[, <span class="t-s">"&lt;second file&gt;"</span>])
@@ -5615,6 +5680,14 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
 <td><code>expect begun &lt;workflow&gt;</code></td>
 <td>a <code>spawn</code> or a signal began that workflow</td>
 </tr>
+<tr class="odd">
+<td><code>expect loaded &lt;skill&gt;</code></td>
+<td>the run loaded that skill (<code>load_skill</code>)</td>
+</tr>
+<tr class="even">
+<td><code>expect read &lt;skill&gt; "&lt;path&gt;"</code></td>
+<td>the run read that file of the skill (<code>read_skill_file</code>)</td>
+</tr>
 </tbody>
 </table></div>
 <p><strong>Example.</strong></p>
@@ -6391,6 +6464,8 @@ What to notice:
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
 | `signal` | something that can happen, with a type | [signal](#signal) |
+| `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
+| `skills` | an agent's setting: the skills it may load | [skill](#skill) |
 | `spawn` | begin a separate run and go on | [spawn](#spawn) |
 | `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
 | `task` | work done by an agent | [task](#task) |
@@ -6509,7 +6584,7 @@ These words are the language's and are never names:
 
 Other words mean something in one place only (`to`, `note`, `notes`,
 `queue`, `add`, `defer`, `close`, `ready`, `anyway`, `limit`, `then`,
-`returns`, `label`, `system` …) and are plain names anywhere else.
+`returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
 
 Some names are given by the engine: `today` and `started` (the day and the
 moment the run began), `round` inside a `repeat`, `case` and `result` in an
@@ -7569,6 +7644,7 @@ main(name: Text = "Ana") {
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
 | `tools:` | `none` | a model that cannot call tools: it is asked for its result directly |
+| `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a turn that cannot fit is not sent |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
@@ -7682,6 +7758,97 @@ main(mail: Text = "Where is my parcel?") {
 ```
 
 [SPEC §2, An agent that starts from another](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-that-starts-from-another)
+
+### skill
+
+```leash
+skill <name> from "<folder>"
+
+agent <name> {
+  skills: [<skill>, ...]          // or: skills: none
+}
+```
+
+**Meaning.** A skill is a folder in the format of Anthropic's Agent Skills:
+a `SKILL.md` whose YAML front matter says a `name` and a `description`,
+followed by instructions in Markdown, and any files beside it (references,
+templates, examples). An agent that has skills is told, in its system
+text, only each skill's name and description. It loads a skill's
+instructions with the engine's `load_skill(name)`, and one of the skill's
+other files with `read_skill_file(name, path)`, when it decides the skill
+fits: a prompt stays small however many skills an agent carries. Both work
+with native tool calls and with `tool_calls: json`.
+
+- The folder is written from the folder of the file that declares it, and is
+  inside the program's directory. Every file of it is part of the program:
+  it is read once, with the program, and the plan's fingerprint covers each
+  one, so changing, adding or removing a file is another plan. The version
+  kept beside a run holds the folder too.
+- Refused at compile time: a missing folder, a folder outside the program or
+  holding a link, no `SKILL.md`, a front matter that is missing, not closed,
+  or without a `name` or a `description`, a `name` the format refuses
+  (lowercase letters, digits and hyphens, at most 64, not holding `claude`
+  or `anthropic`), a `description` over 1024 characters, an XML tag in
+  either, a skill declared or listed twice, a name in `skills:` that no
+  `skill` declares, an agent with skills that says `tools: none`.
+- `agent b from a` has `a`'s skills, then its own; `skills: none` leaves them
+  behind.
+- `path` is from the skill's folder, with `/`. An absolute path, a `..`, a
+  file the skill does not have, a file that is not text and one over 64 KiB
+  are refused, and the agent is told what the skill does have.
+- Each call is on the journal (`tool.called`, `tool.returned`, marked
+  `by: skill`) with the skill, the file and its hash. A run played again after
+  a crash reads no file: it is answered from the journal and the program.
+  `leash audit` checks each hash against the program's skill.
+- **A file of a skill is never run**, whatever it is: a script is text the
+  agent may read. To let an agent run a script of a skill, declare it as a
+  tool of the program (a `tools` set with `allow:`), with its gates, limits
+  and approvals.
+- In a test, `task t calls load_skill(name: "refund-policy") returns ...`
+  plays the call for real; `expect loaded <skill>` and `expect read <skill>
+  "<path>"` check it. `leash explain` lists the skills and shows what the
+  agent is sent.
+
+**Example.** Two skills in `skills/`, the first with a reference file
+(`skills/refunds/SKILL.md`, `skills/refunds/references/windows.md`,
+`skills/shipping/SKILL.md`):
+
+```leash
+use roles { owner }
+
+skill refunds  from "skills/refunds"
+skill shipping from "skills/shipping"
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_3b
+  skills:   [refunds, shipping]
+}
+
+agent careful from care { max_turns: 6 }    // has both skills too
+
+workflow main(message: Text) -> Text {
+  agent: care
+  task answer -> reply: Text {
+    goal: "Answer this customer message: {message}"
+    ensure reply.words >= 3 else "a sentence, not a word"
+  }
+  return reply
+}
+
+test "it loads the refund skill and a file of it" {
+  run main(message: "May I send my shoes back?") as owner
+  task answer
+    calls load_skill(name: "refund-policy")
+    calls read_skill_file(name: "refund-policy", path: "references/windows.md")
+    returns "Shoes can go back within 30 days."
+  expect done
+  expect loaded refunds
+  expect read refunds "references/windows.md"
+}
+```
+
+[SPEC §2, Skills](https://github.com/nooticr/leash/blob/main/SPEC.md#skills-instructions-an-agent-loads-when-it-needs-them), [`examples/skills`](https://github.com/nooticr/leash/tree/main/examples/skills/)
 
 ### Models by name
 
@@ -10406,6 +10573,8 @@ never asked for.
 | `expect event <name> [in <step>]` | the journal holds this event |
 | `expect called <handler>` | a handler was called |
 | `expect begun <workflow>` | a `spawn` or a signal began that workflow |
+| `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
+| `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 
 **Example.**
 

@@ -160,6 +160,8 @@ What to notice:
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
 | `signal` | something that can happen, with a type | [signal](#signal) |
+| `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
+| `skills` | an agent's setting: the skills it may load | [skill](#skill) |
 | `spawn` | begin a separate run and go on | [spawn](#spawn) |
 | `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
 | `task` | work done by an agent | [task](#task) |
@@ -278,7 +280,7 @@ These words are the language's and are never names:
 
 Other words mean something in one place only (`to`, `note`, `notes`,
 `queue`, `add`, `defer`, `close`, `ready`, `anyway`, `limit`, `then`,
-`returns`, `label`, `system` …) and are plain names anywhere else.
+`returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
 
 Some names are given by the engine: `today` and `started` (the day and the
 moment the run began), `round` inside a `repeat`, `case` and `result` in an
@@ -1338,6 +1340,7 @@ main(name: Text = "Ana") {
 | `thinking:` | `off`, `low`, `medium`, `high`, `xhigh`, `max` | how much the model thinks; unset keeps its default |
 | `tool_calls:` | `native`, `json` | `json` for servers with no tool calls of their own |
 | `tools:` | `none` | a model that cannot call tools: it is asked for its result directly |
+| `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a turn that cannot fit is not sent |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
@@ -1451,6 +1454,97 @@ main(mail: Text = "Where is my parcel?") {
 ```
 
 [SPEC §2, An agent that starts from another](https://github.com/nooticr/leash/blob/main/SPEC.md#an-agent-that-starts-from-another)
+
+### skill
+
+```leash
+skill <name> from "<folder>"
+
+agent <name> {
+  skills: [<skill>, ...]          // or: skills: none
+}
+```
+
+**Meaning.** A skill is a folder in the format of Anthropic's Agent Skills:
+a `SKILL.md` whose YAML front matter says a `name` and a `description`,
+followed by instructions in Markdown, and any files beside it (references,
+templates, examples). An agent that has skills is told, in its system
+text, only each skill's name and description. It loads a skill's
+instructions with the engine's `load_skill(name)`, and one of the skill's
+other files with `read_skill_file(name, path)`, when it decides the skill
+fits: a prompt stays small however many skills an agent carries. Both work
+with native tool calls and with `tool_calls: json`.
+
+- The folder is written from the folder of the file that declares it, and is
+  inside the program's directory. Every file of it is part of the program:
+  it is read once, with the program, and the plan's fingerprint covers each
+  one, so changing, adding or removing a file is another plan. The version
+  kept beside a run holds the folder too.
+- Refused at compile time: a missing folder, a folder outside the program or
+  holding a link, no `SKILL.md`, a front matter that is missing, not closed,
+  or without a `name` or a `description`, a `name` the format refuses
+  (lowercase letters, digits and hyphens, at most 64, not holding `claude`
+  or `anthropic`), a `description` over 1024 characters, an XML tag in
+  either, a skill declared or listed twice, a name in `skills:` that no
+  `skill` declares, an agent with skills that says `tools: none`.
+- `agent b from a` has `a`'s skills, then its own; `skills: none` leaves them
+  behind.
+- `path` is from the skill's folder, with `/`. An absolute path, a `..`, a
+  file the skill does not have, a file that is not text and one over 64 KiB
+  are refused, and the agent is told what the skill does have.
+- Each call is on the journal (`tool.called`, `tool.returned`, marked
+  `by: skill`) with the skill, the file and its hash. A run played again after
+  a crash reads no file: it is answered from the journal and the program.
+  `leash audit` checks each hash against the program's skill.
+- **A file of a skill is never run**, whatever it is: a script is text the
+  agent may read. To let an agent run a script of a skill, declare it as a
+  tool of the program (a `tools` set with `allow:`), with its gates, limits
+  and approvals.
+- In a test, `task t calls load_skill(name: "refund-policy") returns ...`
+  plays the call for real; `expect loaded <skill>` and `expect read <skill>
+  "<path>"` check it. `leash explain` lists the skills and shows what the
+  agent is sent.
+
+**Example.** Two skills in `skills/`, the first with a reference file
+(`skills/refunds/SKILL.md`, `skills/refunds/references/windows.md`,
+`skills/shipping/SKILL.md`):
+
+```leash
+use roles { owner }
+
+skill refunds  from "skills/refunds"
+skill shipping from "skills/shipping"
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_3b
+  skills:   [refunds, shipping]
+}
+
+agent careful from care { max_turns: 6 }    // has both skills too
+
+workflow main(message: Text) -> Text {
+  agent: care
+  task answer -> reply: Text {
+    goal: "Answer this customer message: {message}"
+    ensure reply.words >= 3 else "a sentence, not a word"
+  }
+  return reply
+}
+
+test "it loads the refund skill and a file of it" {
+  run main(message: "May I send my shoes back?") as owner
+  task answer
+    calls load_skill(name: "refund-policy")
+    calls read_skill_file(name: "refund-policy", path: "references/windows.md")
+    returns "Shoes can go back within 30 days."
+  expect done
+  expect loaded refunds
+  expect read refunds "references/windows.md"
+}
+```
+
+[SPEC §2, Skills](https://github.com/nooticr/leash/blob/main/SPEC.md#skills-instructions-an-agent-loads-when-it-needs-them), [`examples/skills`](https://github.com/nooticr/leash/tree/main/examples/skills/)
 
 ### Models by name
 
@@ -4175,6 +4269,8 @@ never asked for.
 | `expect event <name> [in <step>]` | the journal holds this event |
 | `expect called <handler>` | a handler was called |
 | `expect begun <workflow>` | a `spawn` or a signal began that workflow |
+| `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
+| `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 
 **Example.**
 
