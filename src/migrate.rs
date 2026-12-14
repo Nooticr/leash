@@ -216,6 +216,10 @@ fn declarations(file: &File) -> u32 {
         }
     }
     for sig in &file.signals {
+        // The engine's own (`version_deployed`) is not the program's.
+        if sig.line == 0 && sig.name == crate::deploy::SIGNAL {
+            continue;
+        }
         all.push_str(&format!("signal {} {}\n", sig.name, spelled(&sig.ty, file)));
     }
     if let Some(team) = &file.team {
@@ -233,6 +237,10 @@ fn declarations(file: &File) -> u32 {
         }
     }
     for rule in &file.policy {
+        // How a move is decided is not what a run does.
+        if matches!(rule, Policy::Migrate(..)) {
+            continue;
+        }
         all.push_str(&format!("policy {rule:?}\n"));
     }
     for h in &file.policy_gates {
@@ -273,6 +281,9 @@ fn declarations(file: &File) -> u32 {
     context.sort();
     all.push_str(&format!("roles {roles:?} context {context:?}\n"));
     for t in &file.types {
+        if t.line == 0 && t.name == crate::deploy::TYPE {
+            continue;
+        }
         all.push_str(&format!(
             "type {}\n",
             spelled(&Type::Named(t.name.clone()), file)
@@ -716,33 +727,53 @@ pub fn migrate(program: &Program, journal: &str) -> Result<String, Vec<String>> 
     migrate_by(program, journal, "", false)
 }
 
-/// Carries the run to `program`, if the compiler can show that it can go on
-/// there. `by` is who asks: with a name, the workflow's access rules say
-/// whether they may (whoever began the run, runs the workflow or decides in
-/// it). With `dry`, nothing is written: the answer says what would happen.
-pub fn migrate_by(
+/// What the compiler compared to show that a run can go on in a new program.
+#[derive(Debug, Clone, Default)]
+pub struct Proof {
+    pub from: String,
+    pub to: String,
+    pub workflow: String,
+    /// Steps already played that are the same in both (tasks and questions).
+    pub played: usize,
+    /// Everything that was compared, each as `path (address) what-it-was`:
+    /// steps played, branches taken, loops begun, checks passed, settings.
+    pub compared: Vec<String>,
+    /// Where the run waits, as `path (address)`.
+    pub waiting: Vec<String>,
+}
+
+impl Proof {
+    /// As it is written on the run's `run.migrated` line.
+    pub fn json(&self) -> Value {
+        let cap = 40;
+        json!({
+            "played": self.played,
+            "compared": self.compared.iter().take(cap).collect::<Vec<_>>(),
+            "compared_total": self.compared.len(),
+            "waiting": self.waiting,
+        })
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "{} step(s) already played are kept as they are, and everything it waits for is in the new program",
+            self.played
+        )
+    }
+}
+
+/// Whether the run in `j` can go on in `program`, and what was compared to
+/// show it. Nothing is written. `by`, when given, is held to the workflow's
+/// rule for stopping a run.
+pub fn prove(
     program: &Program,
+    j: &Journal,
     journal: &str,
     by: &str,
-    dry: bool,
-) -> Result<String, Vec<String>> {
-    let mut j = Journal::existing_for_writing(journal).map_err(|e| vec![e])?;
+) -> Result<Proof, Vec<String>> {
     let old = j.plan_now();
     if j.events.is_empty() {
         return Err(vec![format!("{journal}: no run in this journal")]);
-    }
-    if old == program.plan {
-        return Ok("this run is already on this version of the program".into());
-    }
-    if j.ended().is_some() {
-        return Err(vec![
-            "this run has ended: there is nothing to carry over".into()
-        ]);
-    }
-    if let Some(who) = crate::journal::playing(journal) {
-        return Err(vec![format!(
-            "this run is being played by another process ({who}): carry it over when it waits"
-        )]);
     }
     let name = j.events[0]["data"]["workflow"]
         .as_str()
@@ -786,9 +817,17 @@ pub fn migrate_by(
     let behind = on
         .as_ref()
         .and_then(|p| p.file.workflow(&name).map(|w| points_of(p, w)));
-    check_waiting(&j, program, &ahead, behind.as_ref(), &mut problems);
+    check_waiting(j, program, &ahead, behind.as_ref(), &mut problems);
     problems.dedup();
-    let mut kept = 0;
+    let mut proof = Proof {
+        from: old,
+        to: program.plan.clone(),
+        workflow: name,
+        ..Proof::default()
+    };
+    for (addr, path, _) in waiting(j) {
+        proof.waiting.push(format!("{path} ({addr})"));
+    }
     for ev in &j.events {
         let addr = ev["addr"].as_str().unwrap_or("");
         let path = ev["path"].as_str().unwrap_or("");
@@ -843,18 +882,105 @@ pub fn migrate_by(
         match problem {
             Some(p) if !problems.contains(&p) => problems.push(p),
             Some(_) => {}
-            None if matches!(kind, "task.done" | "ask.done") => kept += 1,
-            None => {}
+            None => {
+                if matches!(kind, "task.done" | "ask.done") {
+                    proof.played += 1;
+                }
+                let line = if path.is_empty() {
+                    format!("{place} {what}")
+                } else {
+                    format!("{path} ({addr}) {what}")
+                };
+                if !proof.compared.contains(&line) {
+                    proof.compared.push(line);
+                }
+            }
         }
     }
     if !problems.is_empty() {
         return Err(problems);
     }
-    if dry {
-        return Ok(format!(
-            "it can be carried over: {kept} step(s) already played are kept as they are, and everything it waits for is in the new program"
+    Ok(proof)
+}
+
+/// Carries the run to `program`, if the compiler can show that it can go on
+/// there. `by` is who asks: with a name, the workflow's access rules say
+/// whether they may (whoever began the run, runs the workflow or decides in
+/// it). With `dry`, nothing is written: the answer says what would happen.
+pub fn migrate_by(
+    program: &Program,
+    journal: &str,
+    by: &str,
+    dry: bool,
+) -> Result<String, Vec<String>> {
+    migrate_as(program, journal, by, dry, None).map(|p| p.0)
+}
+
+/// As `migrate_by`, and the proof too. `note` is added to the `run.migrated`
+/// line (what moved the run: the policy that said so).
+///
+/// The move is made under the mark that says a process plays the run, so
+/// nobody plays it while the proof is made and the line is written; the new
+/// version is kept beside the journal before the line is, so a run is never
+/// on a version that is not kept. The line is the commit: written whole, the
+/// run is on the new version; cut by a crash, it is cut off when the run is
+/// next played and the run is on the one it was on, whole.
+pub fn migrate_as(
+    program: &Program,
+    journal: &str,
+    by: &str,
+    dry: bool,
+    note: Option<Value>,
+) -> Result<(String, Proof), Vec<String>> {
+    // Taken for the proof and the line; not for a dry run, which only reads.
+    let mut j = if dry {
+        Journal::existing_for_writing(journal).map_err(|e| vec![e])?
+    } else {
+        if !std::path::Path::new(journal).is_file() {
+            return Err(vec![format!("{journal}: no such run")]);
+        }
+        Journal::play_signed(Some(journal), "", false, None).map_err(|e| {
+            vec![if e.contains("being played") {
+                "this run is being played by another process: carry it over when it waits".to_string()
+            } else {
+                e
+            }]
+        })?
+    };
+    let old = j.plan_now();
+    if j.events.is_empty() {
+        return Err(vec![format!("{journal}: no run in this journal")]);
+    }
+    j.plan = old.clone();
+    if old == program.plan {
+        return Ok((
+            "this run is already on this version of the program".into(),
+            Proof::default(),
         ));
     }
+    if j.ended().is_some() {
+        return Err(vec![
+            "this run has ended: there is nothing to carry over".into()
+        ]);
+    }
+    if dry {
+        if let Some(who) = crate::journal::playing(journal) {
+            return Err(vec![format!(
+                "this run is being played by another process ({who}): carry it over when it waits"
+            )]);
+        }
+    }
+    let proof = prove(program, &j, journal, by)?;
+    if dry {
+        return Ok((
+            format!("it can be carried over: {}", proof.summary()),
+            proof,
+        ));
+    }
+    // Kept before the line is written: a crash between the two leaves a
+    // version no run is on, which pruning removes.
+    crate::versions::keep(program, journal)
+        .map_err(|e| vec![format!("the new version could not be kept: {e}")])?;
     // Numbered, so going to a version the run has been on before is a new
     // move and not one already made.
     let moves = j
@@ -863,15 +989,23 @@ pub fn migrate_by(
         .filter(|e| e["kind"] == "run.migrated")
         .count() as u32;
     j.plan = program.plan.clone();
-    j.emit(
-        "1",
-        &name,
-        "run.migrated",
-        moves,
-        json!({"from": old, "to": program.plan, "by": by,
-            "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)}),
-    );
-    Ok(format!(
-        "carried over: {kept} step(s) already played are kept as they are; the rest will be played as the program now says"
+    let mut data = json!({"from": old, "to": program.plan, "by": by,
+        "at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0),
+        "proof": proof.json()});
+    if let Some(Value::Object(extra)) = note {
+        for (k, v) in extra {
+            data[k] = v;
+        }
+    }
+    j.emit("1", &proof.workflow, "run.migrated", moves, data);
+    if let Some(e) = j.broken.take() {
+        return Err(vec![format!("the move could not be written: {e}")]);
+    }
+    Ok((
+        format!(
+            "carried over: {} step(s) already played are kept as they are; the rest will be played as the program now says",
+            proof.played
+        ),
+        proof,
     ))
 }

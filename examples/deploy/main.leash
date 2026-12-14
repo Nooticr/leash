@@ -1,0 +1,43 @@
+// A refund that waits ninety days for the customer to send the parcel back,
+// and a program that can be edited while it waits.
+//
+// A run parked on `wait 90d` finishes on the version it began on. With
+// `migrate waiting runs auto` the server also moves it to the new version
+// when the compiler proves that is safe: what the run has played or decided
+// is still in the program, at the same place, written the same way, and what
+// it waits for is still there. A run that fails the proof stays where it is,
+// and the reason is said.
+//
+//   leash check examples/deploy
+//   leash versions plan examples/deploy --runs runs     before deploying: what would move, what would not
+//   leash serve examples/deploy --runs runs             moves them as it starts, and says `version_deployed`
+//   leash versions migrate examples/deploy --runs runs --dry-run yes
+//
+// Edit the text of the `ask` below or what comes after the `wait`: waiting
+// runs move. Edit the `ask` that was already answered (`approve_refund`):
+// runs past it stay, and `leash versions plan` says why.
+
+use roles { owner, support }
+
+policy {
+  // `ask` would propose the moves to the owner; `never` is how a run always
+  // finished. Nothing said is `never`.
+  migrate waiting runs auto
+}
+
+workflow refund(order: Text) -> Text {
+  access { run: [support, owner] decide: [owner] }
+
+  ask owner -> approve_refund: Approval { label: "Refund this order?"  show: order }
+  wait 90d
+  ask owner -> parcel_back: Approval { label: "Did the parcel come back?"  show: order }
+  return "refund of {order} closed"
+}
+
+// The engine says this once per deployment, in every member that hears it.
+workflow tell_the_owner(d: VersionDeployed) -> Text {
+  on signal version_deployed as owner
+  access { run: [owner] }
+  on finalize { notify owner "a new version is deployed: {d.moved} waiting run(s) moved, {d.stayed} stayed, {d.proposed} wait for you" }
+  return "{d.member} runs a new version"
+}

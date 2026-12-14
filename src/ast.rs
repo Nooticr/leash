@@ -1282,6 +1282,13 @@ pub enum Policy {
     /// `redact emails, cards after 7d`: a finished run's journal no longer
     /// holds these kinds of personal data once it is this old.
     Redact(Vec<String>, String, usize),
+    /// `migrate waiting runs auto`, `... ask`, `... never`, optionally `for
+    /// refund, intake`: what happens to the runs that wait when a new version
+    /// of the program is deployed (§11). The mode (`auto`, `ask`, `never`)
+    /// and the workflows it is for (all, when empty). Not part of what a
+    /// run is carried over on: it says how the move is decided, not what a
+    /// run does.
+    Migrate(String, Vec<String>, usize),
     /// `sign journals with JOURNAL_KEY`: every line of a run's journal is
     /// signed with the Ed25519 key in that variable. The name of the
     /// variable, never the key, is in the file.

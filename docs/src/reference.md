@@ -4223,6 +4223,7 @@ policy {
   limit depth <N | unlimited>
   tools verified only
   keep journals <duration>
+  migrate waiting runs <auto | ask | never> [for <workflow>, ...]
   keep notes <duration>
   keep carried <duration>
   redact <emails | phones | cards | ibans | ssns>, ... after <duration>
@@ -4252,6 +4253,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
+| `migrate waiting runs auto` | when a new version is deployed, every waiting run the compiler proves can go on in it is moved (`ask`: proposed to the owner, who approves with `leash versions migrate --approve yes`; `never`: left as it is, the default). `for a, b` limits the line to those workflows. Each move is a `run.migrated` line with its proof; the engine says the signal `version_deployed` (type `VersionDeployed`: `member`, `plan`, `previous`, `policy`, `moved`, `stayed`, `proposed`, `reasons`) once per deployment, to workflows that `on signal version_deployed` |
 | `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
 | `sign journals with JOURNAL_KEY` | every journal line is signed (Ed25519) with the key in that variable (64 hex characters: `openssl rand -hex 32`); a run is refused without it. Journals are always chained; `leash audit --verify` checks both |
 
@@ -6215,6 +6217,8 @@ no program, `leash run` uses the current directory.
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
+| `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: which waiting runs would move and why others would not; `--check yes` exits 1 if any would stay on an earlier version |
+| `leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes] [--run ID] [--as WHO]` | moves the waiting runs the compiler proves safe, as the policy's `migrate waiting runs` says; `--approve yes` is the owner approving |
 | `leash serve <program-or-workspace> [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]` | the HTTP server: runs, schedules, signals, exposed workflows; a workspace serves every member in one process, each at `/members/<name>/` with its own folder `<runs>/<name>/` |
 | `leash schedule <program>` | when each scheduled workflow begins next |
 | `leash team <program> [--runs DIR]` | the team's goal, figures, targets and runs |

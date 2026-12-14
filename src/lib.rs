@@ -47,6 +47,7 @@ pub mod math;
 pub mod media;
 pub mod sampling;
 pub mod members;
+pub mod deploy;
 pub mod migrate;
 pub mod names;
 pub mod net;
@@ -829,6 +830,7 @@ pub(crate) fn merge_with(
         text_sources.extend(taken);
     }
     keep::item_types(&mut merged);
+    deploy::declare(&mut merged, &sources);
     merged.roles.sort();
     merged.roles.dedup();
     merged.context.sort();

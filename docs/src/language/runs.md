@@ -477,6 +477,91 @@ can be, and writes nothing.
 A move can be made again, to another version or back; each is its own. A run
 that has ended is not moved. A run refused finishes on its own version.
 
+**Waiting runs move by themselves when it is provably safe.** The program
+says what is done with the runs that wait on an earlier version when a new
+one is deployed, in its `policy`:
+
+```
+policy {
+  migrate waiting runs auto
+  migrate waiting runs ask for refund, intake
+}
+```
+
+- **`auto`**: every waiting run the compiler proves can go on in the new
+  version is moved; the others stay on theirs. **`ask`**: the same runs are
+  proposed to the owner and nothing moves until they approve, run by run
+  (`leash versions migrate <program> --run ID`) or all at once (`--approve
+  yes`). **`never`**: nothing moves; a run finishes on its version, and only
+  `leash migrate` moves it. `for a, b` limits a line to those workflows; a
+  line that names a workflow beats one that names none, and of several of
+  one kind the most cautious holds. Nothing said is `never`: a program
+  written before this existed behaves as it did, and a run is never moved to
+  code its owner did not allow to be moved to. The line is not part of what
+  a run is carried over on (it says how a move is decided, not what a run
+  does): a program may adopt it and move its runs in the same deployment.
+- **The proof** is the one `leash migrate` makes, run by run, and nothing
+  weaker: what was played or decided is still in the program, at the same
+  place, written the same way, fed the same way, framed the same way; what
+  the run waits for is there and compatible. In addition, a run is moved by
+  itself only if it waits at a question or a `wait` (a run cut short, or
+  held, goes on from where it is, on its version) and only if its own
+  version is kept, so that what it waits for is compared with what it was.
+  A run that fails the proof stays, and the reason is the compiler's own:
+  ``step `refund` (1.2) was played, and has changed since``.
+- **When.** When `leash serve` starts, before any run is played, so a run
+  whose moment has come is played on the new version; every hour, for runs
+  that reached a place they can be moved from since; and when `leash
+  versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes]
+  [--run ID] [--as WHO]` is run. There is no hot reload: deploying is
+  starting the server on the new program.
+- **How a move is made.** Under the mark that says a process plays the run
+  (a run being played is not moved), the new version is kept beside the
+  journals, and then one line is written: `run.migrated`, with `from`, `to`,
+  `by` (`auto`, or the person), `policy` (`auto` or `approved`) and `proof`
+  (how many steps were played and compared, which, and where the run waits).
+  The line is the commit: a crash before it leaves the run on its version,
+  whole; a crash in the middle of it leaves a half line that is cut off when
+  the run is next played; a version kept and not written to is a version no
+  run is on, which pruning removes. Replay, `leash audit` and the chain of
+  hashes read a moved run as they read any other.
+- **Before deploying.** `leash versions plan <program> [--runs DIR] [--json
+  yes] [--check yes]` says, for each run not ended that is on an earlier
+  version, whether it would move and, if not, why, and what the policy would
+  do with it. Nothing is written. With `--check yes` it exits `1` if any run
+  would be left on an earlier version, for a deployment pipeline.
+- **`version_deployed`.** A deployment is the first start on a plan other
+  than the one the last start saw, or, in a folder with no record yet, than
+  a version kept there (the first start of a program in a folder is none, and
+  leaves nothing behind). It is written down in `.versions/deployments.jsonl`
+  (`deploying`, `deployed` with what was found, `delivered`), and the
+  engine says the signal `version_deployed` once for it, however often the
+  server is started or killed after: a start that finds it said does not say
+  it again, one that finds it found but not delivered delivers it again
+  under the same id, which is taken once. A program that names the signal
+  (`on signal version_deployed as owner`, `wait for signal version_deployed`)
+  has it declared, with the type
+
+  ```
+  type VersionDeployed {
+    member: Text, plan: Text, previous: Text, policy: Text,
+    moved: Int, stayed: Int, proposed: Int, reasons: [Text]
+  }
+  ```
+
+  where `moved` counts the runs this deployment moved, `stayed` those still
+  on an earlier version, `proposed` those waiting for the owner, and
+  `reasons` says (a line each, twenty at most) why a run stayed. It goes to
+  the member that deployed, to the members of the same process that hear it,
+  and, over a transport (`leash org --transport`), to the workspace: every
+  member that hears it takes it from its durable consumer, once. A workflow
+  that listens can tell the owner (`notify owner "{d.member}: {d.moved}
+  moved, {d.stayed} stayed"`). Neither the signal nor its type is part of
+  what a run is carried over on.
+- **Pruning.** A version no run is on any more goes at once after the runs
+  that were on it moved, as it does at the hourly sweep, under the same
+  rules ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs), *Pruning*).
+
 **Resuming a run.** A run belongs to what it was started with: resuming it with
 other inputs or another role is refused. A run that has ended stays ended:
 looking at it again changes nothing. What it spent is counted from its journal,

@@ -605,6 +605,20 @@ impl<'a> Checker<'a> {
                 | Policy::KeepJournals(..)
                 | Policy::KeepState(..)
                 | Policy::SignJournals(..) => {}
+                Policy::Migrate(_, only, line) => {
+                    let mut seen = HashSet::new();
+                    for w in only {
+                        if self.f.workflow(w).is_none() {
+                            let hint = near(w, self.f.workflows.iter().map(|x| x.name.as_str()));
+                            self.err(
+                                *line,
+                                format!("policy: `migrate waiting runs ... for {w}`: no workflow of that name{hint}"),
+                            );
+                        } else if !seen.insert(w.clone()) {
+                            self.err(*line, format!("policy: `migrate waiting runs` names `{w}` twice"));
+                        }
+                    }
+                }
                 // Looked at with the policy of agents (`policy_scope::check`).
                 | Policy::Counted(_)
                 | Policy::Duty(_) => {}

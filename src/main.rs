@@ -113,6 +113,15 @@ const USAGE: &str = "leash: a workflow language for agents
   leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
                                          remove the versions no run needs (--ended: those only
                                          runs that ended are on)
+  leash versions plan <program> [--runs DIR] [--json yes] [--check yes]
+                                         before deploying: which waiting runs would move to this
+                                         version and why the others would not; --check yes: exit 1
+                                         if any would be left on an earlier version
+  leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes] [--run ID] [--as WHO]
+                                         move the waiting runs the compiler proves safe, as the
+                                         policy's `migrate waiting runs auto|ask|never` says;
+                                         --approve yes: the owner approves all that can move
+                                         (--run ID: that one), whatever the policy says
   leash doctor <program> [--transport URL]  the keys and addresses this machine must hold (and how
                                          the transport's TLS and credentials will go)
   leash models                           the models a program can name: hub::text::qwen_0_5b, ...
@@ -429,6 +438,12 @@ fn real_main() -> i32 {
         Some("versions") if pos.len() == 2 => cmd_versions(&pos[1], &flags),
         Some("versions") if pos.len() == 3 && pos[1] == "prune" => {
             cmd_versions_prune(&pos[2], &flags)
+        }
+        Some("versions") if pos.len() == 3 && pos[1] == "plan" => {
+            cmd_versions_plan(&pos[2], &flags)
+        }
+        Some("versions") if pos.len() == 3 && pos[1] == "migrate" => {
+            cmd_versions_migrate(&pos[2], &flags)
         }
         Some("history") if pos.len() == 2 => cmd_history(&pos[1]),
         Some("trace") if pos.len() == 2 => cmd_trace(&pos[1], &flags),
@@ -1210,6 +1225,135 @@ fn cmd_versions(path: &str, flags: &HashMap<String, String>) -> Result<i32, Stri
         );
         for id in &r.live {
             println!("    {id}");
+        }
+    }
+    Ok(0)
+}
+
+fn flag_on(flags: &HashMap<String, String>, name: &str) -> bool {
+    flags
+        .get(name)
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
+}
+
+/// `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]`:
+/// what deploying this program would do to the runs that wait on earlier
+/// versions, before it is deployed. Writes nothing.
+fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    let verdicts = leash::deploy::survey(&program, &runs);
+    let movable = verdicts
+        .iter()
+        .filter(|v| matches!(v.state, leash::deploy::State::Movable(_)))
+        .count();
+    let stranded = verdicts.len() - movable;
+    if flag_on(flags, "json") {
+        println!(
+            "{}",
+            serde_json::json!({
+                "plan": program.plan,
+                "policy": leash::deploy::general(&program.file).word(),
+                "runs": verdicts.iter().map(|v| v.json()).collect::<Vec<_>>(),
+                "can_move": movable, "would_stay": stranded,
+            })
+        );
+        return Ok(if flag_on(flags, "check") && stranded > 0 { 1 } else { 0 });
+    }
+    println!(
+        "version {} (policy: migrate waiting runs {})",
+        &program.plan[..12],
+        leash::deploy::general(&program.file).word()
+    );
+    if verdicts.is_empty() {
+        println!("no run waits on an earlier version in {}: nothing to move", runs.display());
+        return Ok(0);
+    }
+    println!(
+        "{} run(s) not ended are on an earlier version: {movable} can move, {stranded} would stay",
+        verdicts.len()
+    );
+    for v in &verdicts {
+        match &v.state {
+            leash::deploy::State::Movable(p) => {
+                let what = match v.mode {
+                    leash::deploy::Mode::Auto => "moved when the server starts",
+                    leash::deploy::Mode::Ask => "proposed to the owner (`leash versions migrate --approve yes`)",
+                    leash::deploy::Mode::Never => "left as it is by the policy (`never`); the owner can still approve it",
+                };
+                println!(
+                    "  can move  {} ({}, from {}): {} step(s) compared, waiting at {}; {what}",
+                    v.run,
+                    v.workflow,
+                    &v.from[..12.min(v.from.len())],
+                    p.compared.len(),
+                    p.waiting.join(", ")
+                );
+            }
+            leash::deploy::State::Stays(why) => {
+                println!(
+                    "  stays     {} ({}, from {}):",
+                    v.run,
+                    v.workflow,
+                    &v.from[..12.min(v.from.len())]
+                );
+                for w in why {
+                    println!("              {w}");
+                }
+            }
+        }
+    }
+    if flag_on(flags, "check") && stranded > 0 {
+        eprintln!("{stranded} run(s) would finish on an earlier version");
+        return Ok(1);
+    }
+    Ok(0)
+}
+
+/// `leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve
+/// yes] [--run ID] [--as WHO]`.
+fn cmd_versions_migrate(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    let dry = flag_on(flags, "dry-run");
+    let approve = flag_on(flags, "approve");
+    let opts = leash::deploy::Options {
+        auto: true,
+        approve_all: approve,
+        only: flags.get("run").cloned(),
+        dry,
+        by: flags.get("as").cloned().unwrap_or_else(|| "owner".into()),
+        check: flags.contains_key("as"),
+        deployment: Some(program.plan.clone()),
+    };
+    let pass = leash::deploy::pass(&program, &runs, &opts);
+    for (run, p) in &pass.moved {
+        println!(
+            "{} {run}: {}",
+            if dry { "would move" } else { "moved" },
+            p.summary()
+        );
+    }
+    for v in &pass.proposed {
+        println!(
+            "can move, waits for the owner ({} policy): {} ({}): --approve yes, or --run {}",
+            v.mode.word(),
+            v.run,
+            v.workflow,
+            v.run
+        );
+    }
+    for v in &pass.stayed {
+        if let leash::deploy::State::Stays(why) = &v.state {
+            println!("stays on version {}: {} ({}): {}", &v.from[..12.min(v.from.len())], v.run, v.workflow, why.join("; "));
+        }
+    }
+    if pass.moved.is_empty() && pass.proposed.is_empty() && pass.stayed.is_empty() {
+        println!("no run waits on an earlier version: nothing to move");
+    }
+    if !dry && !pass.moved.is_empty() {
+        for p in leash::versions::prune(&runs, Some(&program.plan), false, false).removed {
+            println!("removed version {}: no run is on it any more", &p[..12]);
         }
     }
     Ok(0)

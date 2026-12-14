@@ -128,6 +128,15 @@ leash: a workflow language for agents
   leash versions prune <program> [--runs DIR] [--dry-run yes] [--ended yes]
                                          remove the versions no run needs (--ended: those only
                                          runs that ended are on)
+  leash versions plan <program> [--runs DIR] [--json yes] [--check yes]
+                                         before deploying: which waiting runs would move to this
+                                         version and why the others would not; --check yes: exit 1
+                                         if any would be left on an earlier version
+  leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes] [--run ID] [--as WHO]
+                                         move the waiting runs the compiler proves safe, as the
+                                         policy's `migrate waiting runs auto|ask|never` says;
+                                         --approve yes: the owner approves all that can move
+                                         (--run ID: that one), whatever the policy says
   leash doctor <program> [--transport URL]  the keys and addresses this machine must hold (and how
                                          the transport's TLS and credentials will go)
   leash models                           the models a program can name: hub::text::qwen_0_5b, ...
@@ -219,6 +228,8 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents and roles, the signals between them, schedules, questions to people, adjustable rules |
 | `leash migrate <program> <journal> [--as ROLE] [--dry-run yes]` | carries a parked run over to the program as it is now, when what it waits for is in it and compatible (a run otherwise finishes on the version it began on, kept beside its journal) |
 | `leash versions <program> [--runs DIR]` | the versions runs are on, how many runs each has; `leash versions prune` removes those no run needs |
+| `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: how many waiting runs would move to this version and, for each that would not, the compiler's reason; `--check yes` exits `1` if any would stay on an earlier version (for CI); writes nothing |
+| `leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes] [--run ID] [--as WHO]` | moves the waiting runs the compiler proves can go on in this version, as the policy's `migrate waiting runs auto\|ask\|never` says; `--approve yes` is the owner approving all that can move (`--run ID`: one), whatever the policy says; each move is a `run.migrated` line with its proof |
 | `leash fmt <program>` | one layout for every program |
 | `leash analyze <program>` | every error at once, then what is legal but probably not meant; `--json yes` for a tool |
 | `leash lsp` | the same, as a language server for an editor |

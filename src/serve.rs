@@ -598,9 +598,15 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             "leash: {tag}no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
         );
     }
+    // A new version: the runs that wait are looked at before any is played,
+    // and those the policy and the compiler allow move to it (§11).
+    let deployed = deploy_start(server, &tag);
     resume_unfinished(server);
     if server.remote.is_some() {
         start_remote(server);
+    }
+    if let Some(a) = deployed {
+        announce(server, a);
     }
     // Runs that go on under an earlier version of the program: said once.
     for row in crate::versions::list(
@@ -635,6 +641,30 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             }
             for p in &done.redacted {
                 eprintln!("leash: personal data taken out of {}", p.display());
+            }
+            // Runs that reached a place they can be moved from since the
+            // server began are moved too, where the policy says `auto`.
+            if sweeper
+                .program
+                .file
+                .policy
+                .iter()
+                .any(|p| matches!(p, crate::ast::Policy::Migrate(..)))
+            {
+                let opts = crate::deploy::Options {
+                    auto: true,
+                    by: "auto".into(),
+                    deployment: Some(sweeper.program.plan.clone()),
+                    ..Default::default()
+                };
+                let done = crate::deploy::pass(
+                    &sweeper.program,
+                    std::path::Path::new(&sweeper.runs),
+                    &opts,
+                );
+                for (run, p) in &done.moved {
+                    eprintln!("leash: run {run} moved to version {}: {}", &sweeper.program.plan[..12], p.summary());
+                }
             }
             // The versions no journal is on any more go with the journals.
             let gone = crate::versions::prune(
@@ -1943,6 +1973,87 @@ fn deliver(
         out.push(json!({"member": name, "workflow": w, "gathered": true}));
     }
     Ok(out)
+}
+
+/// The server starts on this version: waiting runs on earlier ones move as
+/// the policy says (`migrate waiting runs`), what was found is said, and the
+/// versions no run is on any more are removed. Answers the signal to say
+/// when this is a deployment not announced yet.
+fn deploy_start(server: &Arc<Server>, tag: &str) -> Option<crate::deploy::Announce> {
+    let runs = std::path::Path::new(&server.runs);
+    let opts = crate::deploy::Options {
+        auto: true,
+        by: "auto".into(),
+        ..Default::default()
+    };
+    match crate::deploy::deploy(&server.program, runs, &server.me, &opts) {
+        Err(m) => {
+            eprintln!("leash: {tag}deployment: {m}");
+            None
+        }
+        Ok(out) => {
+            for line in crate::deploy::summary(&server.program, &out) {
+                println!("leash: {tag}{line}");
+            }
+            if !out.pass.moved.is_empty() {
+                for plan in crate::versions::prune(runs, Some(&server.program.plan), false, false).removed {
+                    println!(
+                        "leash: {tag}no run is on version {} any more: removed",
+                        &plan[..12.min(plan.len())]
+                    );
+                }
+            }
+            out.announce
+        }
+    }
+}
+
+/// Says `version_deployed`: to this member, to the members of its process
+/// that hear it, and, over a transport, to the workspace. Tried again until
+/// it is handed over; the same id each time, so it is taken once.
+fn announce(server: &Arc<Server>, a: crate::deploy::Announce) {
+    let server = server.clone();
+    std::thread::spawn(move || loop {
+        match say_deployed(&server, &a) {
+            Ok(()) => {
+                let _ = crate::deploy::delivered(std::path::Path::new(&server.runs), &a.plan);
+                return;
+            }
+            Err(m) => {
+                eprintln!("leash: version deployed: {m}; it is tried again");
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        }
+    });
+}
+
+fn say_deployed(server: &Arc<Server>, a: &crate::deploy::Announce) -> Result<(), String> {
+    let member = a.value["member"].as_str().unwrap_or("server").to_string();
+    let signal = crate::deploy::SIGNAL;
+    if server.program.file.signal(signal).is_some() {
+        deliver(server, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at)?;
+    }
+    if let Some(r) = &server.remote {
+        let env = transport::Envelope {
+            id: a.id.clone(),
+            signal: signal.to_string(),
+            value: a.value.clone(),
+            at: a.at,
+            member,
+            run: "deploy".into(),
+            step: "deploy".into(),
+        };
+        r.transport
+            .publish(&transport::subject_of(&r.workspace, signal), &a.id, &env.to_bytes())?;
+    } else if let Some(peers) = server.peers.get() {
+        for (name, other) in peers {
+            if *name == server.me || !other.hears.contains(signal) {
+                continue;
+            }
+            deliver(other, &member, signal, &a.value, &a.id, "deploy", "deploy", a.at)?;
+        }
+    }
+    Ok(())
 }
 
 /// What a member that talks over a transport does besides what a member

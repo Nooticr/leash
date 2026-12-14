@@ -1570,6 +1570,30 @@ impl<'s> Parser<'s> {
                                 ))
                             }
                         }
+                    } else if self.is_kw("migrate")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "waiting")
+                    {
+                        // `migrate waiting runs auto`, `... ask for refund, intake`
+                        self.bump();
+                        self.bump();
+                        let usage = format!(
+                            "line {line}: `migrate waiting runs auto`, `migrate waiting runs ask` or `migrate waiting runs never`, and `for refund, intake` to name workflows"
+                        );
+                        if !self.eat_kw("runs") {
+                            return Err(usage);
+                        }
+                        let mode = self.ident()?;
+                        if !matches!(mode.as_str(), "auto" | "ask" | "never") {
+                            return Err(usage);
+                        }
+                        let mut only = vec![];
+                        if self.eat_kw("for") {
+                            only.push(self.ident()?);
+                            while self.eat_sym(",") {
+                                only.push(self.ident()?);
+                            }
+                        }
+                        f.policy.push(Policy::Migrate(mode, only, line));
                     } else if self.is_kw("keep")
                         && matches!(self.peek_n(1), Tok::Ident(w) if w == "notes" || w == "carried")
                     {
@@ -1636,7 +1660,7 @@ impl<'s> Parser<'s> {
                         self.data_or_egress(&mut f, None)?;
                     } else {
                         return Err(format!(
-                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
+                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `migrate waiting runs auto`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
                         ));
                     }
                     self.eat_sym(",");

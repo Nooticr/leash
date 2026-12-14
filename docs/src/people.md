@@ -151,6 +151,10 @@ for` that agent (below).
   when the last journal on it does.
   `keep notes 180d` and `keep carried 30d` say the same of what workflows
   keep between runs ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *What outlives a run*).
+- **`migrate waiting runs auto`** (or `ask`, `never`; `for workflow, ...`):
+  what is done with the runs that wait on an earlier version when a new one
+  is deployed. See [§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs), *Waiting runs move by themselves when it is provably
+  safe*. Nothing said is `never`.
 - **`sign journals with JOURNAL_KEY`**: every line of every journal is signed
   with the Ed25519 key held in that variable of the machine, and a run is
   refused where the variable is not set. Journals are chained whether or not
