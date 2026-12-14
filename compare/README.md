@@ -1,5 +1,7 @@
 # Five published workflows, written again in Spina
 
+(What other agent-workflow tools do well that a production run asks for, and where Spina stands: [`PRACTICES.md`](PRACTICES.md).)
+
 The five agent workflows of Anthropic's cookbook
 ([`patterns/agents`](https://github.com/anthropics/anthropic-cookbook/tree/main/patterns/agents),
 the code behind "Building effective agents"): a chain, a parallel map, a
