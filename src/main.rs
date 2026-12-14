@@ -360,6 +360,11 @@ fn real_main() -> i32 {
                     println!("  {l}");
                 }
             }
+            // What a model is sent and where the engine may go, where the
+            // policy speaks of them.
+            for l in leash::data_policy::show(&p.file) {
+                println!("  {l}");
+            }
             0
         }),
         Some("test") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
@@ -431,10 +436,11 @@ fn real_main() -> i32 {
         }
         Some("policy") if pos.len() == 3 && pos[1] == "show" => load(&pos[2]).map(|p| {
             let lines = leash::policy_scope::show(&p.file);
-            if lines.is_empty() {
+            let data = leash::data_policy::show(&p.file);
+            if lines.is_empty() && data.is_empty() {
                 println!("the policy says nothing of agents: no `policy for` block, no agent × tool matrix to show");
             }
-            for l in lines {
+            for l in lines.into_iter().chain(data) {
                 println!("{l}");
             }
             0
@@ -1596,6 +1602,10 @@ fn cmd_doctor(path: &str) -> Result<i32, String> {
             (None, None) => "(no url: usable in tests only)".to_string(),
         };
         println!("{:<24} {at}", e.name);
+    }
+    // Where the program speaks to, and what its `egress` policy says of each.
+    for l in leash::egress::report(&program.file) {
+        println!("{l}");
     }
     Ok(if program.missing_keys().is_some() {
         1

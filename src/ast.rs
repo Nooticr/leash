@@ -1443,6 +1443,108 @@ pub struct Param {
     /// `email: Text untrusted`: what comes in is text someone outside wrote
     /// (a customer, a web page), and is held to that wherever it goes.
     pub untrusted: bool,
+    /// `email: Text pii(email)`, `token: Text secret`, `note: Text untrusted
+    /// spotlight datamark`: what else the program says of what comes in.
+    pub labels: Labels,
+}
+
+/// How untrusted text is marked in what a model reads (SPEC §3,
+/// *Spotlighting*): every word joined by a mark (`datamark`), or the text
+/// between two lines the run chose (`delimit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spot {
+    Datamark,
+    Delimit,
+}
+
+impl Spot {
+    pub fn word(self) -> &'static str {
+        match self {
+            Spot::Datamark => "datamark",
+            Spot::Delimit => "delimit",
+        }
+    }
+    pub fn of(word: &str) -> Option<Spot> {
+        match word {
+            "datamark" => Some(Spot::Datamark),
+            "delimit" => Some(Spot::Delimit),
+            _ => None,
+        }
+    }
+}
+
+/// What a program says of a value besides `untrusted`, written after its
+/// type: the kinds of personal data it holds (`pii`, `pii(email, iban)`),
+/// that it is a secret (`secret`), and how it is spotlit (`spotlight
+/// datamark`). The compiler follows them through the program as it follows
+/// `untrusted`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Labels {
+    /// The kinds of personal data, by their word in a policy (`emails`).
+    pub pii: Vec<String>,
+    pub secret: bool,
+    pub spot: Option<Spot>,
+}
+
+impl Labels {
+    pub fn is_empty(&self) -> bool {
+        self.pii.is_empty() && !self.secret && self.spot.is_none()
+    }
+    /// Whether it says the value is private: personal data or a secret.
+    pub fn private(&self) -> bool {
+        !self.pii.is_empty() || self.secret
+    }
+}
+
+/// `mask emails before model`, `deny cards to model *`, `allow ibans to tool
+/// bank.*`: one line of a program's data policy (SPEC §8, *Data in flight*),
+/// in the `policy` or in a `policy for <agent>`.
+#[derive(Debug, Clone)]
+pub struct DataLine {
+    pub verb: DataVerb,
+    /// Kinds of personal data, by their word (`emails`); `secrets` is the
+    /// values of the machine's keys.
+    pub kinds: Vec<String>,
+    pub to: DataTo,
+    /// The `policy for` it was written in.
+    pub agent: Option<String>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataVerb {
+    Mask,
+    Deny,
+    Allow,
+}
+
+/// Where data goes: to a model (every, those of one agent, or those that
+/// run on this machine), or to a tool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DataTo {
+    Model(Door),
+    Tool(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Door {
+    All,
+    Local,
+    Agent(String),
+}
+
+/// `egress allow [api.crm.example, "*.shop.example"]` or `egress deny
+/// private`: where the engine may speak to (SPEC §3, *Where the engine may
+/// go*), in the `policy` or in a `policy for <agent>`.
+#[derive(Debug, Clone, Default)]
+pub struct EgressLine {
+    /// The hosts allowed: `api.crm.example`, `*.shop.example`. Empty with
+    /// `deny_private`.
+    pub allow: Vec<String>,
+    /// `egress deny private`: no loopback, link-local or private address.
+    pub deny_private: bool,
+    pub agent: Option<String>,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -1846,6 +1948,9 @@ pub struct TypeDecl {
     /// The fields marked `untrusted` (`body: Text untrusted`): text that
     /// someone outside the program wrote, whatever put it in a value.
     pub untrusted: Vec<String>,
+    /// What else the program says of fields (`email: Text pii(email)`,
+    /// `note: Text untrusted spotlight delimit`), by field.
+    pub labels: Vec<(String, Labels)>,
     /// `enum Outcome { Sent(to: Text)  Skipped }`: the type is one of these
     /// shapes, each with what it carries. Empty for anything else.
     pub variants: Vec<Variant>,
@@ -1969,6 +2074,7 @@ impl Variant {
                 ty: ty.clone(),
                 default: None,
                 untrusted: false,
+                labels: Default::default(),
             })
             .collect()
     }
@@ -2182,6 +2288,13 @@ pub struct AgentDecl {
     pub skills_inherited: usize,
     /// `skills: none`: the skills of its base are not its own.
     pub skills_none: bool,
+    /// `quarantined`: the agent reads untrusted text and can do nothing with
+    /// it but answer in the program's own words (SPEC §3, *A quarantined
+    /// agent*). The compiler holds it to that.
+    pub quarantined: bool,
+    /// `spotlight: datamark`: how untrusted text is marked in what this
+    /// agent reads, where the text itself says nothing.
+    pub spotlight: Option<Spot>,
     pub line: usize,
 }
 
@@ -2254,6 +2367,10 @@ pub struct ApiTool {
     /// `untrusted`: what the tool answers is text someone outside the
     /// program wrote (a web page, a mailbox): data, never orders.
     pub untrusted: bool,
+    /// `pii` or `secret`, and `spotlight datamark|delimit`, in a contract:
+    /// what the tool answers holds personal data or a secret; how its answer
+    /// is marked when it is untrusted.
+    pub labels: Labels,
     /// `acts`: the tool changes something outside the program. So does any
     /// tool that is `once`, or an api tool that is not a `get`, unless it
     /// says `reads`.
@@ -2518,6 +2635,12 @@ pub struct File {
     pub autonomy_rules: Vec<AutoRule>,
     /// The `policy for <agent> { ... }` blocks: what holds for one agent.
     pub agent_policies: Vec<AgentPolicy>,
+    /// `mask`, `deny` and `allow` lines of the data policy, the program's
+    /// and each agent's.
+    pub data_lines: Vec<DataLine>,
+    /// `egress allow` and `egress deny private`, the program's and each
+    /// agent's.
+    pub egress: Vec<EgressLine>,
     /// The `gate` lines of the policy: gates every workflow is under.
     pub policy_gates: Vec<Hook>,
     /// Where each of those gates was written.
@@ -2857,6 +2980,11 @@ impl AgentDecl {
         }
         if !writes(self, "on") {
             self.on_fail = base.on_fail.clone();
+        }
+        // Quarantine is not lifted by starting from a quarantined agent.
+        self.quarantined |= base.quarantined;
+        if !writes(self, "spotlight") {
+            self.spotlight = base.spotlight;
         }
         // Skills add up: the base's, then this agent's own. `skills: none`
         // leaves the base's behind.

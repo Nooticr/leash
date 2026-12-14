@@ -893,6 +893,7 @@ impl<'a> Typer<'a> {
                     ty: put(&x.ty, &me),
                     default: x.default.clone(),
                     untrusted: x.untrusted,
+                    labels: x.labels.clone(),
                 })
                 .collect();
             let out = put(&said.out, &me);

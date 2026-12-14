@@ -227,7 +227,7 @@
     },
     "action": {
       "name": "keyword.other.leash",
-      "match": "\\b(run|call|start|spawn|ask|expose|ensure|forbid|disclose|persona|check|judge|emit|post|notify|escalate|backoff|fails|schedule|cron|every|zone|overlap|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|calls|called|as|allow|deny|quorum|starter|per|who|clock)\\b"
+      "match": "\\b(run|call|start|spawn|ask|expose|ensure|forbid|disclose|persona|check|judge|emit|post|notify|escalate|backoff|fails|schedule|cron|every|zone|overlap|on|before|after|gate|approve|approves|limit|require|log|expect|cancel|given|returns|calls|called|as|allow|deny|quorum|starter|per|who|clock|mask|egress|private|spotlight|quarantined|pii|secret|datamark|delimit)\\b"
     },
     "macro": {
       "name": "entity.name.function.macro.leash",

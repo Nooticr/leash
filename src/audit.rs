@@ -129,6 +129,21 @@ pub fn audit(file: &File, root: &Workflow, events: &[Value]) -> Audit {
             ))
         })
         .collect();
+    // A placeholder is swapped for the value it stands for before a call is
+    // made: where a run masked what its models read, none reaches a tool.
+    if events.iter().any(|e| e["kind"] == "data.masked") {
+        for ev in events.iter().filter(|e| e["kind"] == "tool.called") {
+            let left = crate::data_policy::placeholders_in(&ev["data"]["args"]);
+            if !left.is_empty() {
+                w.audit.problems.push(format!(
+                    "`{}` was called at `{}` with the placeholder {}, which stands for no value",
+                    ev["data"]["tool"].as_str().unwrap_or(""),
+                    ev["addr"].as_str().unwrap_or(""),
+                    left.join(", ")
+                ));
+            }
+        }
+    }
     for ev in events.iter().filter(|e| e["kind"] == "tool.called") {
         if let Some(why) = ev["data"]["key"].as_str().and_then(|k| shut.get(k)) {
             w.audit.problems.push(format!(

@@ -316,11 +316,7 @@ impl LiveHost {
         let key_set = key_of(&ep.key, "");
         crate::net::guard(&url, key_set.is_some())?;
         let shown = crate::net::hide(&url);
-        let agent = if crate::net::is_local(&url) {
-            &self.local
-        } else {
-            &self.http
-        };
+        let agent = self.agent_for(&url);
         let mut tries = 0;
         loop {
             tries += 1;
@@ -506,11 +502,7 @@ impl LiveHost {
     ) -> Result<ureq::Response, String> {
         crate::net::guard(url, crate::net::carries_a_key(headers))?;
         let shown = crate::net::hide(url);
-        let agent = if crate::net::is_local(url) {
-            &self.local
-        } else {
-            &self.http
-        };
+        let agent = self.agent_for(url);
         let mut req = agent.post(url).set("content-type", "application/json");
         if let Some(limit) = limit {
             req = req.timeout(limit);
@@ -808,7 +800,7 @@ impl LiveHost {
         };
         let base = base.trim_end_matches('/').to_string();
         let own = base.contains("://api.openai.com");
-        let http = self.agent_for(&base).clone();
+        let http = self.agent_for(&base);
         let root = self.file.root.clone();
         let value = match kind {
             Kind::Text => unreachable!("an agent that answers in words is asked in words"),
@@ -891,11 +883,24 @@ impl LiveHost {
     }
 
     /// This machine's own addresses are reached directly; no proxy can.
-    fn agent_for(&self, url: &str) -> &ureq::Agent {
+    fn agent_for(&self, url: &str) -> ureq::Agent {
+        // The address was looked up and checked before the call
+        // (`egress deny private`): the connection goes to that address, not
+        // to whatever the name says a moment later. (Behind a proxy it is
+        // the proxy that resolves the name; there it is only checked.)
+        if let Some(addrs) = crate::egress::pinned(url) {
+            if !crate::egress::proxied() {
+                return ureq::AgentBuilder::new()
+                    .redirects(0)
+                    .timeout(Duration::from_secs(600))
+                    .resolver(move |_: &str| Ok(addrs.clone()))
+                    .build();
+            }
+        }
         if crate::net::is_local(url) {
-            &self.local
+            self.local.clone()
         } else {
-            &self.http
+            self.http.clone()
         }
     }
 
@@ -1910,6 +1915,9 @@ impl LiveHost {
 }
 
 impl Host for LiveHost {
+    fn live(&self) -> bool {
+        true
+    }
     fn no_sleep(&mut self) {
         self.quick = true;
     }

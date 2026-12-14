@@ -63,7 +63,7 @@ const TESTS: [&str; 9] = [
 ];
 
 /// What an agent is given.
-const AGENT: [&str; 27] = [
+const AGENT: [&str; 29] = [
     "provider",
     "model",
     "does",
@@ -91,6 +91,8 @@ const AGENT: [&str; 27] = [
     "timeout",
     "price",
     "on",
+    "quarantined",
+    "spotlight",
 ];
 
 /// What a task is given.
@@ -1139,7 +1141,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             (_, "policy") => {
                 out.words(&[
                     "approve", "gate", "limit", "only", "timeout", "keep", "redact", "rule", "sign", "allow",
-                    "deny",
+                    "deny", "mask", "egress",
                 ]);
                 return out.0;
             }

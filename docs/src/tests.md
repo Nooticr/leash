@@ -173,7 +173,8 @@ judge answered"). `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
-`memory.written`, `knowledge.retrieved`.
+`memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
+`spotlight.applied`.
 
 A task whose agent has skills ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)) can be scripted to load one:
 `task answer calls load_skill(name: "refund-policy") returns "..."` plays the

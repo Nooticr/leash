@@ -1397,6 +1397,22 @@ pub fn fmt_event(ev: &Value) -> String {
         "tool.denied" if d["broken"] == true => {
             format!("{} is not connected in this run", s(&d["tool"]))
         }
+        "tool.denied" if d["reason"].is_string() => {
+            format!("{}: {} ({})", s(&d["tool"]), s(&d["why"]), s(&d["reason"]))
+        }
+        "data.masked" => format!(
+            "{} {} masked before the model of {} read them ({} different)",
+            d["n"],
+            s(&d["kind"]),
+            s(&d["agent"]),
+            d["values"]
+        ),
+        "data.denied" => format!("{}: {} not sent to its model", s(&d["agent"]), s(&d["why"])),
+        "spotlight.applied" => format!(
+            "untrusted text marked {} ({} texts)",
+            list(&d["modes"]),
+            d["texts"]
+        ),
         "tool.denied" => format!("{} is not in this task's tools", s(&d["tool"])),
         "rule.applied" => format!(
             "{} {}: {} ({}, version {}){}",

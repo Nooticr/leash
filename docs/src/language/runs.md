@@ -33,8 +33,11 @@ model turn at a time.
    read as such. `leash analyze` gives `hint[unsaid-rounds]` on a task in
    a `repeat` whose goal does not name `{rounds}`: it is told them all the
    same, and no line of the file says so.
-2. The model asks for a tool. The engine checks the allowlist (`tool.denied`)
-   and the gates (`gate.blocked`), then calls the tool itself (`tool.called`,
+2. The model asks for a tool. The engine reads the placeholders it wrote back
+   as the values they stand for ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *Data in flight*), checks the allowlist
+   (`tool.denied`), the contract, where the call goes and what it is given
+   (`egress` and `deny ... to tool`, `tool.denied`) and the gates
+   (`gate.blocked`), then calls the tool itself (`tool.called`,
    `tool.returned`) and gives the result back to the model.
 3. The model calls `submit`. The engine compares the output with its type (a
    text with nothing in it is not a result, whatever the checks say, and

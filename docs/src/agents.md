@@ -359,7 +359,9 @@ agent backed from small {               // its own `on fail`: the base's is not 
   agent, with a `provider`.
 - A `policy for` the base ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *Policy for one agent*) holds for the new agent
   too, and the new agent's own block adds to it: policy can only be added, never
-  taken off by starting from another agent.
+  taken off by starting from another agent. So does `quarantined` ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), *Marking
+  what came from outside*): an agent that starts from a quarantined one is
+  quarantined, and `spotlight:` is a setting like the others.
 
 #### House rules: what every task of an agent must respect
 

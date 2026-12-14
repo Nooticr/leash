@@ -34,14 +34,56 @@ use std::rc::Rc;
 struct T {
     whole: Option<Rc<str>>,
     fields: BTreeMap<String, T>,
+    /// For private data (the pass that follows `pii` and `secret`): which
+    /// kinds the whole holds, one bit each (`bit`).
+    kinds: u8,
+    /// How the text is spotlit, where its source said.
+    spot: Option<Spot>,
+}
+
+/// One bit for each kind of data a label names: the five kinds the
+/// detectors find, and secrets.
+fn bit(word: &str) -> u8 {
+    match crate::redact::Kind::named(word) {
+        Some(k) => 1 << crate::redact::KINDS.iter().position(|x| *x == k).unwrap_or(0),
+        None if word == "secrets" || word == "secret" => 1 << 5,
+        None => 0,
+    }
+}
+
+fn bits_of(l: &Labels) -> u8 {
+    l.pii.iter().fold(if l.secret { 1 << 5 } else { 0 }, |a, k| a | bit(k))
+}
+
+/// The words of the kinds in a set of bits.
+pub fn kind_words(bits: u8) -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = crate::redact::KINDS
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| bits & (1 << i) != 0)
+        .map(|(_, k)| k.single())
+        .collect();
+    if bits & (1 << 5) != 0 {
+        out.push("secret");
+    }
+    out
 }
 
 impl T {
     fn of(origin: impl Into<String>) -> T {
         T {
             whole: Some(Rc::from(origin.into())),
-            fields: BTreeMap::new(),
+            ..Default::default()
         }
+    }
+    fn with(mut self, kinds: u8, spot: Option<Spot>) -> T {
+        self.kinds = kinds;
+        self.spot = spot;
+        self
+    }
+    /// The kinds of private data anywhere in the value.
+    fn all_kinds(&self) -> u8 {
+        self.fields.values().fold(self.kinds, |a, f| a | f.all_kinds())
     }
     /// The first place untrusted text came in, in this value.
     fn origin(&self) -> Option<String> {
@@ -57,6 +99,10 @@ impl T {
         if self.whole.is_none() {
             self.whole = other.whole.clone();
         }
+        if self.spot.is_none() {
+            self.spot = other.spot;
+        }
+        self.kinds |= other.kinds;
         for (k, v) in &other.fields {
             self.fields.entry(k.clone()).or_default().join(v);
         }
@@ -70,6 +116,8 @@ impl T {
         let mut out = T {
             whole: self.whole.clone(),
             fields: BTreeMap::new(),
+            kinds: self.kinds,
+            spot: self.spot,
         };
         if let Some(inner) = self.fields.get(name) {
             out.join(inner);
@@ -99,6 +147,14 @@ struct Info {
     full: String,
     acts: bool,
     untrusted: bool,
+    /// The kinds of private data its answer holds, and how its answer is
+    /// spotlit.
+    kinds: u8,
+    spot: Option<Spot>,
+    /// The kinds the type of its answer holds in its fields: what is read of
+    /// the answer is read field by field, but a task that is offered the
+    /// tool is told the answer can bring them.
+    typed: u8,
     /// The program says what the tool is.
     said: bool,
 }
@@ -125,6 +181,27 @@ struct Taint<'f> {
     depth: usize,
     /// Every field name that some type marks untrusted.
     marked: HashSet<String>,
+    /// This pass follows private data (`pii`, `secret`), not untrusted text.
+    private: bool,
+    /// What each task read, for the passes that look at it afterwards.
+    facts: Vec<Fact>,
+    /// The agents whose workflows are being read, innermost last.
+    agents: Vec<Option<String>>,
+}
+
+/// What one task read and was offered: for the lint of a task that can
+/// leak, and for what the engine spotlights.
+#[derive(Clone, Debug)]
+pub struct Fact {
+    pub line: usize,
+    pub workflow: String,
+    pub task: String,
+    /// What it read that came in as the pass follows, and where from.
+    pub read: Option<String>,
+    pub kinds: u8,
+    /// The tools it is offered, by their full names.
+    pub tools: Vec<String>,
+    pub sources: Vec<crate::hardening::Source>,
 }
 
 /// Whether the program says anything of untrusted text at all.
@@ -140,6 +217,21 @@ pub fn used(f: &File) -> bool {
         // What a tool answers as knowledge, and what a conversation holds.
         || f.knowledge.iter().any(|k| k.tool.is_some())
         || !f.sessions.is_empty()
+        || f.agents.iter().any(|a| a.quarantined)
+}
+
+/// Whether the program labels anything as personal data or a secret.
+pub fn private_used(f: &File) -> bool {
+    f.workflows
+        .iter()
+        .any(|w| w.params.iter().any(|p| p.labels.private()))
+        || f.types
+            .iter()
+            .any(|t| t.labels.iter().any(|(_, l)| l.private()))
+        || f.tools
+            .iter()
+            .flat_map(|e| e.apis.iter().chain(&e.contracts))
+            .any(|c| c.labels.private())
 }
 
 /// Whether a tool changes something outside the program, by what its
@@ -153,9 +245,23 @@ pub fn acts(c: &ApiTool) -> bool {
 }
 
 pub fn analyze(f: &File) -> Vec<String> {
-    if !used(f) {
-        return vec![];
+    let mut errs = if used(f) { run(f, false).0 } else { vec![] };
+    if private_used(f) || crate::data_policy::said(f) {
+        errs.extend(leaks(f));
     }
+    errs.sort_by_key(|e| {
+        e.strip_prefix("line ")
+            .and_then(|r| r.split(':').next())
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0)
+    });
+    errs.dedup();
+    errs
+}
+
+/// The pass over the program, following untrusted text (`private` false) or
+/// private data (`private` true): what it refuses, and what each task read.
+fn run(f: &File, private: bool) -> (Vec<String>, Vec<Fact>) {
     let mut t = Taint {
         f,
         params: HashMap::new(),
@@ -172,18 +278,29 @@ pub fn analyze(f: &File) -> Vec<String> {
         marked: f
             .types
             .iter()
-            .flat_map(|d| d.untrusted.iter().cloned())
+            .flat_map(|d| {
+                d.fields
+                    .iter()
+                    .filter(|(n, _)| source_of(private, d, n).is_some())
+                    .map(|(n, _)| n.clone())
+            })
             .collect(),
+        private,
+        facts: vec![],
+        agents: vec![],
     };
     for w in &f.workflows {
         for p in &w.params {
-            if p.untrusted {
+            if let Some((kinds, spot)) = param_source(private, p) {
                 t.params.insert(
                     (w.name.clone(), p.name.clone()),
                     T::of(format!(
-                        "the input `{}` of `{}`, marked untrusted",
-                        p.name, w.name
-                    )),
+                        "the input `{}` of `{}`, marked {}",
+                        p.name,
+                        w.name,
+                        if private { "private" } else { "untrusted" }
+                    ))
+                    .with(kinds, spot),
                 );
             }
         }
@@ -196,15 +313,90 @@ pub fn analyze(f: &File) -> Vec<String> {
         }
     }
     t.report = true;
+    t.facts.clear();
     t.round();
-    let mut errs = t.errs;
-    errs.sort_by_key(|e| {
-        e.strip_prefix("line ")
-            .and_then(|r| r.split(':').next())
-            .and_then(|n| n.parse::<usize>().ok())
-            .unwrap_or(0)
-    });
-    errs.dedup();
+    (t.errs, t.facts)
+}
+
+fn approved_in(f: &File, full: &str) -> bool {
+    f.policy
+        .iter()
+        .any(|p| matches!(p, Policy::Approve(pattern, ..) if tool_matches(pattern, full)))
+}
+
+/// The bit a kind of data stands for.
+fn dbit(k: crate::data_policy::DataKind) -> u8 {
+    match k {
+        crate::data_policy::DataKind::Pii(p) => bit(p.word()),
+        crate::data_policy::DataKind::Secret => 1 << 5,
+    }
+}
+
+/// What marks a field in this pass: private data, or untrusted text. The
+/// kinds, and how it is spotlit.
+fn source_of(private: bool, d: &TypeDecl, field: &str) -> Option<(u8, Option<Spot>)> {
+    let labels = d.labels.iter().find(|(n, _)| n == field).map(|(_, l)| l);
+    if private {
+        labels.filter(|l| l.private()).map(|l| (bits_of(l), None))
+    } else {
+        d.untrusted
+            .iter()
+            .any(|n| n == field)
+            .then(|| (0, labels.and_then(|l| l.spot)))
+    }
+}
+
+fn param_source(private: bool, p: &Param) -> Option<(u8, Option<Spot>)> {
+    if private {
+        p.labels.private().then(|| (bits_of(&p.labels), None))
+    } else {
+        p.untrusted.then(|| (0, p.labels.spot))
+    }
+}
+
+/// What each task of the program read of untrusted text, by the line it is
+/// written on: the names and the fields the engine spotlights.
+pub fn sources(f: &File) -> crate::hardening::Sources {
+    let (_, facts) = run(f, false);
+    facts.into_iter().map(|x| (x.line, x.sources)).collect()
+}
+
+/// The tasks that read private data and untrusted text and are offered a
+/// tool that reaches the network, and the calls that give a tool data the
+/// policy does not let it have.
+fn leaks(f: &File) -> Vec<String> {
+    let (mut errs, private) = run(f, true);
+    let untrusted = if used(f) { run(f, false).1 } else { vec![] };
+    for p in private.iter().filter(|p| p.read.is_some()) {
+        let Some(u) = untrusted
+            .iter()
+            .find(|u| u.line == p.line && u.read.is_some())
+        else {
+            continue;
+        };
+        let loose: Vec<(&String, String)> = p
+            .tools
+            .iter()
+            .filter_map(|full| crate::hardening::reaches_network(f, full).map(|h| (full, h)))
+            .filter(|(full, _)| !approved_in(f, full))
+            .collect();
+        if loose.is_empty() {
+            continue;
+        }
+        let names = loose
+            .iter()
+            .map(|(full, host)| format!("`{full}` (it reaches {host})"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        errs.push(format!(
+            "line {}: task `{}` reads private data ({}) and untrusted text ({}), and is offered {names}. Text from outside can tell the agent to send what it read out through a tool: that takes all three. Have a person approve each call (`approve tool_call {} by <role>` in the `policy`), give the tool to a task that reads one of them, or hand the task only what it needs",
+            p.line,
+            p.task,
+            p.read.clone().unwrap_or_default(),
+            u.read.clone().unwrap_or_default(),
+            loose[0].0,
+        ));
+    }
     errs
 }
 
@@ -237,7 +429,7 @@ impl<'f> Taint<'f> {
             // since a value that was written by someone outside does not
             // become the program's by waiting a day.
             for n in &w.body.notes {
-                let t = if n.untrusted && !self.closed(&n.ty, 0) {
+                let t = if n.untrusted && !self.private && !self.closed(&n.ty, 0) {
                     T::of(format!("note `{}`, marked untrusted", n.name))
                 } else {
                     T::default()
@@ -300,25 +492,52 @@ impl<'f> Taint<'f> {
         }
     }
 
-    /// The first field, in a type or those it holds, that is marked.
-    fn marks(&self, t: &Type, depth: usize) -> Option<String> {
+    /// The first field, in a type or those it holds, that is marked, with
+    /// the kinds of private data every marked field of the type holds.
+    fn marks(&self, t: &Type, depth: usize) -> Option<(String, u8, Option<Spot>)> {
         if depth > 6 {
             return None;
         }
         match t {
             Type::List(i) | Type::Optional(i) => self.marks(i, depth + 1),
-            Type::Tuple(parts) => parts.iter().find_map(|p| self.marks(p, depth + 1)),
+            Type::Tuple(parts) => {
+                let mut found: Option<(String, u8, Option<Spot>)> = None;
+                for m in parts.iter().filter_map(|p| self.marks(p, depth + 1)) {
+                    merge_mark(&mut found, m);
+                }
+                found
+            }
             Type::Named(n) => {
                 let d = self.f.type_decl(n)?;
+                let mut found: Option<(String, u8, Option<Spot>)> = None;
                 for (name, ty) in &d.fields {
-                    if d.untrusted.contains(name) && !self.closed(ty, 0) {
-                        return Some(format!("the field `{name}` of `{n}`, marked untrusted"));
+                    if self.closed(ty, 0) {
+                        continue;
+                    }
+                    if let Some((kinds, spot)) = source_of(self.private, d, name) {
+                        merge_mark(
+                            &mut found,
+                            (
+                                format!(
+                                    "the field `{name}` of `{n}`, marked {}",
+                                    if self.private { "private" } else { "untrusted" }
+                                ),
+                                kinds,
+                                spot,
+                            ),
+                        );
                     }
                 }
-                d.fields
+                for (_, ty) in d
+                    .fields
                     .iter()
                     .chain(d.variants.iter().flat_map(|v| v.fields.iter()))
-                    .find_map(|(_, ty)| self.marks(ty, depth + 1))
+                {
+                    if let Some(m) = self.marks(ty, depth + 1) {
+                        merge_mark(&mut found, m);
+                    }
+                }
+                found
             }
             _ => None,
         }
@@ -349,8 +568,10 @@ impl<'f> Taint<'f> {
     fn whole(&self, v: &V) -> T {
         let mut t = v.t.clone();
         if t.whole.is_none() {
-            if let Some(o) = v.ty.as_ref().and_then(|ty| self.marks(ty, 0)) {
+            if let Some((o, kinds, spot)) = v.ty.as_ref().and_then(|ty| self.marks(ty, 0)) {
                 t.whole = Some(Rc::from(o));
+                t.kinds |= kinds;
+                t.spot = t.spot.or(spot);
             }
         }
         t
@@ -365,29 +586,61 @@ impl<'f> Taint<'f> {
             self.f.full_tool(name).unwrap_or_else(|| name.to_string())
         };
         match self.f.contract(&full) {
-            Some(c) => Info {
-                acts: acts(c),
-                untrusted: c.untrusted,
-                said: true,
-                full,
-            },
+            Some(c) => {
+                // What its answer holds, by what it says and by the type it
+                // answers.
+                let (untrusted, kinds, spot, typed) = if self.private {
+                    let out = c.output.as_ref().and_then(|t| self.marks(t, 0));
+                    (
+                        c.labels.private(),
+                        bits_of(&c.labels),
+                        None,
+                        out.map(|m| m.1).unwrap_or(0),
+                    )
+                } else {
+                    (c.untrusted, 0, c.labels.spot, 0)
+                };
+                Info {
+                    acts: acts(c),
+                    untrusted,
+                    kinds,
+                    spot,
+                    typed,
+                    said: true,
+                    full,
+                }
+            }
             // A tool the program has not described may do anything, and
             // answer anything.
             None => Info {
                 acts: true,
-                untrusted: true,
+                untrusted: !self.private,
+                kinds: 0,
+                spot: None,
+                typed: 0,
                 said: false,
                 full,
             },
         }
     }
 
+    /// What reading the answer of a tool is.
+    fn answer(&self, info: &Info) -> T {
+        if info.untrusted {
+            T::of(format!(
+                "the answer of `{}`, marked {}",
+                info.full,
+                if self.private { "private" } else { "untrusted" }
+            ))
+            .with(info.kinds, info.spot)
+        } else {
+            T::default()
+        }
+    }
+
     /// A person says yes to each call of the tool.
     fn approved(&self, full: &str) -> bool {
-        self.f
-            .policy
-            .iter()
-            .any(|p| matches!(p, Policy::Approve(pattern, ..) if tool_matches(pattern, full)))
+        approved_in(self.f, full)
     }
 
     // ---- expressions ----
@@ -450,16 +703,19 @@ impl<'f> Taint<'f> {
                 match &v.ty {
                     Some(ty) => {
                         if let Type::Named(n) = ty.solid() {
-                            if self
+                            let src = self
                                 .f
                                 .type_decl(n)
-                                .is_some_and(|d| d.untrusted.contains(name))
-                            {
-                                t.whole.get_or_insert_with(|| {
-                                    Rc::from(format!(
-                                        "the field `{name}` of `{n}`, marked untrusted"
-                                    ))
-                                });
+                                .and_then(|d| source_of(self.private, d, name));
+                            if let Some((kinds, spot)) = src {
+                                if t.whole.is_none() {
+                                    t.whole = Some(Rc::from(format!(
+                                        "the field `{name}` of `{n}`, marked {}",
+                                        if self.private { "private" } else { "untrusted" }
+                                    )));
+                                    t.spot = t.spot.or(spot);
+                                }
+                                t.kinds |= kinds;
                             }
                         }
                     }
@@ -467,7 +723,10 @@ impl<'f> Taint<'f> {
                     // of that name that any type marks is read as marked.
                     None if self.marked.contains(name) => {
                         t.whole.get_or_insert_with(|| {
-                            Rc::from(format!("a field `{name}`, marked untrusted"))
+                            Rc::from(format!(
+                                "a field `{name}`, marked {}",
+                                if self.private { "private" } else { "untrusted" }
+                            ))
                         });
                     }
                     None => {}
@@ -540,11 +799,7 @@ impl<'f> Taint<'f> {
                 let info = self.info(tool);
                 let ty = self.f.contract(&info.full).and_then(|c| c.output.clone());
                 V {
-                    t: if info.untrusted {
-                        T::of(format!("the answer of `{}`, marked untrusted", info.full))
-                    } else {
-                        T::default()
-                    },
+                    t: self.answer(&info),
                     ty,
                 }
             }
@@ -720,6 +975,12 @@ impl<'f> Taint<'f> {
 
     fn body(&mut self, b: &Body, ret: &mut T, yields: &mut Option<V>) {
         let mark = self.ambient.len();
+        let performer = match b.agents.first() {
+            Some(r) if !r.handed => Some(r.name.clone()),
+            Some(_) => None,
+            None => self.agents.last().cloned().flatten(),
+        };
+        self.agents.push(performer);
         let mut loc = vec![];
         for r in &b.agents {
             for a in &r.args {
@@ -736,6 +997,7 @@ impl<'f> Taint<'f> {
         }
         self.steps(&b.steps, ret, yields);
         self.ambient.truncate(mark);
+        self.agents.pop();
     }
 
     fn bind(&mut self, name: &str, v: V) {
@@ -967,6 +1229,83 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// The agent that performs a task, when the program names it.
+    fn performer(&self, t: &Task) -> Option<&'f AgentDecl> {
+        let name = match &t.by {
+            Some(r) if !r.handed => Some(r.name.clone()),
+            Some(_) => None,
+            None => self.agents.last().cloned().flatten(),
+        }?;
+        self.f.agent(&name)
+    }
+
+    /// Where the untrusted text is in a value a task is handed: the whole
+    /// of it, or the fields that carry it.
+    fn sources_of(&self, name: &str, v: &V, out: &mut Vec<crate::hardening::Source>) {
+        use crate::hardening::Source;
+        let mut add = |path: Vec<String>, spot: Option<Spot>| {
+            if !out.iter().any(|s| s.name == name && s.path == path) {
+                out.push(Source {
+                    name: name.to_string(),
+                    path,
+                    spot,
+                });
+            }
+        };
+        if v.t.whole.is_some() {
+            add(vec![], v.t.spot);
+            return;
+        }
+        fn fields(t: &T, path: Vec<String>, add: &mut dyn FnMut(Vec<String>, Option<Spot>)) {
+            for (k, f) in &t.fields {
+                let mut p = path.clone();
+                p.push(k.clone());
+                if f.whole.is_some() {
+                    add(p, f.spot);
+                } else {
+                    fields(f, p, add);
+                }
+            }
+        }
+        fields(&v.t, vec![], &mut add);
+        // The fields its type marks: a record's own words.
+        if let Some(ty) = &v.ty {
+            self.type_sources(ty, vec![], 0, &mut add);
+        }
+    }
+
+    fn type_sources(
+        &self,
+        ty: &Type,
+        path: Vec<String>,
+        depth: usize,
+        add: &mut dyn FnMut(Vec<String>, Option<Spot>),
+    ) {
+        if depth > 6 {
+            return;
+        }
+        match ty.solid() {
+            Type::List(i) => {
+                let mut p = path;
+                p.push("*".into());
+                self.type_sources(i, p, depth + 1, add);
+            }
+            Type::Optional(i) => self.type_sources(i, path, depth + 1, add),
+            Type::Named(n) => {
+                let Some(d) = self.f.type_decl(n) else { return };
+                for (name, fty) in &d.fields {
+                    let mut p = path.clone();
+                    p.push(name.clone());
+                    match source_of(false, d, name) {
+                        Some((_, spot)) if !self.closed(fty, 0) => add(p, spot),
+                        _ => self.type_sources(fty, p, depth + 1, add),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A task that reads what the program remembers or knows: a memory's
     /// untrusted fields, a session's turns (what someone said), a knowledge
     /// source that comes from a tool are text from outside; and what it
@@ -1068,6 +1407,15 @@ impl<'f> Taint<'f> {
             let v = self.ev(e, &mut vec![]);
             read.join(&self.whole(&v));
         }
+        // The names the agent is handed, for what the engine spotlights.
+        let mut handed: Vec<String> = t.reads.clone();
+        {
+            let mut bound = vec![];
+            crate::expr::parts_read(&t.goal, &mut bound, &mut handed);
+            if let Some(s) = &t.system {
+                crate::expr::parts_read(s, &mut bound, &mut handed);
+            }
+        }
         for n in &t.reads {
             if let Some(v) = self.vars.get(n).cloned() {
                 read.join(&self.whole(&v));
@@ -1090,6 +1438,7 @@ impl<'f> Taint<'f> {
                 }
             }
         }
+        handed.extend(named.iter().cloned());
         for n in named {
             if let Some(v) = self.vars.get(&n).cloned() {
                 read.join(&self.whole(&v));
@@ -1107,11 +1456,15 @@ impl<'f> Taint<'f> {
         for name in &t.tools {
             tools.push(self.info(name));
         }
-        let source = tools.iter().find(|i| i.untrusted);
+        let source = tools.iter().find(|i| i.untrusted || i.typed != 0);
         let seen = origin.clone().or_else(|| {
             source.map(|i| {
                 if i.said {
-                    format!("the answer of `{}`, marked untrusted", i.full)
+                    format!(
+                        "the answer of `{}`, marked {}",
+                        i.full,
+                        if self.private { "private" } else { "untrusted" }
+                    )
                 } else {
                     format!(
                         "the answer of `{}`, a tool the program does not describe",
@@ -1120,7 +1473,64 @@ impl<'f> Taint<'f> {
                 }
             })
         });
-        if let Some(why) = &seen {
+        // What the task read, as a fact for the passes that look at tasks.
+        let mut kinds = read.all_kinds();
+        for i in tools.iter().filter(|i| i.untrusted || i.typed != 0) {
+            kinds |= i.kinds | i.typed;
+        }
+        let mut sources = vec![];
+        if !self.private {
+            handed.sort();
+            handed.dedup();
+            for n in &handed {
+                if let Some(v) = self.vars.get(n).cloned() {
+                    self.sources_of(n, &v, &mut sources);
+                }
+            }
+        }
+        self.facts.push(Fact {
+            line: t.line,
+            workflow: self.wf.clone(),
+            task: t.name.clone(),
+            read: seen.clone(),
+            kinds,
+            tools: tools.iter().map(|i| i.full.clone()).collect(),
+            sources,
+        });
+        // Private data is not to be given to a tool the policy shuts it out
+        // of: the task is offered one.
+        if self.private && kinds != 0 {
+            for i in &tools {
+                let denied = crate::data_policy::denied_to_tool(self.f, None, &i.full);
+                let hit: Vec<&str> = denied
+                    .iter()
+                    .filter(|d| kinds & dbit(**d) != 0)
+                    .map(|d| d.word())
+                    .collect();
+                if !hit.is_empty() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "task `{}` reads {} ({}) and is offered `{}`, which the policy does not let have it (`deny ... to tool`). Take the tool out of the task's tools, or keep the data from the task",
+                            t.name,
+                            hit.join(", "),
+                            seen.clone().unwrap_or_default(),
+                            i.full
+                        ),
+                    );
+                }
+            }
+        }
+        let quarantined = self.performer(t).is_some_and(|a| a.quarantined);
+        let seen = if quarantined && !self.private && seen.is_none() {
+            Some(format!(
+                "agent `{}` is quarantined: what it writes is untrusted whatever it read",
+                self.performer(t).map(|a| a.name.clone()).unwrap_or_default()
+            ))
+        } else {
+            seen
+        };
+        if let (Some(why), false) = (&seen, self.private) {
             let loose: Vec<&Info> = tools
                 .iter()
                 .filter(|i| i.acts && !self.approved(&i.full))
@@ -1166,7 +1576,8 @@ impl<'f> Taint<'f> {
             Some(o) if !closed => T::of(format!(
                 "the result `{}` of task `{}`, which read {o}",
                 t.out_name, t.name
-            )),
+            ))
+            .with(if self.private { kinds } else { 0 }, None),
             _ => T::default(),
         };
         self.bind(
@@ -1183,6 +1594,11 @@ impl<'f> Taint<'f> {
     /// that is not marked `untrusted`, nor to a field of an item that is not.
     fn keep_step(&mut self, k: &Keep) {
         self.line = k.line;
+        // What a note holds for the next run is a matter of trust, not of
+        // what it says of a person.
+        if self.private {
+            return;
+        }
         match &k.op {
             KeepOp::Note { name, value, .. } => {
                 let v = self.ev(value, &mut vec![]);
@@ -1260,14 +1676,35 @@ impl<'f> Taint<'f> {
         let info = self.info(&c.tool);
         let handler = self.f.handlers.contains(&c.tool);
         let mut bad = vec![];
+        let denied = if self.private {
+            crate::data_policy::denied_to_tool(self.f, None, &info.full)
+        } else {
+            vec![]
+        };
         for (name, e) in &c.args {
             let v = self.ev(e, &mut vec![]);
             let t = self.whole(&v);
             if let Some(o) = t.origin() {
+                // Private data goes to a tool the policy shuts it out of.
+                let hit: Vec<&str> = denied
+                    .iter()
+                    .filter(|d| t.all_kinds() & dbit(**d) != 0)
+                    .map(|d| d.word())
+                    .collect();
+                if !hit.is_empty() {
+                    self.err(
+                        c.line,
+                        format!(
+                            "`call {}` is given {} in its input `{name}` ({o}), which the policy does not let it have (`deny ... to tool`): leave it out, or mask it where a model reads it and say `allow` for the tools that need it",
+                            c.tool,
+                            hit.join(", ")
+                        ),
+                    );
+                }
                 bad.push((name.clone(), o));
             }
         }
-        if !handler && info.acts && !bad.is_empty() && !self.approved(&info.full) {
+        if !self.private && !handler && info.acts && !bad.is_empty() && !self.approved(&info.full) {
             let (arg, why) = &bad[0];
             let more = if bad.len() > 1 {
                 format!(" (and {} more of its inputs)", bad.len() - 1)
@@ -1290,10 +1727,10 @@ impl<'f> Taint<'f> {
                 ),
             );
         }
-        let t = if info.untrusted && !handler {
-            T::of(format!("the answer of `{}`, marked untrusted", info.full))
-        } else {
+        let t = if handler {
             T::default()
+        } else {
+            self.answer(&info)
         };
         self.bind(
             &c.out_name,
@@ -1358,4 +1795,14 @@ pub fn vouched(f: &File) -> Vec<(usize, String)> {
     }
     out.sort();
     out
+}
+
+fn merge_mark(into: &mut Option<(String, u8, Option<Spot>)>, m: (String, u8, Option<Spot>)) {
+    match into {
+        Some(x) => {
+            x.1 |= m.1;
+            x.2 = x.2.or(m.2);
+        }
+        None => *into = Some(m),
+    }
 }

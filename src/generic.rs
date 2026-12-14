@@ -97,6 +97,7 @@ pub fn made(base: &TypeDecl, name: &str, args: &[Type], applied: &mut Applied) -
             .collect(),
         docs: base.docs.clone(),
         untrusted: base.untrusted.clone(),
+        labels: base.labels.clone(),
         choices: vec![],
         variants: base
             .variants

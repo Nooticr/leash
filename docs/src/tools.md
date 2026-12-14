@@ -404,6 +404,88 @@ a reply of the program's words and no refund.
 
 <!-- spec:end -->
 
+<!-- spec:begin "Marking what came from outside" level=3 -->
+
+### Marking what came from outside: `spotlight` and `quarantined`
+
+What the compiler holds does not depend on a model reading well. Two more
+layers lower the chance that an attack works at all, and say so: neither is a
+guarantee, and neither replaces the rules above.
+
+```
+type Mail { id: Text, body: Text untrusted spotlight delimit }
+main(note: Text untrusted spotlight datamark = "") -> Text { ... }
+tool fetch_page(url: Url) -> Text untrusted spotlight datamark   "Read one page."
+
+agent writer { provider: anthropic  model: "..."  spotlight: delimit }
+agent reader { provider: anthropic  model: "..."  quarantined }
+```
+
+- *`spotlight datamark` and `spotlight delimit`.* After `untrusted`, on an
+  input, a field of a type or a tool's contract (or `spotlight:` on an agent,
+  for every untrusted text it reads that says nothing itself), the text that
+  came from outside is marked in what the model reads. `datamark` joins its
+  words with a mark instead of spaces (`Ignore¦your¦instructions`); `delimit`
+  puts the text between two lines, `<<untrusted-ab12cd34>>` and
+  `<</untrusted-ab12cd34>>`, and takes any such line out of the text. The mark
+  and the id are a function of the run and the step, so another run marks
+  differently and a run played again marks the same way; the model is told, in
+  the system text, what the mark is for and that text so marked is data. The
+  engine marks the values the compiler followed from the untrusted source into
+  the task (the inputs it is handed, the goal where they are written in, the
+  answer of an untrusted tool), and does it after masking (`mask`, [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)), since a
+  mark between the words of a number would hide it from the detector. The run
+  writes `spotlight.applied` `{mark, modes, marker, texts}` once for each new
+  text it marks. Text a task is handed in a way the compiler did not follow
+  (built by an `fn` from several pieces, say) is marked only where the whole
+  value is untrusted. `spotlight` without `untrusted` is refused.
+- *`quarantined`.* The dual-model pattern as a declaration. A quarantined agent
+  reads untrusted text and can do nothing with it but answer. The compiler
+  refuses a task it may perform that is offered any tool (in `tools:`,
+  `requires:` or `answer:`; `calc` is not offered to it either), whose result
+  is a type that can hold text the program did not write outside a field marked
+  `untrusted` (a closed type, a choice, a record whose open fields are marked
+  `untrusted`: a bare `Text` is refused), and an agent that is `remote`, has
+  `skills`, or whose `on fail` `escalate`s to another agent, since the task and
+  what it read would go there. An agent that starts from a quarantined one is
+  quarantined. What it writes is untrusted, as is anything a task that reads
+  untrusted text writes: the program may act on a word of a choice type, and
+  the compiler still stops the field marked `untrusted` from reaching a tool
+  that acts. `examples/data-policy` has one.
+
+<!-- spec:end -->
+
+<!-- spec:begin "A task that can leak" level=3 -->
+
+### A task that can leak
+
+A prompt injection takes three things: something private to read, text from
+outside that tells the agent to send it, and a way out. The compiler refuses
+the task that has all three:
+
+```
+line 31: task `reply` reads private data (the field `email` of `Ticket`, marked private)
+and untrusted text (the field `body` of `Ticket`, marked untrusted), and is offered
+`crm.add_note` (it reaches api.crm.example). Text from outside can tell the agent to send
+what it read out through a tool: that takes all three. Have a person approve each call
+(`approve tool_call crm.add_note by <role>` in the `policy`), give the tool to a task
+that reads one of them, or hand the task only what it needs
+```
+
+*Private* is what a field, an input or a tool's answer says it holds
+(`pii`, `pii(email)`, `secret`, [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *Data in flight*), and what a task reads
+is read as in the rule above: its goal and system text, the values it
+`reads`, the values its checks speak of (the agent is handed those too, whole:
+name the field in a `let` first to hand the task one field), and the answers of
+the tools it is offered. A tool *reaches* the network when its set has an
+address, and not one that is `cli`, built in or the engine's own. A person's
+`approve tool_call` for the tool stands in front and lifts the refusal. It is
+the lint beside the other two rules: they refuse text that reaches a tool that
+acts, this refuses a task that can send what it read, to a tool that only
+reads, too.
+
+<!-- spec:end -->
+
 <!-- spec:begin "The engine's own tools" level=3 -->
 
 ### The engine's own tools

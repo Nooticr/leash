@@ -270,6 +270,12 @@ pub trait Host: Send {
     fn answers_for(&self, _full: &str) -> bool {
         false
     }
+    /// Whether this host speaks to the network, so that the names a call
+    /// goes to can be looked up and checked (`egress deny private`). Not a
+    /// test's.
+    fn live(&self) -> bool {
+        false
+    }
     /// Whether the engine's own tools may write the machine's files. Not in
     /// a test: what a test writes, it says.
     fn writes_files(&self) -> bool {

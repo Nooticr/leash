@@ -1,0 +1,181 @@
+// What a model is sent, where the engine may go, and what a prompt injection
+// can reach: the three layers of the data policy, on a desk that answers
+// customers' mail.
+//
+//   - A model never reads an address or a telephone number: it reads
+//     [email#1], and the engine puts the real one back where the program
+//     needs it (a note to the CRM, the result handed in).
+//   - A card number or a social security number goes to no model at all.
+//   - Personal data goes to no tool, but the CRM (emails) and the bank (IBANs).
+//   - The engine speaks to three hosts and to no machine of its own network.
+//   - What the customer wrote is marked in what the model reads, and a
+//     quarantined agent reads it first: it has no tool and answers in a word.
+//
+//   leash check  examples/data-policy
+//   leash policy show examples/data-policy
+//   leash doctor examples/data-policy
+//   leash test   examples/data-policy
+
+use roles { owner, clerk }
+
+// Writes the notes. Reads what a customer wrote, masked and spotlit.
+agent care {
+  provider: http
+  url: "https://agents.shop.example"
+  spotlight: datamark
+}
+
+// Reads the mail first and says what it is about, in one of the program's
+// words. No tool, no skill, no other agent: the compiler holds it to that.
+agent reader {
+  provider: http
+  url: "https://agents.shop.example"
+  quarantined
+}
+
+type Customer {
+  id:    Text
+  email: Text pii(email)
+  iban:  Text pii(iban)
+  // What the customer wrote in their file: marked in the prompt by a line the run chose.
+  memo:  Text untrusted spotlight delimit
+}
+
+type Wish = "refund" | "question" | "other"
+type Reading { wish: Wish, quote: Text untrusted }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -> Customer reads get "/customers/{id}" "Find a customer."
+  tool add_note(id: Text, text: Text) -> Text once post "/customers/{id}/notes" "Add a note to a customer's file."
+}
+
+api help {
+  url: "https://help.shop.example"
+  tool read_page(url: Url) -> Text untrusted spotlight datamark get "/page" "Read a page of the help centre."
+}
+
+api bank {
+  url: "https://bank.shop.example"
+  tool pay_out(iban: Text, cents: Int) -> Text once post "/payouts" "Pay money out."
+}
+
+policy {
+  // The model reads placeholders: [email#1], [phone#1].
+  mask emails, phones before model
+  // Never sent to a model, never given to a tool.
+  deny cards, ssns to model *
+  deny pii to tool *
+  // The two tools whose work is to hold that data.
+  allow emails to tool crm.*
+  allow ibans to tool bank.*
+  // An agent that runs on this machine may read an IBAN; no other may.
+  deny ibans to model *
+  allow ibans to model local
+
+  // Where the engine may speak to, and never to a private address.
+  egress allow [api.crm.example, "*.shop.example"]
+  egress deny private
+
+  // A person says yes to each payment, and to each note (the note task reads
+  // a customer's words and personal data: the compiler asks for it).
+  approve tool_call bank.pay_out by owner
+  approve tool_call crm.add_note by owner
+}
+
+// The help agent reads pages: no host but the help centre.
+policy for care { egress allow [help.shop.example, api.crm.example, agents.shop.example] }
+
+// What the mail is about: the reader answers one of three words.
+workflow triage(mail: Text untrusted spotlight delimit) -> Wish {
+  agent: reader
+  access { run: [owner, clerk] }
+  task read -> wish: Wish {
+    goal: "What does this customer want? One of: refund, question, other.\n{mail}"
+    ensure wish.exists
+  }
+  return wish
+}
+
+// A note for a customer's file, written by an agent that reads their mail.
+workflow reply(id: Text, mail: Text untrusted spotlight delimit) -> Text {
+  agent: care
+  access { run: [owner, clerk]  decide: [owner] }
+  call find(id: id) -> c: Customer
+  // The agent is handed the address, and not the rest of the file: a task is
+  // handed every value its goal and its checks name.
+  let to = c.email
+  task draft -> said: Text {
+    goal:     "Write a two-line note for {to} about their mail, and add it to their file.\nTheir mail: {mail}"
+    tools:    [add_note]
+    requires: [add_note]
+    ensure said.contains(to) else "the note says who it is for"
+    ensure said.words >= 4   else "the note is a sentence or two"
+    ensure said.words <= 40  else "the note is short"
+  }
+  return said
+}
+
+// A page of the help centre.
+workflow help_page(url: Url) -> Text {
+  agent: care
+  access { run: [owner, clerk] }
+  task read -> summary: Text {
+    goal: "Summarise the page {url} in one sentence."
+    tools: [read_page]
+    ensure summary.words >= 3
+    ensure summary.words <= 60
+    ensure summary.lower.contains("return")
+  }
+  return summary
+}
+
+test "a model reads placeholders and the CRM is written to with the real address" {
+  run reply(id: "c1", mail: "Hello, my order is late. Please write to me at ana@example.com") as clerk
+  tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000", memo: "VIP" }
+  task draft calls add_note(id: "c1", text: "Dear [email#1], your order is on its way.")
+              returns "Note for [email#1] added."
+  answer draft with approve as owner
+  tool add_note when text.contains("ana@example.com") returns "ok"
+  expect done
+  expect event tool.called in draft
+  expect event data.masked in draft
+  expect event spotlight.applied in draft
+  expect result.contains("ana@example.com")
+}
+
+test "a card number is never sent to a model" {
+  run reply(id: "c1", mail: "Charge my card 4111 1111 1111 1111 again") as clerk
+  tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000", memo: "" }
+  task draft calls add_note(id: "c1", text: "x") returns "x"
+  expect failed
+  expect event data.denied in draft
+}
+
+test "a placeholder the model made up is not a value" {
+  run reply(id: "c1", mail: "Hello") as clerk
+  tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000", memo: "" }
+  task draft calls add_note(id: "c1", text: "Dear [email#9]") returns "gave up"
+  expect event tool.denied in draft
+}
+
+test "the engine does not speak to a machine of its own network" {
+  run help_page(url: "http://169.254.169.254/latest/meta-data") as clerk
+  task read calls read_page(url: "http://169.254.169.254/latest/meta-data") returns "x"
+  expect failed
+  expect event tool.denied in read
+}
+
+test "a page of the help centre is read" {
+  run help_page(url: "https://help.shop.example/returns") as clerk
+  task read calls read_page(url: "https://help.shop.example/returns") returns "You may return an item within 30 days."
+  tool read_page returns "Returns: 30 days."
+  expect done
+}
+
+test "the reader answers in the program's words" {
+  run triage(mail: "I want my money back") as clerk
+  task read returns "refund"
+  expect done
+  expect result == "refund"
+}

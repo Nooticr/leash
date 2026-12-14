@@ -296,6 +296,18 @@ handler's error is an event (`handler.failed`).
   not exist; a `quorum` of fewer than two people, or a `by` role outside it;
   a limit `per` a key the tool does not take; a `business_hours` outside a
   gate of the policy, or a time zone that does not exist;
+- data in flight ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) and egress ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)): a `mask`, `deny` or `allow` line that
+  names an agent, a tool or a kind that does not exist, masks `secrets`, or is
+  an `allow` with no `deny` to be an exception to; a `call` that gives a tool
+  data its policy shuts out of it, and a task that reads such data and is
+  offered the tool; a literal address of a tool set, handler or agent that
+  `egress` does not allow, a host that is no host, a task offered a tool an
+  agent that may perform it may not reach;
+- injection hardening ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)): an agent that is `quarantined` and is offered a
+  tool, has a result that can hold text outside `untrusted` fields, is
+  `remote`, has skills or escalates; a `spotlight` that marks nothing
+  untrusted; a task that reads private data and untrusted text and is offered
+  a tool that reaches the network, with no `approve` in front;
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;

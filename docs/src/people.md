@@ -310,6 +310,98 @@ person's yes (to a proposal, or an `always`), and no setting reaches past the
 bounds the code writes.
 
 <!-- spec:end -->
+
+<!-- spec:begin "Data in flight" level=3 -->
+
+### Data in flight: `mask`, `deny`, `allow`
+
+`redact emails, cards after 7d` ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), *What the engine fetches, sends and
+keeps*) says what a finished run no longer holds. The same detectors say what
+a run may *send*: to a model, which reads whatever the prompt holds, and to a
+tool, which is given whatever a call carries.
+
+```
+policy {
+  mask emails, phones before model            // the model reads [email#1]; the engine swaps it back
+  deny cards, ssns to model *                 // never sent to a model, whichever
+  deny pii to tool *                          // never given to a tool ...
+  allow emails to tool crm.*                  // ... but these two, whose work it is
+  allow ibans to tool bank.*
+  deny ibans to model *
+  allow ibans to model local                  // an iban stays on this machine
+}
+policy for care { mask pii(email, phone) before model as tokens }
+```
+
+- *Kinds.* The words are those of `redact`, and the same detectors find them
+  (`emails`, `phones`, `cards`, `ibans`, `ssns`): one, a list, `pii` for all
+  five, `pii(email, iban)` for some (a kind may be written in the singular).
+  `secrets` is the value of a key of the machine ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)): `deny secrets to model
+  *` refuses a turn that would send one; a secret is never masked, since
+  nothing gives it back.
+- *`mask <kinds> before model [as tokens]`.* Each value a detector finds, in
+  everything a model is sent (its goal and system text, what it reads, what
+  tools answered, what a judge is asked), is replaced by a placeholder that
+  names its kind and is the same for the same value: the first address is
+  `[email#1]` wherever it is read again, the next `[email#2]`. A placeholder
+  is made from what the attempt reads, in the order it reads it, so an
+  attempt played again from the journal makes the same ones.
+  What the model writes back is read with the real values put back, once,
+  where the program needs them and nowhere else: in the arguments of a
+  call (the contract, `require`, the policy and the tool see the real value,
+  as does the person asked to approve), and in the result it hands in (its
+  `ensure`s read the real value). A placeholder that stands for no value the
+  attempt was shown is not a value: the call is refused and the model told
+  (`tool.denied`, reason `placeholder`). `as tokens` is the only way of masking
+  there is, and may be said.
+- *`deny <kinds> to model <door>`.* The turn that would send the data is not
+  made, and the attempt fails there as a shut gate does (it is not tried
+  again): `data.denied`, with the kinds and how many, never the values. A door
+  is `*` (every agent's model), an agent (and the agents that start from it),
+  or `local`, the models that run on this machine (`provider: local`). What is
+  masked is not looked for: after `mask`, nothing of the kind is left.
+- *`deny <kinds> to tool <glob>`.* A call whose arguments hold the data is
+  not made, and not put before a person: `tool.denied` with the reason
+  `data`, and the attempt fails as a shut gate does. It reads the values the
+  tool would be given, which is the restored ones. It holds for the engine's
+  own `call` and `check` as for an agent's calls.
+- *`allow`.* An exception to a `deny` written in the same place: `allow
+  emails to tool crm.*` beside `deny pii to tool *`. The compiler refuses an
+  `allow` with nothing to be an exception to.
+- *Beside an agent.* The lines may be written in a `policy for <agent>` ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access),
+  *Policy for one agent*), where `to model` is that agent's own. The strictest
+  holds: an agent's `deny` adds to the program's, an agent's `allow` is an
+  exception to its own `deny` only, and its `mask` adds to the program's. A
+  policy for an agent can tighten and never loosen.
+- *At compile time.* Fields, inputs and tools can say what they hold, written
+  after the type as `untrusted` is: `email: Text pii(email)`, `iban: Text
+  pii(iban)`, `token: Text secret`, `-> Customer pii` on a tool's contract.
+  The compiler follows them through the program, name by name, as it follows
+  untrusted text ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)): a `call` that gives a tool a value that holds a kind it
+  is denied, and a task that reads one and is offered such a tool, are
+  refused. What a value is made from carries what it holds, a closed value
+  (a `Bool`, a choice) carries nothing, and `.vouch` says in words that a
+  value holds none. This is the compiler's part, and it is a floor: the
+  engine looks at every call and every turn at run time, since a name cannot
+  tell what a customer typed into a free text, which only a detector can.
+  What is not followed at compile time is which agent's model reads a value:
+  that is held when the turn is made.
+- *The journal.* `agent.turn` keeps `sent`, the masked words of what the turn
+  added to the prompt; `data.masked` `{turn, agent, kind, n, values}` says
+  how many occurrences of a kind the turn sent as placeholders and how many
+  different values there are; `data.denied` and `tool.denied` say what was
+  refused. The raw values stay in the places `keep` and `redact` already
+  govern (the task's goal, the calls and answers of tools). A run played
+  again reads these lines and sends and calls nothing; the audit finds a
+  placeholder left in a call's arguments, which no run makes.
+- *What it does not do.* It reads text by what it looks like, as `redact`
+  does: a name, an address of a house, a customer number it has no detector
+  for pass. A model that is told a value in words (`the first customer`) is
+  not stopped from saying it. A handler is the application's own code and is
+  given the whole scope of its hook: the policy does not read it. `leash policy
+  show` prints the lines.
+
+<!-- spec:end -->
 <!-- spec:begin "What a policy would have done" level=3 -->
 
 ### What a policy would have done: `leash policy check`

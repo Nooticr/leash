@@ -69,6 +69,7 @@ fn item_of(q: &QueueDecl, t: &TypeDecl) -> TypeDecl {
         docs: t.docs.clone(),
         choices: vec![],
         untrusted: t.untrusted.clone(),
+        labels: t.labels.clone(),
         variants: vec![],
         line: q.line,
     }

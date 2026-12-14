@@ -107,7 +107,7 @@ pub fn walk(v: &mut Value, f: &mut dyn FnMut(&str) -> String) {
 // ---- personal data ----
 
 /// A kind of personal data a policy can name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
     Emails,
     Phones,
@@ -139,7 +139,25 @@ impl Kind {
         KINDS.into_iter().find(|k| k.word() == word)
     }
 
-    fn mark(self) -> &'static str {
+    /// The kind a data policy names: `emails` or `email`, `cards` or `card`.
+    pub fn named(word: &str) -> Option<Kind> {
+        KINDS
+            .into_iter()
+            .find(|k| k.word() == word || k.single() == word)
+    }
+
+    /// One value of the kind: `email`, `card`. What a placeholder says.
+    pub fn single(self) -> &'static str {
+        match self {
+            Kind::Emails => "email",
+            Kind::Phones => "phone",
+            Kind::Cards => "card",
+            Kind::Ibans => "iban",
+            Kind::Ssns => "ssn",
+        }
+    }
+
+    pub fn mark(self) -> &'static str {
         match self {
             Kind::Emails => "[email]",
             Kind::Phones => "[phone]",
@@ -152,6 +170,13 @@ impl Kind {
 
 /// `s` with each kind of personal data it holds replaced by its mark.
 pub fn personal(s: &str, kinds: &[Kind]) -> String {
+    replace_each(s, kinds, &mut |k, _| k.mark().to_string())
+}
+
+/// `s` with each value of the kinds it holds replaced by what `f` makes of
+/// it (told the kind and the value as written). The detectors are the ones
+/// `personal` has always used.
+pub fn replace_each(s: &str, kinds: &[Kind], f: &mut dyn FnMut(Kind, &str) -> String) -> String {
     let mut out = s.to_string();
     // Longest shapes first, so that a card is not taken for a phone number.
     for k in [
@@ -163,13 +188,24 @@ pub fn personal(s: &str, kinds: &[Kind]) -> String {
     ] {
         if kinds.contains(&k) {
             out = match k {
-                Kind::Emails => emails(&out),
-                Kind::Ibans => ibans(&out),
-                _ => numbers(&out, k),
+                Kind::Emails => emails(&out, f),
+                Kind::Ibans => ibans(&out, f),
+                _ => numbers(&out, k, f),
             };
         }
     }
     out
+}
+
+/// Every value of the kinds that `s` holds, in the order they are found
+/// (a kind at a time, as `replace_each` reads them).
+pub fn found(s: &str, kinds: &[Kind]) -> Vec<(Kind, String)> {
+    let mut all = vec![];
+    replace_each(s, kinds, &mut |k, v| {
+        all.push((k, v.to_string()));
+        k.mark().to_string()
+    });
+    all
 }
 
 fn is_local_part(c: char) -> bool {
@@ -180,7 +216,7 @@ fn is_domain(c: char) -> bool {
     c.is_ascii_alphanumeric() || ".-".contains(c)
 }
 
-fn emails(s: &str) -> String {
+fn emails(s: &str, f: &mut dyn FnMut(Kind, &str) -> String) -> String {
     if !s.contains('@') {
         return s.to_string();
     }
@@ -215,7 +251,8 @@ fn emails(s: &str) -> String {
             && tld.chars().all(|c| c.is_ascii_alphabetic());
         if valid {
             out.extend(&chars[copied..a]);
-            out.push_str(Kind::Emails.mark());
+            let value: String = chars[a..b].iter().collect();
+            out.push_str(&f(Kind::Emails, &value));
             copied = b;
             i = b;
         } else {
@@ -249,7 +286,7 @@ fn luhn(digits: &[u32]) -> bool {
 
 /// Cards, social security numbers and telephone numbers: runs of digits
 /// with the separators people write them with.
-fn numbers(s: &str, wanted: Kind) -> String {
+fn numbers(s: &str, wanted: Kind, f: &mut dyn FnMut(Kind, &str) -> String) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -301,7 +338,7 @@ fn numbers(s: &str, wanted: Kind) -> String {
             None
         };
         if kind == Some(wanted) {
-            out.push_str(wanted.mark());
+            out.push_str(&f(wanted, &run));
             i = end;
         } else {
             // Not what is looked for: its first character stays, and the
@@ -340,7 +377,7 @@ fn iban_ok(compact: &str) -> bool {
     rem == 1
 }
 
-fn ibans(s: &str) -> String {
+fn ibans(s: &str, f: &mut dyn FnMut(Kind, &str) -> String) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -388,7 +425,8 @@ fn ibans(s: &str) -> String {
         }
         match found {
             Some(e) => {
-                out.push_str(Kind::Ibans.mark());
+                let value: String = chars[i..e].iter().collect();
+                out.push_str(&f(Kind::Ibans, &value));
                 i = e;
             }
             None => {
@@ -500,6 +538,28 @@ mod tests {
             "GB82 WEST 1234 5698 7654 33"
         );
         assert_eq!(personal("AB12 is a code", &all), "AB12 is a code");
+    }
+
+    #[test]
+    fn what_is_found_is_what_was_written_and_the_text_is_what_was_made() {
+        let all = [Kind::Emails, Kind::Cards, Kind::Ibans, Kind::Phones, Kind::Ssns];
+        let text = "ana@example.com, card 4111 1111 1111 1111, GB82 WEST 1234 5698 7654 32, call +33 6 12 34 56 78, ssn 078-05-1120.";
+        let found = found(text, &all);
+        let by: Vec<(Kind, &str)> = found.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        assert!(by.contains(&(Kind::Emails, "ana@example.com")), "{by:?}");
+        assert!(by.contains(&(Kind::Cards, "4111 1111 1111 1111")), "{by:?}");
+        assert!(by.contains(&(Kind::Ibans, "GB82 WEST 1234 5698 7654 32")), "{by:?}");
+        assert!(by.contains(&(Kind::Phones, "+33 6 12 34 56 78")), "{by:?}");
+        assert!(by.contains(&(Kind::Ssns, "078-05-1120")), "{by:?}");
+        // The marks `personal` always made are what `replace_each` makes of
+        // a mark.
+        assert_eq!(
+            replace_each("a@b.co", &[Kind::Emails], &mut |k, v| format!("<{}:{v}>", k.single())),
+            "<email:a@b.co>"
+        );
+        assert_eq!(Kind::named("email"), Some(Kind::Emails));
+        assert_eq!(Kind::named("ibans"), Some(Kind::Ibans));
+        assert_eq!(Kind::named("names"), None);
     }
 
     #[test]

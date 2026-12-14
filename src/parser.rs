@@ -936,6 +936,83 @@ impl<'s> Parser<'s> {
         false
     }
 
+    /// What may follow a type, in any order: `untrusted`, `pii`,
+    /// `pii(email, iban)`, `secret`, `spotlight datamark|delimit`. A name
+    /// that goes on with `:` is a field of that name.
+    fn eat_marks(&mut self) -> PResult<(bool, Labels)> {
+        let (mut untrusted, mut labels) = (false, Labels::default());
+        loop {
+            if self.eat_untrusted() {
+                untrusted = true;
+            } else if !self.eat_label(&mut labels)? {
+                break;
+            }
+        }
+        if labels.spot.is_some() && !untrusted {
+            return Err(format!(
+                "line {}: `spotlight` marks untrusted text: write `untrusted spotlight {}`",
+                self.line(),
+                labels.spot.map(Spot::word).unwrap_or("datamark")
+            ));
+        }
+        Ok((untrusted, labels))
+    }
+
+    /// One of `pii`, `pii(email, iban)`, `secret`, `spotlight datamark`.
+    /// Whether one was there.
+    fn eat_label(&mut self, labels: &mut Labels) -> PResult<bool> {
+        let line = self.line();
+        if self.is_kw("pii") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            let mut kinds = vec![];
+            if self.eat_sym("(") {
+                while !self.is_sym(")") {
+                    let w = self.ident()?;
+                    match crate::redact::Kind::named(&w) {
+                        Some(k) => kinds.push(k.word().to_string()),
+                        None => {
+                            return Err(format!(
+                                "line {line}: `{w}` is not a kind of personal data: `pii(email, phone, card, iban, ssn)`"
+                            ))
+                        }
+                    }
+                    self.eat_sym(",");
+                }
+                self.expect_sym(")")?;
+                if kinds.is_empty() {
+                    return Err(format!(
+                        "line {line}: `pii()` names a kind: `pii(email)`, or `pii` for all"
+                    ));
+                }
+            } else {
+                kinds = crate::redact::KINDS
+                    .iter()
+                    .map(|k| k.word().to_string())
+                    .collect();
+            }
+            for k in kinds {
+                if !labels.pii.contains(&k) {
+                    labels.pii.push(k);
+                }
+            }
+            return Ok(true);
+        }
+        if self.is_kw("secret") && !matches!(self.peek_n(1), Tok::Sym(":")) {
+            self.bump();
+            labels.secret = true;
+            return Ok(true);
+        }
+        if self.is_kw("spotlight")
+            && matches!(self.peek_n(1), Tok::Ident(w) if Spot::of(w).is_some())
+        {
+            self.bump();
+            let w = self.ident()?;
+            labels.spot = Spot::of(&w);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// `require cents <= 50000 else "a refund is at most 500.00"`, in a
     /// tool's contract.
     fn guard(&mut self) -> PResult<Guard> {
@@ -983,6 +1060,7 @@ impl<'s> Parser<'s> {
                     ty: ty.clone(),
                     default: None,
                     untrusted: false,
+                    labels: Default::default(),
                 })
                 .collect();
             for (i, g) in t.guards.iter_mut().enumerate() {
@@ -1542,9 +1620,15 @@ impl<'s> Parser<'s> {
                     } else if self.eat_kw("limit") {
                         let l = self.limit_line(line, None)?;
                         f.policy.push(l);
+                    } else if self.is_kw("mask")
+                        || self.is_kw("egress")
+                        || ((self.is_kw("deny") || self.is_kw("allow"))
+                            && !matches!(self.peek_n(1), Tok::Ident(w) if w == "tools"))
+                    {
+                        self.data_or_egress(&mut f, None)?;
                     } else {
                         return Err(format!(
-                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `sign journals with KEY` and `redact emails, cards after 7d`"
+                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d`, `sign journals with KEY`, `redact emails, cards after 7d`, `mask emails before model`, `deny cards to model *`, `allow ibans to tool bank.*` and `egress allow [host]` / `egress deny private`"
                         ));
                     }
                     self.eat_sym(",");
@@ -1564,6 +1648,7 @@ impl<'s> Parser<'s> {
                         ty: self.ty()?,
                         default: None,
                         untrusted: false,
+                        labels: Default::default(),
                     });
                     self.eat_sym(",");
                 }
@@ -1678,7 +1763,7 @@ impl<'s> Parser<'s> {
             let pname = self.ident()?;
             self.expect_sym(":")?;
             let ty = self.ty()?;
-            let untrusted = self.eat_untrusted();
+            let (untrusted, labels) = self.eat_marks()?;
             let default = if self.eat_sym("=") {
                 Some(self.expr()?)
             } else {
@@ -1689,6 +1774,7 @@ impl<'s> Parser<'s> {
                 ty,
                 default,
                 untrusted,
+                    labels,
             });
             self.eat_sym(",");
         }
@@ -1821,6 +1907,12 @@ impl<'s> Parser<'s> {
             let line = self.line();
             let key = self.ident()?;
             a.set.push(key.clone());
+            // `quarantined`: a flag, with no value.
+            if key == "quarantined" && !self.is_sym(":") {
+                a.quarantined = true;
+                self.eat_sym(",");
+                continue;
+            }
             if key == "price" && self.is_sym("{") {
                 if a.price.is_some() {
                     return Err(format!(
@@ -1966,6 +2058,28 @@ impl<'s> Parser<'s> {
                     }
                 }
                 "thinking" => a.thinking = Some(self.ident()?),
+                "quarantined" => match self.ident()?.as_str() {
+                    "true" | "yes" => a.quarantined = true,
+                    "false" | "no" => a.quarantined = false,
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: write `quarantined` alone",
+                            a.name
+                        ))
+                    }
+                },
+                "spotlight" => {
+                    let w = self.ident()?;
+                    match Spot::of(&w) {
+                        Some(sp) => a.spotlight = Some(sp),
+                        None => {
+                            return Err(format!(
+                                "line {line}: agent `{}`: `spotlight` is `datamark` or `delimit`, not `{w}`",
+                                a.name
+                            ))
+                        }
+                    }
+                }
                 // `skills: [refunds, shipping]`, or `skills: none`.
                 "skills" if matches!(self.peek(), Tok::Ident(n) if n == "none") => {
                     self.bump();
@@ -2042,14 +2156,14 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `skills`, `context`, `max_tokens`, `max_turns`, `temperature`, `top_p`, `stop`, `seed`, `timeout`, `price`, `voice`, `size`, `language`, `rules`, `quarantined`, `spotlight`, `on fail`, and house rules (`persona`, `ensure`, `forbid`, `fix`, `disclose`), not `{key}`{}",
                         self.line(),
                         crate::check::near(
                             &key,
                             [
                                 "provider", "model", "does", "serve", "url", "key", "system",
                                 "thinking", "tool_calls", "tools", "skills", "context", "max_tokens", "max_turns", "timeout",
-                                "price", "voice", "size", "language", "temperature", "top_p", "stop", "seed", "rules"
+                                "price", "voice", "size", "language", "temperature", "top_p", "stop", "seed", "rules", "quarantined", "spotlight"
                             ]
                             .into_iter()
                         )
@@ -2343,6 +2457,12 @@ impl<'s> Parser<'s> {
     /// `untrusted`, `acts` or `reads`, in a tool's contract: what the tool
     /// answers, and what it does. Whether one was there.
     fn contract_mark(&mut self, t: &mut ApiTool) -> PResult<bool> {
+        let mut labels = std::mem::take(&mut t.labels);
+        let said = self.eat_label(&mut labels)?;
+        t.labels = labels;
+        if said {
+            return Ok(true);
+        }
         for word in ["untrusted", "acts", "reads"] {
             if self.is_kw(word) && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 let line = self.line();
@@ -3199,6 +3319,7 @@ impl<'s> Parser<'s> {
                 fields: vec![],
                 docs: vec![],
                 untrusted: vec![],
+                labels: vec![],
                 choices,
                 variants: vec![],
                 line,
@@ -3208,14 +3329,19 @@ impl<'s> Parser<'s> {
         self.type_params = params.clone();
         let mut fields = vec![];
         let mut untrusted = vec![];
+        let mut said_labels: Vec<(String, Labels)> = vec![];
         let mut docs: Vec<(String, String)> = vec![];
         while !self.is_sym("}") {
             let mut said = self.docs_before();
             let f = self.ident()?;
             self.expect_sym(":")?;
             fields.push((f.clone(), self.ty()?));
-            if self.eat_untrusted() {
+            let (marked, labels) = self.eat_marks()?;
+            if marked {
                 untrusted.push(f.clone());
+            }
+            if !labels.is_empty() {
+                said_labels.push((f.clone(), labels));
             }
             self.eat_sym(",");
             said.extend(self.doc_after());
@@ -3232,6 +3358,7 @@ impl<'s> Parser<'s> {
             fields,
             docs,
             untrusted,
+            labels: said_labels,
             choices: vec![],
             variants: vec![],
             line,
@@ -3327,6 +3454,7 @@ impl<'s> Parser<'s> {
             fields: vec![],
             docs: vec![],
             untrusted: vec![],
+            labels: vec![],
             choices: vec![],
             variants,
             line,
@@ -3432,6 +3560,7 @@ impl<'s> Parser<'s> {
                     ty: ty.clone(),
                     default: None,
                     untrusted: false,
+                    labels: Default::default(),
                 });
             }
             (Some(_), false) => {
@@ -4378,7 +4507,7 @@ impl<'s> Parser<'s> {
                 let pname = self.ident()?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
-                let untrusted = self.eat_untrusted();
+                let (untrusted, labels) = self.eat_marks()?;
                 let default = if self.eat_sym("=") {
                     Some(self.expr()?)
                 } else {
@@ -4389,6 +4518,7 @@ impl<'s> Parser<'s> {
                     ty,
                     default,
                     untrusted,
+                    labels,
                 });
                 self.eat_sym(",");
             }
@@ -4557,7 +4687,7 @@ impl<'s> Parser<'s> {
                 let pname = self.ident()?;
                 self.expect_sym(":")?;
                 let ty = self.ty()?;
-                let untrusted = self.eat_untrusted();
+                let (untrusted, labels) = self.eat_marks()?;
                 let default = if self.eat_sym("=") {
                     Some(self.expr()?)
                 } else {
@@ -4568,6 +4698,7 @@ impl<'s> Parser<'s> {
                     ty,
                     default,
                     untrusted,
+                    labels,
                 });
                 self.eat_sym(",");
             }
@@ -5480,6 +5611,169 @@ impl<'s> Parser<'s> {
         Ok(out)
     }
 
+    /// The kinds of data a line of the data policy names: `emails, cards`,
+    /// `email`, `pii`, `pii(iban, card)`, `secrets`. By the word each has
+    /// in a policy (`emails`), once.
+    fn data_kinds(&mut self, line: usize) -> PResult<Vec<String>> {
+        let mut out: Vec<String> = vec![];
+        loop {
+            let w = self.ident()?;
+            let mut add = |k: String| {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            };
+            if w == "pii" {
+                if self.eat_sym("(") {
+                    while !self.is_sym(")") {
+                        let k = self.ident()?;
+                        match crate::redact::Kind::named(&k) {
+                            Some(k) => add(k.word().to_string()),
+                            None => {
+                                return Err(format!(
+                                    "line {line}: `{k}` is not a kind of personal data: `pii(email, phone, card, iban, ssn)`"
+                                ))
+                            }
+                        }
+                        self.eat_sym(",");
+                    }
+                    self.expect_sym(")")?;
+                } else {
+                    for k in crate::redact::KINDS {
+                        add(k.word().to_string());
+                    }
+                }
+            } else if w == "secrets" || w == "secret" {
+                add("secrets".to_string());
+            } else if let Some(k) = crate::redact::Kind::named(&w) {
+                add(k.word().to_string());
+            } else {
+                return Err(format!(
+                    "line {line}: `{w}` is not a kind of data: `emails`, `phones`, `cards`, `ibans`, `ssns`, `pii` (all of them), `pii(email, iban)` or `secrets`"
+                ));
+            }
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// `mask emails before model [as tokens]`, `deny cards to model *`,
+    /// `deny pii to tool web.*`, `allow ibans to tool bank.*`, `allow
+    /// pii(iban) to model local`, `egress allow [hosts]`, `egress deny
+    /// private`: the data policy and the egress policy, in the `policy` or
+    /// in a `policy for <agent>`.
+    fn data_or_egress(&mut self, f: &mut File, agent: Option<&str>) -> PResult<()> {
+        let line = self.line();
+        let who = agent.map(String::from);
+        if self.eat_kw("egress") {
+            if self.eat_kw("deny") {
+                if !self.eat_kw("private") {
+                    return Err(format!(
+                        "line {line}: `egress deny` says what: `egress deny private` (loopback, link-local and private addresses)"
+                    ));
+                }
+                f.egress.push(EgressLine {
+                    deny_private: true,
+                    agent: who,
+                    line,
+                    ..Default::default()
+                });
+                return Ok(());
+            }
+            if !self.eat_kw("allow") {
+                return Err(format!(
+                    "line {line}: `egress` is followed by `allow [hosts]` or `deny private`"
+                ));
+            }
+            let mut hosts = vec![];
+            let host = |p: &mut Self| -> PResult<String> {
+                match p.peek().clone() {
+                    Tok::Str(h) => {
+                        p.bump();
+                        Ok(plain(&h))
+                    }
+                    _ => p.dotted(),
+                }
+            };
+            if self.eat_sym("[") {
+                while !self.is_sym("]") {
+                    hosts.push(host(self)?);
+                    self.eat_sym(",");
+                }
+                self.expect_sym("]")?;
+            } else {
+                hosts.push(host(self)?);
+                while self.eat_sym(",") {
+                    hosts.push(host(self)?);
+                }
+            }
+            if hosts.is_empty() {
+                return Err(format!(
+                    "line {line}: name the hosts: `egress allow [api.crm.example, \"*.shop.example\"]`"
+                ));
+            }
+            f.egress.push(EgressLine {
+                allow: hosts,
+                deny_private: false,
+                agent: who,
+                line,
+            });
+            return Ok(());
+        }
+        let verb = if self.eat_kw("mask") {
+            DataVerb::Mask
+        } else if self.eat_kw("deny") {
+            DataVerb::Deny
+        } else {
+            self.expect_kw("allow")?;
+            DataVerb::Allow
+        };
+        let kinds = self.data_kinds(line)?;
+        let to = if verb == DataVerb::Mask {
+            self.expect_kw("before")?;
+            self.expect_kw("model")?;
+            if self.eat_kw("as") {
+                self.expect_kw("tokens")?;
+            }
+            DataTo::Model(Door::All)
+        } else {
+            self.expect_kw("to")?;
+            if self.eat_kw("model") {
+                let door = if self.eat_sym("*") {
+                    Door::All
+                } else if self.eat_kw("local") {
+                    Door::Local
+                } else if matches!(self.peek(), Tok::Ident(_)) {
+                    Door::Agent(self.ident()?)
+                } else if agent.is_some() {
+                    // In a `policy for care`, the model is care's.
+                    Door::All
+                } else {
+                    return Err(format!(
+                        "line {line}: say whose model: `to model *` (every agent's), `to model local` (those that run on this machine) or `to model <agent>`"
+                    ));
+                };
+                DataTo::Model(door)
+            } else if self.eat_kw("tool") {
+                DataTo::Tool(self.dotted()?)
+            } else {
+                return Err(format!(
+                    "line {line}: data goes `to model ...` or `to tool ...`"
+                ));
+            }
+        };
+        f.data_lines.push(DataLine {
+            verb,
+            kinds,
+            to,
+            agent: who,
+            line,
+        });
+        Ok(())
+    }
+
     /// `policy for support { ... }`: what holds for one agent.
     fn agent_policy(&mut self, f: &mut File) -> PResult<()> {
         let line = self.line();
@@ -5494,7 +5788,13 @@ impl<'s> Parser<'s> {
         };
         while !self.is_sym("}") {
             let l = self.line();
-            if self.is_kw("allow") || self.is_kw("deny") {
+            if self.is_kw("mask")
+                || self.is_kw("egress")
+                || ((self.is_kw("deny") || self.is_kw("allow"))
+                    && !matches!(self.peek_n(1), Tok::Ident(w) if w == "tools"))
+            {
+                self.data_or_egress(f, Some(&agent))?;
+            } else if self.is_kw("allow") || self.is_kw("deny") {
                 let allow = self.is_kw("allow");
                 self.bump();
                 self.expect_kw("tools")?;
@@ -5541,7 +5841,7 @@ impl<'s> Parser<'s> {
                 f.autonomy_rules.push(r);
             } else {
                 return Err(format!(
-                    "line {l}: a `policy for {agent}` holds `allow tools [...]`, `deny tools ...`, `approve tool_call ...`, `gate tool_call ... {{ require ... }}`, `limit ...` and `rule name for tool {{ ... }}`"
+                    "line {l}: a `policy for {agent}` holds `allow tools [...]`, `deny tools ...`, `mask ...`, `deny ... to model/tool`, `egress ...`, `approve tool_call ...`, `gate tool_call ... {{ require ... }}`, `limit ...` and `rule name for tool {{ ... }}`"
                 ));
             }
             self.eat_sym(",");

@@ -124,3 +124,66 @@ journals in `runs/` and in `.leash/`; `leash serve` does it when it starts and
 every hour. Nothing else deletes a journal.
 
 <!-- spec:end -->
+
+<!-- spec:begin "Where the engine may go" level=3 -->
+
+### Where the engine may go: `egress`
+
+What the engine fetches, sends and keeps (above) is about its own network
+use. A program says where *its* requests may go, as it says what its tools
+may do:
+
+```
+policy {
+  egress allow [api.crm.example, "*.shop.example"]   // the hosts, and no others
+  egress deny private                                // loopback, link-local, RFC 1918
+}
+policy for support { egress allow [api.crm.example] }  // narrower, for one agent
+```
+
+- *What is covered.* The `url` of every set of tools (an `api` or an MCP
+  server) and of handlers, the `url` of an agent (a `local` model that the
+  engine starts is on this machine and is not), and every argument a tool's
+  contract types `Url`: `tool fetch(url: Url) -> Text`. A model's default
+  provider address (`api.anthropic.com`) is not an address the program wrote,
+  and is not held to the list; an agent that names a `url` is. A host is a
+  name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
+  the name itself); a scheme, a path, a port or a name and password is not a
+  host and is refused.
+- *A list and a rule.* A host must be on every `egress allow` that holds for
+  the call: the program's and, for an agent, its own (and its base's). An
+  agent's list narrows the program's and cannot widen it. `egress deny
+  private` refuses an address that is a machine's own or its network's:
+  loopback, unspecified, link-local (`169.254.169.254`, where clouds keep their
+  keys), RFC 1918, shared (`100.64.0.0/10`), unique local and multicast; an
+  IPv4 address written as an IPv6 one, or as a single number (`2130706433`),
+  is read as what it is. `localhost` and its subdomains are this machine.
+- *The resolved address.* A rule that names a host cannot tell where the name
+  goes, so `deny private` is also checked on the address the name resolves
+  to, by the host that reaches the network, and a name that resolves to any
+  private address is refused whole. The addresses that were checked are the
+  ones the call connects to: the connection is made to them and the name is
+  not looked up again, so a name that answers differently a moment later
+  gains nothing. Behind an HTTP proxy it is the proxy that resolves the name;
+  there the address is checked and not pinned. A test (`leash test`) looks no
+  name up: it holds the names, the literal addresses and the lists.
+- *At compile time.* The addresses the program writes are held to its own
+  policy: a tool set, a handler or an agent whose literal `url` is not
+  allowed, a task offered a tool that an agent that may perform it is not
+  allowed to reach, and an `egress allow` that names an agent that does not
+  exist, are refused. An address kept in a variable (`url: CRM_URL`) is read
+  when the program runs. `leash doctor` lists each host the program speaks to
+  and what the policy says of it.
+- *At run time.* The address of a tool, and each `Url` argument of a call, are
+  held to the policy before anything else is asked of anyone (a person is not
+  asked to approve a call that cannot go). A refusal is `tool.denied` with the
+  reason `egress` (and `why`), and fails the task as a shut gate does; the same
+  for the address of an agent's model (before the turn), of a handler (the
+  hook's `handler.failed`), and of a call the engine itself makes with `call`
+  or `check`. A run played again reads those lines and looks nothing up.
+- *What it does not do.* It holds the engine's own requests: not what a tool
+  does on the other side, nor the code a model writes (`run_python` has no
+  network at all), nor a `cli` program of the machine.
+
+<!-- spec:end -->
+

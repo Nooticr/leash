@@ -205,6 +205,9 @@ struct Guard<'g> {
     early: &'g mut HashMap<String, Value>,
     /// Asked before the model writes: keep the answer for the check.
     keep: bool,
+    /// What the policy holds a call to: where it goes, what it is given.
+    file: &'g File,
+    fence: crate::data_policy::Fence,
 }
 
 impl Host for Guard<'_> {
@@ -220,6 +223,17 @@ impl Host for Guard<'_> {
                 .push((full.to_string(), args.clone(), Err(src.clone()), true));
             return Err(format!("`{full}` blocked by gate: {src}"));
         }
+        // The engine's own `check` goes where the policy lets it, with what
+        // the policy lets it have.
+        let _pin = match self.fence.call(self.file, None, full, args) {
+            Ok(pin) => pin,
+            Err(r) => {
+                let said = format!("`{full}` blocked by {}: {}", r.by(), r.why);
+                self.log
+                    .push((full.to_string(), args.clone(), Err(said.clone()), true));
+                return Err(said);
+            }
+        };
         let key = format!("{full}\u{0}{args}");
         // Already asked for this attempt, and on the record then: two
         // checks on one page ask it once.
@@ -751,6 +765,9 @@ pub struct Runtime<'a, 'h> {
     /// The run is being wound up after a stop: what `on cancel` and `on
     /// finalize` do is done, not stopped in its turn.
     winding: bool,
+    /// What each task of the program reads that came in from outside, for
+    /// the engine to spotlight: worked out once, when a program asks.
+    spots: Arc<std::sync::OnceLock<crate::hardening::Sources>>,
 }
 
 impl<'a, 'h> Runtime<'a, 'h> {
@@ -828,6 +845,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             told: Arc::new(AtomicBool::new(false)),
             halt: Default::default(),
             winding: false,
+            spots: Default::default(),
         }
     }
 
@@ -1010,6 +1028,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             told: self.told.clone(),
             halt: self.halt.clone(),
             winding: self.winding,
+            spots: self.spots.clone(),
         }
     }
 
@@ -1462,6 +1481,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             agents: &self.bound_values,
         };
         let mut ms = 0i64;
+        let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
         let mut guard = Guard {
             inner: &mut *self.host,
             root: self.file.root.as_deref(),
@@ -1470,6 +1490,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             ms: &mut ms,
             early: &mut self.early,
             keep,
+            file: self.file,
+            fence,
         };
         let out = expr::eval(e, &env, &mut Vec::new(), &mut guard);
         // The time a check takes is the workflow's time too.
@@ -2128,6 +2150,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(Arc::new(Bound { agent, values }))
     }
 
+    /// What a task reads that came in from outside, where it is in what the
+    /// agent is handed, and how it is to be marked.
+    fn spot_sources(&self, t: &Task) -> Vec<crate::hardening::Source> {
+        self.spots
+            .get_or_init(|| crate::taint::sources(self.file))
+            .get(&t.line)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     fn snapshot(&self) -> Value {
         let mut m = serde_json::Map::new();
         for (k, v) in &self.globals {
@@ -2209,6 +2241,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     // even if the process dies right after it.
                     let n = self.trigger ^ key_of(&[origin, name]);
                     if self.emit_new(addr, path, "handler.called", n, data) {
+                        // Where the handler is: held to the egress policy.
+                        let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
+                        let _pin = match crate::egress::handler_url(self.file, name) {
+                            Some(u) if crate::egress::said(self.file) => {
+                                match fence.url(&format!("handler `{name}`"), &u) {
+                                    Ok(pin) => pin,
+                                    Err(r) => {
+                                        self.emit(
+                                            addr,
+                                            path,
+                                            "tool.denied",
+                                            n,
+                                            json!({"tool": format!("handler {name}"), "reason": r.reason, "why": r.why}),
+                                        );
+                                        self.emit(
+                                            addr,
+                                            path,
+                                            "handler.failed",
+                                            n,
+                                            json!({"handler": name, "reason": format!("blocked by egress: {}", r.why)}),
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                            _ => None,
+                        };
                         let call = Call {
                             handler: name.clone(),
                             hook: origin.to_string(),
@@ -2633,6 +2692,27 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             c.tool
                         )));
                     }
+                    // Where the call goes, and what it is given: the policy's
+                    // word, before anyone is asked to approve it.
+                    let fence = crate::data_policy::Fence::new(self.file, None, self.host.live());
+                    let _pin = match fence.call(self.file, None, &full, &args) {
+                        Ok(pin) => pin,
+                        Err(r) => {
+                            self.emit(
+                                &a,
+                                &p,
+                                "tool.denied",
+                                0,
+                                json!({"tool": full, "reason": r.reason, "why": r.why, "kinds": r.kinds}),
+                            );
+                            return Err(Stop::Failed(format!(
+                                "`call {}` blocked by {}: {}",
+                                c.tool,
+                                r.by(),
+                                r.why
+                            )));
+                        }
+                    };
                     let key = call_key(&self.run_id, &a, &full, &args, 0);
                     if let Some(why) = self.limits_say(&a, &p, &key, &full, &args, None) {
                         self.emit(
@@ -3698,8 +3778,30 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if let Err(why) = self.reserve() {
                     return (false, why.to_string());
                 }
+                // A judge is a model that reads the words too: masked as the
+                // agent's own turns are, and not asked at all what the policy
+                // does not let that model have.
+                let (prompt, output, held_back) = match agent {
+                    Some(a) => {
+                        let mut masker =
+                            crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &a.name));
+                        let prompt = masker.text(&prompt);
+                        let output = masker.value(output);
+                        let deny = crate::data_policy::denied_to_model(self.file, a);
+                        let mut counts = crate::data_policy::count_in_text(&prompt, &deny);
+                        for (k, n) in crate::data_policy::count_in_value(&output, &deny) {
+                            *counts.entry(k).or_insert(0) += n;
+                        }
+                        let held = if counts.is_empty() { None } else { Some(counts) };
+                        (prompt, output, held)
+                    }
+                    None => (prompt, output.clone(), None),
+                };
                 let began = Instant::now();
-                let said = agent.and_then(|a| self.host.judge(a, task, &prompt, output));
+                let said = match (&held_back, agent) {
+                    (None, Some(a)) => self.host.judge(a, task, &prompt, &output),
+                    _ => None,
+                };
                 let ms = began.elapsed().as_millis() as i64;
                 self.charge(0, ms);
                 // A judge's turn is a model's turn: it is written down as
@@ -3707,6 +3809,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 let (input, output_tokens) = self.host.judge_tokens();
                 self.judge_turns.push(json!({
                     "judge": true, "text": prompt, "calls": [], "ms": ms, "verdict": said,
+                    "held_back": held_back.as_ref().map(|c| c.keys().map(|k| k.word()).collect::<Vec<_>>()),
                     "input_tokens": input, "output_tokens": output_tokens,
                     "money": agent.map(|a| money(a, input, output_tokens)).unwrap_or(Value::Null),
                 }));
@@ -3970,8 +4073,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // A gate that is shut, or a limit that is reached, will not give
             // way because the same call is made again.
             let last = self.journal.last_error(&a);
-            let shut =
-                last.contains("blocked by gate") || last.contains("blocked: the policy allows");
+            let shut = last.contains("blocked by gate")
+                || last.contains("blocked: the policy allows")
+                || last.contains("blocked by egress")
+                || last.contains("blocked by the data policy");
             // Nor will another agent get past a person's no or a shut gate.
             let allowed = if refused.is_empty() && !shut {
                 total
@@ -4319,6 +4424,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         {
             task_tools.retain(|n| n != "calc");
         }
+        // A quarantined agent is offered nothing but the words it answers in.
+        if agent.quarantined {
+            task_tools.retain(|n| n == "submit");
+        }
         self.emit(
             a,
             p,
@@ -4474,6 +4583,50 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // the model reasoned for 120 to 310 tokens more, which are paid
         // five times as much. Said once and in words alone, a task cost a
         // third more than said twice.
+        // The text that came from outside is kept back, to be marked as the
+        // turn is sent (SPEC §3, *Spotlighting*): after what is private in
+        // it has been masked, since a mark between the words of a number
+        // would hide it from the detectors.
+        let mut spot = if crate::hardening::uses_spotlight(self.file) {
+            crate::hardening::Spotlight::new(&self.run_id, a, agent.spotlight)
+        } else {
+            crate::hardening::Spotlight::off()
+        };
+        let mut inputs_held = inputs.clone();
+        let goal = if spot.is_on() {
+            let sources = self.spot_sources(t);
+            let mut raw: Vec<(String, Option<Spot>)> = vec![];
+            for src in &sources {
+                if let Some(orig) = inputs.get(&src.name) {
+                    let mut found = vec![];
+                    crate::hardening::read_source(orig, &src.path, &mut found);
+                    raw.extend(found.into_iter().map(|f| (f, src.spot)));
+                }
+                for target in [&mut read, &mut inputs_held] {
+                    if let Some(v) = target.get_mut(&src.name) {
+                        crate::hardening::walk_source(v, &src.path, &mut |x| {
+                            if x.starts_with("(written out in full") {
+                                x.to_string()
+                            } else {
+                                spot.hold(x, src.spot)
+                            }
+                        });
+                    }
+                }
+            }
+            raw.sort_by(|x, y| y.0.len().cmp(&x.0.len()));
+            raw.dedup_by(|x, y| x.0 == y.0);
+            let mut g = goal.clone();
+            for (text, mode) in raw {
+                if text.trim().chars().count() >= 4 && g.contains(&text) {
+                    let held = spot.hold(&text, mode);
+                    g = g.replace(&text, &held);
+                }
+            }
+            g
+        } else {
+            goal.clone()
+        };
         let can_read = format!(
             "\n\nWhat you can read:\n{}{}",
             serde_json::to_string_pretty(&read).unwrap_or_default(),
@@ -4717,6 +4870,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             prompt = prompt.replace(CHECKS_HERE, list);
         }
         let mut messages = vec![Msg::User(prompt)];
+        // What the policy does to what a model is sent, and what the engine
+        // holds each call to: both are looked at as the turn is made.
+        let mut sieve = crate::data_policy::Sieve::new(self.file, agent, spot);
+        let fence = crate::data_policy::Fence::new(self.file, Some(&agent.name), self.host.live());
+        let mut sent_upto = 0usize;
         // How many times each call has been made in this attempt.
         let mut asked: HashMap<String, u32> = HashMap::new();
         // Whether a reached call limit has already been told to the agent in
@@ -4807,6 +4965,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         0,
                     ));
                 }
+                let _pin = match fence.call(self.file, Some(&agent.name), &full, sent) {
+                    Ok(pin) => pin,
+                    Err(r) => {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": full, "reason": r.reason, "why": r.why, "kinds": r.kinds, "again": true}),
+                        );
+                        return Err(Fault::Attempt(
+                            format!("`{full}` blocked by {}: {}", r.by(), r.why),
+                            0,
+                        ));
+                    }
+                };
                 self.emit(
                     a,
                     p,
@@ -4943,7 +5117,39 @@ impl<'a, 'h> Runtime<'a, 'h> {
             // conversation so far): what the model answered is in the
             // journal, and is not paid for twice.
             let key = format!("{turn_key}:{turn}");
-            let print = turn_print(&system, &goal, &messages, &tools, stuck);
+            // What the model is sent: masked, spotlit, and held to what the
+            // policy lets go to it.
+            let sent: Option<crate::data_policy::Sent> = if sieve.active() {
+                match sieve.outgoing(&system, &goal, &inputs_held, given, &messages) {
+                    Ok(x) => Some(x),
+                    Err(d) => {
+                        let kinds: Vec<&str> = d.counts.keys().map(|k| k.word()).collect();
+                        let said = crate::data_policy::said_kinds(&d.counts);
+                        self.emit(
+                            a,
+                            p,
+                            "data.denied",
+                            attempt,
+                            json!({"to": "model", "agent": agent.name, "turn": turn, "kinds": kinds, "why": said}),
+                        );
+                        return Err(Fault::Attempt(
+                            format!(
+                                "agent `{}`: this turn would send {said} to its model, which the policy does not let it have (`deny ... to model`): blocked by the data policy",
+                                agent.name
+                            ),
+                            turns,
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
+            let (system_s, goal_s, inputs_s, given_s, messages_s): (&str, &str, &Value, &Value, &[Msg]) =
+                match &sent {
+                    Some(x) => (&x.system, &x.goal, &x.inputs, &x.given, &x.messages),
+                    None => (&system, &goal, &inputs, given, &messages),
+                };
+            let print = turn_print(system_s, goal_s, messages_s, &tools, stuck);
             let replayed: Option<Value> = self.journal.with(|j| {
                 j.events
                     .iter()
@@ -4957,6 +5163,33 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     })
                     .map(|e| e["data"]["reply"].clone())
             });
+            // The model's own address is held to the egress policy, and its
+            // resolved address pinned for the turn.
+            let _pin = if replayed.is_none() {
+                match crate::egress::agent_url(agent) {
+                    Some(u) if crate::egress::said(self.file) => {
+                        match fence.url(&format!("agent `{}`", agent.name), &u) {
+                            Ok(pin) => pin,
+                            Err(r) => {
+                                self.emit(
+                                    a,
+                                    p,
+                                    "tool.denied",
+                                    attempt,
+                                    json!({"tool": format!("agent {}", agent.name), "reason": r.reason, "why": r.why}),
+                                );
+                                return Err(Fault::Attempt(
+                                    format!("agent `{}` blocked by {}: {}", agent.name, r.by(), r.why),
+                                    turns,
+                                ));
+                            }
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             // A turn that surely does not fit the model's context is not
             // asked: the server would only refuse it, after the time it
             // takes to read it.
@@ -5053,16 +5286,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         task: &t.name,
                         attempt,
                         turn,
-                        system: &system,
-                        goal: &goal,
+                        system: system_s,
+                        goal: goal_s,
                         reads: &t.reads,
                         wants: &t.out_type,
-                        messages: &messages,
+                        messages: messages_s,
                         tools: &offered,
                         stuck,
-                        inputs: &inputs,
+                        inputs: inputs_s,
                         scope: &scope,
-                        given,
+                        given: given_s,
                         key: &key,
                         halt: &self.halt.clone(),
                     })
@@ -5124,12 +5357,31 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     "cache_read": reply.cache_read, "cache_write": reply.cache_write,
                     "money": turn_money(agent, &reply),
                     "key": key, "print": print, "reply": whole});
+                // What the model was sent, as the policy let it go: masked
+                // where it says so, and a count of what was masked.
+                if let Some(x) = &sent {
+                    taken["sent"] = json!(crate::data_policy::prompt_of(&x.messages, sent_upto));
+                    for (k, n, values) in sieve.masker.take() {
+                        self.emit(
+                            a,
+                            p,
+                            "data.masked",
+                            attempt,
+                            json!({"turn": turn, "agent": agent.name, "kind": k.single(), "n": n, "values": values}),
+                        );
+                    }
+                    if let Some(rep) = sieve.spot.report() {
+                        self.emit(a, p, "spotlight.applied", attempt, rep);
+                    }
+                }
                 if self.scoped {
                     taken["agent"] = json!(agent.name);
                 }
                 self.emit(a, p, "agent.turn", attempt, taken);
                 self.flying.fetch_sub(1, Ordering::SeqCst);
             }
+            // The messages the next turn adds are what its journal line shows.
+            sent_upto = messages.len();
             messages.push(Msg::Assistant {
                 raw: reply.raw.clone(),
                 text: reply.text.clone(),
@@ -5152,6 +5404,43 @@ impl<'a, 'h> Runtime<'a, 'h> {
             let mut calc_now = false;
             let mut submitted = None;
             for call in &reply.calls {
+                // What the model wrote with placeholders (`[email#1]`) is
+                // read as the values they stand for, here and nowhere
+                // later: the contract, the policy, the tool and the result
+                // that is handed in all see the real value.
+                let restored;
+                let call = if sieve.masker.active() {
+                    restored = crate::host::ToolCall {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        args: sieve.masker.restore_value(&call.args),
+                    };
+                    let made_up = sieve.masker.unknown_in_value(&restored.args);
+                    if !made_up.is_empty() {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": call.name, "reason": "placeholder", "placeholders": made_up}),
+                        );
+                        results.push(ToolResult {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: format!(
+                                "`{}` was not called: {} stand for no value you were given. Use only the placeholders you read, written exactly.",
+                                call.name,
+                                made_up.join(", ")
+                            ),
+                            is_error: true,
+                        });
+                        certain = true;
+                        continue;
+                    }
+                    &restored
+                } else {
+                    call
+                };
                 // The engine's own tools for skills: read from the skills the
                 // program holds, never from the disk.
                 if !skills.is_empty() && (call.name == crate::skills::LOAD || call.name == crate::skills::READ) {
@@ -5376,6 +5665,26 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     certain = true;
                     continue;
                 }
+                // Where the call goes and what it is given are held to the
+                // policy before anything else is asked of anyone: a person
+                // is not asked to approve a call that cannot go. A refusal
+                // fails the attempt as a shut gate does.
+                let _pin = match fence.call(self.file, Some(&agent.name), &full, &call.args) {
+                    Ok(pin) => pin,
+                    Err(r) => {
+                        self.emit(
+                            a,
+                            p,
+                            "tool.denied",
+                            attempt,
+                            json!({"tool": full, "reason": r.reason, "why": r.why, "kinds": r.kinds}),
+                        );
+                        return Err(Fault::Attempt(
+                            format!("`{full}` blocked by {}: {}", r.by(), r.why),
+                            turns,
+                        ));
+                    }
+                };
                 // The key names this call for good: this run, this step, this
                 // tool, these arguments. Replayed after a crash or tried
                 // again, it is the same key, so a tool that writes can do
@@ -5721,6 +6030,17 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         submitted = Some(v);
                     }
                 }
+                // What a tool answers that someone outside wrote is kept
+                // back, to be marked as the next turn is sent.
+                let content = if is_error || full.starts_with("leash.") {
+                    content
+                } else {
+                    match self.file.contract(&full) {
+                        Some(c) if c.untrusted => sieve.spot.hold(&content, c.labels.spot),
+                        Some(_) => content,
+                        None => sieve.spot.hold(&content, None),
+                    }
+                };
                 results.push(ToolResult {
                     id: call.id.clone(),
                     name: call.name.clone(),

@@ -20,6 +20,8 @@ pub mod chain;
 pub mod check;
 pub mod code;
 pub mod container;
+pub mod data_policy;
+pub mod egress;
 pub mod endpoint;
 pub mod evaluate;
 pub mod expr;
@@ -31,6 +33,7 @@ pub mod format;
 pub mod generic;
 pub mod host;
 pub mod house;
+pub mod hardening;
 pub mod hub;
 pub mod inbox;
 pub mod journal;
@@ -790,6 +793,8 @@ pub(crate) fn merge_with(
         }
         merged.autonomy_rules.extend(f.autonomy_rules);
         merged.agent_policies.extend(f.agent_policies);
+        merged.data_lines.extend(f.data_lines);
+        merged.egress.extend(f.egress);
         merged.policy_gates.extend(f.policy_gates);
         merged.policy_gate_lines.extend(f.policy_gate_lines);
         merged.workflows.extend(f.workflows);

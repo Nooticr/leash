@@ -95,7 +95,7 @@ What to notice:
 | `agent` | declare an agent; `agent:` names the one a workflow uses | [agent](#agent) |
 | `agents` | several agents for one workflow | [Workflow settings](#workflow-settings) |
 | `answer` | a task setting (`answer: [calc]`); a test or eval line | [Task settings](#task-settings), [test](#test) |
-| `allow` | in a `policy for` an agent: the only tools it may use | [Policy for one agent](#policy-for-one-agent) |
+| `allow` | in a `policy for` an agent: the only tools it may use; in a policy, an exception to a `deny` of data | [Policy for one agent](#policy-for-one-agent), [Data in flight](#data-in-flight) |
 | `anyway` | `note x = v anyway`: write over another run's write | [note](#note) |
 | `api` | a set of tools that are plain HTTP requests | [api](#api) |
 | `approve` | in a policy: a person says yes to each call | [policy](#policy) |
@@ -117,6 +117,7 @@ What to notice:
 | `enum` | a type that is one of several shapes | [enum](#enum) |
 | `escalate to` | hand a failed task to another agent | [escalate to](#escalate-to) |
 | `eval` | measure how often real models get it right | [eval](#eval) |
+| `egress` | in a policy: the hosts the engine may speak to, and no private address | [egress](#egress) |
 | `expose` | put a workflow at a path of the server | [expose](#expose) |
 | `fail` | stop the workflow, failed, with a reason | [fail](#fail) |
 | `fails` | in a tool contract: how a failure is classed | [fails](#fails) |
@@ -128,7 +129,7 @@ What to notice:
 | `gate` | a condition every matching tool call must meet | [gate](#gate) |
 | `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
 | `handlers` | the application's own hooks, reached by POST | [handlers](#handlers) |
-| `deny` | in a `policy for` an agent: tools it may not use | [Policy for one agent](#policy-for-one-agent) |
+| `deny` | in a `policy for` an agent: tools it may not use; in a policy, data a model or a tool may not have | [Policy for one agent](#policy-for-one-agent), [Data in flight](#data-in-flight) |
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
 | `import` | bring in a file | [import](#import) |
@@ -151,12 +152,15 @@ What to notice:
 | `on event` | a hook on the run's events | [on event](#on-event) |
 | `on ready` | begin a run when a queue has work ready | [on ready](#on-ready) |
 | `on signal` | begin a run when a signal is emitted | [on signal](#on-signal) |
+| `mask` | in a policy: the model reads placeholders for emails, phones and the like; the engine puts the values back | [Data in flight](#data-in-flight) |
 | `never` | in a rule of the policy: the call is refused | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
 | `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
 | `per` | a window or a key of a limit: `per hour`, `per customer(to)` | [Limits over time and by key](#limits-over-time-and-by-key) |
+| `pii` | after a type: it holds personal data (`pii(email)`); the compiler follows it | [pii, secret and spotlight](#pii-secret-and-spotlight) |
 | `policy` | what holds for every run; `policy for <agent>` for one agent | [policy](#policy), [Policy for one agent](#policy-for-one-agent) |
+| `quarantined` | an agent that reads untrusted text and can only answer in the program's words | [quarantined](#quarantined) |
 | `quorum` | in an `approve`: this many different people must say yes | [Separation of duties](#separation-of-duties) |
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
@@ -171,12 +175,14 @@ What to notice:
 | `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `rules` | a named set of house rules; `rules: [a, b]` on an agent attaches them | [House rules](#house-rules) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
+| `secret` | after a type: it holds a secret; the compiler follows it | [pii, secret and spotlight](#pii-secret-and-spotlight) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
 | `session` | the last turns of each conversation | [session](#session) |
 | `signal` | something that can happen, with a type | [signal](#signal) |
 | `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
 | `skills` | an agent's setting: the skills it may load | [skill](#skill) |
+| `spotlight` | after `untrusted` (or on an agent): mark the text from outside in what a model reads | [pii, secret and spotlight](#pii-secret-and-spotlight) |
 | `spawn` | begin a separate run and go on | [spawn](#spawn) |
 | `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
 | `task` | work done by an agent | [task](#task) |
@@ -1845,6 +1851,59 @@ main(company: Text = "Nord") {
 
 [SPEC §2, A remote agent](https://github.com/nooticr/leash/blob/main/SPEC.md#a-remote-agent-a-task-handed-to-another-program)
 
+### quarantined
+
+```leash
+agent <name> { ... quarantined }
+```
+
+**Meaning.** An agent that reads untrusted text and can do nothing with it but
+answer in the program's own words: the dual-model pattern as a declaration. The
+compiler refuses a task it may perform that is offered a tool (nor `calc`), a
+result that can hold text outside a field marked `untrusted` (a choice type, a
+`Bool`, or a record whose open fields are `untrusted`; a bare `Text` is
+refused), and an agent that is `remote`, has `skills`, or `escalate`s to
+another agent. An agent that starts from a quarantined one is quarantined.
+What it writes is untrusted, so the program may act on a word of a choice
+type, and a field marked `untrusted` still cannot reach a tool that acts.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent reader { provider: http  url: "http://agent.invalid"  quarantined }
+
+type Wish = "refund" | "question" | "other"
+
+api shop {
+  url: "https://shop.example/v1"
+  tool refund(order: Text) -> Text once post "/refunds" "Refund an order."
+}
+
+policy { approve tool_call shop.refund by owner }
+
+main(mail: Text untrusted spotlight delimit = "Please refund order A-1") {
+  agent: reader
+  wish: Wish = task read {
+    goal: "What does this customer want? {mail}"
+    ensure wish.exists
+  }
+  if wish == "refund" {
+    call refund(order: "A-1") -> done: Text
+  }
+  return wish
+}
+
+test "the reader answers in the program's words" {
+  run main() as owner
+  task read returns "question"
+  expect done
+}
+```
+
+[SPEC §3, Marking what came from outside](https://github.com/nooticr/leash/blob/main/SPEC.md#marking-what-came-from-outside-spotlight-and-quarantined)
+
 ### Models that hear, speak and draw
 
 ```leash
@@ -2164,6 +2223,153 @@ main(mail: Mail = Mail { id: "m1", from: "ana@nord.example", body: "Refund me" }
 ```
 
 [SPEC §3, Text from outside, and what acts](https://github.com/nooticr/leash/blob/main/SPEC.md#text-from-outside-and-what-acts)
+
+### egress
+
+```leash
+policy {
+  egress allow [<host>, "*.<domain>", ...]
+  egress deny private
+}
+policy for <agent> { egress allow [<host>, ...] }
+```
+
+**Meaning.** Where the engine may send the requests it makes for the program:
+the `url` of a set of tools or handlers, the `url` of an agent, and every
+argument a tool's contract types `Url`. A host is a name (`api.crm.example`),
+or `"*.shop.example"` for every name below one (not the name itself). A host
+must be on every list that holds for the call: an agent's list narrows the
+program's. `egress deny private` refuses loopback, link-local
+(`169.254.169.254`), RFC 1918 and the like, however the address is written,
+and is checked again on the address a name resolves to, which the call then
+connects to (it is pinned for the call). The compiler reads the addresses the
+program writes; the engine holds the rest as it makes each call. A refusal is
+`tool.denied` with the reason `egress`, and fails the task as a shut gate does.
+`leash doctor` lists each host and what the policy says of it. A model
+provider's own default address is not one the program wrote and is not held to
+the list; an agent that names a `url` is.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent desk { provider: http  url: "https://agents.shop.example/turn" }
+
+api web {
+  url: "https://help.shop.example"
+  tool read_page(url: Url) -> Text untrusted get "/page" "Read a page of the help centre."
+}
+
+policy {
+  egress allow [agents.shop.example, "*.shop.example"]
+  egress deny private
+}
+
+policy for desk { egress allow [agents.shop.example, help.shop.example] }
+
+main(page: Url = "https://help.shop.example/returns") {
+  agent: desk
+  summary: Text = task read {
+    goal:  "Summarise {page} in one sentence"
+    tools: [read_page]
+    ensure summary.words >= 3
+    ensure summary.words <= 60
+  }
+  return summary
+}
+
+test "a page of the help centre is read" {
+  run main() as owner
+  task read calls read_page(url: "https://help.shop.example/returns") returns "Items may be returned within 30 days."
+  tool read_page returns "Returns: 30 days."
+  expect done
+}
+
+test "an address of the machine's own network is refused" {
+  run main() as owner
+  task read calls read_page(url: "http://169.254.169.254/latest/meta-data") returns "x"
+  expect failed
+  expect event tool.denied in read
+}
+```
+
+[SPEC §3, Where the engine may go](https://github.com/nooticr/leash/blob/main/SPEC.md#where-the-engine-may-go-egress)
+
+### pii, secret and spotlight
+
+```leash
+type Customer { email: Text pii(email), iban: Text pii(iban), memo: Text untrusted spotlight delimit }
+workflow <name>(<input>: Text pii) -> <type> { ... }
+workflow <name>(<input>: Text untrusted spotlight datamark) -> <type> { ... }
+tool <name>(...) -> <type> pii "<description>"
+tool <name>(...) -> Text untrusted spotlight datamark "<description>"
+agent <name> { ... spotlight: delimit }
+```
+
+**Meaning.** Written after a type, as `untrusted` is. `pii` (all kinds) or
+`pii(email, phone, card, iban, ssn)` says a field, an input or a tool's answer
+holds personal data; `secret` says it holds a secret. The compiler follows
+them through the program like untrusted text: a `call` that gives a tool data
+a `deny ... to tool` line shuts out of it, and a task that reads such data and
+is offered the tool, are refused (see [Data in flight](#data-in-flight)). A
+value that can only be one of the program's words carries nothing, and
+`.vouch("why")` clears one.
+
+`spotlight datamark` and `spotlight delimit` come after `untrusted`: the text
+that came from outside is marked in what the model reads, by a mark the run
+chose (its words joined by `¦`, or the text between two `<<untrusted-ab12cd34>>`
+lines) and the model is told what the mark is for. It lowers the chance that
+an injection works and guarantees nothing: the rules of
+[untrusted, acts and reads](#untrusted-acts-and-reads) still hold. `spotlight:
+delimit` on an agent is the mode for every untrusted text it reads that says
+nothing itself. The run writes `spotlight.applied`.
+
+**A task that can leak** is refused: one that reads private data and
+untrusted text and is offered a tool that reaches the network (a set of tools
+with an address), unless the policy has a person approve each call of the
+tool. Hand the task one field of a record (`let to = c.email`) rather than the
+record: a task is handed every value its goal and its checks name.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer { provider: http  url: "http://agent.invalid"  spotlight: datamark }
+
+type Ticket {
+  id:    Text
+  email: Text pii(email)
+  body:  Text untrusted spotlight delimit
+}
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -> Ticket reads get "/tickets/{id}" "Find a ticket."
+  tool note(id: Text, text: Text) -> Text once post "/tickets/{id}/notes" "Add a note."
+}
+
+policy {
+  approve tool_call crm.note by owner    // the task below reads private and untrusted text
+}
+
+main(id: Text = "t1") {
+  agent: writer
+  call find(id: id) -> t: Ticket
+  let to = t.email
+  said: Text = task write {
+    goal:     "Write a short note for {to} that answers: {t.body}"
+    tools:    [note]
+    requires: [note]
+    ensure said.contains(to)
+    ensure said.words >= 4
+  }
+  return said
+}
+```
+
+[SPEC §3, Marking what came from outside](https://github.com/nooticr/leash/blob/main/SPEC.md#marking-what-came-from-outside-spotlight-and-quarantined), [A task that can leak](https://github.com/nooticr/leash/blob/main/SPEC.md#a-task-that-can-leak)
 
 ### use tools
 
@@ -3939,6 +4145,12 @@ policy {
   keep carried <duration>
   redact <emails | phones | cards | ibans | ssns>, ... after <duration>
   sign journals with <VARIABLE>
+  mask <kinds> before model                 // see Data in flight
+  deny <kinds> to model <*|agent|local>
+  deny <kinds> to tool <pattern>
+  allow <kinds> to model <...> | tool <pattern>
+  egress allow [<host>, ...]                // see egress
+  egress deny private
 }
 ```
 
@@ -4353,6 +4565,87 @@ test "two people, neither the starter" {
 ```
 
 [SPEC §8, Separation of duties](https://github.com/nooticr/leash/blob/main/SPEC.md#separation-of-duties-who-may-say-yes)
+
+### Data in flight
+
+```leash
+policy {
+  mask <kinds> before model [as tokens]
+  deny <kinds> to model <* | agent | local>
+  deny <kinds> to tool <pattern>
+  allow <kinds> to model <* | agent | local>
+  allow <kinds> to tool <pattern>
+}
+policy for <agent> { mask ... deny ... allow ... }
+```
+
+**Meaning.** What a model is sent and what a tool is given, by the detectors
+`redact` has. Kinds: `emails`, `phones`, `cards`, `ibans`, `ssns` (the
+singular too), `pii` for all five, `pii(email, iban)` for some, `secrets` for
+the values of the machine's keys.
+
+| Line | Meaning |
+|---|---|
+| `mask emails, phones before model` | each value in what a model reads is a placeholder (`[email#1]`, the same for the same value); the engine swaps the real values back in a call's arguments and in the result handed in, where the contract, the `require`s, the policy and the `ensure`s read them |
+| `deny cards to model *` | a turn that would send one is not made: `data.denied`, and the attempt fails as a shut gate does. `*` is every agent, `local` the models on this machine, or an agent's name |
+| `deny pii to tool web.*` | a call whose arguments hold one is not made: `tool.denied`, reason `data` |
+| `allow ibans to tool bank.*` | an exception to a `deny` written in the same place; with nothing to be an exception to, the compiler refuses it |
+
+In a `policy for <agent>`, `to model` is that agent's own; its lines only
+tighten the program's. The journal keeps the masked words (`agent.turn`,
+`sent`), a count (`data.masked`) and what was refused, by kind and never by
+value; a run played again reads them and sends nothing. A placeholder the
+model made up is not a value and the call is refused.
+
+**Example.**
+
+```leash
+use roles { owner, clerk }
+
+agent care { provider: http  url: "http://agent.invalid" }
+
+type Customer { id: Text, email: Text pii(email), iban: Text pii(iban) }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -> Customer reads get "/customers/{id}" "Find a customer."
+  tool add_note(id: Text, text: Text) -> Text once post "/customers/{id}/notes" "Add a note."
+}
+
+policy {
+  mask emails, phones before model
+  deny cards, ssns to model *
+  deny pii to tool *
+  allow emails to tool crm.*
+}
+
+main(id: Text = "c1") {
+  agent: care
+  access { run: [owner, clerk] }
+  call find(id: id) -> c: Customer
+  let to = c.email
+  said: Text = task write {
+    goal:     "Write a short note for {to} and add it to their file"
+    tools:    [add_note]
+    requires: [add_note]
+    ensure said.contains(to)
+    ensure said.words >= 3
+  }
+  return said
+}
+
+test "the model reads a placeholder and the file gets the address" {
+  run main() as clerk
+  tool find returns Customer { id: "c1", email: "ana@example.com", iban: "DE89370400440532013000" }
+  task write calls add_note(id: "c1", text: "Note for [email#1]") returns "Wrote to [email#1]"
+  tool add_note when text.contains("ana@example.com") returns "ok"
+  expect done
+  expect result.contains("ana@example.com")
+  expect event data.masked in write
+}
+```
+
+[SPEC §8, Data in flight](https://github.com/nooticr/leash/blob/main/SPEC.md#data-in-flight-mask-deny-allow)
 
 ## Teams, signals and work over time
 
@@ -5364,6 +5657,43 @@ main(name: Text = "Ana") {
 ```
 
 Fix: `agent: a` in the workflow, or `by: a` in the task.
+
+### A task that can leak
+
+It reads private data and untrusted text, and is offered a tool that reaches
+the network, even one that only reads (a search is a request, and what it asks
+is a message): an injected instruction could send what it read out.
+
+```leash
+use roles { owner }
+
+agent writer { provider: http  url: "http://agent.invalid" }
+
+type Ticket { id: Text, email: Text pii(email), body: Text untrusted }
+
+api crm {
+  url: "https://api.crm.example/v2"
+  tool find(id: Text) -> Ticket reads get "/tickets/{id}" "Find a ticket."
+  tool search(id: Text, q: Text) -> Text reads post "/tickets/{id}/search" "Search a ticket's history."
+}
+
+main(id: Text = "t1") {
+  agent: writer
+  call find(id: id) -> t: Ticket
+  let to = t.email
+  said: Text = task write {
+    goal:  "Write a note for {to} that answers: {t.body}"
+    tools: [search]
+    ensure said.contains(to)
+  }
+  return said
+}
+```
+
+The compiler says: `task write reads private data (…) and untrusted text (…),
+and is offered crm.search (it reaches api.crm.example)`. Fix: `approve tool_call
+crm.search by owner` in the `policy`, or give the tool to a task that reads only
+one of the two.
 
 ### An on fail that tells nobody
 

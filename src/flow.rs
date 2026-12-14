@@ -59,6 +59,8 @@ enum Who {
 /// A task that is offered tools, and every agent that may perform it: for
 /// the policy of the agents to be held against what it is offered.
 struct Site {
+    /// What the task hands in, and its type.
+    out: (String, Type),
     top: String,
     task: String,
     line: usize,
@@ -214,7 +216,8 @@ impl<'f> Walk<'f> {
     /// A task, the tools it is offered and who may perform it.
     fn site(&mut self, t: &'f Task, top: &str, performer: Option<Who>, ups: &[Who]) {
         let Some(who) = performer else { return };
-        if self.f.agent_policies.is_empty() {
+        let quarantine = self.f.agents.iter().any(|a| a.quarantined);
+        if self.f.agent_policies.is_empty() && !crate::egress::said(self.f) && !quarantine {
             return;
         }
         let mut tools: Vec<String> = vec![];
@@ -223,10 +226,11 @@ impl<'f> Walk<'f> {
                 tools.push(n.clone());
             }
         }
-        if tools.is_empty() {
+        if tools.is_empty() && !quarantine {
             return;
         }
         self.sites.push(Site {
+            out: (t.out_name.clone(), t.out_type.clone()),
             top: top.to_string(),
             task: t.name.clone(),
             line: t.line,
@@ -565,8 +569,48 @@ pub fn analyze(f: &File) -> Flow {
             at += 1;
         }
         for agent in &agents {
+            // A quarantined agent is offered no tool, and hands in nothing
+            // but the program's own words and fields marked `untrusted`.
+            if f.agent(agent).is_some_and(|a| a.quarantined) {
+                let mut said = vec![];
+                if !site.tools.is_empty() {
+                    said.push(format!(
+                        "it is offered {}: a quarantined agent has no tool",
+                        site.tools
+                            .iter()
+                            .map(|t| format!("`{}`", f.full_tool(t).unwrap_or_else(|| t.clone())))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                }
+                if let Some(p) = crate::hardening::result_problem(f, &site.out.1) {
+                    said.push(format!(
+                        "its result `{}` is a {}: {p}",
+                        site.out.0,
+                        crate::expr::type_name(&site.out.1)
+                    ));
+                }
+                for m in said {
+                    let e = format!(
+                        "line {}: task `{}` of `{}` may be performed by `{agent}`, which is `quarantined`, and {m}. A quarantined agent reads untrusted text and answers in the program's words: give the task another agent, or take what the agent cannot have out of it",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
+            }
             for short in &site.tools {
                 let full = f.full_tool(short).unwrap_or_else(|| short.clone());
+                if let Some(why) = crate::egress::offered_refusal(f, agent, &full) {
+                    let e = format!(
+                        "line {}: task `{}` of `{}` is offered `{full}`, and agent `{agent}` may perform it: {why}. Take `{full}` out of the task's tools, give the task another agent (`by:`), or change the `egress` policy",
+                        site.line, site.task, site.top
+                    );
+                    if !flow.errs.contains(&e) {
+                        flow.errs.push(e);
+                    }
+                }
                 if let Some(why) = crate::policy_scope::denied(f, agent, &full) {
                     let e = format!(
                         "line {}: {}",

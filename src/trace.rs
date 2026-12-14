@@ -409,7 +409,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     }
                 }
             }
-            "tool.denied" | "gate.blocked" | "output.rejected" | "ensure.failed"
+            "tool.denied" | "data.denied" | "gate.blocked" | "output.rejected" | "ensure.failed"
             | "notify.sent" | "item.failed" | "budget.exceeded" | "handler.failed"
             | "run.spawned" | "branch.taken" => {
                 let s = t.owner(addr);
@@ -436,6 +436,7 @@ pub fn otlp(events: &[Value], service: &str) -> Result<Value, String> {
                     _ => (
                         match kind {
                             "tool.denied" => "leash.tool.denied",
+                            "data.denied" => "leash.data.denied",
                             "gate.blocked" => "leash.gate.blocked",
                             "output.rejected" => "leash.output.rejected",
                             "budget.exceeded" => "leash.budget.exceeded",

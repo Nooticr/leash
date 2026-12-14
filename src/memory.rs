@@ -291,6 +291,7 @@ fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
     crate::ast::TypeDecl {
         name: s.turn_type(),
         params: vec![],
+        labels: vec![],
         origin: None,
         fields: vec![
             ("user".to_string(), Type::Text),

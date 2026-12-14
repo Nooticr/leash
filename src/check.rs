@@ -79,10 +79,13 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 66] = [
+pub const EVENT_KINDS: [&str; 69] = [
     "memory.read",
     "memory.written",
     "knowledge.retrieved",
+    "data.masked",
+    "data.denied",
+    "spotlight.applied",
     "rule.applied",
     "policy.applied",
     "limit.window",
@@ -219,6 +222,13 @@ pub fn check(f: &File) -> Vec<String> {
         c.err(line, m);
     }
     for (line, m) in crate::policy_scope::check(f) {
+        c.err(line, m);
+    }
+    for (line, m) in crate::data_policy::check(f)
+        .into_iter()
+        .chain(crate::egress::check(f))
+        .chain(crate::hardening::check(f))
+    {
         c.err(line, m);
     }
     for t in &f.types {

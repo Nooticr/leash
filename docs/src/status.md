@@ -89,6 +89,23 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   of what a task made of it (a reply that quotes it), which the run's own
   `keep journals` and `redact` hold. A memory's blank value needs every
   field to have one (a text, a number, a list, an optional type).
+- **Data in flight, egress and injection layers** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). The detectors
+  find what looks like an email, a phone number, a card, an IBAN or a social
+  security number; a name, a street or a customer number they have no shape
+  for pass, and a labelled field (`pii`) is followed by the compiler only
+  where a value's type is known. A turn is held to what the policy says of the
+  agent that makes it, not of a model behind it that another program chose;
+  `mask` and `deny ... to model` read what the engine sends, not a `remote`
+  agent's own tools or what a provider logs. `egress` holds the requests the
+  engine makes for the program: not what a tool's server does, and not a
+  model provider's default address. Behind an HTTP proxy a resolved address
+  is checked and not pinned (the proxy resolves the name). `spotlight` lowers
+  the chance that an injection works, by a measure the literature gives and
+  this engine has not made on its own models; `quarantined` is a declaration
+  the compiler holds, and a quarantined agent's words are untrusted, not
+  safe. The lint of a task that can leak does not see a value built from
+  several pieces by an `fn` it cannot follow.
+
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that
