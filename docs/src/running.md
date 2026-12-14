@@ -172,7 +172,9 @@ GET  /runs?as=role&state=       the runs this role may watch
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
-POST /runs/{id}/answers         {ask, answer, value, as}
+POST /runs/{id}/answers         {ask, answer, value, as, always, when}   (`always`: §8, Rules the owner can adjust)
+GET  /rules                     the policy's rules: the code, what is set now, the history
+POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped

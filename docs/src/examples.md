@@ -15,6 +15,7 @@ plays the tests each one carries, with no model and no network.
 | [`examples/tour`](https://github.com/nooticr/leash/tree/main/examples/tour/) | every construct on this page, in one program |
 | [`examples/verified`](https://github.com/nooticr/leash/tree/main/examples/verified/) | tools under contract, with their lock |
 | [`examples/inbox`](https://github.com/nooticr/leash/tree/main/examples/inbox/) | a mailbox whose mail cannot reach a tool that acts: untrusted text, `acts`, `require`, `limit total` |
+| [`examples/refund-rules`](https://github.com/nooticr/leash/tree/main/examples/refund-rules/) | refunds an agent may give alone, with word, after a yes, or never: rules the owner moves while the program runs, within the bounds in the code |
 | [`examples/small`](https://github.com/nooticr/leash/tree/main/examples/small/) | a workflow written for the smallest models |
 | [`examples/triage`](https://github.com/nooticr/leash/tree/main/examples/triage/) | `enum`, `fn`, `match` and `?`: a desk that sorts what comes in |
 | [`examples/outline`](https://github.com/nooticr/leash/tree/main/examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |

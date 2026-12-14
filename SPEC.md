@@ -3326,6 +3326,10 @@ access {
 }
 ```
 
+`autonomy: notify` and `autonomy: ask` need someone to tell or ask: a
+workflow (or a task) that says either, with no `access { decide: [...] }` in
+force, is refused by the compiler.
+
 A question (`ask`) offers closed choices: `retry` grants one more attempt,
 `provide` lets the person supply the output (held to the same `ensure`),
 `abort` stops. `ask` is also a step in its own right:
@@ -3454,6 +3458,104 @@ has reached the limit. As with the limit per run, a turn under way is not cut.
 
 The compiler refuses a line that could never apply: a tool that does not
 exist, a role that is not declared, a currency no agent is priced in.
+
+### Rules the owner can adjust
+
+`autonomy` says how far a whole workflow or task goes alone; `approve` and
+`gate` hold every call to a tool the same way. A `rule` in the policy says it
+call by call, from what the call is given, and lets the owner move it while
+the program runs, without a new version, within bounds the code sets:
+
+```
+policy {
+  rule refunds for shop.refund {
+    auto       when cents <= 2000             // the agent refunds alone
+    notify     when cents <= 10000            // alone, and those who decide are told
+    ask owner  when cents <= 50000            // a person of that role says yes first
+    never      otherwise                      // refused
+    owner may change it up to auto when cents <= 20000
+  }
+}
+```
+
+- *What decides a call.* A rule speaks of the calls to the tools its target
+  names (a tool, or `set.*`, as `approve` matches). Its arms are read in
+  order, and the first whose condition holds decides; a condition reads the
+  call's arguments by name, as a tool's `require` does (§3). The last arm is
+  `otherwise`, and the compiler refuses a rule without one. The four levels,
+  from the loosest: `auto` makes the call; `notify` makes it and tells the
+  workflow's `decide` roles (or, with none, the roles that may change the
+  rule); `ask <role>` is `approve`: no call goes out before a person of that
+  role says yes to that very call, no model is called while the run waits, and
+  a no fails the task there and then, not tried again; `never` refuses the
+  call as a shut gate does. An arm that cannot be read on a call (a name the
+  call does not give) decides it as the strictest arm of the rule.
+- *Bounds in the code.* `owner may change it up to auto when cents <= 20000`
+  says which role may loosen the rule, the loosest level it may set, and,
+  with `when`, for which calls. A rule may have several such lines. What no
+  line covers can only be tightened, and a call the code says `never` to stays
+  `never` whatever is set. Tightening is always allowed, to the roles of the
+  rule's `may change` lines and the roles it asks. The compiler refuses a
+  `may change` that names a role not in `use roles`, a ceiling of `never`
+  (it lets nothing more), a ceiling no looser than the arms already are, and
+  one that reaches calls the code says `never` to: where the arms and the
+  bound compare one number of the call, the compiler works out which, and a
+  bound with no `when` beside a `never` arm is refused.
+- *The setting.* What a person sets lives on the board, beside notes and
+  carried work (§8, *What outlives a run*): for each rule, what is set now
+  and every change (who, when, from what to what, why, by which way), each
+  counting one more version. `leash rules <program>` shows each rule as the
+  code writes it, what is set now, and its history; `leash rules <program>
+  set <rule> <level> [when <condition>] --as ROLE [--reason TEXT]` sets it,
+  for the calls the condition holds for (all, without one), and `leash rules
+  <program> reset <rule> --as ROLE` gives it back to the code. The server has
+  `GET /rules` and `POST /rules/{name}` `{"level", "when"?, "as", "reason"?}`
+  (or `{"reset": true, "as"}`), with the same checks. A change looser than
+  the role may set is refused, and the message names the ceiling.
+- *When it counts.* The setting is read as each call a rule speaks of is
+  weighed, so a change counts from the next call. What was used (the level,
+  the rule, the arm, whether it came from the code or the setting, and the
+  version of the setting) is written on the journal, a line `rule.applied`. A
+  call weighed again after a crash, a run played again, and `leash audit`
+  read that line: they never read the board. A setting is held to the bounds
+  of the version of the program a run is on, call by call: a run parked on an
+  older version (§11) is held to that version's ceiling, a new run to the
+  newest's.
+- *The strictest wins.* A rule, `approve`, a `gate` and a limit each hold
+  the call on their own: a call goes out only if every one of them lets it.
+  `approve` asks even where a rule says `auto`, and where both ask, both are
+  asked (once, when they name the same role). Two rules over one call: the
+  stricter decides.
+- *"Yes, and from now on".* A person answering a rule's question may answer
+  `approve` with `always` (`leash answer RUN ask-id approve --always [--when
+  COND]`, or `"always": true` and `"when"` on the server's answers route).
+  That lets this call through and sets the rule to `auto` for calls like it:
+  those the code puts in the same arm, and those the `when` holds for. It is
+  done only if the person holds a role that may loosen the rule that far for
+  this very call; otherwise it is refused with the ceiling named, the question
+  stays open, and the person may still approve this call alone. `reject
+  always` does the opposite: this call is refused, and calls like it are set
+  to `never`.
+- *In a test.* `rule refunds set auto [as owner] [when cents <= 10000]` and
+  `rule refunds reset` change a rule as a person would, held to the same
+  bounds (a change out of bounds fails the test): before the run if written
+  before the first answer, `later`, signal or `cancel`, else while the run
+  waits. `answer settle with approve always [when ...]` answers a rule's
+  question so, and `expect rule refunds notify` says at which level the last
+  call the rule weighed went. `examples/refund-rules` plays each level.
+
+- *An agent proposes, a person decides.* A step `propose rule refunds auto
+  when cents <= 5000 because "thirty refunds this month, none disputed"`
+  asks the roles of the rule's `may change` lines, with the change and the
+  reason. A yes sets the rule as `leash rules … set` would, held to the bounds
+  of whoever said yes; a no sets nothing, and the run goes on either way. The
+  step's journal line (`rule.proposed`) says what was proposed, who decided,
+  and the version it made. The compiler refuses a proposal nobody could say
+  yes to.
+
+What a rule does not do: nothing a run does changes the setting but a
+person's yes (to a proposal, or an `always`), and no setting reaches past the
+bounds the code writes.
 
 ### A team: several workflows, one goal
 
@@ -4727,7 +4829,9 @@ GET  /runs?as=role&state=       the runs this role may watch
 POST /runs                      {workflow, inputs, context, as}   -> {id}
 GET  /runs/{id}?as=role         the state, every step, the open questions, the cost
 GET  /runs/{id}/events?as=role  the live feed (server-sent events)
-POST /runs/{id}/answers         {ask, answer, value, as}
+POST /runs/{id}/answers         {ask, answer, value, as, always, when}   (`always`: §8, Rules the owner can adjust)
+GET  /rules                     the policy's rules: the code, what is set now, the history
+POST /rules/{name}              {level, when, as, reason} or {reset: true, as}
 POST /runs/{id}/migrate         {as, dry_run}   carry a parked run to the newest version (§11)
 GET  /versions                  the versions kept, the runs on each, which can be pruned
 POST /runs/{id}/cancel          {as, reason, spawned}   stops it (§11): 200 stopped, 202 being stopped

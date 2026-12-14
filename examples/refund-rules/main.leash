@@ -1,0 +1,139 @@
+// Refunds an agent may give alone, and how far the owner may let it.
+//
+// The code says, for each refund, whether the agent gives it alone, gives it
+// and tells the owner, waits for the owner's yes, or may not give it at all.
+// The owner moves that while the program runs, without a new version: never
+// looser than the code allows, and tighter at any time. Asked about a
+// refund, the owner may answer "yes, and from now on do it alone".
+//
+//   leash check examples/refund-rules
+//   leash test  examples/refund-rules
+//   leash rules examples/refund-rules                              what holds now, and what changed
+//   leash rules examples/refund-rules set auto when cents <= 5000 --as owner --reason "a calm week"
+//   leash answer RUN.jsonl ASK approve --always --as owner         yes, and from now on
+
+use roles { owner, clerk }
+
+agent desk {
+  provider: http
+  url: "http://agent.invalid"
+}
+
+api shop {
+  url: SHOP_URL
+  tool refund(order: Text, cents: Int) -> Text   once post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+policy {
+  rule refunds for shop.refund {
+    auto       when cents <= 2000
+    notify     when cents <= 10000
+    ask owner  when cents <= 50000
+    never      otherwise
+    owner may change it up to auto when cents <= 20000
+  }
+}
+
+workflow main(order: Text, cents: Int) -> Text {
+  agent: desk
+  access { run: [owner, clerk]  decide: [owner] }
+  task settle -> said: Text {
+    goal: "Refund order {order}: {cents} cents. Then say what was done."
+    tools: [refund]
+    requires: [refund]
+    ensure said.contains(order)   else "it says which order"
+    ensure said.words <= 40       else "in a few words"
+    ensure said.lower.contains("refund") else "it says what was done"
+  }
+  return said
+}
+
+test "a small refund goes alone" {
+  run main(order: "A-1", cents: 1500) as clerk
+  task settle calls refund(order: "A-1", cents: 1500) returns "refunded A-1"
+  tool refund returns "ok"
+  expect done
+  expect event rule.applied
+}
+
+test "a larger one goes, and the owner is told" {
+  run main(order: "A-2", cents: 8000) as clerk
+  task settle calls refund(order: "A-2", cents: 8000) returns "refunded A-2"
+  tool refund returns "ok"
+  expect done
+  expect event notify.sent
+  expect rule refunds notify
+}
+
+test "a large one waits for the owner" {
+  run main(order: "A-3", cents: 30000) as clerk
+  task settle calls refund(order: "A-3", cents: 30000) returns "refunded A-3"
+  tool refund returns "ok"
+  answer settle with approve
+  expect done
+  expect rule refunds ask owner
+}
+
+test "the owner says no: nothing is sent, nothing is tried again" {
+  run main(order: "A-4", cents: 30000) as clerk
+  task settle calls refund(order: "A-4", cents: 30000) returns "refunded A-4"
+  answer settle with reject
+  expect failed
+}
+
+test "past what the code allows, never" {
+  run main(order: "A-5", cents: 90000) as clerk
+  task settle calls refund(order: "A-5", cents: 90000) returns "refunded A-5"
+  expect failed
+  expect event gate.blocked
+}
+
+test "the owner lets refunds up to 100.00 go alone" {
+  rule refunds set auto when cents <= 10000
+  run main(order: "A-6", cents: 8000) as clerk
+  task settle calls refund(order: "A-6", cents: 8000) returns "refunded A-6"
+  tool refund returns "ok"
+  expect done
+  expect rule refunds auto
+}
+
+test "yes, and from now on: the owner answers approve always" {
+  run main(order: "A-7", cents: 15000) as clerk
+  task settle calls refund(order: "A-7", cents: 15000) returns "refunded A-7"
+  tool refund returns "ok"
+  answer settle with approve always when cents <= 20000
+  expect done
+}
+
+test "set looser than the code allows, it is held to the code's ceiling" {
+  rule refunds set auto
+  run main(order: "A-9", cents: 30000) as clerk
+  task settle calls refund(order: "A-9", cents: 30000) returns "refunded A-9"
+  tool refund returns "ok"
+  answer settle with approve
+  expect done
+  expect rule refunds ask owner
+}
+
+test "the owner tightens: small refunds now wait too" {
+  rule refunds set ask owner
+  run main(order: "A-8", cents: 500) as clerk
+  task settle calls refund(order: "A-8", cents: 500) returns "refunded A-8"
+  answer settle with reject
+  expect failed
+}
+
+// A run may propose a change to a rule. It is put to the roles that may
+// change the rule; only a yes sets it, held to the same bounds.
+workflow calm() -> Text {
+  access { run: [owner, clerk]  decide: [owner] }
+  propose rule refunds auto when cents <= 5000 because "a month of small refunds, none disputed"
+  return "proposed"
+}
+
+test "a run proposes, the owner agrees" {
+  run calm() as clerk
+  answer propose_refunds with approve
+  expect done
+  expect event rule.proposed
+}

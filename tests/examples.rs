@@ -175,6 +175,22 @@ fn the_desk_that_sorts_passes_its_own_tests() {
 }
 
 #[test]
+fn the_refund_rules_pass_their_own_tests() {
+    let program = leash::Program::load("examples/refund-rules")
+        .unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let reports = program.test();
+    assert_eq!(reports.len(), 10, "examples/refund-rules lost tests");
+    for r in reports {
+        assert!(
+            r.failures.is_empty(),
+            "test \"{}\":\n{}",
+            r.name,
+            r.failures.join("\n")
+        );
+    }
+}
+
+#[test]
 fn the_outline_passes_its_own_tests() {
     let program =
         leash::Program::load("examples/outline").unwrap_or_else(|e| panic!("{}", e.join("\n")));

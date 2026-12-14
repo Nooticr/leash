@@ -42,6 +42,9 @@ leash: a workflow language for agents
                `main`; with no role, the first that may run it.
   leash answer <RUN.jsonl> <ask-id> <approve|reject|retry|provide|abort>
                 --as ROLE [--value JSON]
+                [--always] [--when COND] [--program DIR]
+                                         `approve --always`: yes, and from now on calls like it go
+                                         alone (`reject --always`: never), as far as the rule lets
   leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]
                                          stop a run: nothing more is done in it, and each
                                          workflow under way plays its `on cancel`
@@ -91,6 +94,10 @@ leash: a workflow language for agents
   leash carried <program> [queue [state]] [--runs DIR]
                                          work carried to later runs; `queue add JSON [until DATE]`,
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
+  leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
+  leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
+  leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
+                                         change one while the program runs, within the bounds in the code
   leash fmt    <file-or-dir> [--check yes]   one layout for every program
   leash --version                        the version, and the commit and date it was built from
 
