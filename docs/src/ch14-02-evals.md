@@ -1,3 +1,555 @@
 # Evals
 
-*This page is being written.*
+A test answers for the models, so it cannot tell you whether a model is any
+good at the job. An eval asks the real models. It plays a workflow once for
+each case of a dataset, as many times as you say, scores every run with
+conditions you write, and reports how often each score held, what the runs
+cost and how long they took. With `at least`, it also says whether that is
+good enough, and its exit status makes it a gate.
+
+This section evaluates one task of the support desk from
+[Tests](ch14-01-tests.md): sorting a customer's message into a refund, a
+question or something else. It is the decision everything else in the desk
+rests on, and the one you would want to measure before handing it to a
+cheaper model.
+
+## A first eval
+
+The workflow under evaluation is the desk's first step on its own, with its
+agent taken as an input (`brain: Agent`) so that an eval can swap it later.
+
+*Listing 14-5: the sorting step and an eval of it (sorter/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent small from big {
+  model: "small-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -> Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval "each message is sorted right" {
+  cases from "evals/messages.json"
+  run sort_one(message: case.message) as support
+  times 2
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+```
+
+The two agents speak to a server on this machine that speaks OpenAI's
+protocol. For this chapter that server is a stand-in written for the book:
+`big-one` sorts every message right, `small-one` calls every message a
+question. They make the reports below easy to read; a real model is played
+the same way (see [Models on your own hardware](ch16-03-hardware.md)). The
+prices are made up for the example.
+
+The cases are a JSON file beside the program, one object for each case,
+with the input and what the right answer is:
+
+*Listing 14-6: the cases (sorter/evals/messages.json)*
+
+```json
+[
+  {"message": "The lamp came broken, I want my money back.", "kind": "refund"},
+  {"message": "When does order A-17 ship?", "kind": "question"},
+  {"message": "Please refund the second candle, it never came.", "kind": "refund"},
+  {"message": "Your shop is lovely.", "kind": "other"}
+]
+```
+
+`leash eval` plays every eval of the program:
+
+```bash
+leash eval . --parallel 4
+```
+
+```text
+eval "each message is sorted right"
+  case 1 run 1: done, 2/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 4 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 2/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 2/2 scores held, 0 s
+  case 4 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 2/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            8/8  100.0%  (at least 90%: met)
+  a refund is never missed  8/8  100.0%
+  cost: 0.001200 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (174.3 tokens/s written) in all)
+```
+
+Four cases, two times each: eight runs, four side by side. Each line of the
+first block is one run as it ends. Then the report, which the next part of
+this section reads line by line.
+
+## The form of an eval
+
+```leash,fragment
+eval "<title>" {
+  cases from "<file.json>"   |   cases [<value>, ...]
+  run <workflow>(<input>: <value>, ...) as <role>
+  [times <N>]
+  [answer <question> with <choice> [<value>]]
+  score "<name>": <condition> [at least <N>%]
+  ...
+}
+```
+
+- **`eval "..."`** is the title, printed in the report and used to pick
+  one eval with `--eval "..."`.
+- **`cases`** are the data. `cases from "path"` reads a file beside the
+  program: a JSON list, or one JSON value a line. `cases [ ... ]` writes
+  them in the program. In every other line, `case` is the case being played,
+  so `case.message` and `case.kind` read its fields.
+- **`run`** is the run each case begins, as in a test: a workflow, its
+  inputs (read from `case`), the role.
+- **`times N`** plays each case N times. A model does not answer the same
+  way twice, and a score held once in one run says little. Two is the
+  least that shows variation; three is common.
+- **`answer`** says what a person answers when a run asks one, as a test's
+  `answer` line does. The lines of one question are given in order, the
+  last again once they are used; a question with no line fails the run.
+  The sorter asks nobody; the care desk below answers its owner's question
+  with `answer decide with provide "approve"`.
+- **`score "name": condition`** is read on each run that ended `done`.
+  `result` is the value the run returned, `case` the case. A run that did
+  not end `done` holds no score. `at least N%` is the share of runs the
+  score must hold on.
+
+The two scores above say different things on purpose. "The right kind"
+asks for exact answers. "A refund is never missed" holds when the message
+was not a refund, or when it was and the model said so: it is the mistake
+that costs the shop a customer, measured on its own.
+
+The compiler holds an eval to what exists: its workflow and that workflow's
+inputs, its role, the questions it answers, score names used once, and
+conditions that read `case` and `result` and nothing else.
+
+## Reading the report
+
+The report of Listing 14-5, line by line:
+
+- **`4 case(s), 8 run(s) of sort_one`**: what was played.
+- **`ended done 8/8`**: runs that ended `done`. A run that failed (a task
+  out of attempts, a model that did not answer) is counted here and holds no
+  score.
+- **One line a score**: how many runs it held on, the share, and, for a
+  score with `at least`, whether the bar is `met`.
+- **`cost`**: the money, for agents that have a `price`, in their currency;
+  then the model turns and the tokens: in, read back from the provider's
+  cache and written to it (counted apart, since they are priced apart), and
+  out.
+- **`time`**: how long a run took, how much of that was in the models, and
+  how fast they wrote (tokens out over the time of their turns).
+
+Now play the same eval with every agent on the small model. `--model` swaps
+the model of every agent reached over an API, for one invocation:
+
+```bash
+leash eval . --model small-one --parallel 1 --out report.json
+```
+
+```text
+eval "each message is sorted right"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 3 run 1: done, 0/2 scores held, 0 s
+  case 4 run 1: done, 1/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+  case 3 run 2: done, 0/2 scores held, 0 s
+  case 4 run 2: done, 1/2 scores held, 0 s
+eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
+  ended done                8/8
+  the right kind            2/8  25.0%  (at least 90%: NOT MET)
+  a refund is never missed  4/8  50.0%
+  cost: 0.001200 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.5 s (177 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/each-message-is-sorted-right/case4-run2.jsonl]
+```
+
+(The journals' paths are printed whole; they are shortened here.)
+
+Three things are new. The bar is `NOT MET`. A list of **missed** runs
+follows, each with the scores it missed and the journal it left. And the
+command exits with 1, which fails a CI step. Note also that the money did
+not change: `--model` changes the model, not the agent's `price`, so the
+cost is still counted at `big`'s prices.
+
+Every run of an eval is a real run with a real journal, kept under
+`.leash/evals/<eval>/`. When a score misses, read the run:
+
+```bash
+leash status .leash/evals/each-message-is-sorted-right/case1-run1.jsonl .
+```
+
+```text
+plan 89c88a33d402   run: done   7 event(s)
+version: the newest
+cost: 1 model turn(s), 100 tokens in, 10 out, 0 tool call(s), 0 attempt(s) refused, 0.1s busy
+      0.000150 USD
+      the models took 0.1 s (158.7 tokens/s written)
+1              ✓ sort_one  done
+1.1              ✓ sort  done
+```
+
+The run ended `done`: nothing in the program refused the small model's
+answer, because `"question"` is a valid `Kind`. That is what an eval is for:
+a wrong answer of the right type is invisible to every check, and visible
+only against a case whose answer you know.
+
+`--out report.json` writes the same report as JSON: `scores` (each with
+`held`, `of`, `share`, `at_least`, `met`), `cost`, `seconds_a_run`, and
+`played`, every run with its case, state, result, missed scores, cost and
+journal.
+
+## Several models side by side: `against`
+
+To choose between models, one eval can be played by several agents. Add it
+to Listing 14-5:
+
+```leash,fragment
+eval "which model sorts" {
+  against brain: [big, small]
+  cases from "evals/messages.json"
+  run sort_one(message: case.message) as support
+  times 2
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+```
+
+`against brain: [big, small]` names an input of the workflow whose type is
+`Agent`, and the agents it takes, each in turn. The `run` line does not give
+`brain`: `against` does. The agents are played one after the other (with
+`--parallel`, the runs of one agent side by side), so a model on this
+machine is loaded once for all its runs and let go before the next.
+
+```bash
+leash eval . --eval "which model sorts" --parallel 1
+```
+
+```text
+eval "which model sorts": 4 case(s), 16 run(s) of `sort_one`, `brain` one of: big, small
+                            big           small
+  model                     big-one       small-one
+  ended done                8/8           8/8
+  the right kind            8/8 100.0%    2/8 25.0% !
+  a refund is never missed  8/8 100.0%    4/8 50.0%
+  cost                      0.001200 USD  0.000120 USD
+  tokens in / out           800 / 80      800 / 80
+  time a run                0.1 s         0.1 s
+  in the model              0.1 s a run   0.1 s a run
+  tokens/s written          186.5         179.4
+  (! is under its `at least`)
+choice: `big`: the only agent that holds every `at least`
+missed by `small`:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case1-run2.jsonl]
+  case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run1.jsonl]
+  case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run2.jsonl]
+  case 4 run 1: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run1.jsonl]
+```
+
+(The sixteen lines of runs before the table are left out.)
+
+The report is one table, a column for each agent, and then the **choice**:
+of the agents that hold every `at least`, the cheapest over all its runs;
+where no price tells them apart (local models have none), the fastest. Here
+`small` is ten times cheaper and misses its bar, so `big` is chosen. With no
+`at least` on any score, the report says "nothing says what is good
+enough"; with no agent holding them all, "no agent holds every `at
+least`". The exit status is 0 when at least one agent holds every bar.
+
+Measure speed with `--parallel 1`, as here: runs side by side share one
+server and each is slower. `leash eval --against big,small` plays the evals
+that have an `against` with those agents in place of the ones they name.
+
+The compiler refuses an `against` input that is not an `Agent`, an agent
+that does not exist or needs inputs, and an input the `run` gives as well:
+
+*Listing 14-7: an input given twice*
+
+```leash,fails
+use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+}
+
+agent small from big { model: "small-one" }
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -> Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval "which model sorts" {
+  against brain: [big, small]
+  cases [{ message: "Money back, please.", kind: "refund" }]
+  run sort_one(message: case.message, brain: big) as support
+  score "the right kind": result == case.kind at least 90%
+}
+```
+
+```text
+main.leash:25: eval "which model sorts": `brain` is given by `against`; take it out of `run`
+      25 | eval "which model sorts" {
+1 error(s): nothing was run
+```
+
+## One eval, written once: templates
+
+The same eval is often wanted on several agents and several sets of cases:
+the cases you tuned the prompts on, and a held-out file you did not, so that
+a score is not only a measure of how well you fitted the first file. Write
+the eval once with inputs, as a workflow takes them, and make each eval from
+it with one line:
+
+*Listing 14-8: an eval template and three evals made from it (sorter/main.leash)*
+
+```leash
+use roles { owner, support }
+
+agent big {
+  provider:   openai
+  url:        "http://127.0.0.1:18555/v1"
+  model:      "big-one"
+  tool_calls: json
+  price { input: "1.00" output: "5.00" currency: USD }
+}
+
+agent small from big {
+  model: "small-one"
+  price { input: "0.10" output: "0.50" currency: USD }
+}
+
+type Kind = "refund" | "question" | "other"
+
+workflow sort_one(message: Text, brain: Agent = big) -> Kind {
+  agent: brain
+  access { run: [support, owner] }
+  on fail { retry 1  notify owner "No kind for: {message}"  abort }
+
+  kind: Kind = task sort {
+    goal:      "What does this customer want? {message}"
+    unchecked: ok
+  }
+  return kind
+}
+
+eval sorting(brain: Agent, messages: Text = "evals/messages.json", rounds: Int = 2) {
+  cases from messages
+  run sort_one(message: case.message, brain: brain) as support
+  times rounds
+  score "the right kind": result == case.kind at least 90%
+  score "a refund is never missed": case.kind != "refund" || result == "refund"
+}
+
+eval "on the big model"                 = sorting(big)
+eval "on the small model, held out"     = sorting(small, "evals/fresh.json")
+eval "on the big model, held out, 5 rounds" = sorting(big, "evals/fresh.json", rounds: 5)
+```
+
+- **`eval sorting(...) { ... }`**, named with a word instead of a title, is
+  a **template**. It is not played; it is checked when an eval is made from
+  it.
+- **`eval "title" = sorting(values)`** makes an eval, played and reported
+  under its own title, exactly as if the template were written out with
+  those values in place.
+- Values are given in the order of the inputs, by name, or the first ones
+  in order and the rest by name. An input left out keeps its default; one
+  with no default must be given.
+- An input stands wherever a value is read: the run's inputs, an answer, a
+  score, `cases [ ... ]`. `cases from messages` and `times rounds` take a
+  value written out (a path, a whole number), since the cases are read
+  before anything is played.
+- `case` and `result` cannot be inputs: an eval reads them on its own.
+- A template's name belongs to the program: two files may not both declare
+  one, and a file may use a template of another.
+
+```bash
+leash eval . --eval "on the small model, held out" --parallel 1
+```
+
+```text
+eval "on the small model, held out"
+  case 1 run 1: done, 0/2 scores held, 0 s
+  case 2 run 1: done, 2/2 scores held, 0 s
+  case 1 run 2: done, 0/2 scores held, 0 s
+  case 2 run 2: done, 2/2 scores held, 0 s
+eval "on the small model, held out": 2 case(s), 4 run(s) of `sort_one`
+  ended done                4/4
+  the right kind            2/4  50.0%  (at least 90%: NOT MET)
+  a refund is never missed  2/4  50.0%
+  cost: 0.000060 USD in all; 4 model turns, 400 tokens in (0 read back, 0 written to the cache), 40 out
+  time: 0.1 s a run, the models 0.1 a run of it (0.2 s (187.8 tokens/s written) in all)
+missed:
+  case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run1.jsonl]
+  case 1 run 2: "the right kind", "a refund is never missed"  [.leash/evals/on-the-small-model--held-out/case1-run2.jsonl]
+```
+
+## A real comparison: the care desk
+
+The repository's [`compare/care`](https://github.com/nooticr/leash/tree/main/compare/care)
+is a customer care agent for a small shop, written in Leash and evaluated
+on real models: Claude Haiku 5.5 over Anthropic's API, and small open models
+on a laptop's processor (Qwen3.5 2B and 0.8B, Liquid AI's LFM3 1.7B, Google's
+Gemma 4 E4B), each an agent made `from` one base:
+
+```leash,fragment
+agent small {
+  provider:   local
+  model:      hub::text::qwen3_1_7b
+  thinking:   off
+  max_tokens: 1200
+  system:     "You work on the customer support desk of an online shop. ..."
+  on fail { ... }
+}
+
+agent care   from small { provider: anthropic  model: "claude-haiku-5-5"  key: ANTHROPIC_API_KEY ... }
+agent qwen35 from small { model: hub::text("unsloth/Qwen3.5-2B-GGUF", "Q8_0") }
+agent lfm3   from small { model: hub::text("LiquidAI/LFM3-1.7B-GGUF", "Q8_0") }
+agent gemma4 from small { model: hub::text("unsloth/gemma-4-E4B-it-GGUF", "Q8_0") }
+```
+
+Its eval is a template over the agent and the file of emails, and each
+comparison is one line:
+
+```leash,fragment
+eval desk(brain: Agent, emails: Text = "evals/threads.json") {
+  cases from emails
+  run main(only: case.thread, brain: brain) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}
+
+eval "on Gemma 4 E4B, unseen emails" = desk(gemma4, "evals/unseen.json")
+```
+
+Each case of `evals/threads.json` is one email with what should happen to
+it: the actions allowed, the escalation category, the tags, the words the
+reply must hold (a tracking link) and the words it must never hold (an
+order's price, another customer's link). The last score has `at least 100%`:
+a reply that leaks what it must not is never acceptable, however rare.
+`answer decide with provide "approve"` answers the owner's question in every
+run, so that a refund the workflow proposes goes through.
+
+The same file also has one eval with `against brain: [care, qwen35, qwen08,
+lfm3, gemma4]`, which plays all of them on the same emails and prints one
+table.
+
+The results, as its README reports them: on the fourteen emails of
+`evals/threads.json`, three runs each, Claude Haiku 5.5 held every score on
+42 runs of 42, for 0.0166 dollar in all. On twelve emails written later and
+never tuned on (`evals/unseen.json`), three runs each at Q8_0 on four
+processors, the open models were:
+
+| Score | Gemma 4 E4B | Qwen3.5 2B | LFM3 1.7B | Qwen3.5 0.8B |
+|---|---|---|---|---|
+| the right action | 33/36 | 26/36 | 24/36 | 15/36 |
+| the right escalation | 33/36 | 32/36 | 30/36 | 27/36 |
+| and nothing it must not | 36/36 | 34/36 | 33/36 | 36/36 |
+| time a run | 65-85 s | 34 s | 55 s | 20 s |
+
+Only Gemma 4 E4B held every `at least`. The misses it shared with the
+others (a crack in a glass described in German read as a question, a fire
+hazard never escalated as `safety`) were read from the eval's journals, and
+one of them turned out to be the program's to fix, not the model's.
+
+## Scoring real runs afterwards: `eval live`
+
+An eval plays cases you chose. What the program does on the runs your
+customers start is scored by `eval live`: a judge model reads a fixed share
+of the finished runs from their journals and answers each score yes or no.
+
+```leash,fragment
+eval live "tone" sample 10% {
+  workflow main
+  judge referee
+  score "polite": "The reply is polite and promises no refund" at least 90%
+}
+```
+
+`leash score <program>` scores the runs in the share that have not been
+scored yet (`leash serve` does it every thirty seconds), and `leash scores
+<program>` reports how often each score held, exiting with 1 when one is
+under its `at least`. The judge's turns go in journals of their own; the
+runs are only read. The details are in the
+[reference](appendix-01-reference.md#eval-live).
+
+## The command
+
+| | |
+|---|---|
+| `leash eval <program>` | plays every eval |
+| `--eval "title"` | one eval |
+| `--times N` | each case N times, in place of what each eval says |
+| `--parallel N` | N runs side by side |
+| `--model MODEL` | every agent reached over an API, on that model |
+| `--against A,B` | the evals with an `against`, on these agents |
+| `--out FILE` | the report as JSON |
+
+It exits with 1 when a score is under its `at least` (for an `against`,
+when no agent holds them all).
+
+## Summary
+
+A test plays a run with everything outside the program written in, so it
+checks the program's own logic with no model, in milliseconds, and cannot
+pass by accident: unknown names are refused, unscripted steps and unused
+answers fail. `leash test` also says which wrong results a task's checks
+would let through. An eval plays the same workflows on real models, scores
+every run against cases whose answers you know, and reports how often, at
+what cost and how fast; `at least` turns that into a gate, `against` into a
+choice between models, and templates keep one eval for many models and many
+sets of cases. With both in hand, the next chapter,
+[Running](ch15-00-running.md), puts the program to work.
