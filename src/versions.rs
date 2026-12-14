@@ -77,10 +77,16 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
         .root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
+    files_of(&root, &program.files)
+}
+
+/// The same for any program: the files it read (as they were shown) and
+/// the texts they import, by their path inside its folder.
+pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, String> {
     let mut all: Vec<String> = vec![];
-    for shown in &program.files {
+    for shown in files {
         let path = Path::new(shown);
-        let rel = relative(&root, path)
+        let rel = relative(root, path)
             .ok_or_else(|| format!("{shown}: is not inside the program's folder"))?;
         if !all.contains(&rel) {
             all.push(rel);
@@ -101,7 +107,7 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
                     continue;
                 }
                 let target = path.parent().unwrap_or(Path::new(".")).join(&p);
-                if let Some(rel) = relative(&root, &target) {
+                if let Some(rel) = relative(root, &target) {
                     if !all.contains(&rel) {
                         all.push(rel);
                     }
@@ -203,6 +209,11 @@ fn build(program: &Program, root: &Path, tmp: &Path) -> Result<(), String> {
         if let Some(bytes) = lock_bytes(root, lock) {
             copy(lock, &bytes)?;
         }
+    }
+    // The members of its workspace it takes declarations from: a run goes on
+    // under the interfaces it began with.
+    for (rel, bytes) in crate::workspace::vendored(program)? {
+        copy(&rel, &bytes)?;
     }
     // The program changed under the copy: what was read is not what was
     // kept. Read back, the copy must be the plan it is kept under.

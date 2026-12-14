@@ -234,7 +234,85 @@ pub fn analyze(path: &str) -> Report {
     })
 }
 
+/// A workspace: each member as a program, and then what the members say of
+/// each other.
+fn read_workspace(path: &str) -> Report {
+    use crate::workspace;
+    let mut report = Report {
+        program: path.to_string(),
+        files: vec![],
+        sources: vec![],
+        diagnostics: vec![],
+        file: None,
+    };
+    let remark = |report: &mut Report, e: &str| {
+        let (file, line, message) = located(e);
+        let file = if file.is_empty() { path.to_string() } else { file };
+        let text = crate::read_source(std::path::Path::new(&file))
+            .ok()
+            .and_then(|t| t.lines().nth(line.saturating_sub(1)).map(String::from))
+            .unwrap_or_default();
+        let (column, end_column) = span(&text, &message);
+        if !report.files.contains(&file) {
+            report.files.push(file.clone());
+            report
+                .sources
+                .push(crate::read_source(std::path::Path::new(&file)).unwrap_or_default());
+        }
+        report.diagnostics.push(Diagnostic {
+            file,
+            line,
+            column,
+            end_column,
+            severity: Severity::Error,
+            code: "load",
+            message,
+        });
+    };
+    let Some(file) = workspace::root_file(path) else {
+        return report;
+    };
+    let layout = match workspace::read_layout(&file) {
+        Ok(l) => l,
+        Err(errs) => {
+            for e in errs {
+                remark(&mut report, &e);
+            }
+            return report;
+        }
+    };
+    for e in &layout.problems {
+        remark(&mut report, e);
+    }
+    let mut clean = layout.problems.is_empty();
+    for m in &layout.members {
+        if !m.dir.join("main.leash").is_file() {
+            continue;
+        }
+        let sub = analyze(&m.dir.to_string_lossy());
+        clean &= sub.count(Severity::Error) == 0;
+        for (f, t) in sub.files.into_iter().zip(sub.sources) {
+            if !report.files.contains(&f) {
+                report.files.push(f);
+                report.sources.push(t);
+            }
+        }
+        report.diagnostics.extend(sub.diagnostics);
+    }
+    if clean {
+        if let Err(errs) = workspace::load(path) {
+            for e in errs {
+                remark(&mut report, &e);
+            }
+        }
+    }
+    report
+}
+
 fn read(path: &str) -> Report {
+    if crate::workspace::is_workspace(path) && !std::path::Path::new(path).join("main.leash").is_file() {
+        return read_workspace(path);
+    }
     let mut report = Report {
         program: path.to_string(),
         files: vec![],

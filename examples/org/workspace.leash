@@ -1,0 +1,23 @@
+// A small online shop as an organization: three employees and what they
+// share. Each member is a program of its own, in a folder of its own, and
+// runs alone as any program does. What passes between them is a signal,
+// typed and on record: no member starts another's workflow or reads its notes.
+//
+//   leash check examples/org                       the members, and how they fit together
+//   leash test  examples/org                       every member's tests, with no model
+//   leash org   examples/org                       how the whole thing works
+//   leash org   examples/org --format mermaid      the same, as a graph for a page
+//   leash serve examples/org                       all of them in one process
+//
+//   order_placed ──> care.confirm        (a note to the customer)
+//                └─> finance.bill ──order_paid──> shipping.pack ──order_shipped──> care.announce
+//   complaint_received ──> care.triage ──refund_requested──> finance.refund ──refund_issued──> care.apologise
+
+workspace shop {
+  goal:    "Customers are answered, billed and shipped to, and nobody is refunded more than the owner allows"
+  members: ["shared/types", "employees/care", "employees/finance", "employees/shipping"]
+
+  // What the outside world tells the shop (a storefront's webhook, a contact
+  // form): said by no member, begun by `POST /signals` or `leash emit`.
+  outside: [order_placed, complaint_received]
+}

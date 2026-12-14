@@ -1,0 +1,128 @@
+// Finance bills each order, pays refunds care asks for, and closes the day.
+// It adds up money with plain computing, asks the owner for a large bill, and
+// holds every refund to a rule the owner may adjust while it runs.
+
+use roles { owner, billing }
+
+use types { order_placed }
+use care  { refund_requested }
+
+public type Payment {
+  order:    Text
+  customer: Customer
+  cents:    Int
+}
+
+// Said when an order is billed (shipping packs it), and when a refund is made
+// (care tells the customer).
+public signal order_paid:     Payment
+public signal refund_issued:  Refund
+
+agent clerk {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You settle a small shop's refunds, exactly as the rule allows."
+  on fail {
+    retry 1
+    notify owner "A refund could not be settled"
+    abort
+  }
+}
+
+api payments {
+  url: PAYMENTS_URL
+  tool refund(order: Text, cents: Int) -> Text   once post "/orders/{order}/refund"  "Refund an order, in cents."
+}
+
+policy {
+  // How far the clerk goes alone with a refund, and how far the owner may let it.
+  rule refunds for payments.refund {
+    auto       when cents <= 2000
+    notify     when cents <= 10000
+    ask owner  when cents <= 50000
+    never      otherwise
+    owner may change it up to auto when cents <= 20000
+  }
+}
+
+// VAT is a fifth, in cents.
+fn vat(cents: Int) -> Int = cents / 5
+
+workflow bill(order: Order) -> Text {
+  access { decide: [owner] }
+  on signal order_placed as billing
+
+  // A large order is billed only with the owner's yes.
+  if order.cents > 50000 {
+    ask owner -> ok: Approval { label: "Bill this large order?" }
+  }
+  let total = order.cents + vat(order.cents)
+  say "billed {order.id}: {total} cents with VAT"
+  emit order_paid(Payment { order: order.id, customer: order.customer, cents: total })
+  return "billed {order.id}: {total}"
+}
+
+workflow refund(request: Refund) -> Text {
+  agent: clerk
+  access { decide: [owner] }
+  on signal refund_requested as billing
+
+  task settle -> said: Text {
+    goal:     "Refund order {request.order}: {request.cents} cents. Then say what was done."
+    tools:    [refund]
+    requires: [refund]
+    ensure said.contains(request.order)  else "it says which order"
+  }
+  emit refund_issued(request)
+  return said
+}
+
+// Every weekday at six, the day is closed.
+workflow close_day() -> Text {
+  schedule cron "0 18 * * 1-5" zone "Europe/Paris" as owner
+  say "the day is closed"
+  return "closed"
+}
+
+test "an order is billed with its VAT and said to be paid" {
+  run bill(order: Order { id: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 4200 }) as billing
+  expect done
+  expect result == "billed A-1: 5040"
+  expect emitted order_paid
+}
+
+test "a large order waits for the owner" {
+  run bill(order: Order { id: "A-9", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 90000 }) as billing
+  expect waiting
+}
+
+test "a large order is billed once the owner says yes" {
+  run bill(order: Order { id: "A-9", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 90000 }) as billing
+  answer ok with approve
+  expect done
+  expect emitted order_paid
+}
+
+test "a small refund goes alone, and is said" {
+  run refund(request: Refund { order: "A-2", customer: Customer { name: "Bo", email: "bo@example.org" }, cents: 1500, reason: "x" }) as billing
+  task settle calls refund(order: "A-2", cents: 1500) returns "refunded A-2"
+  tool refund returns "ok"
+  expect done
+  expect rule refunds auto
+  expect emitted refund_issued
+}
+
+test "a refund past the owner's limit waits for a yes" {
+  run refund(request: Refund { order: "A-3", customer: Customer { name: "Cy", email: "cy@example.org" }, cents: 30000, reason: "x" }) as billing
+  task settle calls refund(order: "A-3", cents: 30000) returns "refunded A-3"
+  tool refund returns "ok"
+  answer settle with approve
+  expect done
+  expect rule refunds ask owner
+}
+
+test "the day is closed" {
+  run close_day() as owner
+  expect done
+}

@@ -52,6 +52,15 @@ struct Server {
     /// The earlier versions of the program that runs are still on, read back
     /// from the versions kept beside the journals, by plan.
     old: Mutex<std::collections::HashMap<String, Arc<Program>>>,
+    /// In a workspace: the name of this member, and all the members (this one
+    /// among them), set once every one of them is built. A signal this
+    /// member's runs emit is handed to the others. Empty for a program served
+    /// alone.
+    me: String,
+    peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+    /// The signals this program has a workflow that begins on, or a run that
+    /// waits for: what another member's emit is worth handing over for.
+    hears: HashSet<String>,
 }
 
 /// The program a run is played on: the newest, which the server holds, or
@@ -123,7 +132,249 @@ pub fn serve_streaming(
     addr: &str,
     stream: bool,
 ) -> Result<(), String> {
-    crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    let (token, loopback) = guard(addr, &[&program])?;
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let server = build(
+        program,
+        runs,
+        stream,
+        token,
+        loopback,
+        String::new(),
+        Arc::new(std::sync::OnceLock::new()),
+    )?;
+    println!(
+        "leash: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
+        server.program.file.workflows.len(),
+        &server.program.plan[..12],
+        if server.token.is_some() || !endpoint::all(&server.program.file).is_empty() {
+            ""
+        } else {
+            "  (no LEASH_TOKEN: open to anyone who can reach it)"
+        }
+    );
+    start_member(&server, addr);
+    for stream in listener.incoming().flatten() {
+        let server = server.clone();
+        std::thread::spawn(move || {
+            let _ = handle(&server, stream);
+        });
+    }
+    Ok(())
+}
+
+/// A workspace, served: every member in this process, each with its own
+/// folder of runs, `<runs>/<member>`, its own journals, inbox, board and
+/// versions, and so its own replay and audit. A signal one member's run emits
+/// is handed to the members that hear it, the way a run's `emit` reaches the
+/// workflows of its own program: kept, begun under ids made from the emitting
+/// step, never twice. Each member answers at `/members/<name>/...` with the
+/// routes a program has; the organization answers at `/org`, `/members` and
+/// `/signals` (a signal from outside, told to every member that hears it).
+pub fn serve_workspace(
+    ws: crate::workspace::Workspace,
+    runs: &str,
+    addr: &str,
+    stream: bool,
+) -> Result<(), String> {
+    let (token, loopback) = {
+        let programs: Vec<&Program> = ws.members.iter().map(|m| &m.program).collect();
+        guard(addr, &programs)?
+    };
+    let org = crate::org::json(&ws);
+    let name = ws.name().to_string();
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let peers = Arc::new(std::sync::OnceLock::new());
+    let mut built: Vec<(String, Arc<Server>)> = vec![];
+    for m in ws.members {
+        // A member that only holds what the others share has nothing to run.
+        if m.program.file.workflows.is_empty() {
+            continue;
+        }
+        let server = build(
+            m.program,
+            &format!("{runs}/{}", m.name),
+            stream,
+            token.clone(),
+            loopback,
+            m.name.clone(),
+            peers.clone(),
+        )?;
+        built.push((m.name, server));
+    }
+    if built.is_empty() {
+        return Err(format!("workspace {name}: no member has a workflow to serve"));
+    }
+    let _ = peers.set(built.clone());
+    println!(
+        "leash: serving workspace {name}: {} member(s) on http://{addr}  runs in {runs}/<member>{}",
+        built.len(),
+        if token.is_some() || built.iter().any(|(_, s)| !endpoint::all(&s.program.file).is_empty()) {
+            ""
+        } else {
+            "  (no LEASH_TOKEN: open to anyone who can reach it)"
+        }
+    );
+    for (n, server) in &built {
+        println!(
+            "leash: member `{n}`: {} workflow(s)  plan {}  http://{addr}/members/{n}/",
+            server.program.file.workflows.len(),
+            &server.program.plan[..12]
+        );
+        start_member(server, addr);
+    }
+    let front = Arc::new(Front {
+        members: built,
+        org,
+    });
+    for stream in listener.incoming().flatten() {
+        let front = front.clone();
+        std::thread::spawn(move || {
+            let _ = handle_front(&front, stream);
+        });
+    }
+    Ok(())
+}
+
+/// What answers on a workspace's address: the members, and the organization.
+struct Front {
+    members: Vec<(String, Arc<Server>)>,
+    org: Value,
+}
+
+impl Front {
+    fn member(&self, name: &str) -> Option<&Arc<Server>> {
+        self.members.iter().find(|(n, _)| n == name).map(|(_, s)| s)
+    }
+
+    /// Whether a path is the endpoint of a workflow of a member.
+    fn is_endpoint(&self, path: &str) -> bool {
+        let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+        match segs.as_slice() {
+            ["members", name, rest @ ..] => self.member(name).is_some_and(|s| {
+                endpoint::find(&s.program.file, &format!("/{}", rest.join("/"))).is_some()
+            }),
+            _ => false,
+        }
+    }
+}
+
+fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
+    let Some(mut req) = read_request(&stream, &|p| front.is_endpoint(p)) else {
+        return respond(
+            &stream,
+            400,
+            &json!({"error": "cannot read the request (or its body is too large)"}),
+        );
+    };
+    let path = req.path.trim_matches('/').to_string();
+    let segments: Vec<&str> = path.split('/').collect();
+    if let ["members", name, rest @ ..] = segments.as_slice() {
+        let Some(server) = front.member(name) else {
+            return respond(
+                &stream,
+                404,
+                &json!({"error": format!("no member `{name}`"),
+                        "members": front.members.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()}),
+            );
+        };
+        req.path = format!("/{}", rest.join("/"));
+        return handle_request(server, stream, req);
+    }
+    let first = &front.members[0].1;
+    // The endpoints of every member, each at its own place.
+    if req.method == "GET" && path == ".well-known/leash.json" {
+        let mut list: Vec<Value> = vec![];
+        for (n, s) in &front.members {
+            for (w, e) in endpoint::all(&s.program.file) {
+                if allowed(s, e, req.token.as_deref()) {
+                    list.push(json!({"member": n, "name": e.name(),
+                        "path": format!("/members/{n}{}", e.path),
+                        "auth": if e.open { "none" } else { "bearer" },
+                        "describe": e.describe.clone().or(w.body.label.clone())}));
+                }
+            }
+        }
+        return respond(
+            &stream,
+            200,
+            &json!({"contract": endpoint::CONTRACT, "endpoints": list}),
+        );
+    }
+    if !own_ok(first, &req) {
+        let why = if first.token.is_some() {
+            "missing or wrong bearer token"
+        } else {
+            "this server has no LEASH_TOKEN: its own routes answer only on its machine"
+        };
+        return respond(&stream, 401, &json!({"error": why}));
+    }
+    match (req.method.as_str(), segments.as_slice()) {
+        ("GET", ["org"]) | ("GET", [""]) => respond(&stream, 200, &front.org),
+        ("GET", ["members"]) => {
+            let list: Vec<Value> = front
+                .members
+                .iter()
+                .map(|(n, s)| {
+                    json!({"name": n, "plan": s.program.plan,
+                           "workflows": s.program.file.workflows.iter().map(|w| w.name.clone()).collect::<Vec<_>>(),
+                           "runs": format!("/members/{n}/runs")})
+                })
+                .collect();
+            respond(&stream, 200, &json!({"members": list}))
+        }
+        // Something happened outside: every member that hears it is told.
+        ("POST", ["signals"]) => {
+            let b = &req.body;
+            let (Some(signal), by) = (b["signal"].as_str(), b["as"].as_str().unwrap_or("")) else {
+                return respond(
+                    &stream,
+                    400,
+                    &json!({"error": "the body must be {signal, value, as}"}),
+                );
+            };
+            let hearers: Vec<&(String, Arc<Server>)> = front
+                .members
+                .iter()
+                .filter(|(_, s)| s.hears.contains(signal) && s.program.file.signal(signal).is_some())
+                .collect();
+            if hearers.is_empty() {
+                return respond(
+                    &stream,
+                    404,
+                    &json!({"error": format!("no member hears a signal `{signal}`")}),
+                );
+            }
+            if !hearers.iter().any(|(_, s)| s.program.file.roles.iter().any(|r| r == by)) {
+                return respond(
+                    &stream,
+                    403,
+                    &json!({"error": format!("role `{by}` is not one of the roles of a member that hears `{signal}`")}),
+                );
+            }
+            // One id for every member: a retry is one signal in each.
+            let id = b["id"]
+                .as_str()
+                .or_else(|| req.headers.get("idempotency-key").map(String::as_str))
+                .map(String::from)
+                .unwrap_or_else(|| crate::inbox::fresh_id(signal));
+            let mut told = serde_json::Map::new();
+            let mut code = 200;
+            for (n, s) in hearers {
+                let (c, body) = post_signal(s, signal, &b["value"], by, Some(&id));
+                code = code.max(c);
+                told.insert(n.clone(), body);
+            }
+            respond(&stream, code, &json!({"signal": signal, "id": id, "members": told}))
+        }
+        _ => respond(&stream, 404, &json!({"error": "no such route"})),
+    }
+}
+
+/// The token the server's own routes ask for, and whether it listens on this
+/// machine only; and the refusal to listen beyond it with no way to tell who
+/// is calling.
+fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), String> {
     let token = std::env::var("LEASH_TOKEN").ok().filter(|t| !t.is_empty());
     let loopback = {
         let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
@@ -137,14 +388,28 @@ pub fn serve_streaming(
     // beyond this machine they are reached with a token or not at all.
     if !loopback
         && token.is_none()
-        && endpoint::all(&program.file).is_empty()
+        && programs.iter().all(|p| endpoint::all(&p.file).is_empty())
         && !std::env::var("LEASH_OPEN").is_ok_and(|v| matches!(v.as_str(), "yes" | "1" | "true"))
     {
         return Err(format!(
             "{addr} is beyond this machine, and the server has no `LEASH_TOKEN`: anyone who can reach it could start runs and answer what they ask of people. Set `LEASH_TOKEN` (callers present it as a bearer token), or say it is meant with `--open yes`"
         ));
     }
-    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    Ok((token, loopback))
+}
+
+/// One program, ready to be served: its endpoints' keys read, its folder of
+/// runs made.
+fn build(
+    program: Program,
+    runs: &str,
+    stream: bool,
+    token: Option<String>,
+    loopback: bool,
+    me: String,
+    peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+) -> Result<Arc<Server>, String> {
+    crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     // An endpoint's key is read once, here: a server that cannot check its
     // callers does not open the door.
     let mut keys = std::collections::HashMap::new();
@@ -163,17 +428,12 @@ pub fn serve_streaming(
             }
         }
     }
-    println!(
-        "leash: serving {} workflow(s) on http://{addr}  plan {}  runs in {runs}{}",
-        program.file.workflows.len(),
-        &program.plan[..12],
-        if token.is_some() || !endpoint::all(&program.file).is_empty() {
-            ""
-        } else {
-            "  (no LEASH_TOKEN: open to anyone who can reach it)"
-        }
-    );
-    let server = Arc::new(Server {
+    let hears = crate::workspace::facts(&program.file)
+        .hears
+        .into_iter()
+        .map(|h| h.signal)
+        .collect();
+    Ok(Arc::new(Server {
         program,
         runs: runs.to_string(),
         starting: Mutex::new(Default::default()),
@@ -186,11 +446,30 @@ pub fn serve_streaming(
         stream,
         loopback,
         old: Mutex::new(Default::default()),
-    });
+        me,
+        peers,
+        hears,
+    }))
+}
+
+/// Starts what a served program does by itself: says what it exposes, picks
+/// up the runs that were under way, and begins the sweep of waiting runs,
+/// the clock of its schedules and the look at carried work.
+fn start_member(server: &Arc<Server>, addr: &str) {
+    let tag = if server.me.is_empty() {
+        String::new()
+    } else {
+        format!("[{}] ", server.me)
+    };
     for (w, e) in endpoint::all(&server.program.file) {
         println!(
-            "leash: `{}` is exposed at http://{addr}{} as {}{}",
+            "leash: {tag}`{}` is exposed at http://{addr}{}{} as {}{}",
             w.name,
+            if server.me.is_empty() {
+                String::new()
+            } else {
+                format!("/members/{}", server.me)
+            },
             e.path,
             e.role,
             if e.open {
@@ -202,10 +481,10 @@ pub fn serve_streaming(
     }
     if server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
         println!(
-            "leash: no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
+            "leash: {tag}no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
         );
     }
-    resume_unfinished(&server);
+    resume_unfinished(server);
     // Runs that go on under an earlier version of the program: said once.
     for row in crate::versions::list(
         std::path::Path::new(&server.runs),
@@ -213,7 +492,7 @@ pub fn serve_streaming(
     ) {
         if !row.newest && !row.live.is_empty() {
             println!(
-                "leash: {} run(s) are still on the earlier version {}{}: they finish on it; new runs begin on {}",
+                "leash: {tag}{} run(s) are still on the earlier version {}{}: they finish on it; new runs begin on {}",
                 row.live.len(),
                 &row.plan[..12],
                 if row.kept() { "" } else { " (not kept: it began on a Leash that kept none)" },
@@ -415,13 +694,6 @@ pub fn serve_streaming(
             begin_ready(&ready);
         });
     }
-    for stream in listener.incoming().flatten() {
-        let server = server.clone();
-        std::thread::spawn(move || {
-            let _ = handle(&server, stream);
-        });
-    }
-    Ok(())
 }
 
 /// One look at the queues: each workflow with ready work and no run of its
@@ -477,7 +749,7 @@ fn secret() -> Vec<u8> {
     bytes
 }
 
-fn read_request(stream: &TcpStream, file: &crate::ast::File) -> Option<Request> {
+fn read_request(stream: &TcpStream, is_endpoint: &dyn Fn(&str) -> bool) -> Option<Request> {
     // A caller that says nothing does not hold a thread for ever.
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let mut reader = BufReader::new(stream);
@@ -515,7 +787,7 @@ fn read_request(stream: &TcpStream, file: &crate::ast::File) -> Option<Request> 
         .and_then(|v| v.strip_prefix("Bearer ").or(v.strip_prefix("bearer ")))
         .map(|t| t.trim().to_string());
     // What a stranger sends is smaller than what the application does.
-    let most = if endpoint::find(file, path).is_some() {
+    let most = if is_endpoint(path) {
         1024 * 1024
     } else {
         16 * 1024 * 1024
@@ -596,13 +868,34 @@ pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
 
 fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     let file = &server.program.file;
-    let Some(req) = read_request(&stream, file) else {
+    let Some(req) = read_request(&stream, &|p| endpoint::find(file, p).is_some()) else {
         return respond(
             &stream,
             400,
             &json!({"error": "cannot read the request (or its body is too large)"}),
         );
     };
+    handle_request(server, stream, req)
+}
+
+/// Whether a caller of the server's own routes is let in: it holds the token,
+/// or, with none set, it is a program of this machine.
+fn own_ok(server: &Server, req: &Request) -> bool {
+    let exposes = !endpoint::all(&server.program.file).is_empty();
+    match &server.token {
+        Some(t) => req
+            .token
+            .as_deref()
+            .is_some_and(|x| endpoint::same_token(x, t)),
+        // A server with a door to the outside and no token of its own keeps
+        // its own routes to the machine it runs on.
+        None if !exposes => open_route_ok(server, req),
+        None => from_here(req),
+    }
+}
+
+fn handle_request(server: &Arc<Server>, stream: TcpStream, req: Request) -> std::io::Result<()> {
+    let file = &server.program.file;
     // The endpoints of the program, for whoever looks for them: each is
     // listed to those it would let in.
     if req.method == "GET" && req.path.trim_end_matches('/') == "/.well-known/leash.json" {
@@ -623,16 +916,7 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     if let Some((wf, e, rest)) = endpoint::find(file, &req.path) {
         return exposed(server, &stream, &req, wf, e, &rest);
     }
-    let own = match &server.token {
-        Some(t) => req
-            .token
-            .as_deref()
-            .is_some_and(|x| endpoint::same_token(x, t)),
-        // A server with a door to the outside and no token of its own keeps
-        // its own routes to the machine it runs on.
-        None if endpoint::all(file).is_empty() => open_route_ok(server, &req),
-        None => from_here(&req),
-    };
+    let own = own_ok(server, &req);
     if !own {
         let why = if server.token.is_some() {
             "missing or wrong bearer token"
@@ -771,50 +1055,8 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             let id = b["id"]
                 .as_str()
                 .or_else(|| req.headers.get("idempotency-key").map(String::as_str));
-            match crate::receive_signal(
-                &server.program,
-                std::path::Path::new(&server.runs),
-                signal,
-                &b["value"],
-                by,
-                id,
-            ) {
-                Err(m) => respond(&stream, 400, &json!({"error": m})),
-                Ok(received) => {
-                    // Kept before anything else is done: the runs that wait
-                    // for it are played now, and one that cannot be played yet
-                    // takes it when it is (the sweep looks too).
-                    let mut woke = vec![];
-                    for path in &received.waiting {
-                        if let Some(run) = path.file_stem().and_then(|s| s.to_str()) {
-                            spawn_run(server, run.to_string(), None);
-                            woke.push(run.to_string());
-                        }
-                    }
-                    let mut begun = vec![];
-                    for r in &received.begun {
-                        if let Err(m) = begin(
-                            server,
-                            &r.id,
-                            &r.workflow,
-                            r.inputs.clone(),
-                            json!({}),
-                            &r.role,
-                            r.origin.clone(),
-                        ) {
-                            return respond(&stream, 500, &json!({"error": m, "begun": begun}));
-                        }
-                        begun.push(json!({"workflow": r.workflow, "id": r.id}));
-                    }
-                    respond(
-                        &stream,
-                        if received.duplicate { 200 } else { 201 },
-                        &json!({"signal": signal, "id": received.signal.id,
-                                "duplicate": received.duplicate, "begun": begun, "woke": woke,
-                                "skipped": received.skipped, "gathered": received.gathered}),
-                    )
-                }
-            }
+            let (code, body) = post_signal(server, signal, &b["value"], by, id);
+            respond(&stream, code, &body)
         }
         // What the runs are following, and what the gathering listeners hold.
         ("GET", ["follows"]) => {
@@ -995,6 +1237,59 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             }
         }
         _ => respond(&stream, 404, &json!({"error": "no such route"})),
+    }
+}
+
+/// A signal that came from outside, told to one program: kept before anything
+/// else is done, the runs that wait for it played now, and one that cannot be
+/// played yet takes it when it is (the sweep looks too); each workflow that
+/// listens begins a run.
+fn post_signal(
+    server: &Arc<Server>,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+) -> (u16, Value) {
+    match crate::receive_signal(
+        &server.program,
+        std::path::Path::new(&server.runs),
+        signal,
+        value,
+        by,
+        id,
+    ) {
+        Err(m) => (400, json!({"error": m})),
+        Ok(received) => {
+            let mut woke = vec![];
+            for path in &received.waiting {
+                if let Some(run) = path.file_stem().and_then(|s| s.to_str()) {
+                    spawn_run(server, run.to_string(), None);
+                    woke.push(run.to_string());
+                }
+            }
+            let mut begun = vec![];
+            for r in &received.begun {
+                if let Err(m) = begin(
+                    server,
+                    &r.id,
+                    &r.workflow,
+                    r.inputs.clone(),
+                    json!({}),
+                    &r.role,
+                    r.origin.clone(),
+                ) {
+                    return (500, json!({"error": m, "begun": begun}));
+                }
+                begun.push(json!({"workflow": r.workflow, "id": r.id}));
+            }
+            (
+                if received.duplicate { 200 } else { 201 },
+                json!({"signal": signal, "id": received.signal.id,
+                        "duplicate": received.duplicate, "begun": begun, "woke": woke,
+                        "skipped": received.skipped, "gathered": received.gathered}),
+            )
+        }
     }
 }
 
@@ -1311,6 +1606,7 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     }
                 };
                 let told = server.clone();
+                let elsewhere = server.clone();
                 let mut engine = Engine::live(&program);
                 if server.stream {
                     engine = engine.stream(crate::stream_file(&path));
@@ -1339,6 +1635,8 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                             }
                         }
                     })
+                    // And, in a workspace, the other members that listen.
+                    .beyond(move |sig| hand_over(&elsewhere, sig))
                     .origin(origin.clone())
                     .run(Some(&wf), &inputs, &context, &role);
                 let waiting_on = match run {
@@ -1365,6 +1663,64 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
         }
         server.active.lock().unwrap().remove(&id);
     });
+}
+
+/// A signal a run of this member emitted, handed to the other members of its
+/// workspace that hear it: kept in each one's own inbox, under an id made from
+/// this member and the emitting step, so that a step played again begins
+/// nobody twice; each workflow that listens there begins a run, and the runs
+/// that wait for it are played now. Answers what it began or woke, for the
+/// journal.
+fn hand_over(server: &Arc<Server>, sig: &crate::inbox::Signal) -> Result<Vec<Value>, String> {
+    let mut out = vec![];
+    let Some(peers) = server.peers.get() else {
+        return Ok(out);
+    };
+    let step = sig
+        .id
+        .strip_prefix(&format!("{}-", sig.by))
+        .unwrap_or(&sig.id)
+        .to_string();
+    for (name, other) in peers {
+        if *name == server.me || !other.hears.contains(&sig.name) {
+            continue;
+        }
+        let id = format!("{}:{}", server.me, sig.id);
+        let got = crate::receive_signal_at(
+            &other.program,
+            std::path::Path::new(&other.runs),
+            &sig.name,
+            &sig.value,
+            &format!("{}:{}", server.me, sig.by),
+            Some(&id),
+            sig.at,
+        )
+        .map_err(|m| format!("member `{name}`: {m}"))?;
+        for path in &got.waiting {
+            if let Some(run) = path.file_stem().and_then(|s| s.to_str()) {
+                spawn_run(other, run.to_string(), None);
+                out.push(json!({"member": name, "woke": run}));
+            }
+        }
+        for r in &got.begun {
+            let origin = json!({"signal": sig.name, "member": server.me, "run": sig.by, "step": step});
+            begin(
+                other,
+                &r.id,
+                &r.workflow,
+                r.inputs.clone(),
+                json!({}),
+                &r.role,
+                origin,
+            )
+            .map_err(|m| format!("member `{name}`: {m}"))?;
+            out.push(json!({"member": name, "workflow": r.workflow, "run": r.id}));
+        }
+        for w in &got.gathered {
+            out.push(json!({"member": name, "workflow": w, "gathered": true}));
+        }
+    }
+    Ok(out)
 }
 
 /// Streams the journal as it grows, one event per line, until the run ends

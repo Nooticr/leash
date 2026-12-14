@@ -2442,6 +2442,11 @@ impl<'a> Checker<'a> {
                                 self.err(*line, format!("test \"{}\": `expect begun {w}`: no such workflow", t.name));
                             }
                             Expectation::Begun(_) => {}
+                            Expectation::Emitted(sig) if self.f.signal(sig).is_none() => {
+                                let hint = near(sig, self.f.signals.iter().map(|s| s.name.as_str()));
+                                self.err(*line, format!("test \"{}\": `expect emitted {sig}`: no signal of that name{hint}", t.name));
+                            }
+                            Expectation::Emitted(_) => {}
                             Expectation::Rule(name, _) => {
                                 if let Err(m) = crate::autonomy::rule(self.f, name) {
                                     self.err(*line, format!("test \"{}\": `expect rule {name}`: {m}", t.name));

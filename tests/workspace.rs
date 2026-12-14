@@ -1,0 +1,1026 @@
+//! Workspaces: several programs, each an employee, in one organization. What
+//! a member makes `public` and another `use`s, the checks that need every
+//! member (a signal heard and never said, declared twice, a ring between
+//! members), `leash org`, and one process that serves them all. No model is
+//! asked anywhere: the members compute, say and listen.
+
+use leash::host::{open_spec, Call, Host, ToolSpec, Turn, TurnRequest};
+use leash::{Engine, Outcome, Program};
+use serde_json::{json, Value};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir()
+        .join(format!("leash-workspace-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A workspace written to a folder of its own: each file by its path.
+fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let d = dir(name);
+    for (rel, text) in files {
+        let p = d.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+    d
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().to_string()
+}
+
+/// A pair of members: `a` hears `ping` from outside and says `said`, which
+/// `b` hears.
+const PAIR_WS: &str = r#"
+workspace pair {
+  goal:    "a says, b hears"
+  members: ["a", "b"]
+  outside: [ping]
+}
+"#;
+
+const PAIR_A: &str = r#"
+use roles { owner }
+
+public type Note { text: Text }
+public signal said: Note
+signal ping: Note
+
+workflow relay(n: Note) -> Text {
+  on signal ping as owner
+  emit said(n)
+  return n.text
+}
+
+test "a ping is relayed" {
+  run relay(n: Note { text: "hi" }) as owner
+  expect done
+  expect emitted said
+}
+"#;
+
+const PAIR_B: &str = r#"
+use roles { owner }
+use a { said }
+
+workflow hear(n: Note) -> Text {
+  on signal said as owner
+  say "heard {n.text}"
+  return "heard {n.text}"
+}
+
+test "a note is heard" {
+  run hear(n: Note { text: "hi" }) as owner
+  expect done
+  expect result == "heard hi"
+}
+"#;
+
+fn pair(name: &str) -> PathBuf {
+    tree(
+        name,
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", PAIR_B),
+        ],
+    )
+}
+
+fn refused(path: &Path, why: &str) -> Vec<String> {
+    match leash::workspace::load(&s(path)) {
+        Ok(_) => panic!("accepted, but should be refused for: {why}"),
+        Err(errs) => {
+            assert!(
+                errs.iter().any(|e| e.contains(why)),
+                "refused, but not for `{why}`:\n{}",
+                errs.join("\n")
+            );
+            errs
+        }
+    }
+}
+
+fn leash(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// The example, and the members as programs
+
+#[test]
+fn the_example_organization_checks_and_its_members_pass_their_tests() {
+    let ws = leash::workspace::load("examples/org").unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    assert_eq!(ws.name(), "shop");
+    assert_eq!(
+        ws.members.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+        ["types", "care", "finance", "shipping"]
+    );
+    let mut played = 0;
+    for (member, reports) in ws.test() {
+        for r in reports {
+            played += 1;
+            assert!(
+                r.failures.is_empty(),
+                "{member}: test \"{}\":\n{}",
+                r.name,
+                r.failures.join("\n")
+            );
+        }
+    }
+    assert!(played >= 12, "the example lost tests: {played}");
+}
+
+#[test]
+fn a_member_is_a_program_that_runs_alone() {
+    // Loaded by its own folder, as any program is, with what it `use`s
+    // read from the workspace around it.
+    for member in ["care", "finance", "shipping", "types"] {
+        let path = format!("examples/org/{}", match member {
+            "types" => "shared/types".to_string(),
+            m => format!("employees/{m}"),
+        });
+        let p = Program::load(&path).unwrap_or_else(|e| panic!("{path}: {}", e.join("\n")));
+        for r in p.test() {
+            assert!(r.failures.is_empty(), "{member}: {}", r.failures.join("\n"));
+        }
+    }
+}
+
+#[test]
+fn the_signals_between_the_members_are_the_ones_the_example_draws() {
+    let ws = leash::workspace::load("examples/org").unwrap();
+    let rows = ws.signals();
+    let row = |n: &str| rows.iter().find(|r| r.name == n).unwrap_or_else(|| panic!("no {n}"));
+    let paid = row("order_paid");
+    assert_eq!(paid.declared_in, "finance");
+    assert_eq!(paid.said_by, [("finance".to_string(), "bill".to_string())]);
+    assert_eq!(paid.heard_by.len(), 1);
+    assert_eq!(paid.heard_by[0].member, "shipping");
+    let placed = row("order_placed");
+    assert!(placed.outside && placed.said_by.is_empty());
+    assert_eq!(placed.heard_by.len(), 2);
+    // Care and finance hear each other.
+    assert_eq!(row("refund_requested").heard_by[0].member, "finance");
+    assert_eq!(row("refund_issued").heard_by[0].member, "care");
+}
+
+// ---------------------------------------------------------------------------
+// What the interface is
+
+#[test]
+fn what_a_member_takes_is_the_declaration_of_the_member_that_makes_it() {
+    let d = pair("take");
+    let ws = leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let b = ws.member("b").unwrap();
+    let f = &b.program.file;
+    // The signal, and the type it carries, are b's own to read.
+    assert!(f.signal("said").is_some());
+    assert!(f.type_decl("Note").is_some());
+    assert!(f
+        .borrowed
+        .iter()
+        .any(|x| x.name == "said" && x.member == "a" && x.signal));
+    assert!(f
+        .borrowed
+        .iter()
+        .any(|x| x.name == "Note" && x.member == "a" && !x.signal));
+    // And not a copy that could differ: a declares it, b does not.
+    assert_eq!(ws.member("b").unwrap().declares().len(), 0);
+    assert_eq!(ws.member("a").unwrap().declares().len(), 2);
+}
+
+#[test]
+fn a_name_that_is_not_public_is_not_for_the_others() {
+    let d = tree(
+        "private",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", &PAIR_A.replace("public signal said", "signal said")),
+            ("b/main.leash", PAIR_B),
+        ],
+    );
+    let errs = refused(&d, "`said` is not public in `a`");
+    assert!(errs.iter().any(|e| e.contains("b/main.leash:3")), "{errs:?}");
+}
+
+#[test]
+fn a_name_the_member_does_not_have_is_refused_with_the_nearest() {
+    let d = tree(
+        "nothere",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", &PAIR_B.replace("use a { said }", "use a { sad }")),
+        ],
+    );
+    let errs = refused(&d, "member `a` declares no signal or type `sad`");
+    assert!(errs.iter().any(|e| e.contains("did you mean `said`")), "{errs:?}");
+}
+
+#[test]
+fn a_member_that_is_not_one_is_refused_and_so_is_a_member_using_itself() {
+    let d = tree(
+        "nomember",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", &PAIR_B.replace("use a { said }", "use a { said }\nuse c { x }\nuse b { y }")),
+        ],
+    );
+    let errs = refused(&d, "pair has no member `c`");
+    assert!(errs.iter().any(|e| e.contains("a member does not use itself")), "{errs:?}");
+}
+
+#[test]
+fn a_program_that_uses_a_member_outside_any_workspace_is_refused() {
+    let d = tree("alone", &[("b/main.leash", PAIR_B)]);
+    let err = Program::load(&s(&d.join("b"))).err().expect("refused");
+    assert!(
+        err.iter().any(|e| e.contains("not in a workspace")),
+        "{}",
+        err.join("\n")
+    );
+}
+
+#[test]
+fn a_member_cannot_declare_what_it_also_takes() {
+    let d = tree(
+        "twice",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", &PAIR_B.replace("workflow hear", "type Note { other: Int }\nworkflow hear")),
+        ],
+    );
+    refused(&d, "declares `Note` itself");
+}
+
+#[test]
+fn a_public_name_made_of_one_that_is_not_is_refused() {
+    let d = tree(
+        "madeof",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", &PAIR_A.replace("public type Note", "type Note")),
+            ("b/main.leash", PAIR_B),
+        ],
+    );
+    let errs = refused(&d, "`Note` is not public");
+    assert!(errs.iter().any(|e| e.contains("a/main.leash")), "{errs:?}");
+}
+
+#[test]
+fn what_a_type_is_made_of_comes_with_it() {
+    let d = tree(
+        "closure",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["shapes", "user"] }"#),
+            (
+                "shapes/main.leash",
+                r#"
+public type Money { cents: Int }
+public type Line { what: Text, price: Money }
+public type Cart { lines: List<Line> }
+public signal checked_out: Cart
+workflow go() -> Text { emit checked_out(Cart { lines: [] })  return "x" }
+"#,
+            ),
+            (
+                "user/main.leash",
+                r#"
+use shapes { checked_out }
+use roles { owner }
+workflow total(c: Cart) -> Int {
+  on signal checked_out as owner
+  return c.lines.len
+}
+test "empty" { run total(c: Cart { lines: [] }) as owner  expect done }
+"#,
+            ),
+        ],
+    );
+    let ws = leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let f = &ws.member("user").unwrap().program.file;
+    for t in ["Cart", "Line", "Money"] {
+        assert!(f.type_decl(t).is_some(), "{t} did not come with the signal");
+    }
+}
+
+#[test]
+fn two_members_may_use_each_other() {
+    let d = tree(
+        "mutual",
+        &[
+            ("workspace.leash", r#"workspace w { members: ["care", "finance"] outside: [complaint] }"#),
+            (
+                "care/main.leash",
+                r#"
+use roles { owner }
+use finance { paid_back }
+public type Case { id: Text }
+public signal asked: Case
+signal complaint: Case
+workflow take(c: Case) -> Text { on signal complaint as owner  emit asked(c)  return c.id }
+workflow thank(c: Case) -> Text { on signal paid_back as owner  return c.id }
+"#,
+            ),
+            (
+                "finance/main.leash",
+                r#"
+use roles { owner }
+use care { asked }
+public signal paid_back: Case
+workflow pay(c: Case) -> Text { on signal asked as owner  emit paid_back(c)  return c.id }
+"#,
+            ),
+        ],
+    );
+    leash::workspace::load(&s(&d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+}
+
+// ---------------------------------------------------------------------------
+// What no member can check alone
+
+#[test]
+fn what_a_member_hears_is_said_by_someone_or_comes_from_outside() {
+    let d = tree(
+        "unsaid",
+        &[
+            ("workspace.leash", r#"workspace pair { members: ["a", "b"] }"#),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", PAIR_B),
+        ],
+    );
+    // `ping` is heard by a, and nobody says it, and the workspace does not
+    // list it as coming from outside.
+    let errs = refused(&d, "hears `ping`, and no member of workspace pair says it");
+    assert!(errs.iter().any(|e| e.contains("a/main.leash")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("outside: [ping]")), "{errs:?}");
+}
+
+#[test]
+fn an_outside_signal_no_member_declares_is_refused() {
+    let d = tree(
+        "outside",
+        &[
+            ("workspace.leash", &PAIR_WS.replace("outside: [ping]", "outside: [ping, pong]")),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", PAIR_B),
+        ],
+    );
+    refused(&d, "`outside` lists `pong`");
+}
+
+#[test]
+fn a_signal_declared_by_two_members_is_refused_with_both() {
+    let d = tree(
+        "dup",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", PAIR_A),
+            (
+                "b/main.leash",
+                &format!("{PAIR_B}\n\ntype Other {{ n: Int }}\nsignal ping: Other\n"),
+            ),
+        ],
+    );
+    let errs = refused(&d, "signal `ping` is declared by more than one member");
+    let e = errs.iter().find(|e| e.contains("more than one member")).unwrap();
+    assert!(e.contains("`a`") && e.contains("`b`"), "{e}");
+    assert!(e.contains("a/main.leash") && e.contains("b/main.leash"), "{e}");
+    assert!(e.contains("do not even agree on its type"), "{e}");
+}
+
+#[test]
+fn a_ring_of_signals_between_members_is_refused_naming_both() {
+    // a hears `ping` and says `said`; b hears `said` and says `ping`.
+    let d = tree(
+        "ring",
+        &[
+            ("workspace.leash", r#"workspace pair { members: ["a", "b"] }"#),
+            ("a/main.leash", &PAIR_A.replace("\nsignal ping", "\npublic signal ping")),
+            (
+                "b/main.leash",
+                r#"
+use roles { owner }
+use a { said, ping }
+workflow hear(n: Note) -> Text {
+  on signal said as owner
+  emit ping(n)
+  return n.text
+}
+"#,
+            ),
+        ],
+    );
+    let errs = refused(&d, "form a ring");
+    let e = errs.iter().find(|e| e.contains("form a ring")).unwrap();
+    assert!(e.contains("`a.relay`") && e.contains("`b.hear`"), "{e}");
+    assert!(e.contains("a/main.leash") && e.contains("b/main.leash"), "{e}");
+    assert!(e.contains("`said`") && e.contains("`ping`"), "{e}");
+}
+
+#[test]
+fn a_ring_through_a_workflow_run_inside_a_member_is_still_a_ring() {
+    let d = tree(
+        "ring3",
+        &[
+            ("workspace.leash", r#"workspace pair { members: ["a", "b"] }"#),
+            ("a/main.leash", &PAIR_A.replace("\nsignal ping", "\npublic signal ping")),
+            (
+                "b/main.leash",
+                r#"
+use roles { owner }
+use a { said, ping }
+workflow tell(n: Note) -> Text {
+  emit ping(n)
+  return n.text
+}
+workflow hear(n: Note) -> Text {
+  on signal said as owner
+  run tell(n) -> out
+  return out
+}
+"#,
+            ),
+        ],
+    );
+    refused(&d, "form a ring");
+}
+
+#[test]
+fn the_workspace_file_is_held_to_what_it_says() {
+    let ws = |text: &str| {
+        tree(
+            "wsfile",
+            &[("workspace.leash", text), ("a/main.leash", PAIR_A), ("b/main.leash", PAIR_B)],
+        )
+    };
+    refused(&ws(r#"workspace w { members: ["a", "nowhere"] outside: [ping] }"#), "there is no program at \"nowhere\"");
+    refused(&ws(r#"workspace w { members: ["a", "x/a"] outside: [ping] }"#), "two members are called `a`");
+    refused(&ws(r#"workspace w { members: [] }"#), "lists no member");
+    refused(&ws(r#"workspace w { members: ["a"] colour: "red" }"#), "a workspace says `goal`, `members` and `outside`");
+    refused(&ws(r#"workspace w { members: ["a"]"#), "expected");
+    let d = tree(
+        "reserved",
+        &[("workspace.leash", r#"workspace w { members: ["roles"] }"#), ("roles/main.leash", "")],
+    );
+    refused(&d, "cannot be called `roles`");
+}
+
+// ---------------------------------------------------------------------------
+// The plan, and the versions
+
+#[test]
+fn a_member_plan_follows_what_it_takes_and_not_what_the_other_does() {
+    let plan_of_b = |a: &str, name: &str| {
+        let d = tree(
+            name,
+            &[("workspace.leash", PAIR_WS), ("a/main.leash", a), ("b/main.leash", PAIR_B)],
+        );
+        Program::load(&s(&d.join("b"))).unwrap().plan
+    };
+    let base = plan_of_b(PAIR_A, "plan1");
+    // What a does inside itself is not b's concern.
+    let inside = plan_of_b(&PAIR_A.replace("return n.text", "return \"other\""), "plan2");
+    assert_eq!(base, inside);
+    // What it lets b read is.
+    let wider = plan_of_b(&PAIR_A.replace("{ text: Text }", "{\n  text: Text  /// the words\n}"), "plan3");
+    assert_ne!(base, wider);
+}
+
+#[test]
+fn a_kept_version_reads_back_without_the_workspace_and_as_it_was() {
+    let d = pair("kept");
+    let b = s(&d.join("b"));
+    let program = Program::load(&b).unwrap();
+    let runs = dir("kept-runs");
+    let journal = s(&runs.join("r1.jsonl"));
+    let run = Engine::new(&program, Nothing)
+        .journal(&journal)
+        .run(
+            Some("hear"),
+            &json!({"n": {"text": "hi"}}),
+            &json!({}),
+            "owner",
+        )
+        .unwrap();
+    assert!(matches!(run.outcome, Outcome::Done(_)));
+    let store = leash::versions::store_of(&journal);
+    assert!(store.join(&program.plan).join("tree/.members/a/main.leash").is_file());
+    // The workspace changes meanwhile: what a lets b read is not what it was.
+    std::fs::write(
+        d.join("a/main.leash"),
+        PAIR_A.replace("{ text: Text }", "{\n  text: Text  /// the words\n}"),
+    )
+    .unwrap();
+    let now = Program::load(&b).unwrap();
+    assert_ne!(now.plan, program.plan);
+    // The kept version is read back from its own folder, interfaces and all.
+    let old = leash::versions::load(&store, &program.plan, &now).unwrap();
+    assert_eq!(old.plan, program.plan);
+    assert!(old.file.type_decl("Note").unwrap().docs.is_empty());
+    assert_eq!(now.file.type_decl("Note").unwrap().docs.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Tests in the language
+
+#[test]
+fn expect_emitted_says_what_the_run_told_whoever_listens() {
+    let p = Program::parse(
+        r#"
+signal done_with: Text
+workflow main() -> Text {
+  emit done_with("x")
+  return "ok"
+}
+test "said" { run main()  expect done  expect emitted done_with }
+test "said, and returns" { run main()  expect done  expect emitted done_with  expect result == "ok" }
+"#,
+    )
+    .unwrap();
+    for r in p.test() {
+        assert!(r.failures.is_empty(), "{:?}", r.failures);
+    }
+    let p = Program::parse(
+        r#"
+signal one: Text
+signal two: Text
+workflow main() -> Text {
+  emit one("x")
+  return "ok"
+}
+test "the other" { run main()  expect done  expect emitted two }
+"#,
+    )
+    .unwrap();
+    let r = &p.test()[0];
+    assert!(r.failures.iter().any(|f| f.contains("`two` was never emitted")), "{:?}", r.failures);
+    let err = Program::parse(
+        r#"
+signal one: Text
+workflow main() -> Text { return "ok" }
+test "typo" { run main()  expect emitted ones }
+"#,
+    )
+    .err()
+    .unwrap();
+    assert!(err.iter().any(|e| e.contains("no signal of that name") && e.contains("did you mean `one`")), "{err:?}");
+}
+
+// ---------------------------------------------------------------------------
+// A signal handed to the members that hear it
+
+/// A host that must not be asked for anything.
+struct Nothing;
+impl Host for Nothing {
+    fn turn(&mut self, _: &TurnRequest) -> Result<Turn, String> {
+        panic!("a model was asked")
+    }
+    fn tool_spec(&mut self, full: &str) -> ToolSpec {
+        open_spec(full)
+    }
+    fn tool(&mut self, full: &str, _: &Value) -> Result<Value, String> {
+        panic!("tool {full} was called")
+    }
+    fn judge(&mut self, _: &leash::ast::AgentDecl, _: &str, _: &str, _: &Value) -> Option<bool> {
+        panic!("a judge was asked")
+    }
+    fn handler(&mut self, _: &Call) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_emit_is_handed_over_once_and_a_run_played_again_hands_over_nothing() {
+    let d = pair("beyond");
+    let a = Program::load(&s(&d.join("a"))).unwrap();
+    let runs = dir("beyond-runs");
+    let journal = s(&runs.join("r1.jsonl"));
+    let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::default();
+    let play = |seen: &Arc<Mutex<Vec<(String, String)>>>| {
+        let log = seen.clone();
+        Engine::new(&a, Nothing)
+            .journal(&journal)
+            .on_spawn(|_| Ok(()))
+            .beyond(move |sig| {
+                log.lock().unwrap().push((sig.id.clone(), sig.name.clone()));
+                Ok(vec![json!({"member": "b", "workflow": "hear", "run": "x"})])
+            })
+            .run(Some("relay"), &json!({"n": {"text": "hi"}}), &json!({}), "owner")
+            .unwrap()
+    };
+    assert!(matches!(play(&seen).outcome, Outcome::Done(_)));
+    let first = seen.lock().unwrap().clone();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, "said");
+    // What it began elsewhere is on its journal.
+    let text = std::fs::read_to_string(&journal).unwrap();
+    let line: Value = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|e| e["kind"] == "signal.emitted")
+        .unwrap();
+    assert_eq!(line["data"]["to"][0]["member"], "b");
+    // Played again from its journal: nothing handed over, no model, no tool.
+    assert!(matches!(play(&seen).outcome, Outcome::Done(_)));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    // Killed after handing over and before writing it down: the step is
+    // played again and hands over the very same signal, under the same id.
+    let kept: Vec<&str> = text.lines().filter(|l| !l.contains("\"signal.emitted\"") && !l.contains("\"run.done\"") && !l.contains("\"workflow.done\"")).collect();
+    std::fs::write(&journal, kept.join("\n") + "\n").unwrap();
+    play(&seen);
+    let again = seen.lock().unwrap().clone();
+    assert_eq!(again.len(), 2);
+    assert_eq!(again[0].0, again[1].0, "the same step, the same id");
+}
+
+#[test]
+fn the_runs_a_signal_begins_in_another_member_have_ids_made_from_its_id() {
+    let d = pair("ids");
+    let b = Program::load(&s(&d.join("b"))).unwrap();
+    let runs = dir("ids-runs");
+    let hand = |at: u64| {
+        leash::receive_signal_at(&b, &runs, "said", &json!({"text": "hi"}), "a:r1", Some("a:r1-1_2"), at)
+            .unwrap()
+    };
+    // The moment the sender says it happened is kept, whenever it is handed over.
+    let now = leash::inbox::now_ms();
+    let one = hand(now);
+    let two = hand(now + 5);
+    assert!(!one.duplicate && two.duplicate);
+    assert_eq!(one.begun.len(), 1);
+    assert_eq!(one.begun[0].id, two.begun[0].id);
+    assert_eq!(one.begun[0].workflow, "hear");
+}
+
+// ---------------------------------------------------------------------------
+// The organization, seen
+
+#[test]
+fn the_organization_view_says_who_talks_to_whom() {
+    let ws = leash::workspace::load("examples/org").unwrap();
+    let text = leash::org::text(&ws);
+    for want in [
+        "organization shop",
+        "finance  (employees/finance)",
+        "agents:    clerk (anthropic claude-sonnet-5-5)",
+        "schedule: cron \"0 18 * * 1-5\" zone \"Europe/Paris\" as owner",
+        "asks:     owner  \"Bill this large order?\"",
+        "rule refunds for payments.refund: auto cents <= 2000",
+        "may change: owner up to auto when cents <= 20000",
+        "order_paid : Payment  [finance, public]",
+        "finance.bill -> shipping.pack (as warehouse)",
+        "outside -> care.triage (as support)",
+    ] {
+        assert!(text.contains(want), "no `{want}` in:\n{text}");
+    }
+    let m = leash::org::mermaid(&ws);
+    assert!(m.starts_with("graph LR"));
+    assert!(m.contains("finance__bill -- \"order_paid\" --> shipping__pack"), "{m}");
+    assert!(m.contains("outside -- \"order_placed\" --> care__confirm"), "{m}");
+    assert!(m.contains("subgraph finance__member[\"finance\"]"), "{m}");
+    let j = leash::org::json(&ws);
+    assert_eq!(j["workspace"], "shop");
+    assert_eq!(j["members"].as_array().unwrap().len(), 4);
+    let sig = j["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "order_paid")
+        .unwrap();
+    assert_eq!(sig["declared_in"], "finance");
+    assert_eq!(sig["heard_by"][0]["member"], "shipping");
+    assert_eq!(sig["heard_by"][0]["as"], "warehouse");
+    let finance = j["members"].as_array().unwrap().iter().find(|m| m["name"] == "finance").unwrap();
+    assert_eq!(finance["rules"][0]["name"], "refunds");
+    assert_eq!(finance["workflows"][0]["asks"][0]["role"], "owner");
+}
+
+// ---------------------------------------------------------------------------
+// The command line
+
+#[test]
+fn the_command_line_takes_a_workspace() {
+    let base = dir("cli");
+    let shop = s(&base.join("shop"));
+    let (code, out, err) = leash(&["new", "--workspace", &shop]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(base.join("shop/workspace.leash").is_file());
+    assert!(base.join("shop/employees/writer/main.leash").is_file());
+    let (code, out, err) = leash(&["new", "--workspace", &shop]);
+    assert_eq!(code, 1, "{out}{err}");
+    assert!(err.contains("already a workspace"), "{err}");
+
+    let (code, out, err) = leash(&["check", &shop]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.starts_with("ok: workspace shop: 2 member(s), 1 signal(s), 1 between members"), "{out}");
+
+    let (code, out, err) = leash(&["test", &shop]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("2 test(s) in 2 member(s), 0 failed"), "{out}");
+
+    // Each member is a program: the command line takes its folder.
+    let editor = s(&base.join("shop/employees/editor"));
+    let (code, out, err) = leash(&["test", &editor]);
+    assert_eq!(code, 0, "{out}{err}");
+    let (code, out, _) = leash(&["run", &editor, "review", "draft={\"title\":\"T\",\"words\":3}", "--as", "editor", "--quiet", "yes"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("reviewed: T"), "{out}");
+
+    let (code, out, _) = leash(&["org", &shop]);
+    assert_eq!(code, 0);
+    assert!(out.contains("writer.write -> editor.review (as editor)"), "{out}");
+    let (_, out, _) = leash(&["org", &shop, "--format", "mermaid"]);
+    assert!(out.contains("writer__write -- \"draft_ready\" --> editor__review"), "{out}");
+    let (_, out, _) = leash(&["org", &shop, "--format", "json"]);
+    let j: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(j["signals"][0]["name"], "draft_ready");
+    let (code, _, err) = leash(&["org", &shop, "--format", "pdf"]);
+    assert_eq!(code, 1);
+    assert!(err.contains("--format takes"), "{err}");
+
+    // A workspace is no program, and says so.
+    let (code, _, err) = leash(&["plan", &shop]);
+    assert_eq!(code, 1);
+    assert!(err.contains("this is a workspace, not a program"), "{err}");
+
+    // A refusal names the members and the files, and exits 1.
+    std::fs::write(
+        base.join("shop/employees/editor/main.leash"),
+        "use writer { draft_ready, nothing }\n",
+    )
+    .unwrap();
+    let (code, _, err) = leash(&["check", &shop]);
+    assert_eq!(code, 1);
+    assert!(err.contains("employees/editor/main.leash:1") && err.contains("declares no signal or type `nothing`"), "{err}");
+}
+
+#[test]
+fn analyze_takes_a_workspace_and_every_example_has_nothing_against_it() {
+    let r = leash::analyze::analyze("examples/org");
+    assert_eq!(r.count(leash::analyze::Severity::Error), 0, "{}", r.text());
+    let d = tree(
+        "analyze",
+        &[
+            ("workspace.leash", r#"workspace pair { members: ["a", "b"] }"#),
+            ("a/main.leash", PAIR_A),
+            ("b/main.leash", PAIR_B),
+        ],
+    );
+    let r = leash::analyze::analyze(&s(&d));
+    assert!(r.count(leash::analyze::Severity::Error) >= 1, "{}", r.text());
+    assert!(r.text().contains("no member of workspace pair says it"), "{}", r.text());
+}
+
+// ---------------------------------------------------------------------------
+// One process for every member
+
+fn call(method: &str, url: &str, body: Option<Value>) -> (u16, Value) {
+    let mut req = ureq::request(method, url).timeout(Duration::from_secs(20));
+    req = req.set("content-type", "application/json");
+    let resp = match body {
+        Some(b) => req.send_string(&b.to_string()),
+        None => req.call(),
+    };
+    let resp = match resp {
+        Ok(r) => r,
+        Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => panic!("{url}: {e}"),
+    };
+    let status = resp.status();
+    let text = resp.into_string().unwrap_or_default();
+    (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
+fn journals(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.retain(|p| p.extension().is_some_and(|x| x == "jsonl"));
+    v.sort();
+    v
+}
+
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let began = std::time::Instant::now();
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(began.elapsed().as_secs() < 20, "never: {what}");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn serve(d: &Path, runs: &Path) -> String {
+    std::env::remove_var("LEASH_TOKEN");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let ws = leash::workspace::load(&s(d)).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+    let runs = s(runs);
+    std::thread::spawn(move || {
+        leash::serve::serve_workspace(ws, &runs, &format!("127.0.0.1:{port}"), false).unwrap();
+    });
+    for _ in 0..200 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    format!("http://127.0.0.1:{port}")
+}
+
+#[test]
+fn one_process_serves_every_member_and_a_signal_crosses_from_one_to_the_other() {
+    let d = pair("serve");
+    let runs = dir("serve-runs");
+    let url = serve(&d, &runs);
+
+    let (code, org) = call("GET", &format!("{url}/org"), None);
+    assert_eq!(code, 200);
+    assert_eq!(org["workspace"], "pair");
+    let (_, members) = call("GET", &format!("{url}/members"), None);
+    assert_eq!(members["members"].as_array().unwrap().len(), 2);
+    assert_eq!(call("GET", &format!("{url}/members/nobody/runs"), None).0, 404);
+
+    // A signal from outside begins a's workflow, which says one b hears.
+    let (code, body) = call(
+        "POST",
+        &format!("{url}/signals"),
+        Some(json!({"signal": "ping", "value": {"text": "hello"}, "as": "owner", "id": "hook-1"})),
+    );
+    assert_eq!(code, 201, "{body}");
+    assert!(body["members"]["a"]["begun"][0]["workflow"] == "relay", "{body}");
+    assert!(body["members"].get("b").is_none(), "b hears `said`, not `ping`: {body}");
+    // The same webhook delivered again is the same signal.
+    let (code, again) = call(
+        "POST",
+        &format!("{url}/signals"),
+        Some(json!({"signal": "ping", "value": {"text": "hello"}, "as": "owner", "id": "hook-1"})),
+    );
+    assert_eq!(code, 200);
+    assert_eq!(again["members"]["a"]["duplicate"], true);
+
+    // Each member keeps its own folder of journals.
+    let b_runs = runs.join("b");
+    let b_run = until("a run of b", || {
+        let j = journals(&b_runs);
+        (j.len() == 1).then(|| j[0].clone())
+    });
+    let a_run = until("a run of a", || journals(&runs.join("a")).first().cloned());
+    assert!(!runs.join("a").join(b_run.file_name().unwrap()).exists());
+    let st = until("b done", || {
+        let st = leash::status(&s(&b_run)).ok()?;
+        (st["state"] == "done").then_some(st)
+    });
+    assert_eq!(st["workflow"], "hear");
+    assert_eq!(st["origin"]["member"], "a");
+    assert_eq!(st["origin"]["signal"], "said");
+    assert!(st["origin"]["run"].as_str().unwrap().len() > 3);
+    until("a done", || {
+        (leash::status(&s(&a_run)).ok()?["state"] == "done").then_some(())
+    });
+    // The journal of the one that said it tells what it began elsewhere.
+    let text = std::fs::read_to_string(&a_run).unwrap();
+    let emitted: Value = text
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|e| e["kind"] == "signal.emitted")
+        .unwrap();
+    assert_eq!(emitted["data"]["to"][0]["member"], "b");
+    assert_eq!(emitted["data"]["to"][0]["run"], b_run.file_stem().unwrap().to_str().unwrap());
+    // Each is audited against its own program, in its own folder.
+    let a = Program::load(&s(&d.join("a"))).unwrap();
+    let b = Program::load(&s(&d.join("b"))).unwrap();
+    let (au, bu) = (a.audit(&s(&a_run)).unwrap(), b.audit(&s(&b_run)).unwrap());
+    assert!(au.problems.is_empty() && au.remaining.is_empty() && au.done == au.planned, "{:?}", au.problems);
+    assert!(bu.problems.is_empty() && bu.remaining.is_empty() && bu.done == bu.planned, "{:?}", bu.problems);
+
+    // A run begun by hand in a member emits the same way: its own route.
+    let (code, started) = call(
+        "POST",
+        &format!("{url}/members/a/runs"),
+        Some(json!({"workflow": "relay", "inputs": {"n": {"text": "by hand"}}, "as": "owner"})),
+    );
+    assert_eq!(code, 201, "{started}");
+    until("a second run of b", || (journals(&b_runs).len() == 2).then_some(()));
+    // A signal nobody in the workspace knows is refused, and so is a role no
+    // member that hears it has.
+    assert_eq!(
+        call("POST", &format!("{url}/signals"), Some(json!({"signal": "nope", "value": {}, "as": "owner"}))).0,
+        404
+    );
+    assert_eq!(
+        call("POST", &format!("{url}/signals"), Some(json!({"signal": "ping", "value": {"text": "x"}, "as": "nobody"}))).0,
+        403
+    );
+}
+
+#[test]
+fn a_member_served_alone_hears_only_its_own_program() {
+    // Outside the workspace's process nothing else runs to hear it: the
+    // signal is on record, and nobody listens in a.
+    let d = pair("alone-run");
+    let a = Program::load(&s(&d.join("a"))).unwrap();
+    let runs = dir("alone-run-runs");
+    let journal = s(&runs.join("r1.jsonl"));
+    let run = Engine::new(&a, Nothing)
+        .journal(&journal)
+        .on_spawn(|_| Ok(()))
+        .run(Some("relay"), &json!({"n": {"text": "hi"}}), &json!({}), "owner")
+        .unwrap();
+    assert!(matches!(run.outcome, Outcome::Done(_)));
+    assert!(std::fs::read_to_string(&journal).unwrap().contains("\"signal.emitted\""));
+}
+
+#[test]
+fn a_run_waiting_in_one_member_is_woken_by_a_signal_another_member_says() {
+    let d = tree(
+        "wake",
+        &[
+            ("workspace.leash", PAIR_WS),
+            ("a/main.leash", PAIR_A),
+            (
+                "b/main.leash",
+                r#"
+use roles { owner }
+use a { said }
+
+workflow waiter() -> Text {
+  wait for signal said timeout 1h -> n
+  return "got {n?.text ?? "nothing"}"
+}
+"#,
+            ),
+        ],
+    );
+    let runs = dir("wake-runs");
+    let url = serve(&d, &runs);
+    let (code, started) = call(
+        "POST",
+        &format!("{url}/members/b/runs"),
+        Some(json!({"workflow": "waiter", "inputs": {}, "as": "owner"})),
+    );
+    assert_eq!(code, 201, "{started}");
+    let id = started["id"].as_str().unwrap().to_string();
+    until("the run waits", || {
+        let (_, st) = call("GET", &format!("{url}/members/b/runs/{id}"), None);
+        (st["state"] == "waiting").then_some(())
+    });
+    // a hears `ping` from outside and says `said`: b's run, which waits for
+    // it, takes it and ends.
+    let (code, _) = call(
+        "POST",
+        &format!("{url}/signals"),
+        Some(json!({"signal": "ping", "value": {"text": "wake up"}, "as": "owner"})),
+    );
+    assert_eq!(code, 201);
+    let done = until("the run ends", || {
+        let (_, st) = call("GET", &format!("{url}/members/b/runs/{id}"), None);
+        (st["state"] == "done").then_some(st)
+    });
+    assert_eq!(done["output"], "got wake up", "{done}");
+}
+
+#[test]
+fn leash_emit_tells_every_member_that_hears_it_and_each_keeps_its_own_folder() {
+    let d = pair("emit");
+    let runs = dir("emit-runs");
+    let (code, out, err) = leash(&[
+        "emit", &s(&d), "ping", "--as", "owner", "--value", "{\"text\":\"x\"}", "--runs", &s(&runs),
+    ]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.starts_with("a:"), "{out}");
+    let a_run = until("a run of a", || journals(&runs.join("a")).first().cloned());
+    until("it ends", || {
+        (leash::status(&s(&a_run)).ok()?["state"] == "done").then_some(())
+    });
+    assert!(runs.join("a/signals").is_dir());
+    assert!(!runs.join("b").exists(), "b hears `said`, not `ping`");
+    // A signal no member hears is said so.
+    let (code, _, err) = leash(&["emit", &s(&d), "nope", "--as", "owner", "--runs", &s(&runs)]);
+    assert_eq!(code, 1);
+    assert!(err.contains("no member of workspace pair hears a signal `nope`"), "{err}");
+}

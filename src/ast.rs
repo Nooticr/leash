@@ -1721,6 +1721,39 @@ pub struct Import {
     pub line: usize,
 }
 
+/// `use finance { invoice_paid, Invoice }`, in a program that is a member of
+/// a workspace: what it takes from another member's public interface.
+#[derive(Debug, Clone)]
+pub struct UseMember {
+    pub member: String,
+    pub names: Vec<String>,
+    pub line: usize,
+}
+
+/// `workspace shop { goal: "..." members: ["employees/care"] outside: [paid] }`:
+/// the file at the root of an organization of programs.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceDecl {
+    pub name: String,
+    pub goal: Option<String>,
+    /// The folders of the members, relative to the workspace, as written,
+    /// each with its line.
+    pub members: Vec<(String, usize)>,
+    /// Signals that come from outside the organization (a webhook, `leash
+    /// emit`), not from one of its members.
+    pub outside: Vec<(String, usize)>,
+    pub line: usize,
+}
+
+/// A declaration a program holds because it `use`d it from another member:
+/// the name, the member it came from, and whether it is a signal or a type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Borrowed {
+    pub name: String,
+    pub member: String,
+    pub signal: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct TextFile {
     pub name: String,
@@ -1977,6 +2010,9 @@ pub enum Expectation {
     Event(String, Option<String>),
     /// A workflow begun by a `spawn` or by a signal.
     Begun(String),
+    /// `expect emitted order_placed`: the run said this signal (whoever
+    /// listens, in this program or in another member of its workspace).
+    Emitted(String),
     /// `expect rule refunds auto`: the last call this rule of the policy
     /// weighed was let through at this level.
     Rule(String, String),
@@ -2118,6 +2154,11 @@ pub struct Score {
 pub struct File {
     /// `import "other.leash"`, relative to the importing file.
     pub imports: Vec<Import>,
+    /// `use finance { invoice_paid }`: what this program, a member of a
+    /// workspace, takes from another member's public interface.
+    pub uses: Vec<UseMember>,
+    /// What those `use`s brought in, once the workspace has been read.
+    pub borrowed: Vec<Borrowed>,
     /// `let qwen = await huggingface::download("owner/name", "q4_k_m")`, at
     /// the top of a file: a model, named for the agents that run it.
     pub models: Vec<ModelDecl>,

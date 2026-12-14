@@ -1,0 +1,140 @@
+// Care answers customers. It writes to them when an order is placed and
+// shipped, reads their complaints, asks finance for a refund when one is due,
+// and tells the customer when it is made. Everything it says to the others is
+// a signal; it never calls their workflows.
+
+use roles { owner, support }
+
+use types    { order_placed, Customer }
+use shipping { order_shipped }
+use finance  { refund_issued }
+
+agent writer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You write for a small shop's customers: plain, warm, and short."
+  on fail {
+    retry 2
+    notify owner "Care could not write to a customer"
+    abort
+  }
+}
+
+public type Refund {
+  order:    Text
+  customer: Customer
+  cents:    Int
+  reason:   Text
+}
+
+type Complaint {
+  order:    Text
+  customer: Customer
+  cents:    Int
+  text:     Text untrusted
+}
+
+// What the outside tells care (a contact form), and what care asks of finance.
+signal complaint_received: Complaint
+public signal refund_requested: Refund
+
+workflow confirm(order: Order) -> Text {
+  agent: writer
+  access { decide: [owner] }
+  on signal order_placed as support
+
+  task note -> text: Text {
+    goal: "Two sentences confirming to {order.customer.name} that order {order.id} was received"
+    ensure text.contains(order.id)  else "it names the order"
+    ensure text.words <= 60         else "at most sixty words"
+  }
+  return text
+}
+
+workflow announce(shipment: Shipment) -> Text {
+  agent: writer
+  access { decide: [owner] }
+  on signal order_shipped as support
+
+  task note -> text: Text {
+    goal: "Two sentences telling {shipment.customer.name} that order {shipment.order} is on its way, with tracking code {shipment.tracking}"
+    ensure text.contains(shipment.tracking)  else "it gives the tracking code"
+    ensure text.words <= 60                  else "at most sixty words"
+  }
+  return text
+}
+
+// A complaint is read by an agent, which decides whether it deserves money
+// back. The decision is a choice type: what the agent says is held to it.
+type Verdict = "refund" | "no refund"
+
+workflow triage(complaint: Complaint) -> Text {
+  agent: writer
+  access { decide: [owner] }
+  on signal complaint_received as support
+
+  verdict: Verdict = task judge {
+    goal: "Does this complaint about order {complaint.order} deserve money back? Answer `refund` or `no refund`:\n{complaint.text}"
+    ensure verdict.exists
+  }
+  if verdict == "refund" {
+    emit refund_requested(Refund {
+        order: complaint.order, customer: complaint.customer,
+        cents: complaint.cents, reason: "a complaint care upheld"
+    })
+  }
+  return verdict
+}
+
+workflow apologise(refund: Refund) -> Text {
+  agent: writer
+  access { decide: [owner] }
+  on signal refund_issued as support
+
+  task note -> text: Text {
+    goal: "Two sentences to {refund.customer.name}: sorry about order {refund.order}, and {refund.cents} cents are on their way back"
+    ensure text.contains(refund.order)  else "it names the order"
+    ensure text.words <= 60             else "at most sixty words"
+  }
+  return text
+}
+
+test "an order placed is confirmed to the customer" {
+  run confirm(order: Order { id: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 4200 }) as support
+  task note returns "Thanks Ana, order A-1 is received and we are getting it ready."
+  expect done
+}
+
+test "a note that forgets the order is refused" {
+  run confirm(order: Order { id: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 4200 }) as support
+  task note returns "Thanks Ana, we are on it."
+    then returns "Thanks Ana, order A-1 is received."
+  expect done
+  expect event ensure.failed in note
+}
+
+test "a shipped order is announced with its tracking code" {
+  run announce(shipment: Shipment { order: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }, tracking: "TRK-77" }) as support
+  task note returns "Ana, order A-1 is on its way: follow it with TRK-77."
+  expect done
+}
+
+test "a complaint care upholds asks finance for the money back" {
+  run triage(complaint: Complaint { order: "A-2", customer: Customer { name: "Bo", email: "bo@example.org" }, cents: 1500, text: "The glass arrived broken." }) as support
+  task judge returns "refund"
+  expect done
+  expect emitted refund_requested
+}
+
+test "a complaint that is not upheld says nothing to finance" {
+  run triage(complaint: Complaint { order: "A-3", customer: Customer { name: "Cy", email: "cy@example.org" }, cents: 900, text: "I changed my mind." }) as support
+  task judge returns "no refund"
+  expect done
+}
+
+test "a refund made is told to the customer" {
+  run apologise(refund: Refund { order: "A-2", customer: Customer { name: "Bo", email: "bo@example.org" }, cents: 1500, reason: "x" }) as support
+  task note returns "Bo, sorry about order A-2: 1500 cents are on their way back."
+  expect done
+}

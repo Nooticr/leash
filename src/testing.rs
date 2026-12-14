@@ -800,6 +800,15 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 "`{w}` was never begun (begun: {})",
                 begun.lock().unwrap().join(", ")
             )),
+            Expectation::Emitted(sig)
+                if journal
+                    .events
+                    .iter()
+                    .any(|ev| ev["kind"] == "signal.emitted" && ev["data"]["signal"] == sig.as_str()) =>
+            {
+                None
+            }
+            Expectation::Emitted(sig) => Some(format!("`{sig}` was never emitted")),
             Expectation::Expr(x, src) => {
                 match eval_in(file, x, &scope_after(file, &test.workflow, &result, &*board)) {
                     Ok(Value::Bool(true)) => None,

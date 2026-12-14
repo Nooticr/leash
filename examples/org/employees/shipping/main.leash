@@ -1,0 +1,55 @@
+// Shipping packs what finance says is paid, and says when it has gone.
+
+use roles { owner, warehouse }
+
+use finance { order_paid }
+
+public type Shipment {
+  order:    Text
+  customer: Customer
+  tracking: Text
+}
+
+public signal order_shipped: Shipment
+
+agent packer {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  key:      ANTHROPIC_API_KEY
+  system:   "You prepare parcels for a small shop."
+  on fail {
+    retry 2
+    notify owner "A parcel could not be prepared"
+    abort
+  }
+}
+
+workflow pack(payment: Payment) -> Text {
+  agent: packer
+  access { decide: [owner] }
+  on signal order_paid as warehouse
+
+  task label -> code: Text {
+    goal: "A tracking code for order {payment.order}: `TRK-` and two digits, nothing else"
+    ensure code.starts_with("TRK-")  else "it begins with TRK-"
+    ensure code.len == 6             else "six characters"
+  }
+  emit order_shipped(Shipment { order: payment.order, customer: payment.customer, tracking: code })
+  return code
+}
+
+test "a paid order is packed and said to be shipped" {
+  run pack(payment: Payment { order: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 5040 }) as warehouse
+  task label returns "TRK-42"
+  expect done
+  expect result == "TRK-42"
+  expect emitted order_shipped
+}
+
+test "a code that is not one is refused" {
+  run pack(payment: Payment { order: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }, cents: 5040 }) as warehouse
+  task label returns "tracking number 42"
+    then returns "TRK-42"
+  expect done
+  expect event ensure.failed in label
+}

@@ -664,6 +664,77 @@ pub fn parse_module<'a>(
     p.file()
 }
 
+/// The file at the root of a workspace: `workspace shop { goal: "..."
+/// members: ["employees/care"] outside: [payment_confirmed] }`.
+pub fn parse_workspace(src: &str) -> PResult<WorkspaceDecl> {
+    let (toks, str_locals) = named(lex(src)?, None, &Default::default());
+    let mut p = Parser {
+        src,
+        toks,
+        pos: 0,
+        line_off: 0,
+        blocks: 0,
+        explore: (None, None),
+        named: None,
+        named_at: None,
+        uses_hub: false,
+        chained: None,
+        resolve: None,
+        str_locals,
+        last_str: None,
+        type_params: vec![],
+        self_ty: None,
+        applied: Default::default(),
+        queued: vec![],
+        out_types: vec![],
+        returned: 0,
+    };
+    let mut w = WorkspaceDecl {
+        line: p.line(),
+        ..Default::default()
+    };
+    p.expect_kw("workspace")
+        .or_else(|_| p.err("a workspace file begins with `workspace name { ... }`"))?;
+    w.name = p.ident()?;
+    p.expect_sym("{")?;
+    while !p.is_sym("}") {
+        let line = p.line();
+        let key = p.ident()?;
+        p.expect_sym(":")?;
+        match key.as_str() {
+            "goal" => w.goal = Some(p.string()?),
+            "members" => {
+                p.expect_sym("[")?;
+                while !p.is_sym("]") {
+                    let line = p.line();
+                    w.members.push((p.string()?, line));
+                    p.eat_sym(",");
+                }
+                p.expect_sym("]")?;
+            }
+            "outside" => {
+                p.expect_sym("[")?;
+                while !p.is_sym("]") {
+                    let line = p.line();
+                    w.outside.push((p.ident()?, line));
+                    p.eat_sym(",");
+                }
+                p.expect_sym("]")?;
+            }
+            other => {
+                return Err(format!(
+                    "line {line}: a workspace says `goal`, `members` and `outside`, not `{other}`"
+                ))
+            }
+        }
+    }
+    p.expect_sym("}")?;
+    if !matches!(p.peek(), Tok::Eof) {
+        return p.err("expected the end of the file after the workspace");
+    }
+    Ok(w)
+}
+
 fn shift(err: &str, off: usize) -> String {
     match err.strip_prefix("line ").and_then(|r| r.split_once(':')) {
         Some((n, rest)) => match n.parse::<usize>() {
@@ -1080,7 +1151,22 @@ impl<'s> Parser<'s> {
                         f.tools.retain(|e| !e.builtin);
                         f.tools.push(crate::builtin::endpoint(&asked, line)?);
                     }
-                    _ => return self.err("expected `roles`, `context` or `tools` after `use`"),
+                    // `use finance { invoice_paid }`: what another member of
+                    // the workspace makes public.
+                    member if matches!(self.peek(), Tok::Sym("{")) => {
+                        let line = self.line();
+                        let names = self.ident_block()?;
+                        f.uses.push(UseMember {
+                            member: member.to_string(),
+                            names,
+                            line,
+                        });
+                    }
+                    _ => {
+                        return self.err(
+                            "expected `roles`, `context`, `tools` or the name of a member of the workspace after `use`",
+                        )
+                    }
                 }
             } else if self.eat_kw("import") {
                 let line = self.line();
@@ -2500,6 +2586,9 @@ impl<'s> Parser<'s> {
                     self.bump();
                     let skill = self.ident()?;
                     Expectation::ReadSkill(skill, self.string()?)
+                } else if self.is_kw("emitted") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                    self.bump();
+                    Expectation::Emitted(self.ident()?)
                 } else if self.is_kw("rule") && matches!(self.peek_n(1), Tok::Ident(_)) {
                     self.bump();
                     let name = self.ident()?;

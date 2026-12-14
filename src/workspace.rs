@@ -1,0 +1,1139 @@
+//! A workspace: several programs, each an employee, in one organization.
+//!
+//! The root holds `workspace.leash`, which lists the members: folders that
+//! each hold a program of their own (a `main.leash`), run alone exactly as
+//! any program is. What a member lets the others see is what it marks
+//! `public` (a signal, a type); what it takes from another is a line
+//! `use finance { invoice_paid }`. Nothing else passes between members:
+//! no member starts another's workflow, reads its notes, or sends it a
+//! message. A signal is the only thing, it is typed, and it is on record.
+//!
+//! This module reads the workspace file, brings what a member `use`s into the
+//! member (so that each member compiles on its own, the same declaration on
+//! both sides of a signal), and checks what no single member can: that every
+//! signal a member listens to is said by someone, that a signal is declared
+//! once, and that the signals between members do not make a ring.
+
+use crate::ast::{self, Borrowed, File, SignalDecl, Step, Type, TypeDecl, WorkspaceDecl};
+use crate::{Program, FILE_SPAN};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// The file at the root of a workspace.
+pub const FILE: &str = "workspace.leash";
+/// Where a kept version of a member holds the members it `use`s, so that it
+/// reads as it did without the workspace around it.
+pub const VENDOR: &str = ".members";
+
+/// The words `use` already gives a meaning to: no member is called one.
+const TAKEN: [&str; 3] = ["roles", "context", "tools"];
+
+/// The workspace file a path names: a folder that holds one, or the file.
+pub fn root_file(path: &str) -> Option<PathBuf> {
+    let p = Path::new(path);
+    if p.is_dir() {
+        let f = p.join(FILE);
+        f.is_file().then_some(f)
+    } else if p.file_name().is_some_and(|n| n == FILE) && p.is_file() {
+        Some(p.to_path_buf())
+    } else {
+        None
+    }
+}
+
+pub fn is_workspace(path: &str) -> bool {
+    root_file(path).is_some()
+}
+
+/// A member as the workspace file lists it.
+#[derive(Debug, Clone)]
+pub struct MemberRef {
+    pub name: String,
+    pub written: String,
+    pub dir: PathBuf,
+    pub line: usize,
+}
+
+/// The workspace file, read: what it says, and where each member is.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    pub decl: WorkspaceDecl,
+    pub file: PathBuf,
+    pub dir: PathBuf,
+    pub members: Vec<MemberRef>,
+    /// What is wrong with the file itself, each as `file:line: ...`.
+    pub problems: Vec<String>,
+}
+
+impl Layout {
+    pub fn at(&self, line: usize) -> String {
+        format!("{}:{line}", self.file.display())
+    }
+}
+
+/// Reads the workspace file. A file that cannot be read at all is an error;
+/// what is wrong with the members it lists is in `problems`.
+pub fn read_layout(file: &Path) -> Result<Layout, Vec<String>> {
+    let text =
+        crate::read_source(file).map_err(|e| vec![format!("{}: {e}", file.display())])?;
+    let decl = crate::parser::parse_workspace(&text).map_err(|e| {
+        vec![match e.strip_prefix("line ").and_then(|r| r.split_once(':')) {
+            Some((n, rest)) => format!("{}:{n}:{rest}", file.display()),
+            None => format!("{}: {e}", file.display()),
+        }]
+    })?;
+    let dir = file
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut layout = Layout {
+        decl: decl.clone(),
+        file: file.to_path_buf(),
+        dir: dir.clone(),
+        members: vec![],
+        problems: vec![],
+    };
+    if decl.members.is_empty() {
+        layout.problems.push(format!(
+            "{}: workspace `{}` lists no member: `members: [\"employees/care\"]`",
+            layout.at(decl.line),
+            decl.name
+        ));
+    }
+    for (written, line) in &decl.members {
+        let at = layout.at(*line);
+        let trimmed = written.trim_end_matches('/');
+        let name = trimmed
+            .rsplit('/')
+            .find(|c| !c.is_empty() && *c != ".")
+            .unwrap_or("")
+            .to_string();
+        if name.is_empty() || name == ".." {
+            layout.problems.push(format!(
+                "{at}: member \"{written}\" is not the folder of a program"
+            ));
+            continue;
+        }
+        if TAKEN.contains(&name.as_str()) {
+            layout.problems.push(format!(
+                "{at}: a member cannot be called `{name}`: `use {name} {{ ... }}` already means something else"
+            ));
+            continue;
+        }
+        let member_dir = dir.join(trimmed);
+        if let Some(other) = layout.members.iter().find(|m| m.name == name) {
+            layout.problems.push(format!(
+                "{at}: two members are called `{name}`: \"{}\" ({}) and \"{written}\": a member is named by the last folder of its path, and a name says one thing",
+                other.written,
+                layout.at(other.line)
+            ));
+            continue;
+        }
+        if !member_dir.join("main.leash").is_file() {
+            layout.problems.push(format!(
+                "{at}: member `{name}`: there is no program at \"{written}\" (no {}/main.leash)",
+                member_dir.display()
+            ));
+        }
+        layout.members.push(MemberRef {
+            name,
+            written: written.clone(),
+            dir: member_dir,
+            line: *line,
+        });
+    }
+    Ok(layout)
+}
+
+/// The workspace around a folder, when one lists it as a member, and the
+/// name it goes by there. A workspace file that cannot be read is said: it is
+/// most likely the one this folder belongs to.
+fn around(root: &Path) -> Result<Option<(Layout, String)>, String> {
+    let mut at = root.parent();
+    while let Some(dir) = at {
+        let f = dir.join(FILE);
+        if f.is_file() {
+            let layout = read_layout(&f).map_err(|e| e.join("; "))?;
+            let me = layout
+                .members
+                .iter()
+                .find(|m| m.dir.canonicalize().ok().as_deref() == Some(root))
+                .map(|m| m.name.clone());
+            if let Some(me) = me {
+                return Ok(Some((layout, me)));
+            }
+        }
+        at = dir.parent();
+    }
+    Ok(None)
+}
+
+/// Where the members a program may `use` are.
+struct Where {
+    workspace: String,
+    me: Option<String>,
+    dirs: BTreeMap<String, PathBuf>,
+}
+
+fn locate_members(root: &Path) -> Result<Option<Where>, String> {
+    // A kept version carries the members it used: it reads as it did.
+    let vendored = root.join(VENDOR);
+    if vendored.is_dir() {
+        let mut dirs = BTreeMap::new();
+        for e in std::fs::read_dir(&vendored)
+            .map_err(|e| format!("{}: {e}", vendored.display()))?
+            .flatten()
+        {
+            if e.path().join("main.leash").is_file() {
+                dirs.insert(e.file_name().to_string_lossy().to_string(), e.path());
+            }
+        }
+        return Ok(Some(Where {
+            workspace: "the workspace".into(),
+            me: None,
+            dirs,
+        }));
+    }
+    let Some((layout, me)) = around(root)? else {
+        return Ok(None);
+    };
+    Ok(Some(Where {
+        workspace: layout.decl.name.clone(),
+        me: Some(me),
+        dirs: layout
+            .members
+            .iter()
+            .map(|m| (m.name.clone(), m.dir.clone()))
+            .collect(),
+    }))
+}
+
+#[derive(Clone)]
+enum Item {
+    Type(TypeDecl),
+    Signal(SignalDecl),
+}
+
+impl Item {
+    fn refs(&self) -> Vec<String> {
+        fn walk(t: &Type, out: &mut Vec<String>) {
+            match t {
+                Type::Named(n) if !n.is_empty() => out.push(n.clone()),
+                Type::List(i) | Type::Optional(i) => walk(i, out),
+                Type::Tuple(ts) => ts.iter().for_each(|t| walk(t, out)),
+                _ => {}
+            }
+        }
+        let mut out = vec![];
+        match self {
+            Item::Type(t) => {
+                t.fields.iter().for_each(|(_, ty)| walk(ty, &mut out));
+                for v in &t.variants {
+                    v.fields.iter().for_each(|(_, ty)| walk(ty, &mut out));
+                }
+            }
+            Item::Signal(s) => walk(&s.ty, &mut out),
+        }
+        out
+    }
+}
+
+/// A member read as its own files say it, with its `use`s not yet brought in.
+struct Raw {
+    file: File,
+}
+
+struct Reader<'a> {
+    at: &'a Where,
+    cache: HashMap<String, Result<Raw, String>>,
+}
+
+impl Reader<'_> {
+    fn raw(&mut self, member: &str) -> Result<&Raw, String> {
+        if !self.cache.contains_key(member) {
+            let loaded = match self.at.dirs.get(member) {
+                None => Err(format!("no member `{member}`")),
+                Some(dir) => crate::merge_with(&dir.to_string_lossy(), false, false)
+                    .map(|m| Raw { file: m.file })
+                    .map_err(|errs| {
+                        format!(
+                            "member `{member}` cannot be read: {}",
+                            errs.first().cloned().unwrap_or_default()
+                        )
+                    }),
+            };
+            self.cache.insert(member.to_string(), loaded);
+        }
+        self.cache[member].as_ref().map_err(Clone::clone)
+    }
+
+    /// The declaration of this name as `member` sees it: its own, or one it
+    /// takes from another member. Gives the member that declares it.
+    fn item(
+        &mut self,
+        member: &str,
+        name: &str,
+        seen: &mut HashSet<(String, String)>,
+    ) -> Result<Option<(String, Item)>, String> {
+        if !seen.insert((member.to_string(), name.to_string())) {
+            return Ok(None);
+        }
+        // A member that is not one: its own program says so, where it says it.
+        if !self.at.dirs.contains_key(member) {
+            return Ok(None);
+        }
+        let raw = self.raw(member)?;
+        if let Some(t) = raw.file.types.iter().find(|t| t.name == name) {
+            return Ok(Some((member.to_string(), Item::Type(t.clone()))));
+        }
+        if let Some(s) = raw.file.signals.iter().find(|s| s.name == name) {
+            return Ok(Some((member.to_string(), Item::Signal(s.clone()))));
+        }
+        let next: Vec<String> = raw.file.uses.iter().map(|u| u.member.clone()).collect();
+        for u in next {
+            if let Some(found) = self.item(&u, name, seen)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// What `use` brings in: the signals and types a program names from other
+/// members, each as that member declares it, with the types they are made
+/// of. Puts them among the program's own declarations and says, in
+/// `file.borrowed`, where each came from. Answers the text that stands for
+/// them in the program's plan, or what is wrong, each as `line N: ...`.
+pub(crate) fn bring_in(file: &mut File, root: &Path) -> Result<Vec<String>, Vec<String>> {
+    let at = match locate_members(root) {
+        Ok(Some(at)) => at,
+        found => {
+            let why = match found {
+                Err(e) => format!("the workspace file above it cannot be read ({e})"),
+                _ => format!("no `{FILE}` above it lists this folder as a member"),
+            };
+            return Err(file
+                .uses
+                .iter()
+                .map(|u| {
+                    format!(
+                        "line {}: `use {} {{ ... }}`: this program is not in a workspace: {why}",
+                        u.line, u.member
+                    )
+                })
+                .collect());
+        }
+    };
+    let mut reader = Reader {
+        at: &at,
+        cache: HashMap::new(),
+    };
+    let mut errs: Vec<String> = vec![];
+    let known: Vec<&str> = at.dirs.keys().map(String::as_str).collect();
+    // name -> (member that declares it, the declaration, the line of the `use`)
+    let mut taken: BTreeMap<String, (String, Item, usize)> = BTreeMap::new();
+    let mut queue: Vec<(String, String, usize)> = vec![];
+    let own: HashSet<String> = crate::parser::declared_list(file).into_iter().collect();
+    for u in file.uses.clone() {
+        if at.me.as_deref() == Some(u.member.as_str()) {
+            errs.push(format!(
+                "line {}: `use {} {{ ... }}`: a member does not use itself",
+                u.line, u.member
+            ));
+            continue;
+        }
+        if !at.dirs.contains_key(&u.member) {
+            errs.push(format!(
+                "line {}: `use {} {{ ... }}`: {} has no member `{}`{} (its members: {})",
+                u.line,
+                u.member,
+                at.workspace,
+                u.member,
+                crate::check::near(&u.member, known.iter().copied()),
+                known.join(", ")
+            ));
+            continue;
+        }
+        for name in &u.names {
+            let found = match reader.item(&u.member, name, &mut HashSet::new()) {
+                Ok(f) => f,
+                Err(m) => {
+                    errs.push(format!("line {}: `use {}`: {m}", u.line, u.member));
+                    break;
+                }
+            };
+            match found {
+                None => {
+                    let public = reader
+                        .raw(&u.member)
+                        .map(|r| {
+                            r.file
+                                .public
+                                .iter()
+                                .filter(|n| {
+                                    r.file.signals.iter().any(|s| &s.name == *n)
+                                        || r.file.types.iter().any(|t| &t.name == *n)
+                                })
+                                .cloned()
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    errs.push(format!(
+                        "line {}: `use {} {{ {name} }}`: member `{}` declares no signal or type `{name}`{} (it makes public: {})",
+                        u.line,
+                        u.member,
+                        u.member,
+                        crate::check::near(name, public.iter().map(String::as_str)),
+                        if public.is_empty() { "nothing".to_string() } else { public.join(", ") }
+                    ));
+                }
+                Some((owner, _)) if owner != u.member => errs.push(format!(
+                    "line {}: `use {} {{ {name} }}`: `{}` does not declare `{name}`, it takes it from `{owner}`: write `use {owner} {{ {name} }}`",
+                    u.line, u.member, u.member
+                )),
+                Some((owner, _)) => {
+                    let public = reader
+                        .raw(&owner)
+                        .is_ok_and(|r| r.file.public.iter().any(|p| p == name));
+                    if !public {
+                        errs.push(format!(
+                            "line {}: `use {owner} {{ {name} }}`: `{name}` is not public in `{owner}`: write `public` before its declaration there to let the other members use it",
+                            u.line
+                        ));
+                    } else {
+                        queue.push((owner, name.clone(), u.line));
+                    }
+                }
+            }
+        }
+    }
+    // What each is made of comes with it.
+    while let Some((from, name, line)) = queue.pop() {
+        let found = match reader.item(&from, &name, &mut HashSet::new()) {
+            Ok(f) => f,
+            Err(m) => {
+                errs.push(format!("line {line}: {m}"));
+                continue;
+            }
+        };
+        // A name no member declares is a type of the language, or a mistake
+        // the member itself is told of.
+        let Some((owner, item)) = found else { continue };
+        // What this very program declares came back round by way of another
+        // member: it is its own.
+        if at.me.as_deref() == Some(owner.as_str()) {
+            continue;
+        }
+        if let Some((have, _, _)) = taken.get(&name) {
+            if *have != owner {
+                errs.push(format!(
+                    "line {line}: `{name}` is declared by two of the members this program uses, `{have}` and `{owner}`: only one may"
+                ));
+            }
+            continue;
+        }
+        if own.contains(&name) {
+            errs.push(format!(
+                "line {line}: this program declares `{name}` itself, and `use {owner}` brings in another: rename one of them, or take the one `{owner}` declares and drop this program's own"
+            ));
+            continue;
+        }
+        if let Item::Type(t) = &item {
+            if !t.params.is_empty() || t.origin.is_some() || name.contains('<') {
+                errs.push(format!(
+                    "line {line}: `{name}` takes types, and a type that takes types does not cross from one member to another yet"
+                ));
+                continue;
+            }
+        }
+        for r in item.refs() {
+            if r.contains('<') {
+                errs.push(format!(
+                    "line {line}: `{name}` is made of `{r}`, a type that takes types: it does not cross from one member to another yet"
+                ));
+            } else {
+                queue.push((owner.clone(), r, line));
+            }
+        }
+        taken.insert(name, (owner, item, line));
+    }
+    if !errs.is_empty() {
+        errs.sort();
+        errs.dedup();
+        return Err(errs);
+    }
+    // The same declarations, in the same order, whatever order they came in.
+    let mut plan = vec![];
+    for (name, (owner, item, line)) in taken {
+        match item {
+            Item::Type(mut t) => {
+                let mut said = t.clone();
+                said.line = 0;
+                said.variants.iter_mut().for_each(|v| v.line = 0);
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                t.line = line;
+                t.variants.iter_mut().for_each(|v| v.line = line);
+                file.types.push(t);
+                file.borrowed.push(Borrowed {
+                    name,
+                    member: owner,
+                    signal: false,
+                });
+            }
+            Item::Signal(mut s) => {
+                let mut said = s.clone();
+                said.line = 0;
+                plan.push(format!("use {owner}::{name} {said:?}"));
+                s.line = line;
+                file.signals.push(s);
+                file.borrowed.push(Borrowed {
+                    name,
+                    member: owner,
+                    signal: true,
+                });
+            }
+        }
+    }
+    Ok(plan)
+}
+
+/// The files of the members a program uses, as a kept version holds them:
+/// where each goes in the version's folder, and what it holds. A version is
+/// then read back without the workspace, and with the interfaces it began on.
+pub(crate) fn vendored(program: &Program) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if program.file.uses.is_empty() {
+        return Ok(vec![]);
+    }
+    let root = program
+        .root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", program.root.display()))?;
+    let at = locate_members(&root)?.ok_or("the program is not in a workspace any more")?;
+    let mut reader = Reader {
+        at: &at,
+        cache: HashMap::new(),
+    };
+    let mut todo: Vec<String> = program.file.uses.iter().map(|u| u.member.clone()).collect();
+    let mut done: HashSet<String> = HashSet::new();
+    let mut out = vec![];
+    while let Some(m) = todo.pop() {
+        if !done.insert(m.clone()) {
+            continue;
+        }
+        let uses: Vec<String> = reader
+            .raw(&m)?
+            .file
+            .uses
+            .iter()
+            .map(|u| u.member.clone())
+            .collect();
+        todo.extend(uses);
+        let dir = at.dirs[&m]
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", at.dirs[&m].display()))?;
+        let merged = crate::merge_with(&dir.to_string_lossy(), false, false)
+            .map_err(|e| e.join("; "))?;
+        for rel in crate::versions::files_of(&dir, &merged.files)? {
+            let bytes = std::fs::read(dir.join(&rel)).map_err(|e| format!("{rel}: {e}"))?;
+            out.push((format!("{VENDOR}/{m}/{rel}"), bytes));
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// What a program says and hears
+
+/// A signal a workflow says.
+#[derive(Debug, Clone)]
+pub struct Says {
+    pub signal: String,
+    pub workflow: String,
+    pub line: usize,
+}
+
+/// A signal a workflow hears: it begins because of it, or waits for it.
+#[derive(Debug, Clone)]
+pub struct Hears {
+    pub signal: String,
+    pub workflow: String,
+    /// `on signal`, `wait for signal` or `wake on`.
+    pub how: &'static str,
+    pub role: Option<String>,
+    pub line: usize,
+}
+
+/// A step that asks a person.
+#[derive(Debug, Clone)]
+pub struct Asks {
+    pub workflow: String,
+    pub role: String,
+    pub label: String,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    pub says: Vec<Says>,
+    pub hears: Vec<Hears>,
+    pub asks: Vec<Asks>,
+    /// The agents each workflow names, by workflow.
+    pub agents: BTreeMap<String, Vec<String>>,
+    /// The workflows each one runs or spawns, by workflow.
+    pub runs: BTreeMap<String, Vec<String>>,
+}
+
+/// What each workflow of a program says, hears, asks and runs.
+pub fn facts(file: &File) -> Facts {
+    let mut f = Facts::default();
+    fn walk(steps: &[Step], wf: &str, f: &mut Facts, file: &File) {
+        for s in steps {
+            match s {
+                Step::Emit(e) => f.says.push(Says {
+                    signal: e.signal.clone(),
+                    workflow: wf.to_string(),
+                    line: e.line,
+                }),
+                Step::Watch(w) => f.says.push(Says {
+                    signal: w.signal.clone(),
+                    workflow: wf.to_string(),
+                    line: w.line,
+                }),
+                Step::WaitSignal(w) => f.hears.push(Hears {
+                    signal: w.signal.clone(),
+                    workflow: wf.to_string(),
+                    how: "wait for signal",
+                    role: None,
+                    line: w.line,
+                }),
+                Step::Follow(fo) => {
+                    if let Some(w) = &fo.wake {
+                        f.hears.push(Hears {
+                            signal: w.signal.clone(),
+                            workflow: wf.to_string(),
+                            how: "wake on",
+                            role: None,
+                            line: fo.line,
+                        });
+                    }
+                }
+                Step::Ask(a) => f.asks.push(Asks {
+                    workflow: wf.to_string(),
+                    role: a.role.clone(),
+                    label: a.label.clone().unwrap_or_default(),
+                    line: a.line,
+                }),
+                Step::Run(r) => f.runs.entry(wf.to_string()).or_default().push(r.target.clone()),
+                Step::Task(t) => {
+                    if let Some(by) = &t.by {
+                        let v = f.agents.entry(wf.to_string()).or_default();
+                        if !v.contains(&by.name) {
+                            v.push(by.name.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Step::Workflow(w) = s {
+                walk(&w.body.steps, wf, f, file);
+            }
+            for b in s.blocks() {
+                walk(b, wf, f, file);
+            }
+        }
+    }
+    for w in &file.workflows {
+        for l in &w.body.listens {
+            f.hears.push(Hears {
+                signal: l.signal.clone(),
+                workflow: w.name.clone(),
+                how: "on signal",
+                role: Some(l.role.clone()),
+                line: l.line,
+            });
+        }
+        let v = f.agents.entry(w.name.clone()).or_default();
+        for a in &w.body.agents {
+            if !v.contains(&a.name) {
+                v.push(a.name.clone());
+            }
+        }
+        walk(&w.body.steps, &w.name, &mut f, file);
+        if let Some(a) = &w.body.autonomy {
+            if *a == ast::Autonomy::Ask {
+                f.asks.push(Asks {
+                    workflow: w.name.clone(),
+                    role: w
+                        .body
+                        .access
+                        .as_ref()
+                        .and_then(|x| x.decide.first().cloned())
+                        .unwrap_or_default(),
+                    label: "autonomy: ask".into(),
+                    line: w.line,
+                });
+            }
+        }
+    }
+    f
+}
+
+// ---------------------------------------------------------------------------
+// The workspace, loaded
+
+/// One member, loaded as a program.
+pub struct Member {
+    pub name: String,
+    pub written: String,
+    pub dir: PathBuf,
+    pub program: Program,
+    pub facts: Facts,
+}
+
+impl Member {
+    /// `employees/care/main.leash:12`: where a line of this member is.
+    pub fn at(&self, line: usize) -> String {
+        place(&self.program, line)
+    }
+
+    /// A member with no workflow: it only holds what the others share.
+    pub fn is_library(&self) -> bool {
+        self.program.file.workflows.is_empty()
+    }
+
+    /// The signals this member declares itself, not the ones it `use`s.
+    pub fn declares(&self) -> Vec<&SignalDecl> {
+        self.program
+            .file
+            .signals
+            .iter()
+            .filter(|s| {
+                !self
+                    .program
+                    .file
+                    .borrowed
+                    .iter()
+                    .any(|b| b.signal && b.name == s.name)
+            })
+            .collect()
+    }
+}
+
+pub struct Workspace {
+    pub layout: Layout,
+    pub members: Vec<Member>,
+}
+
+pub fn place(p: &Program, line: usize) -> String {
+    format!(
+        "{}:{}",
+        p.files
+            .get(line / FILE_SPAN)
+            .or(p.files.first())
+            .map(String::as_str)
+            .unwrap_or(""),
+        line % FILE_SPAN
+    )
+}
+
+impl Workspace {
+    pub fn name(&self) -> &str {
+        &self.layout.decl.name
+    }
+
+    pub fn member(&self, name: &str) -> Option<&Member> {
+        self.members.iter().find(|m| m.name == name)
+    }
+
+    /// Every signal of the organization: who declares it, who says it, who
+    /// hears it, and whether it comes from outside.
+    pub fn signals(&self) -> Vec<SignalRow> {
+        let outside: HashSet<&str> = self
+            .layout
+            .decl
+            .outside
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let mut rows: BTreeMap<String, SignalRow> = BTreeMap::new();
+        for m in &self.members {
+            for s in m.declares() {
+                rows.insert(
+                    s.name.clone(),
+                    SignalRow {
+                        name: s.name.clone(),
+                        ty: crate::expr::type_name(&s.ty),
+                        declared_in: m.name.clone(),
+                        public: m.program.file.public.contains(&s.name),
+                        outside: outside.contains(s.name.as_str()),
+                        said_by: vec![],
+                        heard_by: vec![],
+                    },
+                );
+            }
+        }
+        for m in &self.members {
+            for s in &m.facts.says {
+                if let Some(r) = rows.get_mut(&s.signal) {
+                    r.said_by.push((m.name.clone(), s.workflow.clone()));
+                }
+            }
+            for h in &m.facts.hears {
+                if let Some(r) = rows.get_mut(&h.signal) {
+                    r.heard_by.push(Heard {
+                        member: m.name.clone(),
+                        workflow: h.workflow.clone(),
+                        how: h.how,
+                        role: h.role.clone(),
+                    });
+                }
+            }
+        }
+        for r in rows.values_mut() {
+            r.said_by.sort();
+            r.said_by.dedup();
+        }
+        rows.into_values().collect()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Heard {
+    pub member: String,
+    pub workflow: String,
+    pub how: &'static str,
+    pub role: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SignalRow {
+    pub name: String,
+    pub ty: String,
+    pub declared_in: String,
+    pub public: bool,
+    pub outside: bool,
+    pub said_by: Vec<(String, String)>,
+    pub heard_by: Vec<Heard>,
+}
+
+/// A workspace read and checked: every member compiles, and the members fit.
+pub fn load(path: &str) -> Result<Workspace, Vec<String>> {
+    let file = root_file(path).ok_or_else(|| {
+        vec![format!(
+            "{path}: no {FILE} here: a workspace is a folder with a `{FILE}` at its root"
+        )]
+    })?;
+    let layout = read_layout(&file)?;
+    if !layout.problems.is_empty() {
+        return Err(layout.problems);
+    }
+    let mut errs = vec![];
+    let mut members = vec![];
+    for m in &layout.members {
+        match Program::load(&m.dir.to_string_lossy()) {
+            Ok(program) => members.push(Member {
+                name: m.name.clone(),
+                written: m.written.clone(),
+                dir: m.dir.clone(),
+                facts: facts(&program.file),
+                program,
+            }),
+            Err(e) => errs.extend(e),
+        }
+    }
+    if !errs.is_empty() {
+        return Err(errs);
+    }
+    let ws = Workspace { layout, members };
+    let errs = ws.check();
+    if errs.is_empty() {
+        Ok(ws)
+    } else {
+        Err(errs)
+    }
+}
+
+impl Workspace {
+    /// What no member can know of itself.
+    pub fn check(&self) -> Vec<String> {
+        let mut errs = vec![];
+        let ws = self.name();
+        // A signal is declared once: where two members declare one, they
+        // would each mean something, and the compiler could not hold them to
+        // the same type.
+        let mut declared: BTreeMap<&str, Vec<(&Member, &SignalDecl)>> = BTreeMap::new();
+        for m in &self.members {
+            for s in m.declares() {
+                declared.entry(&s.name).or_default().push((m, s));
+            }
+        }
+        for (name, who) in &declared {
+            if who.len() > 1 {
+                let said: Vec<String> = who
+                    .iter()
+                    .map(|(m, s)| {
+                        format!(
+                            "`{}` ({}) as {}",
+                            m.name,
+                            m.at(s.line),
+                            crate::expr::type_name(&s.ty)
+                        )
+                    })
+                    .collect();
+                let (first, rest) = (who[0].0, &who[1..]);
+                errs.push(format!(
+                    "{}: signal `{name}` is declared by more than one member of workspace {ws}: {}. A signal is declared once, by one member, made `public`, and the others `use {} {{ {name} }}`{}",
+                    first.at(who[0].1.line),
+                    said.join(" and "),
+                    first.name,
+                    if rest.iter().any(|(_, s)| crate::expr::type_name(&s.ty) != crate::expr::type_name(&who[0].1.ty)) {
+                        " (they do not even agree on its type)"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+        // `outside` names signals that exist.
+        let outside: HashSet<&str> = self
+            .layout
+            .decl
+            .outside
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .collect();
+        for (n, line) in &self.layout.decl.outside {
+            if !declared.contains_key(n.as_str()) {
+                let all: Vec<&str> = declared.keys().copied().collect();
+                errs.push(format!(
+                    "{}: `outside` lists `{n}`, and no member declares a signal of that name{} (declared: {})",
+                    self.layout.at(*line),
+                    crate::check::near(n, all.iter().copied()),
+                    all.join(", ")
+                ));
+            }
+        }
+        // What a member hears is said by someone, or comes from outside.
+        let said: HashSet<&str> = self
+            .members
+            .iter()
+            .flat_map(|m| m.facts.says.iter().map(|s| s.signal.as_str()))
+            .collect();
+        for m in &self.members {
+            for h in &m.facts.hears {
+                if said.contains(h.signal.as_str()) || outside.contains(h.signal.as_str()) {
+                    continue;
+                }
+                let owner = m
+                    .program
+                    .file
+                    .borrowed
+                    .iter()
+                    .find(|b| b.signal && b.name == h.signal)
+                    .map(|b| b.member.as_str());
+                errs.push(format!(
+                    "{}: member `{}`: workflow `{}` ({}) hears `{}`, and no member of workspace {ws} says it{}. A member must `emit {}`, or {} must list it in `outside: [{}]` if it comes from outside (a webhook, `leash emit`)",
+                    m.at(h.line),
+                    m.name,
+                    h.workflow,
+                    h.how,
+                    h.signal,
+                    match owner {
+                        Some(o) => format!(" (it is declared by `{o}`)"),
+                        None => String::new(),
+                    },
+                    h.signal,
+                    self.layout.file.display(),
+                    h.signal
+                ));
+            }
+        }
+        // What a member makes public is made of what it makes public.
+        for m in &self.members {
+            let f = &m.program.file;
+            for s in m.declares() {
+                if !f.public.contains(&s.name) {
+                    continue;
+                }
+                let mut t = vec![];
+                collect_names(&s.ty, &mut t);
+                for n in t {
+                    if f.type_decl(&n).is_some()
+                        && !f.public.contains(&n)
+                        && !f.borrowed.iter().any(|b| b.name == n)
+                    {
+                        errs.push(format!(
+                            "{}: member `{}`: public signal `{}` is a {}, and `{n}` is not public: the members that use the signal could not read what it carries. Write `public` before `{n}`",
+                            m.at(s.line),
+                            m.name,
+                            s.name,
+                            crate::expr::type_name(&s.ty)
+                        ));
+                    }
+                }
+            }
+            for t in &f.types {
+                if !f.public.contains(&t.name) || f.borrowed.iter().any(|b| b.name == t.name) {
+                    continue;
+                }
+                let mut refs = vec![];
+                for (_, ty) in t.fields.iter().chain(t.variants.iter().flat_map(|v| v.fields.iter())) {
+                    collect_names(ty, &mut refs);
+                }
+                for n in refs {
+                    if n != t.name
+                        && f.type_decl(&n).is_some()
+                        && !f.public.contains(&n)
+                        && !f.borrowed.iter().any(|b| b.name == n)
+                    {
+                        errs.push(format!(
+                            "{}: member `{}`: public type `{}` is made of `{n}`, which is not public: write `public` before `{n}`",
+                            m.at(t.line),
+                            m.name,
+                            t.name
+                        ));
+                    }
+                }
+            }
+        }
+        errs.extend(self.rings());
+        errs
+    }
+
+    /// A ring of signals between members would begin runs without end. The
+    /// compiler already refuses one inside a program; this follows the
+    /// signals that cross from one member to another.
+    fn rings(&self) -> Vec<String> {
+        // A workflow is (member, name). It leads to the workflows that listen
+        // to what it says, in any member, and to those it runs or spawns.
+        let mut nodes: Vec<(usize, String)> = vec![];
+        let mut index: HashMap<(usize, String), usize> = HashMap::new();
+        for (i, m) in self.members.iter().enumerate() {
+            for w in &m.program.file.workflows {
+                index.insert((i, w.name.clone()), nodes.len());
+                nodes.push((i, w.name.clone()));
+            }
+        }
+        // (to, how, line)
+        let mut edges: Vec<Vec<(usize, String, usize)>> = vec![vec![]; nodes.len()];
+        for (i, m) in self.members.iter().enumerate() {
+            for s in &m.facts.says {
+                let Some(&from) = index.get(&(i, s.workflow.clone())) else {
+                    continue;
+                };
+                for (j, other) in self.members.iter().enumerate() {
+                    for (w, _) in other.program.file.listeners(&s.signal) {
+                        if let Some(&to) = index.get(&(j, w.name.clone())) {
+                            edges[from].push((to, s.signal.clone(), s.line));
+                        }
+                    }
+                }
+            }
+            for (wf, targets) in &m.facts.runs {
+                let Some(&from) = index.get(&(i, wf.clone())) else {
+                    continue;
+                };
+                for t in targets {
+                    if let Some(&to) = index.get(&(i, t.clone())) {
+                        edges[from].push((to, String::new(), 0));
+                    }
+                }
+            }
+        }
+        let mut errs = vec![];
+        let mut seen_rings: HashSet<Vec<usize>> = HashSet::new();
+        // 0: not yet, 1: on the path, 2: no ring through it.
+        let mut state = vec![0u8; nodes.len()];
+        #[allow(clippy::too_many_arguments)]
+        fn go(
+            at: usize,
+            edges: &[Vec<(usize, String, usize)>],
+            state: &mut [u8],
+            path: &mut Vec<(usize, usize)>,
+            rings: &mut Vec<Vec<(usize, usize)>>,
+        ) {
+            state[at] = 1;
+            for (k, (to, _, _)) in edges[at].iter().enumerate() {
+                path.push((at, k));
+                match state[*to] {
+                    0 => go(*to, edges, state, path, rings),
+                    1 => {
+                        if let Some(start) = path.iter().position(|(n, _)| n == to) {
+                            rings.push(path[start..].to_vec());
+                        }
+                    }
+                    _ => {}
+                }
+                path.pop();
+            }
+            state[at] = 2;
+        }
+        let mut rings = vec![];
+        for n in 0..nodes.len() {
+            if state[n] == 0 {
+                go(n, &edges, &mut state, &mut vec![], &mut rings);
+            }
+        }
+        for ring in rings {
+            let members: HashSet<usize> = ring.iter().map(|(n, _)| nodes[*n].0).collect();
+            if members.len() < 2 {
+                continue;
+            }
+            let mut key: Vec<usize> = ring.iter().map(|(n, _)| *n).collect();
+            key.sort();
+            if !seen_rings.insert(key) {
+                continue;
+            }
+            let mut parts = vec![];
+            for (n, k) in &ring {
+                let (mi, wf) = &nodes[*n];
+                let m = &self.members[*mi];
+                let (to, how, line) = &edges[*n][*k];
+                let next = &nodes[*to];
+                if how.is_empty() {
+                    parts.push(format!("`{}.{wf}` runs `{}.{}`", m.name, self.members[next.0].name, next.1));
+                } else {
+                    parts.push(format!(
+                        "`{}.{wf}` says `{how}` ({}), which begins `{}.{}`",
+                        m.name,
+                        m.at(*line),
+                        self.members[next.0].name,
+                        next.1
+                    ));
+                }
+            }
+            let first = &nodes[ring[0].0];
+            let first_line = self.members[first.0]
+                .program
+                .file
+                .workflow(&first.1)
+                .map(|w| w.line)
+                .unwrap_or(0);
+            errs.push(format!(
+                "{}: the signals between the members of workspace {} form a ring: {}; and so on, without end. A signal that leads back to the workflow that said it would begin runs for ever",
+                self.members[first.0].at(first_line),
+                self.name(),
+                parts.join("; ")
+            ));
+        }
+        errs
+    }
+
+    /// Plays every member's tests.
+    pub fn test(&self) -> Vec<(String, Vec<crate::TestReport>)> {
+        self.members
+            .iter()
+            .map(|m| (m.name.clone(), m.program.test()))
+            .collect()
+    }
+}
+
+fn collect_names(t: &Type, out: &mut Vec<String>) {
+    match t {
+        Type::Named(n) if !n.is_empty() => out.push(n.clone()),
+        Type::List(i) | Type::Optional(i) => collect_names(i, out),
+        Type::Tuple(ts) => ts.iter().for_each(|t| collect_names(t, out)),
+        _ => {}
+    }
+}

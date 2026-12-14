@@ -512,6 +512,14 @@ pub type Spawner<'a> = Arc<dyn Fn(&Spawn) -> Result<(), String> + Send + Sync + 
 /// wait for it can be played now instead of at the next look.
 pub type SignalWatcher<'a> = Arc<dyn Fn(&crate::inbox::Signal) + Send + Sync + 'a>;
 
+/// What a signal is handed to when it may be listened to beyond this program:
+/// the other members of its workspace. It begins what listens there and wakes
+/// what waits, and answers what it did (member, workflow, run), for the
+/// journal. The same signal handed twice (a step played again after a crash)
+/// does the same, and begins nobody a second time.
+pub type Beyond<'a> =
+    Arc<dyn Fn(&crate::inbox::Signal) -> Result<Vec<Value>, String> + Send + Sync + 'a>;
+
 /// One run at a time takes a signal from the inbox: two waits of one run, side
 /// by side, do not take the same one.
 static CLAIM: Mutex<()> = Mutex::new(());
@@ -677,6 +685,8 @@ pub struct Runtime<'a, 'h> {
     /// when this run leaves one there, and what a `watch` has seen.
     inbox: Option<Arc<dyn crate::inbox::Inbox + 'a>>,
     on_signal: Option<SignalWatcher<'a>>,
+    /// Where a signal goes besides this program: its workspace's other members.
+    beyond: Option<Beyond<'a>>,
     seen: Option<Arc<dyn crate::events::Seen + 'a>>,
     /// The names each enclosing `repeat` condition reads.
     round_reads: Vec<Vec<String>>,
@@ -772,6 +782,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             spawner: None,
             inbox: None,
             on_signal: None,
+            beyond: None,
             seen: None,
             rounds: vec![],
             round_measures: vec![],
@@ -898,6 +909,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
         self.on_signal = Some(f);
     }
 
+    /// Where this run's signals go besides this program's own listeners.
+    pub fn beyond(&mut self, f: Beyond<'a>) {
+        self.beyond = Some(f);
+    }
+
     /// What the `watch` workflows have seen, kept between their runs.
     pub fn seen(&mut self, s: Arc<dyn crate::events::Seen + 'a>) {
         self.seen = Some(s);
@@ -936,6 +952,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             spawner: self.spawner.clone(),
             inbox: self.inbox.clone(),
             on_signal: self.on_signal.clone(),
+            beyond: self.beyond.clone(),
             seen: self.seen.clone(),
             rounds: self.rounds.clone(),
             round_measures: self.round_measures.clone(),
@@ -7107,14 +7124,28 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             begun.push(json!({"workflow": req.workflow, "run": req.id}));
         }
-        self.emit(
-            a,
-            p,
-            "signal.emitted",
-            0,
-            json!({"signal": name, "value": v, "begun": begun, "skipped": skipped,
-                   "gathered": gathered, "def": def}),
-        );
+        // The other members of the workspace: the same signal, under an id
+        // made from this step, so that a step played again begins nobody twice.
+        let mut elsewhere = vec![];
+        if let Some(out) = self.beyond.clone() {
+            let id = format!("{}-{place}", self.run_id);
+            let sig = crate::inbox::signal_for(
+                self.file,
+                name,
+                &v,
+                &id,
+                &self.run_id,
+                now_ms() + self.skew_ms,
+            )
+            .map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+            elsewhere = out(&sig).map_err(|m| Stop::Failed(format!("`emit {name}`: {m}")))?;
+        }
+        let mut data = json!({"signal": name, "value": v, "begun": begun, "skipped": skipped,
+                   "gathered": gathered, "def": def});
+        if !elsewhere.is_empty() {
+            data["to"] = Value::Array(elsewhere);
+        }
+        self.emit(a, p, "signal.emitted", 0, data);
         Ok(())
     }
 

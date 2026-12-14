@@ -25,6 +25,12 @@ const USAGE: &str = "leash: a workflow language for agents
                                          task as the engine words it, the shape it hands in, and what
                                          it is told after a refusal. `--unsaid yes`: the first part alone
   leash new    <dir> [--agent anthropic|local]  a program to start from; with --agent, one that asks a model
+  leash new    --workspace <dir>         an organization to start from: a workspace of two members
+                                         that talk by a signal, with their tests
+  leash org    <workspace> [--format text|mermaid|json]
+                                         how the whole organization works: its members, their agents
+                                         and roles, the signals between them, schedules, questions to
+                                         people and the rules the owner may adjust
   leash run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--input JSON] [--context JSON]
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
@@ -86,7 +92,8 @@ const USAGE: &str = "leash: a workflow language for agents
   leash team   <program> [--runs DIR]    the team's goal, figures, targets and runs
   leash emit   <program> <signal> --as ROLE [--value JSON] [--id ID] [--runs DIR]
                                          say from outside that something happened: it begins what
-                                         listens and wakes the runs waiting for it
+                                         listens and wakes the runs waiting for it (given a workspace,
+                                         in every member that listens)
   leash tick   <program> [--runs DIR]    begin the runs of signals gathered over their window
                                          (`leash serve` does it by itself)
   leash notes  <program> [workflow] [set NAME JSON | clear [NAME]] [--runs DIR]
@@ -105,7 +112,9 @@ Keys and addresses kept in variables come from the environment, from a `.env`
 beside the program (lines of NAME=value), or from --env-file FILE, which wins
 over both.
 
-<program> is a .leash file, or a directory holding a main.leash.
+<program> is a .leash file, or a directory holding a main.leash. `check`, `test`, `org`,
+`serve` and `emit` also take a workspace: a directory holding a workspace.leash, whose
+members are programs; `serve` runs them all in one process, each with its own folder of runs.
 Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.";
 
 #[cfg(unix)]
@@ -250,6 +259,7 @@ fn real_main() -> i32 {
                 | "rules"
                 | "carried"
                 | "tick"
+                | "org"
         )
     );
     let tools_cmd = pos.first().is_some_and(|c| c == "tools");
@@ -263,6 +273,36 @@ fn real_main() -> i32 {
         }
     }
     let result = match pos.first().map(String::as_str) {
+        Some("check") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
+            load_workspace(&pos[1]).map(|ws| {
+                let signals = ws.signals();
+                println!(
+                    "ok: workspace {}: {} member(s), {} signal(s), {} between members",
+                    ws.name(),
+                    ws.members.len(),
+                    signals.len(),
+                    signals
+                        .iter()
+                        .filter(|s| !s.said_by.is_empty() && !s.heard_by.is_empty())
+                        .count()
+                );
+                for m in &ws.members {
+                    let f = &m.program.file;
+                    println!(
+                        "  {}: {} workflow(s), {} agent(s), {} test(s) in {} file(s)",
+                        m.name,
+                        f.workflows.len(),
+                        f.agents.len(),
+                        f.tests.len(),
+                        m.program.files.len()
+                    );
+                    for v in m.program.vouches() {
+                        println!("    {v}");
+                    }
+                }
+                0
+            })
+        }
         Some("check") if pos.len() == 2 => load(&pos[1]).map(|p| {
             println!(
                 "ok: {} workflow(s), {} agent(s), {} test(s) in {} file(s)",
@@ -278,11 +318,25 @@ fn real_main() -> i32 {
             }
             0
         }),
+        Some("test") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
+            cmd_test_workspace(&pos[1], flags.get("holes").map(String::as_str))
+        }
         Some("test") if pos.len() == 2 => cmd_test(&pos[1], flags.get("holes").map(String::as_str)),
+        Some("org") if pos.len() == 2 => cmd_org(&pos[1], &flags),
         Some("eval") if pos.len() == 2 => cmd_eval(&pos[1], &flags),
         Some("plan") if pos.len() == 2 => cmd_plan(&pos[1], &flags),
         Some("explain") if pos.len() == 2 => cmd_explain(&pos[1], &flags),
         Some("run") => cmd_run(&pos[1], &flags, &pos[2..]),
+        Some("new") if flags.contains_key("workspace") && pos.len() <= 2 => {
+            // `--workspace <dir>` takes the word after it, as any flag does:
+            // `leash new --workspace shop`, or `leash new shop --workspace`.
+            let named = flags.get("workspace").filter(|v| *v != "yes");
+            match (pos.get(1), named) {
+                (Some(dir), None) | (None, Some(dir)) => cmd_new_workspace(dir),
+                (Some(_), Some(_)) => Err("`leash new --workspace <dir>`: one folder".into()),
+                (None, None) => Err("`leash new --workspace <dir>`: which folder?".into()),
+            }
+        }
         Some("new") if pos.len() == 2 => cmd_new(&pos[1], flags.get("agent").map(String::as_str)),
         Some("answer") if pos.len() == 4 => cmd_answer(&pos[1], &pos[2], &pos[3], &flags),
         Some("cancel") if pos.len() == 3 => cmd_cancel(&pos[1], &pos[2], &flags),
@@ -406,6 +460,73 @@ fn cmd_analyze(path: &str, flags: &HashMap<String, String>) -> i32 {
     let warnings = report.count(leash::analyze::Severity::Warning);
     let deny = flags.get("deny").is_some_and(|d| d == "warnings");
     i32::from(errors > 0 || (deny && warnings > 0))
+}
+
+fn load_workspace(path: &str) -> Result<leash::workspace::Workspace, String> {
+    leash::workspace::load(path).map_err(|errs| {
+        format!(
+            "{}\n{} error(s): nothing was run",
+            errs.join("\n"),
+            errs.len()
+        )
+    })
+}
+
+fn cmd_org(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let ws = load_workspace(path)?;
+    match flags.get("format").map(String::as_str).unwrap_or("text") {
+        "text" => print!("{}", leash::org::text(&ws)),
+        "mermaid" => print!("{}", leash::org::mermaid(&ws)),
+        "json" => println!(
+            "{}",
+            serde_json::to_string_pretty(&leash::org::json(&ws)).unwrap_or_default()
+        ),
+        other => {
+            return Err(format!(
+                "--format takes `text`, `mermaid` or `json`, not `{other}`"
+            ))
+        }
+    }
+    Ok(0)
+}
+
+/// Every member's tests, one after the other.
+fn cmd_test_workspace(path: &str, holes: Option<&str>) -> Result<i32, String> {
+    let ws = load_workspace(path)?;
+    let mut code = 0;
+    let mut total = (0usize, 0usize);
+    for m in &ws.members {
+        println!("{}:", m.name);
+        let reports = m.program.test();
+        if reports.is_empty() {
+            println!("  no test in this member");
+            continue;
+        }
+        for r in &reports {
+            total.0 += 1;
+            if r.failures.is_empty() {
+                println!("  ok    {}  ({} events)", r.name, r.events);
+            } else {
+                total.1 += 1;
+                println!("  FAIL  {}", r.name);
+                for f in &r.failures {
+                    println!("          {f}");
+                }
+            }
+        }
+        if holes == Some("fail")
+            && reports.iter().any(|r| r.holes.iter().any(|h| !h.judged))
+        {
+            code = 1;
+        }
+    }
+    println!(
+        "{} test(s) in {} member(s), {} failed",
+        total.0,
+        ws.members.len(),
+        total.1
+    );
+    Ok(if total.1 > 0 { 1 } else { code })
 }
 
 fn load(path: &str) -> Result<Program, String> {
@@ -906,6 +1027,15 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     } else {
         "spawn".to_string()
     };
+    // Said by a run of another member of the workspace.
+    if o.contains_key("member") {
+        return format!(
+            "{what}, from member {} (run {} at step {})",
+            text("member"),
+            text("run"),
+            text("step")
+        );
+    }
     if text("from") == "outside" {
         format!("{what}, from outside (said by {})", text("by"))
     } else {
@@ -969,29 +1099,87 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
 /// of its own (or gathers it), and every run that waits for it is woken.
 /// `--id` is the sender's own name for the event: the same id is one signal.
 fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
-    let program = load(path)?;
     let by = flags
         .get("as")
         .ok_or("--as ROLE is required: who says it happened?")?;
-    if !program.file.roles.contains(by) {
-        return Err(format!("role `{by}` is not one of this program's"));
-    }
     let value = match flags.get("value") {
         Some(v) => serde_json::from_str(v).map_err(|e| format!("--value: {e}"))?,
         None => Value::Null,
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let env_file = flags.get("env-file");
+    if leash::workspace::is_workspace(path) {
+        // Every member that hears it, under one id: a retry is one signal in
+        // each, and each keeps its own inbox and journals.
+        let ws = load_workspace(path)?;
+        let id = flags
+            .get("id")
+            .cloned()
+            .unwrap_or_else(|| leash::inbox::fresh_id(signal));
+        let hearers: Vec<&leash::workspace::Member> = ws
+            .members
+            .iter()
+            .filter(|m| m.program.file.signal(signal).is_some())
+            .filter(|m| m.facts.hears.iter().any(|h| h.signal == signal))
+            .collect();
+        if hearers.is_empty() {
+            return Err(format!(
+                "no member of workspace {} hears a signal `{signal}`",
+                ws.name()
+            ));
+        }
+        if !hearers.iter().any(|m| m.program.file.roles.contains(by)) {
+            return Err(format!(
+                "role `{by}` is not one of the roles of a member that hears `{signal}`"
+            ));
+        }
+        for m in hearers {
+            println!("{}:", m.name);
+            let dir = format!("{runs}/{}", m.name);
+            emit_into(
+                &m.program,
+                &m.dir.to_string_lossy(),
+                signal,
+                by,
+                &value,
+                &dir,
+                Some(&id),
+                env_file,
+            )?;
+        }
+        return Ok(0);
+    }
+    let program = load(path)?;
+    if !program.file.roles.contains(by) {
+        return Err(format!("role `{by}` is not one of this program's"));
+    }
+    emit_into(
+        &program,
+        path,
+        signal,
+        by,
+        &value,
+        runs,
+        flags.get("id").map(String::as_str),
+        env_file,
+    )?;
+    Ok(0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_into(
+    program: &Program,
+    path: &str,
+    signal: &str,
+    by: &str,
+    value: &Value,
+    runs: &str,
+    id: Option<&str>,
+    env_file: Option<&String>,
+) -> Result<(), String> {
     leash::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let dir = std::path::Path::new(runs);
-    let env_file = flags.get("env-file");
-    let got = leash::receive_signal(
-        &program,
-        dir,
-        signal,
-        &value,
-        by,
-        flags.get("id").map(String::as_str),
-    )?;
+    let got = leash::receive_signal(program, dir, signal, value, by, id)?;
     if got.duplicate {
         println!("signal {signal} ({}): already received", got.signal.id);
     }
@@ -1013,8 +1201,8 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
         begin_process(path, dir, env_file, req)?;
     }
     // A gathering listener whose window is already over begins now.
-    tick_now(&program, path, dir, env_file)?;
-    Ok(0)
+    tick_now(program, path, dir, env_file)?;
+    Ok(())
 }
 
 fn tick_now(
@@ -1934,6 +2122,107 @@ fn cmd_new(dir: &str, agent: Option<&str>) -> Result<i32, String> {
     }
     Ok(0)
 }
+
+/// `leash new --workspace shop`: an organization of two members that talk by
+/// a signal, and tests that pass with no model.
+fn cmd_new_workspace(dir: &str) -> Result<i32, String> {
+    let root = std::path::Path::new(dir);
+    if root.join(leash::workspace::FILE).exists() {
+        return Err(format!(
+            "{}: there is already a workspace here",
+            root.join(leash::workspace::FILE).display()
+        ));
+    }
+    let name: String = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("organization")
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    let name = if name.chars().next().is_some_and(|c| c.is_alphabetic()) {
+        name
+    } else {
+        format!("org_{name}")
+    };
+    let files = [
+        (
+            leash::workspace::FILE.to_string(),
+            NEW_WORKSPACE.replace("{NAME}", &name),
+        ),
+        ("employees/writer/main.leash".to_string(), NEW_WRITER.to_string()),
+        ("employees/editor/main.leash".to_string(), NEW_EDITOR.to_string()),
+        (".gitignore".to_string(), ".env\n.leash/\nruns/\n".to_string()),
+    ];
+    for (rel, text) in files {
+        let path = root.join(&rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("created {}", path.display());
+    }
+    println!("  leash check {dir}              the members, and how they fit together");
+    println!("  leash test {dir}               every member's tests: no model, no key, no network");
+    println!("  leash org {dir}                how the whole organization works (--format mermaid|json)");
+    println!("  leash serve {dir}              all members in one process, each with its own folder of runs");
+    Ok(0)
+}
+
+const NEW_WORKSPACE: &str = r#"// An organization: each member is a program of its own, in a folder of its
+// own, and runs alone as any program does. What passes between them is a
+// signal, typed and on record, and nothing else.
+//
+//   leash check .    the members, and how they fit together
+//   leash test .     every member's tests
+//   leash org .      how the whole thing works
+//   leash serve .    all of them in one process
+
+workspace {NAME} {
+  goal:    "Drafts are written, then reviewed"
+  members: ["employees/writer", "employees/editor"]
+}
+"#;
+
+const NEW_WRITER: &str = r#"// The writer says when a draft is ready. What a member makes `public` is its
+// contract with the others: the signal, and the type it carries.
+
+public type Draft { title: Text, words: Int }
+
+public signal draft_ready: Draft
+
+workflow write(title: Text = "Notes") -> Text {
+  let draft = Draft { title: title, words: 120 }
+  say "draft ready: {title}"
+  emit draft_ready(draft)
+  return title
+}
+
+test "a draft is written and said to be ready" {
+  run write(title: "Spring menu")
+  expect done
+  expect emitted draft_ready
+}
+"#;
+
+const NEW_EDITOR: &str = r#"// The editor reviews each draft the writer says is ready. `use` names what
+// it takes from another member: only what that member made `public`.
+
+use roles { editor }
+use writer { draft_ready }
+
+workflow review(draft: Draft) -> Text {
+  on signal draft_ready as editor
+  say "reviewing {draft.title} ({draft.words} words)"
+  return "reviewed: {draft.title}"
+}
+
+test "a draft is reviewed" {
+  run review(draft: Draft { title: "Spring menu", words: 120 }) as editor
+  expect done
+  expect result == "reviewed: Spring menu"
+}
+"#;
 
 const NEW_AGENT: &str = r#"// A Leash program with one agent.
 //
@@ -3182,7 +3471,34 @@ fn cmd_audit(program: &str, journal: &str) -> Result<i32, String> {
     })
 }
 
+/// `leash serve <workspace>`: every member, in this process.
+fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let ws = load_workspace(path)?;
+    for m in &ws.members {
+        if let Some(missing) = m.program.missing_keys() {
+            return Err(format!("member `{}`: {missing}", m.name));
+        }
+    }
+    let port = flags.get("port").map(String::as_str).unwrap_or("7700");
+    let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
+    let host = flags.get("host").map(String::as_str).unwrap_or("127.0.0.1");
+    if flags
+        .get("open")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
+    {
+        std::env::set_var("LEASH_OPEN", "yes");
+    }
+    let stream = flags
+        .get("stream")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    leash::serve::serve_workspace(ws, runs, &format!("{host}:{port}"), stream)?;
+    Ok(0)
+}
+
 fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    if leash::workspace::is_workspace(path) {
+        return cmd_serve_workspace(path, flags);
+    }
     let program = load(path)?;
     // Found now, by whoever starts the server, not by the first run at night.
     if let Some(m) = program.missing_keys() {

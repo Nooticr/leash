@@ -1,0 +1,18 @@
+// What the members share, and nothing else: the shapes of what is said
+// between them. A member with no workflow is a library; each of the others
+// reads from it with `use types { ... }`.
+
+public type Customer {
+  name:  Text
+  email: Text
+}
+
+public type Order {
+  id:       Text
+  customer: Customer
+  cents:    Int
+}
+
+// A storefront tells the shop an order was placed: the workspace lists it as
+// coming from `outside`.
+public signal order_placed: Order

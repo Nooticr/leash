@@ -64,6 +64,8 @@ pub mod types;
 pub mod unchecked;
 pub mod unsaid;
 pub mod versions;
+pub mod workspace;
+pub mod org;
 pub mod view;
 
 pub use host::{Call, Host};
@@ -118,7 +120,7 @@ pub struct Program {
     pub root: PathBuf,
 }
 
-fn locate(err: &str, files: &[String]) -> String {
+pub(crate) fn locate(err: &str, files: &[String]) -> String {
     let parsed = err
         .strip_prefix("line ")
         .and_then(|r| r.split_once(':'))
@@ -390,9 +392,27 @@ pub(crate) fn stopped_on_syntax() -> bool {
 }
 
 pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
+    merge_with(path, locking, true)
+}
+
+/// `uses` false: the program as its own files say it, with the names it
+/// `use`s from other members of its workspace left out. What another member
+/// reads of this one's interface is read so, which is what lets two members
+/// use each other.
+pub(crate) fn merge_with(
+    path: &str,
+    locking: bool,
+    uses: bool,
+) -> Result<Merged, Vec<String>> {
     SYNTAX.with(|s| s.set(false));
     let entry = if Path::new(path).is_dir() {
-        Path::new(path).join("main.leash")
+        let main = Path::new(path).join("main.leash");
+        if !main.exists() && workspace::is_workspace(path) {
+            return Err(vec![format!(
+                "{path}: this is a workspace, not a program: `leash check`, `leash test`, `leash org` and `leash serve` take it, and each of its members is a program of its own"
+            )]);
+        }
+        main
     } else {
         PathBuf::from(path)
     };
@@ -710,6 +730,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
             merged.skills.push(read);
         }
         sources.push(src.clone());
+        merged.uses.extend(f.uses);
         merged.models.extend(f.models);
         merged.agents.extend(f.agents);
         merged.tools.extend(f.tools);
@@ -750,6 +771,14 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         merged
             .tools
             .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
+    }
+    // What this program takes from the other members of its workspace is
+    // put among its own declarations, and is part of what its plan is.
+    if uses && !merged.uses.is_empty() {
+        let root = root.clone();
+        let taken = workspace::bring_in(&mut merged, &root)
+            .map_err(|errs| errs.iter().map(|e| locate(e, &files)).collect::<Vec<_>>())?;
+        text_sources.extend(taken);
     }
     keep::item_types(&mut merged);
     merged.roles.sort();
@@ -1264,6 +1293,7 @@ pub struct Engine<'a> {
     board: Option<std::sync::Arc<dyn board::Board + 'a>>,
     inbox: Option<std::sync::Arc<dyn inbox::Inbox + 'a>>,
     on_signal: Option<runtime::SignalWatcher<'a>>,
+    beyond: Option<runtime::Beyond<'a>>,
     seen: Option<std::sync::Arc<dyn events::Seen + 'a>>,
     skew_ms: u64,
     origin: Value,
@@ -1284,6 +1314,7 @@ impl<'a> Engine<'a> {
             board: None,
             inbox: None,
             on_signal: None,
+            beyond: None,
             seen: None,
             skew_ms: 0,
             origin: Value::Null,
@@ -1397,6 +1428,18 @@ impl<'a> Engine<'a> {
     /// one, the runs take it when they are next played.
     pub fn on_signal(mut self, f: impl Fn(&inbox::Signal) + Send + Sync + 'a) -> Self {
         self.on_signal = Some(std::sync::Arc::new(f));
+        self
+    }
+
+    /// Where an `emit` step also sends its signal: the other members of the
+    /// workspace this program is in (`leash serve` on a workspace). It answers
+    /// what the signal began or woke there, which goes on the journal's
+    /// `signal.emitted` line as `to`.
+    pub fn beyond(
+        mut self,
+        f: impl Fn(&inbox::Signal) -> Result<Vec<Value>, String> + Send + Sync + 'a,
+    ) -> Self {
+        self.beyond = Some(std::sync::Arc::new(f));
         self
     }
 
@@ -1544,6 +1587,9 @@ impl<'a> Engine<'a> {
             (Some(s), _) => rt.seen(s),
             (None, Some(j)) => rt.seen(std::sync::Arc::new(events::FileSeen::beside(j))),
             (None, None) => rt.seen(std::sync::Arc::new(events::MemorySeen::new())),
+        }
+        if let Some(f) = self.beyond {
+            rt.beyond(f);
         }
         if let Some(f) = self.on_signal {
             rt.on_signal(f);
@@ -2434,6 +2480,20 @@ pub fn receive_signal(
     by: &str,
     id: Option<&str>,
 ) -> Result<Received, String> {
+    receive_signal_at(program, runs, signal, value, by, id, inbox::now_ms())
+}
+
+/// The same, for a signal that happened at a moment given: what another
+/// member of a workspace hands over keeps the moment its sender said.
+pub fn receive_signal_at(
+    program: &Program,
+    runs: &Path,
+    signal: &str,
+    value: &Value,
+    by: &str,
+    id: Option<&str>,
+    at: u64,
+) -> Result<Received, String> {
     let id = match id {
         Some(i) if i.is_empty() || i.len() > 200 || i.chars().any(char::is_control) => {
             return Err("the id of a signal is 1 to 200 characters, none of them a control".into())
@@ -2441,7 +2501,7 @@ pub fn receive_signal(
         Some(i) => i.to_string(),
         None => inbox::fresh_id(signal),
     };
-    let sig = inbox::signal_for(&program.file, signal, value, &id, by, inbox::now_ms())?;
+    let sig = inbox::signal_for(&program.file, signal, value, &id, by, at)?;
     use inbox::Inbox;
     let kept = inbox::FileInbox(runs.join("signals")).put(&sig)?;
     let plain = |t: &str| -> String {
