@@ -712,3 +712,180 @@ workflow reads another's notes (what they share goes through a figure, a
 signal or a queue); and an item cannot be taken without being counted.
 
 <!-- spec:end -->
+
+<!-- spec:begin "What is remembered of each subject" level=3 -->
+
+### What is remembered of each subject: `memory`
+
+A note belongs to a workflow, and a queue holds work. What a program learns
+about one customer, one order, one repository, and needs the next time it
+meets that subject, is a `memory`: one record per subject, kept between runs,
+read by the task that needs it, written by the engine once that task is done.
+
+```
+type Lang  = "en" | "de" | "fr"
+type Profile {
+  customer_id: Text                 // names the subject
+  language:    Lang?                // none until someone writes it
+  visits:      Int
+  last_words:  Text untrusted       // what the customer wrote: someone else's text
+}
+
+memory customer: Profile by customer_id {
+  keep 365d                         // a subject nobody wrote about for this long is dropped
+  redact emails after 30d           // and what is kept loses these before that
+  erase on request                  // `leash memory ... erase` may forget a subject
+}
+
+task reply(ticket: Ticket) -> r: Reply {
+  reads:     [customer(ticket.customer_id)]         // read as the task begins
+  remembers: customer(ticket.customer_id) {         // written once every `ensure` passed
+    language,                                        // = language: r.language
+    visits:     customer.visits + 1,
+    last_words: ticket.text
+  }
+  goal: "Answer {ticket.text}. They came {customer.visits} time(s) before."
+  ensure r.text.words >= 3
+}
+```
+
+**The declaration.** `memory customer: Profile by customer_id` names a record
+type and the field that names a subject (a text or a number). The key given
+to `customer(...)` is the value of that field. A subject nobody has written
+about is read as the *blank* of its type: nothing in a text, 0, false, an
+empty list, none, and its own key in `by`; so every other field of the type
+is a `Text`, an `Int`, a `Bool`, a list, an optional type, or a record of
+those, and a field that is one of a few texts is written `Lang?`. A memory
+shares no name with an input, a note, a queue, a figure or a value of the
+program.
+
+**Read as the task begins, and recorded.** `reads: [customer(key)]` gives the
+task a value `customer`, of the memory's type, that its goal, its `ensure`s
+and its `remembers` read by that name and that the agent is shown with what
+else it reads. A task reads one subject of each memory. The read happens once,
+before the task's first attempt, and goes on the run's journal as
+`memory.read` with the value and the version it had (0 for a subject never
+written). Within a run, a subject that the run has already read or written is
+not asked of the store again: the run reads back what it saw or wrote, so a
+second task of the run sees what the first stored. A run played again, or
+resumed, reads the journal and does not reach the store at all.
+
+**Proposed by the task, written by the engine.** `remembers: customer(key) {
+field, field: expression }` says what the task proposes to keep. Each field
+is one of the record's (not the key's); `language` alone is `language:
+r.language`. The proposal is worked out when the task's result is in and
+every `ensure` has passed: it is the record as the task read it with these
+fields put in, and it goes on the `task.done` line (`remembers`). The engine
+then writes it (`memory.written`, with the value and the new version). A task
+that does not get that far writes nothing: a reply that failed its checks, or
+a task that was abandoned, leaves the memory as it was. A task writes only a
+subject it has read, with the same key written the same way, so that every
+write is held to a version. A task that is open (`explore`) may not
+`remembers`: remember what the picked candidate says in a task after it.
+
+**Two runs at once.** Every subject has a version, counted by writes. A write
+is made only if the subject is still at the version the run read: if another
+run or a person wrote or erased it meanwhile, the step fails, on record,
+saying who wrote it and when, and nothing is written. Begun again, the run
+reads what is there now. A write is one transaction named by the run and the
+step: played again after a crash, it changes nothing, and finds its answer in
+the store or its line on the journal.
+
+**Untrusted text.** What was written by someone outside does not become the
+program's own by being kept. Text that untrusted text reached (the ticket,
+and what a model wrote after reading it) may be written only to a field of
+the record that is marked `untrusted`, or narrowed to a choice type, or
+vouched for with `.vouch("why")`; the compiler refuses the rest. A field
+marked `untrusted` is untrusted when read, so a task that reads a memory with
+such a field is a task that reads untrusted text, and the rules of [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code) hold
+for it: it is not offered a tool that acts.
+
+**What is kept, for how long.** `keep 365d` drops a subject nobody wrote
+about for that long; `redact emails after 30d` takes these kinds of personal
+data out of what is kept (the kinds of [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)'s `redact`: emails, phones, cards,
+ibans, ssns), counted from the last write. `leash prune` and `leash serve`
+(hourly) carry them out beside the journals' own. Because a run reads a
+subject from its journal, the journal's `keep journals` and `redact` hold
+what the run saw of it.
+
+**Erasing.** `erase on request` declares that subjects of this memory may be
+forgotten: `leash memory <program> erase customer c-42` (or `DELETE
+/memory/customer/c-42` on the server) writes a *tombstone*: a version that
+holds nothing, read afterwards as the blank, and counted as a write by every
+run that had read the subject before it (their writes are refused). The
+erasure also takes the subject's value out of what the journals of *finished*
+runs under `--runs` hold of it (`memory.read`, `memory.written`, and what
+`task.done` proposed), leaving the events, their order and their addresses;
+and it is on a journal of its own, `memory.erasures.journal` beside them
+(`memory.erased`: which subject, who, when, which version). What a task made
+of the value (a reply that quotes it) is the run's result, and is held by the
+run's own `keep journals` and `redact`. A memory that does not say `erase on
+request` is not erased by hand: a program says it, so that what the plan
+promised is what the people who read it saw.
+
+| | Command line | Server |
+|---|---|---|
+| what is remembered | `leash memory <program>` | `GET /memory` |
+| the subjects of one | `leash memory <program> list customer` | `GET /memory/customer` |
+| one subject, with its version | `leash memory <program> show customer c-42` | `GET /memory/customer/c-42` |
+| forget one | `leash memory <program> erase customer c-42` | `DELETE /memory/customer/c-42` |
+
+**In a test.** `given customer("c-42") = Profile { ... }` sets what a memory
+held before the run; an `expect` reads each memory as the list of what it
+holds of its subjects (`expect customer.first.visits == 4`), and `expect event
+memory.written in reply` reads the journal.
+
+What cannot be done, on purpose: no step reads a memory except through a
+task that names it, so that every read and write is on the task's line and
+its version; a model cannot write a memory (it proposes a value of the
+record's type, and the program's own expressions say which field it fills);
+and a subject cannot be read for a key the task has not said.
+
+<!-- spec:end -->
+
+<!-- spec:begin "What is said in a conversation" level=3 -->
+
+### What is said in a conversation: `session`
+
+A customer's ticket goes back and forth. A `session` gives a task the last
+turns of the conversation it belongs to, and keeps the turn it is about to
+add, as a memory keeps a record: by a key, versioned, on the journal.
+
+```
+session chat by ticket {
+  window 20 turns                    // what a task is given, and what is kept
+  keep 30d                           // a conversation nobody added to for this long is dropped
+  redact emails after 7d
+  erase on request
+}
+
+task answer(m: Message) -> r: Reply {
+  reads:     [chat(m.ticket)]                                  // `chat`: the turns so far
+  remembers: chat(m.ticket) { user: m.text, assistant: r.text }  // one more, once the checks pass
+  goal: "Answer {m.text}. The conversation so far: {chat}"
+  ensure r.text.words >= 3
+}
+```
+
+`chat` is a list of turns, each `{ user: Text, assistant: Text }` (the type
+is `ChatTurn`: the session's name, capitalized, and `Turn`), oldest first, at
+most `window` of them; a conversation with none yet is the empty list. A turn is what was said and what the agent
+answered, and both are untrusted: what a customer wrote, and what a model
+made after reading it. A task that reads a session is a task that reads
+untrusted text, and the rules of [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code) hold for it. Everything else is as for a
+memory ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)): the key may be a text or a number; the read goes on the journal
+as `memory.read` with the version, and the turns in it are what the task
+was given; the turn is added after every `ensure` has passed (`memory.written`,
+the turns as they are now, the oldest dropped past `window`); a write is held
+to the version read, so two runs on one conversation do not both add; `keep`,
+`redact`, `erase on request` and `leash memory <program>` work as they do
+for a memory. In a test, a session is given as the list of its turns
+(`given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello" }]`), and
+`expect chat.first.len == 2` reads the turns of its first conversation.
+
+What is not done: a conversation that grows past its window loses its oldest
+turns; a task that summarizes them first (a declared task that reads the
+turns about to leave and writes a memory) is how a program keeps what matters
+longer, and the engine does not do it for it.
+
+<!-- spec:end -->

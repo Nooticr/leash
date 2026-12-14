@@ -136,8 +136,11 @@ What to notice:
 | `isolated as` | a loop whose items fail alone | [for](#for) |
 | `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
+| `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
+| `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
+| `memory` | what the program remembers of each subject | [memory](#memory) |
 | `metric` | a figure the team reads and moves | [team](#team) |
 | `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
@@ -160,6 +163,7 @@ What to notice:
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
+| `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
 | `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
@@ -169,6 +173,7 @@ What to notice:
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
+| `session` | the last turns of each conversation | [session](#session) |
 | `signal` | something that can happen, with a type | [signal](#signal) |
 | `skill` | declare a skill: a folder with a SKILL.md, in the format of Agent Skills | [skill](#skill) |
 | `skills` | an agent's setting: the skills it may load | [skill](#skill) |
@@ -289,7 +294,8 @@ These words are the language's and are never names:
 `impl` `self` `Self` `result` `main` `not` `and`.
 
 Other words mean something in one place only (`to`, `note`, `notes`,
-`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `limit`, `then`,
+`queue`, `add`, `defer`, `close`, `ready`, `anyway`, `memory`, `remembers`,
+`knowledge`, `knows`, `session`, `limit`, `then`,
 `returns`, `label`, `system`, `skill`, `skills`, `loaded` …) and are plain names anywhere else.
 
 Some names are given by the engine: `today` and `started` (the day and the
@@ -2560,7 +2566,9 @@ main(name: Text = "Ana") {
 | `by: <agent>` | the agent that does this task |
 | `system: "…"` | added to the system prompt |
 | `tools: [a, b]` | the tools the agent is offered; `[]` for none |
-| `reads: [x, y]` | more values for the agent to read |
+| `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject |
+| `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
+| `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
@@ -4701,6 +4709,210 @@ main(store: Text = "north") {
 ```
 
 [SPEC §8, What outlives a run](https://github.com/nooticr/leash/blob/main/SPEC.md#what-outlives-a-run-notes-and-work-carried)
+
+### memory
+
+```leash
+memory <name>: <record type> by <field> {
+  keep <duration>
+  redact <emails | phones | cards | ibans | ssns>, … after <duration>
+  erase on request
+}
+```
+
+**Meaning.** At the top of a file: what the program remembers of each
+subject (a customer, an order) from one run to the next, one record per
+subject, named by the field after `by`. A task reads a subject as it begins
+(`reads: [customer(c.id)]`: the value is called `customer`, and it is on the
+journal with its version), and proposes what to keep with `remembers:
+customer(c.id) { language, last_issue: r.issue }`. The engine writes it only
+after every `ensure` of the task has passed, and only if nobody wrote that
+subject since the task read it. A subject nobody wrote about reads as the
+blank of its type, so each field is a text, a number, a `Bool`, a list or
+optional (`Lang?`). Text that someone outside wrote may be kept only in a
+field marked `untrusted`; the compiler refuses the rest.
+
+`keep` drops a subject nobody wrote about for that long; `redact` takes
+personal data out of what is kept; `erase on request` lets `leash memory
+<program> erase customer c-42` write a tombstone and take the subject out of
+finished journals. `leash memory <program> [list M | show M KEY | erase M KEY]`
+shows what is kept.
+
+**Example.**
+
+```leash
+agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+type Lang = "en" | "de"
+type Profile {
+  customer_id: Text
+  language:    Lang?
+  visits:      Int
+  last_words:  Text untrusted
+}
+type Ticket { customer_id: Text, text: Text untrusted }
+type Reply  { text: Text, language: Lang }
+
+memory customer: Profile by customer_id {
+  keep 365d
+  redact emails after 30d
+  erase on request
+}
+
+workflow handle(ticket: Ticket) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task reply -> r: Reply {
+    goal: "Answer {ticket.text}. They came {customer.visits} time(s) before."
+    reads:     [customer(ticket.customer_id)]
+    remembers: customer(ticket.customer_id) {
+      language,
+      visits:     customer.visits + 1,
+      last_words: ticket.text
+    }
+    ensure r.text.words >= 3
+  }
+  return r.text
+}
+
+test "a customer is remembered" {
+  given customer("c-1") = Profile { customer_id: "c-1", language: none, visits: 2, last_words: "" }
+  run handle(ticket: Ticket { customer_id: "c-1", text: "Where is it?" }) as owner
+  task reply returns Reply { text: "It arrives tomorrow.", language: "en" }
+  expect done
+  expect customer.first.visits == 3
+}
+```
+
+[SPEC §8, What is remembered of each subject](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-remembered-of-each-subject-memory)
+
+### knowledge
+
+```leash
+knowledge <name> {
+  from:  "<path or glob, from this file's folder>"     // files of the program
+  index: bm25
+  lock                                                 // knowledge.lock pins each file by its hash
+}
+knowledge <name> { from tool <set>.<tool> }            // asked of a tool; untrusted
+```
+
+**Meaning.** At the top of a file: text the program holds, found by the
+engine before a task's model is asked. A task says `knows: [policies top 4
+about question]`: the engine finds the four passages that best answer the
+words after `about` (with none, the task's goal) and puts them in front of the
+agent. The task's goal and checks can name `policies`: a `List<Text>` of the
+ids of the passages found, so `ensure a.sources.all(s => policies.contains(s))`
+says that every source an answer cites was among those given.
+
+Files are part of the program: the plan's fingerprint covers each one, a kept
+version holds them, and `knowledge.lock` (`leash knowledge <program> lock`)
+pins them. A file is cut at its Markdown headings; a passage's id is the
+file's name and the heading's slug (`returns.md#refunds`). Ranking is BM25, in
+pure Rust: the same words and files give the same passages. The passages
+found are on the journal (`knowledge.retrieved`: ids, hashes, scores, text),
+and a run played again does not search again.
+
+A source `from tool` is asked of a tool that takes `query: Text`, only reads,
+and has a contract; the engine calls it through the policy's gates, and what
+it answers is untrusted text, so a task given it is not offered a tool that
+acts.
+
+**Example.**
+
+```leash
+agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+api crm {
+  url: "https://crm.example/api"
+  tool search_articles(query: Text, limit: Int) -> Text get "/articles" "Search the help articles."
+}
+
+knowledge articles { from tool crm.search_articles }
+
+type Answer { text: Text, sources: List<Text> }
+
+workflow ask(question: Text) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task answer -> a: Answer {
+    goal:  "Answer from the help articles: {question}"
+    knows: [articles top 3 about question]
+    ensure a.sources.len >= 1                         else "cite a source"
+    ensure a.sources.all(s => articles.contains(s))   else "cite only the articles you were given"
+    ensure a.text.words >= 3
+  }
+  return a.text
+}
+
+test "an answer cites what it was given" {
+  run ask(question: "How long does a refund take?") as owner
+  tool search_articles returns "[{\"id\": \"a-1\", \"text\": \"Refunds take five business days.\"}]"
+  task answer returns Answer { text: "Five business days.", sources: ["a-1"] }
+  expect done
+  expect event knowledge.retrieved in answer
+}
+```
+
+[SPEC §3, Knowledge](https://github.com/nooticr/leash/blob/main/SPEC.md#knowledge-text-the-program-holds-found-before-the-model-is-asked)
+
+### session
+
+```leash
+session <name> by <key> {
+  window <N> turns
+  keep <duration>
+  redact <kinds> after <duration>
+  erase on request
+}
+```
+
+**Meaning.** At the top of a file: the last turns of each conversation, kept
+by a key (a ticket, a chat). A task says `reads: [chat(m.ticket)]` to be given
+`chat`, a list of the turns so far (`{ user, assistant }`, oldest first, at
+most `window`), and `remembers: chat(m.ticket) { user: m.text, assistant:
+r.text }` to add one, once every `ensure` has passed. The turns are text that
+someone outside wrote and a model made from it: a task that reads a session is
+a task that reads untrusted text. Versions, `keep`, `redact`, `erase on
+request` and `leash memory <program>` are as for a [memory](#memory).
+
+**Example.**
+
+```leash
+agent care { provider: local  model: hub::text::qwen_0_5b }
+use roles { owner }
+
+session chat by ticket {
+  window 10 turns
+  keep 30d
+}
+
+type Message { ticket: Text, text: Text untrusted }
+
+workflow reply(m: Message) -> Text {
+  agent: care
+  on fail { retry 1  notify owner "unanswered"  abort }
+  task answer -> r: Text {
+    goal: "Continue this conversation: {chat}. The customer now says: {m.text}"
+    reads:     [chat(m.ticket)]
+    remembers: chat(m.ticket) { user: m.text, assistant: r }
+    ensure r.words >= 3
+  }
+  return r
+}
+
+test "the turn is kept" {
+  given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello, how can I help?" }]
+  run reply(m: Message { ticket: "t-1", text: "Where is my parcel?" }) as owner
+  task answer returns "It left on Monday."
+  expect done
+  expect chat.first.len == 2
+}
+```
+
+[SPEC §8, What is said in a conversation](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-said-in-a-conversation-session)
 
 ### on ready
 

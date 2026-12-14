@@ -23,6 +23,7 @@ plays the tests each one carries, with no model and no network.
 | [`examples/outline`](https://github.com/nooticr/leash/tree/main/examples/outline/) | a type that holds itself, `Page<T>`, a tuple, methods and a trait: an outline measured by the program |
 | [`examples/agents`](https://github.com/nooticr/leash/tree/main/examples/agents/) | several agents in one workflow, each with its inputs and its own `on fail` |
 | [`examples/skills`](https://github.com/nooticr/leash/tree/main/examples/skills/) | an agent with skills: two folders in the format of Agent Skills, listed by name and description and loaded by the agent only when it needs them |
+| [`examples/memory`](https://github.com/nooticr/leash/tree/main/examples/memory/) | what a desk remembers of each customer, knows of its policies and has been told in a ticket: `memory`, `knowledge` and `session`, read before the model is asked and written after the checks pass |
 | [`examples/variants`](https://github.com/nooticr/leash/tree/main/examples/variants/) | the same work on several models: agents that start from one another, and one eval made into three |
 | [`examples/machine`](https://github.com/nooticr/leash/tree/main/examples/machine/) | files, programs and a model from the hub |
 | [`examples/studio`](https://github.com/nooticr/leash/tree/main/examples/studio/) | a voice memo heard, answered, read aloud and given a picture: four small models, each of a kind |

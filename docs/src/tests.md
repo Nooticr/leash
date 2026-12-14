@@ -172,7 +172,8 @@ for the whole test; a task with a `judge` and no such line fails there ("no
 judge answered"). `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
-`gate.blocked`, `notify.sent`, `branch.taken`.
+`gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
+`memory.written`, `knowledge.retrieved`.
 
 A task whose agent has skills ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)) can be scripted to load one:
 `task answer calls load_skill(name: "refund-policy") returns "..."` plays the

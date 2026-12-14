@@ -126,6 +126,12 @@ leash: a workflow language for agents
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
+  leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
+                                         what the program remembers of each subject: show it, or erase one
+                                         (a tombstone, and the subject taken out of finished runs' journals)
+  leash knowledge <program> lock | check | search SOURCE WORDS
+                                         the files each knowledge source holds, pinned in knowledge.lock;
+                                         and what a source finds for some words
   leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]

@@ -601,3 +601,88 @@ is tried again, then reported as failed: a silent server never holds a run. A
 server that has forgotten the session (it was restarted) is greeted again.
 
 <!-- spec:end -->
+
+<!-- spec:begin "Knowledge: text the program holds" level=3 -->
+
+### Knowledge: text the program holds, found before the model is asked
+
+A policy, a price list, a handbook: text a task must answer from, and a
+program must be able to point at. A `knowledge` source is such text, held by
+the program, found by the engine, and given to the task before its model is
+asked.
+
+```
+knowledge policies {
+  from:  "kb/policies/*.md"          // files of the program, from the folder of this file
+  index: bm25                         // the one index there is: passages ranked by shared words
+  lock                                // knowledge.lock pins each file by its hash
+}
+
+type Answer { text: Text, sources: List<Text> }
+
+task answer(question: Text) -> a: Answer {
+  goal:  "Answer from the policies: {question}"
+  knows: [policies top 4 about question]          // the engine finds four passages first
+  ensure a.sources.len >= 1                       else "cite at least one source"
+  ensure a.sources.all(s => policies.contains(s)) else "cite only the passages you were given"
+}
+```
+
+**The files are the program.** `from` is a path or a glob (`*`, `?`, `**`)
+from the folder of the file that declares it, and a file outside the
+program's folder is refused. Every file is read, whole, as the program is
+read, and from then on the source is served from what was read, never from
+the disk: the plan's fingerprint covers each file's path and hash, so a
+changed policy is a changed plan; a kept version ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)) copies the files; and
+a run goes on with the files it began with. `lock` adds `knowledge.lock`,
+beside the program and committed with it: for each file of the source, its
+path and the hash of its bytes. `leash knowledge <program> lock` writes it
+(a person's yes to what is now in the files); a program whose files are not
+what the lock says (changed, added, taken away, or no lock) is not loaded,
+and says which file. `leash knowledge <program> check` lists each source with
+its files and passages, and `search SOURCE WORDS` shows what a task would be
+given.
+
+**Passages.** A file is cut at each Markdown heading (a long part also at
+blank lines, past about two hundred words). A passage's id is the file's
+name, as it differs from the source's other files, and the heading's slug:
+`returns.md#refunds`. The id is what a model cites, and what a check reads.
+
+**Found before the model, by BM25.** `knows: [policies top 4]` gives a task
+its four best passages. The words asked are the task's `about` (`about
+question`) or, with none, the task's goal. Ranking is BM25 over the words of
+each passage (lower case, plural taken off, the words every text has left
+out, a heading counting twice), in pure Rust: the same words and the same
+files give the same passages in the same order, equal scores keeping the
+order of the files; a passage that shares no word with the question is not an
+answer, and fewer than four may be found. An embedding index is not built;
+`index:` takes `bm25`.
+
+**What the task is given.** The passages are written into what the agent
+reads (`Reference passages from policies. Cite one by its id:`, then each id
+and text), and the task's goal, `ensure`s and `reads` can name `policies`: a
+`List<Text>` of the ids of the passages found. So `ensure a.sources.all(s =>
+policies.contains(s))` says that every source the answer cites was among
+those the engine gave it, and a model cannot cite a source it did not read.
+
+**On record.** The search is made once, as the task begins, and goes on the
+journal as `knowledge.retrieved`: the source, the words asked, `top`, and for
+each passage its id, its hash, its score and its text. A task played again,
+or resumed, finds the passages there and does not search again; and what a
+run was given is what the journal says, whatever happened to the files
+since.
+
+**From a tool.** `knowledge articles { from tool crm.search_articles }` is a
+source that is asked of a tool: the engine calls it, before the model, with
+`query` (the words asked) and, if the tool takes one, `limit` (`top`). The
+tool has a contract, takes `query: Text`, and only reads. The call goes
+through the policy's gates, limits and rules like any call, and is on the
+journal as one (`tool.called`, `tool.returned`, `by: knowledge`), and its
+answer as `knowledge.retrieved`. A list of texts, of records (`id` and
+`text`, or `title` and `body`...), a record that holds one, or plain text (a
+passage a paragraph) is read as passages, in the order the tool gave them.
+What a tool answers is untrusted text (above): the passages are marked as
+written by someone outside, and a task given them is a task that reads
+untrusted text, which may not be offered a tool that acts.
+
+<!-- spec:end -->

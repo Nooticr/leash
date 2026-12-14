@@ -264,6 +264,10 @@ handler's error is an event (`handler.failed`).
 - an agent, tool, role, type, handler or imported text that is not declared;
 - a skill whose folder is missing, outside the program, a link, or holds no
   valid SKILL.md; an agent with a skill that is not declared ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents));
+- a `memory` whose type is not a record, whose `by` field is missing or is not
+  a text or a number, or has a field with no blank; a task that `remembers`
+  a subject it did not read, a field the record does not have, or
+  untrusted text in a field not marked `untrusted` ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access));
 - a name read before it is produced;
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that starts itself; a workflow that does not produce its output;

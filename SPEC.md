@@ -1884,6 +1884,87 @@ A call to a tool server or a handler that gets no answer within its `timeout`
 is tried again, then reported as failed: a silent server never holds a run. A
 server that has forgotten the session (it was restarted) is greeted again.
 
+### Knowledge: text the program holds, found before the model is asked
+
+A policy, a price list, a handbook: text a task must answer from, and a
+program must be able to point at. A `knowledge` source is such text, held by
+the program, found by the engine, and given to the task before its model is
+asked.
+
+```
+knowledge policies {
+  from:  "kb/policies/*.md"          // files of the program, from the folder of this file
+  index: bm25                         // the one index there is: passages ranked by shared words
+  lock                                // knowledge.lock pins each file by its hash
+}
+
+type Answer { text: Text, sources: List<Text> }
+
+task answer(question: Text) -> a: Answer {
+  goal:  "Answer from the policies: {question}"
+  knows: [policies top 4 about question]          // the engine finds four passages first
+  ensure a.sources.len >= 1                       else "cite at least one source"
+  ensure a.sources.all(s => policies.contains(s)) else "cite only the passages you were given"
+}
+```
+
+**The files are the program.** `from` is a path or a glob (`*`, `?`, `**`)
+from the folder of the file that declares it, and a file outside the
+program's folder is refused. Every file is read, whole, as the program is
+read, and from then on the source is served from what was read, never from
+the disk: the plan's fingerprint covers each file's path and hash, so a
+changed policy is a changed plan; a kept version (§11) copies the files; and
+a run goes on with the files it began with. `lock` adds `knowledge.lock`,
+beside the program and committed with it: for each file of the source, its
+path and the hash of its bytes. `leash knowledge <program> lock` writes it
+(a person's yes to what is now in the files); a program whose files are not
+what the lock says (changed, added, taken away, or no lock) is not loaded,
+and says which file. `leash knowledge <program> check` lists each source with
+its files and passages, and `search SOURCE WORDS` shows what a task would be
+given.
+
+**Passages.** A file is cut at each Markdown heading (a long part also at
+blank lines, past about two hundred words). A passage's id is the file's
+name, as it differs from the source's other files, and the heading's slug:
+`returns.md#refunds`. The id is what a model cites, and what a check reads.
+
+**Found before the model, by BM25.** `knows: [policies top 4]` gives a task
+its four best passages. The words asked are the task's `about` (`about
+question`) or, with none, the task's goal. Ranking is BM25 over the words of
+each passage (lower case, plural taken off, the words every text has left
+out, a heading counting twice), in pure Rust: the same words and the same
+files give the same passages in the same order, equal scores keeping the
+order of the files; a passage that shares no word with the question is not an
+answer, and fewer than four may be found. An embedding index is not built;
+`index:` takes `bm25`.
+
+**What the task is given.** The passages are written into what the agent
+reads (`Reference passages from policies. Cite one by its id:`, then each id
+and text), and the task's goal, `ensure`s and `reads` can name `policies`: a
+`List<Text>` of the ids of the passages found. So `ensure a.sources.all(s =>
+policies.contains(s))` says that every source the answer cites was among
+those the engine gave it, and a model cannot cite a source it did not read.
+
+**On record.** The search is made once, as the task begins, and goes on the
+journal as `knowledge.retrieved`: the source, the words asked, `top`, and for
+each passage its id, its hash, its score and its text. A task played again,
+or resumed, finds the passages there and does not search again; and what a
+run was given is what the journal says, whatever happened to the files
+since.
+
+**From a tool.** `knowledge articles { from tool crm.search_articles }` is a
+source that is asked of a tool: the engine calls it, before the model, with
+`query` (the words asked) and, if the tool takes one, `limit` (`top`). The
+tool has a contract, takes `query: Text`, and only reads. The call goes
+through the policy's gates, limits and rules like any call, and is on the
+journal as one (`tool.called`, `tool.returned`, `by: knowledge`), and its
+answer as `knowledge.retrieved`. A list of texts, of records (`id` and
+`text`, or `title` and `body`...), a record that holds one, or plain text (a
+passage a paragraph) is read as passages, in the order the tool gave them.
+What a tool answers is untrusted text (above): the passages are marked as
+written by someone outside, and a task given them is a task that reads
+untrusted text, which may not be offered a tool that acts.
+
 ### What the engine fetches, sends and keeps
 
 The engine runs on machines that hold keys, and its journals hold customers'
@@ -4580,6 +4661,175 @@ is ready, so that no run decides on a list another run is changing; no
 workflow reads another's notes (what they share goes through a figure, a
 signal or a queue); and an item cannot be taken without being counted.
 
+### What is remembered of each subject: `memory`
+
+A note belongs to a workflow, and a queue holds work. What a program learns
+about one customer, one order, one repository, and needs the next time it
+meets that subject, is a `memory`: one record per subject, kept between runs,
+read by the task that needs it, written by the engine once that task is done.
+
+```
+type Lang  = "en" | "de" | "fr"
+type Profile {
+  customer_id: Text                 // names the subject
+  language:    Lang?                // none until someone writes it
+  visits:      Int
+  last_words:  Text untrusted       // what the customer wrote: someone else's text
+}
+
+memory customer: Profile by customer_id {
+  keep 365d                         // a subject nobody wrote about for this long is dropped
+  redact emails after 30d           // and what is kept loses these before that
+  erase on request                  // `leash memory ... erase` may forget a subject
+}
+
+task reply(ticket: Ticket) -> r: Reply {
+  reads:     [customer(ticket.customer_id)]         // read as the task begins
+  remembers: customer(ticket.customer_id) {         // written once every `ensure` passed
+    language,                                        // = language: r.language
+    visits:     customer.visits + 1,
+    last_words: ticket.text
+  }
+  goal: "Answer {ticket.text}. They came {customer.visits} time(s) before."
+  ensure r.text.words >= 3
+}
+```
+
+**The declaration.** `memory customer: Profile by customer_id` names a record
+type and the field that names a subject (a text or a number). The key given
+to `customer(...)` is the value of that field. A subject nobody has written
+about is read as the *blank* of its type: nothing in a text, 0, false, an
+empty list, none, and its own key in `by`; so every other field of the type
+is a `Text`, an `Int`, a `Bool`, a list, an optional type, or a record of
+those, and a field that is one of a few texts is written `Lang?`. A memory
+shares no name with an input, a note, a queue, a figure or a value of the
+program.
+
+**Read as the task begins, and recorded.** `reads: [customer(key)]` gives the
+task a value `customer`, of the memory's type, that its goal, its `ensure`s
+and its `remembers` read by that name and that the agent is shown with what
+else it reads. A task reads one subject of each memory. The read happens once,
+before the task's first attempt, and goes on the run's journal as
+`memory.read` with the value and the version it had (0 for a subject never
+written). Within a run, a subject that the run has already read or written is
+not asked of the store again: the run reads back what it saw or wrote, so a
+second task of the run sees what the first stored. A run played again, or
+resumed, reads the journal and does not reach the store at all.
+
+**Proposed by the task, written by the engine.** `remembers: customer(key) {
+field, field: expression }` says what the task proposes to keep. Each field
+is one of the record's (not the key's); `language` alone is `language:
+r.language`. The proposal is worked out when the task's result is in and
+every `ensure` has passed: it is the record as the task read it with these
+fields put in, and it goes on the `task.done` line (`remembers`). The engine
+then writes it (`memory.written`, with the value and the new version). A task
+that does not get that far writes nothing: a reply that failed its checks, or
+a task that was abandoned, leaves the memory as it was. A task writes only a
+subject it has read, with the same key written the same way, so that every
+write is held to a version. A task that is open (`explore`) may not
+`remembers`: remember what the picked candidate says in a task after it.
+
+**Two runs at once.** Every subject has a version, counted by writes. A write
+is made only if the subject is still at the version the run read: if another
+run or a person wrote or erased it meanwhile, the step fails, on record,
+saying who wrote it and when, and nothing is written. Begun again, the run
+reads what is there now. A write is one transaction named by the run and the
+step: played again after a crash, it changes nothing, and finds its answer in
+the store or its line on the journal.
+
+**Untrusted text.** What was written by someone outside does not become the
+program's own by being kept. Text that untrusted text reached (the ticket,
+and what a model wrote after reading it) may be written only to a field of
+the record that is marked `untrusted`, or narrowed to a choice type, or
+vouched for with `.vouch("why")`; the compiler refuses the rest. A field
+marked `untrusted` is untrusted when read, so a task that reads a memory with
+such a field is a task that reads untrusted text, and the rules of §3 hold
+for it: it is not offered a tool that acts.
+
+**What is kept, for how long.** `keep 365d` drops a subject nobody wrote
+about for that long; `redact emails after 30d` takes these kinds of personal
+data out of what is kept (the kinds of §8's `redact`: emails, phones, cards,
+ibans, ssns), counted from the last write. `leash prune` and `leash serve`
+(hourly) carry them out beside the journals' own. Because a run reads a
+subject from its journal, the journal's `keep journals` and `redact` hold
+what the run saw of it.
+
+**Erasing.** `erase on request` declares that subjects of this memory may be
+forgotten: `leash memory <program> erase customer c-42` (or `DELETE
+/memory/customer/c-42` on the server) writes a *tombstone*: a version that
+holds nothing, read afterwards as the blank, and counted as a write by every
+run that had read the subject before it (their writes are refused). The
+erasure also takes the subject's value out of what the journals of *finished*
+runs under `--runs` hold of it (`memory.read`, `memory.written`, and what
+`task.done` proposed), leaving the events, their order and their addresses;
+and it is on a journal of its own, `memory.erasures.journal` beside them
+(`memory.erased`: which subject, who, when, which version). What a task made
+of the value (a reply that quotes it) is the run's result, and is held by the
+run's own `keep journals` and `redact`. A memory that does not say `erase on
+request` is not erased by hand: a program says it, so that what the plan
+promised is what the people who read it saw.
+
+| | Command line | Server |
+|---|---|---|
+| what is remembered | `leash memory <program>` | `GET /memory` |
+| the subjects of one | `leash memory <program> list customer` | `GET /memory/customer` |
+| one subject, with its version | `leash memory <program> show customer c-42` | `GET /memory/customer/c-42` |
+| forget one | `leash memory <program> erase customer c-42` | `DELETE /memory/customer/c-42` |
+
+**In a test.** `given customer("c-42") = Profile { ... }` sets what a memory
+held before the run; an `expect` reads each memory as the list of what it
+holds of its subjects (`expect customer.first.visits == 4`), and `expect event
+memory.written in reply` reads the journal.
+
+What cannot be done, on purpose: no step reads a memory except through a
+task that names it, so that every read and write is on the task's line and
+its version; a model cannot write a memory (it proposes a value of the
+record's type, and the program's own expressions say which field it fills);
+and a subject cannot be read for a key the task has not said.
+
+### What is said in a conversation: `session`
+
+A customer's ticket goes back and forth. A `session` gives a task the last
+turns of the conversation it belongs to, and keeps the turn it is about to
+add, as a memory keeps a record: by a key, versioned, on the journal.
+
+```
+session chat by ticket {
+  window 20 turns                    // what a task is given, and what is kept
+  keep 30d                           // a conversation nobody added to for this long is dropped
+  redact emails after 7d
+  erase on request
+}
+
+task answer(m: Message) -> r: Reply {
+  reads:     [chat(m.ticket)]                                  // `chat`: the turns so far
+  remembers: chat(m.ticket) { user: m.text, assistant: r.text }  // one more, once the checks pass
+  goal: "Answer {m.text}. The conversation so far: {chat}"
+  ensure r.text.words >= 3
+}
+```
+
+`chat` is a list of turns, each `{ user: Text, assistant: Text }` (the type
+is `ChatTurn`: the session's name, capitalized, and `Turn`), oldest first, at
+most `window` of them; a conversation with none yet is the empty list. A turn is what was said and what the agent
+answered, and both are untrusted: what a customer wrote, and what a model
+made after reading it. A task that reads a session is a task that reads
+untrusted text, and the rules of §3 hold for it. Everything else is as for a
+memory (§8): the key may be a text or a number; the read goes on the journal
+as `memory.read` with the version, and the turns in it are what the task
+was given; the turn is added after every `ensure` has passed (`memory.written`,
+the turns as they are now, the oldest dropped past `window`); a write is held
+to the version read, so two runs on one conversation do not both add; `keep`,
+`redact`, `erase on request` and `leash memory <program>` work as they do
+for a memory. In a test, a session is given as the list of its turns
+(`given chat("t-1") = [ChatTurn { user: "Hi", assistant: "Hello" }]`), and
+`expect chat.first.len == 2` reads the turns of its first conversation.
+
+What is not done: a conversation that grows past its window loses its oldest
+turns; a task that summarizes them first (a declared task that reads the
+turns about to leave and writes a memory) is how a program keeps what matters
+longer, and the engine does not do it for it.
+
 ## 9. Tests: checking the whole loop inside the language
 
 A `test` plays an entire run. The agents and the people are written in the
@@ -4657,7 +4907,8 @@ for the whole test; a task with a `judge` and no such line fails there ("no
 judge answered"). `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
-`gate.blocked`, `notify.sent`, `branch.taken`.
+`gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
+`memory.written`, `knowledge.retrieved`.
 
 A task whose agent has skills (§2) can be scripted to load one:
 `task answer calls load_skill(name: "refund-policy") returns "..."` plays the
@@ -4982,6 +5233,10 @@ read.
 - an agent, tool, role, type, handler or imported text that is not declared;
 - a skill whose folder is missing, outside the program, a link, or holds no
   valid SKILL.md; an agent with a skill that is not declared (§2);
+- a `memory` whose type is not a record, whose `by` field is missing or is not
+  a text or a number, or has a field with no blank; a task that `remembers`
+  a subject it did not read, a field the record does not have, or
+  untrusted text in a field not marked `untrusted` (§8);
 - a name read before it is produced;
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that starts itself; a workflow that does not produce its output;
@@ -6230,6 +6485,20 @@ What the files rest on:
   or on neither; a person's no, or a rule's `never`, comes after them, and
   the count is not given back.
 
+- **Memory, knowledge and sessions** (§3, §8) are the first form of each.
+  A memory is read for a key, not searched: there is no recall by meaning
+  (`recall customer similar(q)`), and the one index of a knowledge source is
+  BM25, which finds passages that share words with the question: an
+  embedding index (a pinned local model in `models.lock`) is not built. A
+  knowledge source is read when the program is, whole: very large corpora
+  belong behind a tool (`from tool`), not in the program's folder. A session
+  keeps the last `window` turns and lets the oldest go: summarizing them
+  first is a task the program declares, which the engine does not make for
+  it. Erasing a memory takes the subject out of the journals of finished
+  runs under `--runs`, not out of copies of them made elsewhere, and not out
+  of what a task made of it (a reply that quotes it), which the run's own
+  `keep journals` and `redact` hold. A memory's blank value needs every
+  field to have one (a text, a number, a list, an optional type).
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that

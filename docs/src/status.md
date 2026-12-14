@@ -75,6 +75,20 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   or on neither; a person's no, or a rule's `never`, comes after them, and
   the count is not given back.
 
+- **Memory, knowledge and sessions** ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code), [§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)) are the first form of each.
+  A memory is read for a key, not searched: there is no recall by meaning
+  (`recall customer similar(q)`), and the one index of a knowledge source is
+  BM25, which finds passages that share words with the question: an
+  embedding index (a pinned local model in `models.lock`) is not built. A
+  knowledge source is read when the program is, whole: very large corpora
+  belong behind a tool (`from tool`), not in the program's folder. A session
+  keeps the last `window` turns and lets the oldest go: summarizing them
+  first is a task the program declares, which the engine does not make for
+  it. Erasing a memory takes the subject out of the journals of finished
+  runs under `--runs`, not out of copies of them made elsewhere, and not out
+  of what a task made of it (a reply that quotes it), which the run's own
+  `keep journals` and `redact` hold. A memory's blank value needs every
+  field to have one (a text, a number, a list, an optional type).
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that
