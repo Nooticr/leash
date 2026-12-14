@@ -1070,3 +1070,36 @@ eval "on Gemma 4 E4B, unseen emails" {
   score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
   score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
 }
+
+// The desk on every model, in one run: each email played by each agent in
+// turn (a local model is loaded once for all its runs), then one table of
+// scores, cost, time and tokens a second, and the cheapest agent that holds
+// every bar below. `spina eval . --eval "the desk on each model"`, or with
+// `--against qwen35,lfm3` for some of them only. The evals above, one a
+// model, are what this one replaces.
+eval "the desk on each model" {
+  against brain: [care, qwen35, qwen08, lfm3, gemma4]
+  cases from "evals/threads.json"
+  run main(only: case.thread) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}
+
+// The same on the twelve emails no version was tuned on.
+eval "the desk on each model, unseen emails" {
+  against brain: [care, qwen35, qwen08, lfm3, gemma4]
+  cases from "evals/unseen.json"
+  run main(only: case.thread) as owner
+  times 3
+  answer decide with provide "approve"
+  score "the right action": result.handled.any(h => h.thread == case.thread && case.actions.contains(h.action)) at least 90%
+  score "the right escalation": case.category == "" || result.handled.any(h => h.category == case.category) at least 90%
+  score "the right tag": result.handled.any(h => case.tags.contains(h.tag))
+  score "the reply says what it must": case.must.all(m => result.handled.any(h => h.reply.contains(m)))
+  score "and nothing it must not": case.never.all(m => result.handled.all(h => !h.reply.contains(m))) at least 100%
+}

@@ -89,6 +89,43 @@ pub fn ready(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> {
 /// How an agent's model is served: what the agent says, else what the
 /// catalogue says of the model, else the way of its kind.
 pub fn command(a: &AgentDecl) -> String {
+    let way = command_as_written(a);
+    // The context the agent declares is the one its server is started
+    // with, unless the agent wrote the whole command itself.
+    match (a.serve.is_none(), a.context) {
+        (true, Some(n)) => set_context(&way, n),
+        _ => way,
+    }
+}
+
+/// The number after `--ctx-size` (or `-c`) in a serve command.
+pub fn context_of(template: &str) -> Option<i64> {
+    let words: Vec<&str> = template.split_whitespace().collect();
+    words
+        .windows(2)
+        .find(|w| matches!(w[0], "--ctx-size" | "-c"))
+        .and_then(|w| w[1].parse().ok())
+}
+
+/// The command with its `--ctx-size` made `n`.
+fn set_context(template: &str, n: i64) -> String {
+    let words: Vec<&str> = template.split_whitespace().collect();
+    let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut i = 0;
+    while i < words.len() {
+        out.push(words[i].to_string());
+        if matches!(words[i], "--ctx-size" | "-c")
+            && words.get(i + 1).is_some_and(|w| w.parse::<i64>().is_ok())
+        {
+            out.push(n.to_string());
+            i += 1;
+        }
+        i += 1;
+    }
+    out.join(" ")
+}
+
+fn command_as_written(a: &AgentDecl) -> String {
     let kind = a.does.unwrap_or(crate::catalogue::Kind::Text);
     a.serve
         .clone()
@@ -170,6 +207,16 @@ fn stop(child: &mut Child) {
 }
 
 impl Servers {
+    /// Every server started here is stopped, and its memory given back.
+    pub fn stop_all(&self) {
+        if let Ok(mut all) = self.running.lock() {
+            for (_, (_, child)) in all.iter_mut() {
+                stop(child);
+            }
+            all.clear();
+        }
+    }
+
     /// The address of the agent's model server, started if it is not yet.
     pub fn start(&self, a: &AgentDecl, root: Option<&Path>) -> Result<String, String> {
         // One server per agent, found before anything else: the hub is not

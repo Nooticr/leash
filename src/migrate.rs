@@ -103,6 +103,10 @@ fn declarations(file: &File) -> u32 {
                     .map(|c| format!(" cached {c}"))
                     .unwrap_or_default(),
         ));
+        // What the agent says it can hold and cannot do, when it says.
+        if a.context.is_some() || a.no_tools {
+            all.push_str(&format!(" limits {:?} {}\n", a.context, a.no_tools));
+        }
         // What an agent is given, what its text reads, where its address is
         // kept and what it does on a failure: only when there is any, so a
         // program written before agents took inputs reads as it did.

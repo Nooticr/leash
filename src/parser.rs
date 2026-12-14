@@ -1502,6 +1502,26 @@ impl<'s> Parser<'s> {
                 "tool_calls" => a.tool_calls = Some(self.ident()?),
                 "max_tokens" => a.max_tokens = Some(self.int()?),
                 "max_turns" => a.max_turns = Some(self.int()?),
+                // What the model can hold, and what it cannot do: said once
+                // so that the engine can check before it asks.
+                "context" => match self.bump() {
+                    Tok::Int(n) if (1..=100_000_000).contains(&n) => a.context = Some(n),
+                    _ => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `context` is the tokens the model holds, a whole number: `context: 8192`",
+                            a.name
+                        ))
+                    }
+                },
+                "tools" => match self.ident()?.as_str() {
+                    "none" => a.no_tools = true,
+                    other => {
+                        return Err(format!(
+                            "line {line}: agent `{}`: `tools` is `none` (a model that cannot call tools), not `{other}`; a model that can is left unsaid",
+                            a.name
+                        ))
+                    }
+                },
                 "timeout" => match self.bump() {
                     Tok::Dur(d) => a.timeout = Some(d),
                     _ => {
@@ -1512,7 +1532,7 @@ impl<'s> Parser<'s> {
                 },
                 _ => {
                     return Err(format!(
-                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`",
+                        "line {}: an agent takes `provider`, `model`, `does`, `serve`, `url`, `key`, `system`, `thinking`, `tool_calls`, `tools`, `context`, `max_tokens`, `max_turns`, `timeout`, `price`, `voice`, `size`, `language` and `on fail`, not `{key}`",
                         self.line()
                     ))
                 }
@@ -1531,6 +1551,11 @@ impl<'s> Parser<'s> {
                     said.word()
                 ));
             }
+        }
+        // A model that calls no tools is asked for its result directly, as
+        // a model behind `tool_calls: json` is.
+        if a.no_tools && a.provider == "openai" && a.tool_calls.is_none() {
+            a.tool_calls = Some("json".into());
         }
         // An agent that answers in words is what it always was.
         a.does = said_does
@@ -1989,6 +2014,7 @@ impl<'s> Parser<'s> {
             name,
             workflow: String::new(),
             args: vec![],
+            against: None,
             role: String::new(),
             cases: EvalCases::List(Expr::List(vec![])),
             times: 1,
@@ -2005,6 +2031,16 @@ impl<'s> Parser<'s> {
                 if self.eat_kw("as") {
                     ev.role = self.ident()?;
                 }
+            } else if self.eat_kw("against") {
+                // `against brain: [care, qwen35]`: the input `brain` takes
+                // each agent in turn.
+                if ev.against.is_some() {
+                    return Err(format!("line {l}: an eval says `against` once"));
+                }
+                let input = self.ident()?;
+                self.expect_sym(":")?;
+                let agents = self.ident_list()?;
+                ev.against = Some(Against { input, agents });
             } else if self.eat_kw("cases") {
                 has_cases = true;
                 ev.cases = if self.eat_kw("from") {
@@ -2059,7 +2095,8 @@ impl<'s> Parser<'s> {
                     at_least,
                 });
             } else {
-                return self.err("an eval takes `run`, `cases`, `times`, `answer` and `score`");
+                return self
+                    .err("an eval takes `run`, `against`, `cases`, `times`, `answer` and `score`");
             }
         }
         self.expect_sym("}")?;

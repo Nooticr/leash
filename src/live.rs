@@ -113,7 +113,35 @@ fn key_of(name: &Option<String>, default: &str) -> Option<String> {
     std::env::var(var).ok().filter(|v| !v.is_empty())
 }
 
+/// What several runs one after the other may keep between them: the model
+/// servers they started (a model is loaded once, not once a run) and what
+/// was found out of how far each goes in holding a reply to a shape.
+#[derive(Clone, Default)]
+pub struct Shared {
+    servers: std::sync::Arc<crate::serve_local::Servers>,
+    shapes: std::sync::Arc<std::sync::Mutex<HashMap<String, u8>>>,
+}
+
+impl Shared {
+    pub fn new() -> Shared {
+        Shared::default()
+    }
+    /// Stops every model server started for the runs that shared this.
+    pub fn stop(&self) {
+        self.servers.stop_all();
+    }
+}
+
 impl LiveHost {
+    /// A host whose model servers are those of `shared`: they stay up until
+    /// `shared.stop()` (or until the last holder is dropped).
+    pub fn sharing(file: &File, shared: &Shared) -> LiveHost {
+        let mut host = LiveHost::new(file);
+        host.servers = shared.servers.clone();
+        host.shapes = shared.shapes.clone();
+        host
+    }
+
     pub fn new(file: &File) -> LiveHost {
         // An address kept in a variable of the machine (`url: SERVICE_URL`)
         // is read here, once: where a service lives is the machine's to say.

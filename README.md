@@ -223,6 +223,15 @@ eval "the desk sorts each message right": 8 case(s), 24 run(s) of `main`
 It exits with 1 when a score is under its `at least`, so it can hold a
 program in CI; `--model` plays every agent on another model, to compare.
 
+To choose between models, one eval can be played by several agents:
+`against brain: [haiku, qwen35, lfm3]` hands each, in turn, to the
+workflow's `brain: Agent` input, and the report is one table (scores, cost,
+time, tokens a second) and the cheapest agent that holds every `at least`.
+A model on this machine is loaded once for all its runs. An agent can also
+say what its model holds and cannot do (`context: 4096`, `tools: none`): a
+turn that cannot fit is not asked, and goes up to the agent behind it
+(SPEC.md §2, §9).
+
 In a terminal, `spina run` shows the run as its plan: every step of it, as
 a tree, from the first instant, kept up to date as it goes.
 

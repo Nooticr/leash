@@ -23,11 +23,15 @@ pub struct Options {
     pub dir: Option<PathBuf>,
     /// Told of each run as it ends.
     pub progress: bool,
+    /// In place of the agents an eval's `against` names (`--against`).
+    pub against: Option<Vec<String>>,
 }
 
 /// One run of one case.
 #[derive(Debug, Clone)]
 struct Played {
+    /// Which of the agents an `against` names played it (0 without one).
+    agent: usize,
     case: usize,
     time: u32,
     state: String,
@@ -77,7 +81,14 @@ fn with(names: &[(&str, &Value)]) -> Value {
 }
 
 /// One case played once: begun, answered where it asks, resumed, scored.
-fn play(p: &Program, ev: &EvalDecl, case: &Value, journal: &Path) -> (Outcome, Value, f64) {
+fn play(
+    p: &Program,
+    ev: &EvalDecl,
+    agent: Option<&(String, String)>,
+    shared: &crate::Shared,
+    case: &Value,
+    journal: &Path,
+) -> (Outcome, Value, f64) {
     let began = Instant::now();
     let path = journal.to_string_lossy().to_string();
     let _ = std::fs::remove_file(journal);
@@ -97,12 +108,16 @@ fn play(p: &Program, ev: &EvalDecl, case: &Value, journal: &Path) -> (Outcome, V
             }
         }
     }
+    // The agent this run is played by, when the eval sets several side by side.
+    if let Some((input, name)) = agent {
+        inputs.insert(input.clone(), Value::String(name.clone()));
+    }
     let inputs = Value::Object(inputs);
     // Each question's lines in order, the last one again once they are used.
     let mut given: Vec<usize> = vec![0; ev.answers.len()];
     let mut outcome = Outcome::Waiting;
     for _ in 0..200 {
-        let r = crate::Engine::live(p).journal(&path).run(
+        let r = crate::Engine::live_sharing(p, shared).journal(&path).run(
             Some(&ev.workflow),
             &inputs,
             &json!({}),
@@ -177,12 +192,57 @@ fn score(p: &Program, cond: &crate::ast::Expr, case: &Value, result: &Value) -> 
     }
 }
 
-/// Plays one eval and says how it went: a report as JSON.
+/// The agents an eval is played by: those its `against` names (or the
+/// command line's `--against`), each with the input that takes it; or none,
+/// when the eval names no agent and the workflow chooses its own.
+fn players(
+    p: &Program,
+    ev: &EvalDecl,
+    opts: &Options,
+) -> Result<Vec<Option<(String, String)>>, String> {
+    let Some(against) = &ev.against else {
+        if opts.against.is_some() {
+            return Err(format!(
+                "eval \"{}\": it has no `against`, so there is nothing for --against to replace",
+                ev.name
+            ));
+        }
+        return Ok(vec![None]);
+    };
+    let names = opts
+        .against
+        .clone()
+        .unwrap_or_else(|| against.agents.clone());
+    for n in &names {
+        if !p.file.agents.iter().any(|a| &a.name == n) {
+            return Err(format!(
+                "eval \"{}\": --against names `{n}`, which is not an agent of the program (there is: {})",
+                ev.name,
+                p.file
+                    .agents
+                    .iter()
+                    .map(|a| a.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+    Ok(names
+        .into_iter()
+        .map(|n| Some((against.input.clone(), n)))
+        .collect())
+}
+
+/// Plays one eval and says how it went: a report as JSON. An eval with
+/// `against` is played once by each of its agents, one agent after the
+/// other (a model is loaded once, used for all its runs, and let go before
+/// the next is), and the report holds each agent's own and the comparison.
 pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> {
     let cases = cases(p, ev)?;
     if cases.is_empty() {
         return Err(format!("eval \"{}\": no cases", ev.name));
     }
+    let players = players(p, ev, opts)?;
     let times = opts.times.unwrap_or(ev.times).max(1);
     let dir = opts.dir.clone().unwrap_or_else(|| {
         let slug: String = ev
@@ -198,67 +258,112 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
             .collect();
         p.root.join(".spina").join("evals").join(slug)
     });
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let jobs: Vec<(usize, u32)> = (0..times)
         .flat_map(|t| (0..cases.len()).map(move |c| (c, t)))
         .collect();
-    let next = AtomicUsize::new(0);
-    let done: Mutex<Vec<Played>> = Mutex::new(vec![]);
-    let width = opts.parallel.max(1).min(jobs.len());
-    std::thread::scope(|sc| {
-        for _ in 0..width {
-            sc.spawn(|| loop {
-                let k = next.fetch_add(1, Ordering::SeqCst);
-                let Some(&(c, t)) = jobs.get(k) else { break };
-                let case = &cases[c];
-                let journal = dir.join(format!("case{}-run{}.jsonl", c + 1, t + 1));
-                let (outcome, cost, seconds) = play(p, ev, case, &journal);
-                let (state, reason, result) = match outcome {
-                    Outcome::Done(v) => ("done", String::new(), v),
-                    Outcome::Failed(m) => ("failed", m, Value::Null),
-                    Outcome::Waiting => ("waiting", String::new(), Value::Null),
-                    Outcome::Cancelled(who) => ("cancelled", who.told(), Value::Null),
-                };
-                let scores = ev
-                    .scores
-                    .iter()
-                    .map(|s| {
-                        if state == "done" {
-                            score(p, &s.cond, case, &result)
-                        } else {
-                            (false, format!("the run ended {state}"))
-                        }
-                    })
-                    .collect();
-                let played = Played {
-                    case: c,
-                    time: t,
-                    state: state.into(),
-                    reason,
-                    result,
-                    scores,
-                    cost,
-                    seconds,
-                    journal: journal.to_string_lossy().to_string(),
-                };
-                if opts.progress {
-                    let held = played.scores.iter().filter(|(b, _)| *b).count();
-                    eprintln!(
-                        "  case {} run {}: {}, {held}/{} scores held, {:.0} s",
-                        c + 1,
-                        t + 1,
-                        played.state,
-                        played.scores.len(),
-                        played.seconds
-                    );
-                }
-                done.lock().unwrap().push(played);
-            });
-        }
-    });
-    let mut runs = done.into_inner().unwrap();
-    runs.sort_by_key(|r| (r.case, r.time));
-    Ok(report(ev, &runs))
+    let shared = crate::Shared::new();
+    let mut all: Vec<Played> = vec![];
+    for (ai, who) in players.iter().enumerate() {
+        // A comparison keeps each agent's journals apart.
+        let dir = match who {
+            Some((_, name)) => dir.join(name),
+            None => dir.clone(),
+        };
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let next = AtomicUsize::new(0);
+        let done: Mutex<Vec<Played>> = Mutex::new(vec![]);
+        let width = opts.parallel.max(1).min(jobs.len());
+        std::thread::scope(|sc| {
+            for _ in 0..width {
+                sc.spawn(|| loop {
+                    let k = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(&(c, t)) = jobs.get(k) else { break };
+                    let case = &cases[c];
+                    let journal = dir.join(format!("case{}-run{}.jsonl", c + 1, t + 1));
+                    let (outcome, cost, seconds) =
+                        play(p, ev, who.as_ref(), &shared, case, &journal);
+                    let (state, reason, result) = match outcome {
+                        Outcome::Done(v) => ("done", String::new(), v),
+                        Outcome::Failed(m) => ("failed", m, Value::Null),
+                        Outcome::Waiting => ("waiting", String::new(), Value::Null),
+                        Outcome::Cancelled(who) => ("cancelled", who.told(), Value::Null),
+                    };
+                    let scores = ev
+                        .scores
+                        .iter()
+                        .map(|s| {
+                            if state == "done" {
+                                score(p, &s.cond, case, &result)
+                            } else {
+                                (false, format!("the run ended {state}"))
+                            }
+                        })
+                        .collect();
+                    let played = Played {
+                        agent: ai,
+                        case: c,
+                        time: t,
+                        state: state.into(),
+                        reason,
+                        result,
+                        scores,
+                        cost,
+                        seconds,
+                        journal: journal.to_string_lossy().to_string(),
+                    };
+                    if opts.progress {
+                        let held = played.scores.iter().filter(|(b, _)| *b).count();
+                        eprintln!(
+                            "  {}case {} run {}: {}, {held}/{} scores held, {:.0} s",
+                            who.as_ref()
+                                .map(|(_, n)| format!("{n}, "))
+                                .unwrap_or_default(),
+                            c + 1,
+                            t + 1,
+                            played.state,
+                            played.scores.len(),
+                            played.seconds
+                        );
+                    }
+                    done.lock().unwrap().push(played);
+                });
+            }
+        });
+        all.extend(done.into_inner().unwrap());
+        // This agent's model is let go before the next one's is loaded.
+        shared.stop();
+    }
+    all.sort_by_key(|r| (r.agent, r.case, r.time));
+    let Some(against) = &ev.against else {
+        return Ok(report(ev, &all));
+    };
+    let names: Vec<String> = players.iter().flatten().map(|(_, n)| n.clone()).collect();
+    let agents: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mine: Vec<Played> = all.iter().filter(|r| r.agent == i).cloned().collect();
+            let mut r = report(ev, &mine);
+            r["agent"] = json!(name);
+            if let Some(a) = p.file.agents.iter().find(|a| &a.name == name) {
+                r["model"] = json!(a.model);
+                r["provider"] = json!(a.provider);
+            }
+            r
+        })
+        .collect();
+    let choice = choose(ev, &agents);
+    Ok(json!({
+        "eval": ev.name,
+        "workflow": ev.workflow,
+        "against": against.input,
+        "cases": cases.len(),
+        "runs": all.len(),
+        "done": all.iter().filter(|r| r.state == "done").count(),
+        "agents": agents,
+        "choice": choice,
+        "met": agents.iter().any(|a| a["met"] == true),
+    }))
 }
 
 /// "0.001500" in millionths.
@@ -293,7 +398,35 @@ fn total(runs: &[Played]) -> Value {
         "cache_write": field("cache_write"),
         "output_tokens": field("output_tokens"),
         "model_turns": field("model_turns"),
+        "model_ms": field("model_ms"),
     })
+}
+
+/// How fast the models wrote, in tokens a second: what they wrote over the
+/// time their turns took. None when no turn was timed or nothing written.
+pub fn tokens_per_second(cost: &Value) -> Option<f64> {
+    let ms = cost["model_ms"].as_u64().filter(|m| *m > 0)?;
+    let out = cost["output_tokens"].as_u64().filter(|n| *n > 0)?;
+    Some(((out as f64 / (ms as f64 / 1000.0)) * 10.0).round() / 10.0)
+}
+
+/// What the models' time comes to, for a person: "2.9 s (41 tokens/s
+/// written)". None when no model turn was timed.
+pub fn speed(cost: &Value) -> Option<String> {
+    let ms = cost["model_ms"].as_u64().filter(|m| *m > 0)?;
+    Some(match tokens_per_second(cost) {
+        Some(t) => format!("{:.1} s ({t} tokens/s written)", ms as f64 / 1000.0),
+        None => format!("{:.1} s", ms as f64 / 1000.0),
+    })
+}
+
+/// What a report's money comes to, in millionths of any currency (the sum:
+/// agents priced in two currencies are compared on a rough figure).
+fn micros_in(cost: &Value) -> i64 {
+    cost["money"]
+        .as_object()
+        .map(|m| m.values().map(|v| v.as_str().map_or(0, micros_of)).sum())
+        .unwrap_or(0)
 }
 
 fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
@@ -318,6 +451,7 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
         })
         .collect();
     let seconds: f64 = runs.iter().map(|r| r.seconds).sum();
+    let cost = total(runs);
     json!({
         "eval": ev.name,
         "workflow": ev.workflow,
@@ -325,7 +459,9 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
         "runs": n,
         "done": done,
         "scores": scores,
-        "cost": total(runs),
+        "tokens_per_second": tokens_per_second(&cost),
+        "model_seconds_a_run": if n > 0 { (cost["model_ms"].as_f64().unwrap_or(0.0) / 1000.0 / n as f64 * 10.0).round() / 10.0 } else { 0.0 },
+        "cost": cost,
         "seconds_a_run": if n > 0 { (seconds / n as f64 * 10.0).round() / 10.0 } else { 0.0 },
         "met": scores.iter().all(|s| s["met"] == true),
         "played": runs.iter().map(|r| json!({
@@ -343,8 +479,127 @@ fn report(ev: &EvalDecl, runs: &[Played]) -> Value {
     })
 }
 
+/// Which agent to take, from what an `against` found: of those that hold
+/// every `at least`, the cheapest (the fastest, where no price tells them
+/// apart). Said only when the eval says what good enough is.
+fn choose(ev: &EvalDecl, agents: &[Value]) -> Value {
+    if ev.scores.iter().all(|s| s.at_least.is_none()) {
+        return json!({
+            "agent": null,
+            "why": "no score has an `at least`, so nothing says what is good enough; add one to have the cheapest agent that holds it named",
+        });
+    }
+    let mut fit: Vec<&Value> = agents.iter().filter(|a| a["met"] == true).collect();
+    let named: Vec<Value> = fit.iter().map(|a| a["agent"].clone()).collect();
+    if fit.is_empty() {
+        return json!({
+            "agent": null,
+            "why": "no agent holds every `at least`",
+        });
+    }
+    let priced = fit.iter().any(|a| micros_in(&a["cost"]) > 0);
+    let seconds = |a: &Value| (a["seconds_a_run"].as_f64().unwrap_or(0.0) * 10.0) as i64;
+    // Stable: a tie keeps the order the eval names them in.
+    fit.sort_by_key(|a| {
+        if priced {
+            (micros_in(&a["cost"]), seconds(a))
+        } else {
+            (seconds(a), 0)
+        }
+    });
+    let cheapest = fit[0];
+    let fastest = fit
+        .iter()
+        .min_by_key(|a| seconds(a))
+        .copied()
+        .unwrap_or(cheapest);
+    json!({
+        "agent": cheapest["agent"],
+        "by": if priced { "cost" } else { "time" },
+        "fit": named,
+        "fastest": fastest["agent"],
+        "why": if fit.len() == 1 {
+            "the only agent that holds every `at least`".to_string()
+        } else {
+            format!(
+                "holds every `at least`, and is the {} of the {} that do",
+                if priced { "cheapest" } else { "fastest" },
+                fit.len()
+            )
+        },
+    })
+}
+
+/// The runs that missed, as lines for a person.
+fn missed_lines(r: &Value, limit: usize) -> Vec<String> {
+    r["played"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["state"] != "done" || !p["missed"].as_array().is_none_or(|m| m.is_empty()))
+        .take(limit)
+        .map(|p| {
+            let what = if p["state"] != "done" {
+                format!(
+                    "ended {}: {}",
+                    p["state"].as_str().unwrap_or(""),
+                    p["reason"].as_str().unwrap_or("")
+                )
+            } else {
+                p["missed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|m| {
+                        let why = m["why"].as_str().unwrap_or("");
+                        if why.is_empty() {
+                            format!("\"{}\"", m["score"].as_str().unwrap_or(""))
+                        } else {
+                            format!("\"{}\" ({why})", m["score"].as_str().unwrap_or(""))
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            format!(
+                "  case {} run {}: {}  [{}]",
+                p["case"],
+                p["run"],
+                crate::expr::one_line(&what),
+                p["journal"].as_str().unwrap_or("")
+            )
+        })
+        .collect()
+}
+
+/// What the runs cost, in a line.
+fn cost_text(c: &Value) -> String {
+    let money: Vec<String> = c["money"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(cur, v)| format!("{} {cur}", v.as_str().unwrap_or("")))
+        .collect();
+    format!(
+        "{}; {} model turns, {} tokens in ({} read back, {} written to the cache), {} out",
+        if money.is_empty() {
+            "no price given (`price` on the agent)".to_string()
+        } else {
+            format!("{} in all", money.join(", "))
+        },
+        c["model_turns"],
+        c["input_tokens"],
+        c["cache_read"],
+        c["cache_write"],
+        c["output_tokens"]
+    )
+}
+
 /// The report as a person reads it.
 pub fn text(r: &Value) -> String {
+    if r["agents"].is_array() {
+        return compared(r);
+    }
     let mut out = String::new();
     let runs = r["runs"].as_u64().unwrap_or(0);
     out.push_str(&format!(
@@ -380,65 +635,213 @@ pub fn text(r: &Value) -> String {
             s["share"]
         ));
     }
-    let c = &r["cost"];
-    let money: Vec<String> = c["money"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(cur, v)| format!("{} {cur}", v.as_str().unwrap_or("")))
-        .collect();
+    out.push_str(&format!("  cost: {}\n", cost_text(&r["cost"])));
+    let in_model = match speed(&r["cost"]) {
+        Some(s) => format!(
+            ", the models {} a run of it ({s} in all)",
+            r["model_seconds_a_run"]
+        ),
+        None => String::new(),
+    };
     out.push_str(&format!(
-        "  cost: {}; {} model turns, {} tokens in ({} read back, {} written to the cache), {} out\n",
-        if money.is_empty() { "no price given (`price` on the agent)".to_string() } else { format!("{} in all", money.join(", ")) },
-        c["model_turns"],
-        c["input_tokens"],
-        c["cache_read"],
-        c["cache_write"],
-        c["output_tokens"]
+        "  time: {} s a run{in_model}\n",
+        r["seconds_a_run"]
     ));
-    out.push_str(&format!("  time: {} s a run\n", r["seconds_a_run"]));
-    let missed: Vec<String> = r["played"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["state"] != "done" || !p["missed"].as_array().is_none_or(|m| m.is_empty()))
-        .take(20)
-        .map(|p| {
-            let what = if p["state"] != "done" {
-                format!(
-                    "ended {}: {}",
-                    p["state"].as_str().unwrap_or(""),
-                    p["reason"].as_str().unwrap_or("")
-                )
-            } else {
-                p["missed"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|m| {
-                        let why = m["why"].as_str().unwrap_or("");
-                        if why.is_empty() {
-                            format!("\"{}\"", m["score"].as_str().unwrap_or(""))
-                        } else {
-                            format!("\"{}\" ({why})", m["score"].as_str().unwrap_or(""))
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            format!(
-                "  case {} run {}: {}  [{}]",
-                p["case"],
-                p["run"],
-                crate::expr::one_line(&what),
-                p["journal"].as_str().unwrap_or("")
-            )
-        })
-        .collect();
+    let missed = missed_lines(r, 20);
     if !missed.is_empty() {
         out.push_str("missed:\n");
         out.push_str(&missed.join("\n"));
         out.push('\n');
+    }
+    out
+}
+
+/// An eval played by several agents: one table, a column each, and the
+/// agent the eval's own bars point to.
+fn compared(r: &Value) -> String {
+    let agents: Vec<&Value> = r["agents"].as_array().into_iter().flatten().collect();
+    let mut out = format!(
+        "eval \"{}\": {} case(s), {} run(s) of `{}`, `{}` one of: {}\n",
+        r["eval"].as_str().unwrap_or(""),
+        r["cases"],
+        r["runs"],
+        r["workflow"].as_str().unwrap_or(""),
+        r["against"].as_str().unwrap_or(""),
+        agents
+            .iter()
+            .map(|a| a["agent"].as_str().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    // Row by row, each cell as it will be written.
+    let mut rows: Vec<(String, Vec<String>)> = vec![];
+    rows.push((
+        "model".into(),
+        agents
+            .iter()
+            .map(|a| {
+                let m = a["model"].as_str().unwrap_or("");
+                // A file's path is long and says little: its name.
+                m.rsplit('/').next().unwrap_or(m).to_string()
+            })
+            .collect(),
+    ));
+    rows.push((
+        "ended done".into(),
+        agents
+            .iter()
+            .map(|a| format!("{}/{}", a["done"], a["runs"]))
+            .collect(),
+    ));
+    let names: Vec<String> = agents
+        .first()
+        .map(|a| {
+            a["scores"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| s["name"].as_str().unwrap_or("").to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    for (i, name) in names.iter().enumerate() {
+        rows.push((
+            name.clone(),
+            agents
+                .iter()
+                .map(|a| {
+                    let s = &a["scores"][i];
+                    let flag = if s["met"] == true { "" } else { " !" };
+                    format!("{}/{} {}%{flag}", s["held"], s["of"], s["share"])
+                })
+                .collect(),
+        ));
+    }
+    rows.push((
+        "cost".into(),
+        agents
+            .iter()
+            .map(|a| {
+                let money: Vec<String> = a["cost"]["money"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(cur, v)| format!("{} {cur}", v.as_str().unwrap_or("")))
+                    .collect();
+                if money.is_empty() {
+                    "no price".to_string()
+                } else {
+                    money.join(", ")
+                }
+            })
+            .collect(),
+    ));
+    rows.push((
+        "tokens in / out".into(),
+        agents
+            .iter()
+            .map(|a| {
+                format!(
+                    "{} / {}",
+                    a["cost"]["input_tokens"], a["cost"]["output_tokens"]
+                )
+            })
+            .collect(),
+    ));
+    rows.push((
+        "time a run".into(),
+        agents
+            .iter()
+            .map(|a| format!("{} s", a["seconds_a_run"]))
+            .collect(),
+    ));
+    rows.push((
+        "in the model".into(),
+        agents
+            .iter()
+            .map(|a| {
+                if a["cost"]["model_ms"].as_u64().unwrap_or(0) == 0 {
+                    "-".to_string()
+                } else {
+                    format!("{} s a run", a["model_seconds_a_run"])
+                }
+            })
+            .collect(),
+    ));
+    rows.push((
+        "tokens/s written".into(),
+        agents
+            .iter()
+            .map(|a| match a["tokens_per_second"].as_f64() {
+                Some(t) => format!("{t}"),
+                None => "-".to_string(),
+            })
+            .collect(),
+    ));
+    let label = rows
+        .iter()
+        .map(|(l, _)| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    let cols: Vec<usize> = (0..agents.len())
+        .map(|i| {
+            rows.iter()
+                .map(|(_, cells)| cells[i].chars().count())
+                .chain(agents[i]["agent"].as_str().map(|n| n.chars().count()))
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let line = |label_text: &str, cells: Vec<&str>| {
+        let mut l = format!("  {label_text:label$}");
+        for (c, w) in cells.iter().zip(&cols) {
+            l.push_str(&format!("  {c:w$}"));
+        }
+        l.trim_end().to_string() + "\n"
+    };
+    out.push_str(&line(
+        "",
+        agents
+            .iter()
+            .map(|a| a["agent"].as_str().unwrap_or(""))
+            .collect(),
+    ));
+    for (l, cells) in &rows {
+        out.push_str(&line(l, cells.iter().map(String::as_str).collect()));
+    }
+    if rows
+        .iter()
+        .any(|(_, c)| c.iter().any(|c| c.ends_with(" !")))
+    {
+        out.push_str("  (! is under its `at least`)\n");
+    }
+    let c = &r["choice"];
+    match c["agent"].as_str() {
+        Some(a) => {
+            out.push_str(&format!(
+                "choice: `{a}`: {}",
+                c["why"].as_str().unwrap_or("")
+            ));
+            if let Some(f) = c["fastest"].as_str().filter(|f| *f != a) {
+                out.push_str(&format!("; the fastest of them is `{f}`"));
+            }
+            out.push('\n');
+        }
+        None => out.push_str(&format!(
+            "choice: none: {}\n",
+            c["why"].as_str().unwrap_or("")
+        )),
+    }
+    for a in &agents {
+        let missed = missed_lines(a, 5);
+        if !missed.is_empty() {
+            out.push_str(&format!(
+                "missed by `{}`:\n",
+                a["agent"].as_str().unwrap_or("")
+            ));
+            out.push_str(&missed.join("\n"));
+            out.push('\n');
+        }
     }
     out
 }

@@ -1333,6 +1333,14 @@ pub struct AgentDecl {
     pub max_tokens: Option<i64>,
     /// Model turns allowed for one attempt at a task.
     pub max_turns: Option<i64>,
+    /// `context: 8192`: how many tokens the model holds, what it is read and
+    /// what it writes together. A local model served by the engine is
+    /// started with it (`--ctx-size`); a turn that surely cannot fit is
+    /// refused before any model is asked.
+    pub context: Option<i64>,
+    /// `tools: none`: a model that cannot call tools (its tasks may name
+    /// none, and what a task needs of tools goes to an agent that can).
+    pub no_tools: bool,
     /// `model: huggingface("owner/name", "q4_k_m")`: a model fetched from
     /// the hub, for `provider: local`.
     pub source: Option<(String, String)>,
@@ -1476,6 +1484,10 @@ pub struct EvalDecl {
     pub workflow: String,
     /// What each run is given, written with `case`.
     pub args: Vec<(String, Expr)>,
+    /// `against brain: [care, qwen35, lfm3]`: the workflow's input `brain`
+    /// takes each of these agents in turn, and the report sets them side by
+    /// side.
+    pub against: Option<Against>,
     pub role: String,
     pub cases: EvalCases,
     /// How many times each case is played.
@@ -1486,6 +1498,14 @@ pub struct EvalDecl {
     /// source, and the share of runs it must hold on, if the eval sets one.
     pub scores: Vec<Score>,
     pub line: usize,
+}
+
+/// `against brain: [care, qwen35]`: the input that takes an agent, and the
+/// agents it takes.
+#[derive(Debug, Clone)]
+pub struct Against {
+    pub input: String,
+    pub agents: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1711,6 +1731,18 @@ impl Workflow {
 }
 
 impl AgentDecl {
+    /// The tokens its model holds, when that is known: what the agent says
+    /// (`context:`), else, for a model the engine serves, what the server is
+    /// started with.
+    pub fn holds(&self) -> Option<i64> {
+        self.context.or_else(|| {
+            if self.provider == "local" && self.does.is_none() {
+                crate::serve_local::context_of(&crate::serve_local::command(self))
+            } else {
+                None
+            }
+        })
+    }
     /// The inputs a reference must give: those with no default.
     pub fn required(&self) -> usize {
         self.params.iter().filter(|p| p.default.is_none()).count()

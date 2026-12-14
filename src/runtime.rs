@@ -3804,6 +3804,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let turn_key = format!("{}:{a}:{}", self.run_id, self.journal.failed(a));
         let mut turns = 0i64;
 
+        // An agent that says it calls no tools is not given a task that
+        // needs them: the attempt fails here, before its server is started.
+        if agent.no_tools {
+            if let Some((what, names)) = [
+                ("tools", &t.tools),
+                ("requires", &t.requires),
+                ("answer", &t.answer_from),
+            ]
+            .into_iter()
+            .find(|(_, names)| !names.is_empty())
+            {
+                return Err(Fault::Attempt(
+                    format!(
+                        "agent `{}` says `tools: none`, and task `{}` has `{what}: [{}]`: no model was asked; the task needs an agent that calls tools",
+                        agent.name,
+                        t.name,
+                        names.join(", ")
+                    ),
+                    0,
+                ));
+            }
+        }
+
         // What the agent needs before it can be spoken to is put in place
         // first, and is nobody's turn: a model fetched or a server built
         // for minutes is not time the task spent.
@@ -3839,6 +3862,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     })
                     .map(|e| e["data"]["reply"].clone())
             });
+            // A turn that surely does not fit the model's context is not
+            // asked: the server would only refuse it, after the time it
+            // takes to read it.
+            if replayed.is_none() {
+                if let Some(why) = too_long(agent, t, &system, &goal, &inputs, &messages, &tools) {
+                    return Err(Fault::Attempt(why, turns));
+                }
+            }
             // A turn is paid for before it is taken: a spent budget calls no model.
             if replayed.is_none() {
                 // Looking and taking are one gesture: two tasks side by side
@@ -5850,6 +5881,60 @@ fn offered_tools(t: &Task, agent: &AgentDecl) -> Vec<String> {
         out.push("calc".into());
     }
     out
+}
+
+/// Whether what a turn holds surely does not fit in the model's context,
+/// and why. The size is an estimate at four characters a token, which is
+/// at or under what text really takes: a turn it refuses cannot fit.
+fn too_long(
+    agent: &AgentDecl,
+    t: &Task,
+    system: &str,
+    goal: &str,
+    inputs: &Value,
+    messages: &[Msg],
+    tools: &[ToolSpec],
+) -> Option<String> {
+    let room = agent.holds()?;
+    let mut chars = system.chars().count()
+        + goal.chars().count()
+        + inputs.to_string().chars().count()
+        + t.ensures
+            .iter()
+            .map(|e| e.src().chars().count())
+            .sum::<usize>();
+    for m in messages {
+        chars += match m {
+            Msg::User(s) => s.chars().count(),
+            Msg::Assistant { text, calls, .. } => {
+                text.chars().count()
+                    + calls
+                        .iter()
+                        .map(|c| c.args.to_string().chars().count())
+                        .sum::<usize>()
+            }
+            Msg::ToolResults(rs) => rs.iter().map(|r| r.content.chars().count()).sum(),
+        };
+    }
+    for spec in tools {
+        chars += spec.name.chars().count()
+            + spec.description.chars().count()
+            + spec.schema.to_string().chars().count();
+    }
+    let reading = (chars / 4) as i64;
+    let writing = agent.max_tokens.unwrap_or(0);
+    if reading + writing <= room {
+        return None;
+    }
+    Some(format!(
+        "agent `{}` holds {room} tokens, and this turn is some {reading} to read{}: no model was asked. Give the task less to read, or let it go to an agent with more room (`escalate to`)",
+        agent.name,
+        if writing > 0 {
+            format!(" and up to {writing} to write")
+        } else {
+            String::new()
+        }
+    ))
 }
 
 /// The scope a round or an item begins with: what the one before left, each

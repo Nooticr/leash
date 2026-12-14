@@ -85,7 +85,7 @@ pub fn stream_both(a: host::Sink, b: host::Sink) -> host::Sink {
     })
 }
 pub use journal::Journal;
-pub use live::LiveHost;
+pub use live::{LiveHost, Shared};
 pub use runtime::Outcome;
 pub use serde_json::Value;
 pub use testing::TestReport;
@@ -984,6 +984,12 @@ impl<'a> Engine<'a> {
         Engine::new(program, LiveHost::new(&program.file))
     }
 
+    /// With real models and tools, keeping the model servers `shared` holds
+    /// from one run to the next.
+    pub fn live_sharing(program: &'a Program, shared: &live::Shared) -> Self {
+        Engine::new(program, LiveHost::sharing(&program.file, shared))
+    }
+
     /// The models' answers as they come, piece by piece, to `sink`.
     pub fn stream(mut self, sink: host::Sink) -> Self {
         self.host.stream_to(sink);
@@ -1466,6 +1472,10 @@ pub fn status(journal: &str) -> Result<Value, String> {
             .count(),
         "attempts_refused": count("task.attempt_failed"),
         "busy_ms": sum("agent.turn", "ms") + sum("tool.returned", "ms"),
+        // The time the models took, and so how fast they wrote: tokens a
+        // second over the turns that were really asked (a turn played again
+        // from the journal took none).
+        "model_ms": sum("agent.turn", "ms"),
     });
     Ok(json!({
         "plan": plan, "state": run, "events": j.events.len(), "cost": cost,

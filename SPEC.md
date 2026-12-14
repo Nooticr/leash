@@ -270,6 +270,8 @@ agent writer {
                                      // for a model that thinks on every call)
   system:     "You write plainly."   // or: system: writer_voice
   tool_calls: native                 // native | json (see below)
+  context:    32768                  // tokens the model holds (below)
+  tools:      none                   // a model that cannot call tools (below)
   price { input: "4.00" output: "20.00" currency: USD }   // per million tokens
                                      // (and `cached: "0.40"` for a token read
                                      // back from the provider's cache, §9)
@@ -660,6 +662,53 @@ remembers what the first reply settled, for that server and that model. A
 request refused however the shape is said settles nothing. With a server
 that takes none, the shape is asked for in words
 only, as before.
+
+### What a model holds, and what it cannot do
+
+Two limits are written on the agent, so that they are checked before a model
+is asked and not found out from its refusal:
+
+```
+agent small {
+  provider: local
+  model:    hub::text::qwen3_1_7b
+  context:  4096                 // tokens it holds: what it reads and what it writes
+  tools:    none                 // it cannot call tools
+  max_tokens: 800
+  on fail { retry 1  escalate to big  notify owner "…"  abort }
+}
+agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
+```
+
+- **`context: N`** is the number of tokens the model holds, the turn it reads
+  and the reply it writes together. For a model the engine serves, the
+  server is started with it (`--ctx-size N`; a `serve` command of the agent's
+  own that says another size is refused by the compiler: say one or the
+  other). A local model that says nothing holds what its server is started
+  with, 8192 for the default command. Before each model turn the engine
+  estimates what the turn reads (the agent's `system` text, the goal, the
+  values the task reads, the checks, the tools' descriptions and what was said
+  so far) at four characters a token, which is at or under what text really
+  takes, and adds `max_tokens` for the reply. A turn that cannot fit is
+  **not asked**: the attempt fails at once, with no time spent in a server,
+  saying `agent small holds 4096 tokens, and this turn is some 5200 to read
+  and up to 800 to write: no model was asked`. The task then goes where its
+  `on fail` says: an `escalate to` an agent with more room takes it. An
+  agent with no `context` that is not served by the engine is not checked
+  (its server's own refusal is the only one). `max_tokens` at or over
+  `context` is refused by the compiler: nothing would be left to read.
+- **`tools: none`** is for a model that cannot call tools (a very small
+  model, or one served with no tool support). It is asked for its result
+  directly, as a model behind `tool_calls: json` is, is never offered `calc`,
+  and is for the `openai` and `local` doors. A task whose `tools`, `requires`
+  or `answer` list is not empty and whose agent says `tools: none` (the
+  workflow's `agent:` or the task's `by:`) is refused by the compiler; for
+  an agent handed in as a value the same is found out when the task is
+  played, before any model is asked or any server started, and it is a
+  failed attempt like any other (so an `escalate to` goes to an agent that
+  can). `tools: none` with `tool_calls: native` is refused.
+- Both are refused on a model that hears, speaks or draws and on a `remote`
+  agent, which are given their task and nothing else.
 
 ## 3. Tools and the application's code
 
@@ -2786,7 +2835,8 @@ eval "the desk sorts each message right" {
 `--times N` in place of what each says, `--parallel N` runs side by side.
 For each score it says how many runs it held on; then what the runs cost
 (money, where the agents give a `price`; tokens, read back and written to
-the provider's cache apart) and how long a run took; then each run that
+the provider's cache apart) and how long a run took, how much of it the
+models took and how fast they wrote; then each run that
 missed, with why and the journal it left (under `.spina/evals/`, to read
 with `spina status` or `spina explain`). It exits with 1 when a score is
 under its `at least`. `--model MODEL` plays every agent reached over an API
@@ -2797,6 +2847,77 @@ on its 24 runs and cost 0.0034 dollar.
 The compiler holds an eval to what exists: its workflow and the workflow's
 inputs, its role, the questions it answers, scores it names once, and
 expressions that read `case` (and `result`, in a score) and nothing else.
+
+#### One eval, several models: `against`
+
+To choose between models, an eval says which agents it is played by, and the
+same cases are played by each:
+
+```
+workflow main(only: Text, brain: Agent = care) -> Summary { agent: brain  … }
+
+eval "the desk on each model" {
+  against brain: [care, qwen35, lfm3, gemma4]   // `brain` takes each, in turn
+  cases from "evals/threads.json"
+  run main(only: case.thread) as owner          // `brain` is not given here
+  times 3
+  score "the right action": … at least 90%
+  score "and nothing it must not": … at least 100%
+}
+```
+
+`against input: [a, b, …]` names an input of the workflow of type `Agent` and
+the agents it takes (two or more, each once, each an agent that needs nothing
+handed to it). The compiler refuses an input that does not exist or is not
+an `Agent`, one the `run` also gives, an agent that does not exist, and an
+agent that takes inputs with no default.
+
+The agents are played **one after the other**, all the runs of one (`--parallel`
+side by side within it) and then the next. A model on this machine is loaded
+once for all its runs and let go before the next is loaded, so a comparison
+holds one model in memory at a time. The report is one table, a column for
+each agent, then the choice (here two stand-in servers, one right twice and
+one wrong once, the second the cheaper):
+
+```
+eval "which model sorts": 2 case(s), 4 run(s) of `classify`, `brain` one of: big, small
+                    big           small
+  model             big-one       small-one
+  ended done        2/2           2/2
+  the right label   2/2 100.0%    1/2 50.0% !
+  cost              0.000300 USD  0.000030 USD
+  tokens in / out   200 / 20      200 / 20
+  time a run        0.1 s         0.0 s
+  in the model      0.0 s a run   0.0 s a run
+  tokens/s written  370.4         1111.1
+  (! is under its `at least`)
+choice: `big`: the only agent that holds every `at least`
+missed by `small`:
+  case 2 run 1: "the right label"  [.spina/evals/which-model-sorts/small/case2-run1.jsonl]
+```
+
+- **The choice.** Of the agents that hold every `at least`, the cheapest
+  (money over all the runs); where no price tells them apart (local models
+  have none), the fastest. It is said only when the eval says what good
+  enough is: with no `at least` on any score, "nothing says what is good
+  enough". With none that holds them, "no agent holds every `at least`".
+  `fastest` and the agents that fit are in the JSON report.
+- **Speed.** Each column has the time a run took, how much of it was in the
+  models, and the tokens a second they wrote (what they wrote over the time
+  of their turns). Measure speed with `--parallel 1`: runs side by side
+  share one server and each is slower.
+- **The exit status** is 0 when at least one agent holds every `at least`
+  and 1 when none does. `--out` writes each agent's own report (the
+  `scores`, `cost`, `played` of a plain eval) under `agents`, with `choice`.
+- `spina eval --against qwen35,lfm3` plays the evals that have an `against`
+  with these agents in place of the ones they name (with `--eval NAME`, that
+  one, and it is an error if it has no `against`). Journals are kept apart,
+  one folder an agent under `.spina/evals/`.
+- A plain eval (no `against`) loads a local model once for all its runs,
+  too, where it used to load it for each run.
+
+What a run took in the models, and so how fast they wrote, is also in
+`spina status` (`the models took 2.9 s (41 tokens/s written)`).
 
 ### What the checks would let through
 
@@ -3864,6 +3985,15 @@ What the files rest on:
   imported with inputs is read as the `fn` it stands for; the language
   server does not rename its inputs inside the file. `spina explain` shows
   what the tests play: a task no test plays is not shown.
+- **Choosing a model** is a report and a person's edit: the `choice` of an
+  `against` names an agent, the program still says in the file which one
+  does the work, and nothing picks an agent by a run's own confidence or
+  price while it plays (a task goes up to another only by `escalate to`).
+  The `context` check estimates at four characters a token and so lets
+  through a turn that is a little too long for a model whose tokens are
+  shorter (code, other scripts): the server's refusal is then the only one.
+  An `against` measures an agent on the cases it is given: a model that holds
+  its bars on them may not on emails unlike them (compare/care/README.md).
 - **`migrate`** refuses as soon as a played step moved or was rewritten: that
   is the rule, not a gap.
 - **Server.** No TLS: put it behind a proxy.

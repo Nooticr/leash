@@ -10,11 +10,13 @@ const USAGE: &str = "spina: a workflow language for agents
                                          probably not meant: each with a code and a place
   spina lsp                              a language server on stdin and stdout, for an editor
   spina test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
-  spina eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--out REPORT.json]
+  spina eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
                                          it cost, how long it took. Exits 1 when a score is under its
-                                         `at least`. `--model`: every agent on this model instead
+                                         `at least`. `--model`: every agent on this model instead;
+                                         `--against`: the agents an eval's `against` sets side by
+                                         side, in place of the ones it names
   spina plan   <program> [--workflow NAME]
   spina explain <program> [--test NAME] [--task NAME] [--unsaid yes]
                                          what the program leaves to the engine (who does a task, what
@@ -845,6 +847,12 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         parallel: number("parallel")?.unwrap_or(1) as usize,
         dir: None,
         progress: true,
+        against: flags.get("against").map(|l| {
+            l.split(',')
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .collect()
+        }),
     };
     let only = flags.get("eval");
     let evals: Vec<&spina::ast::EvalDecl> = program
@@ -852,6 +860,9 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         .evals
         .iter()
         .filter(|e| only.is_none_or(|n| &e.name == n))
+        // `--against` is for the evals that set agents side by side, unless
+        // one is asked for by name (and told so if it does not).
+        .filter(|e| only.is_some() || opts.against.is_none() || e.against.is_some())
         .collect();
     if evals.is_empty() {
         return Err(format!(
@@ -2156,6 +2167,9 @@ fn cmd_status(
     );
         for (currency, amount) in c["money"].as_object().into_iter().flatten() {
             println!("      {} {currency}", amount.as_str().unwrap_or(""));
+        }
+        if let Some(speed) = spina::evaluate::speed(c) {
+            println!("      the models took {speed}");
         }
     }
     for step in s["steps"].as_array().into_iter().flatten() {

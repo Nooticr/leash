@@ -290,6 +290,83 @@ pub fn check(f: &File) -> Vec<String> {
 }
 
 impl<'a> Checker<'a> {
+    /// `against brain: [a, b]`: an input of the workflow that holds an
+    /// agent, no other way given to it, and agents that exist and need
+    /// nothing handed to them.
+    fn against(&mut self, ev: &'a EvalDecl, ag: &'a Against, what: &str) {
+        if let Some(w) = self.f.workflow(&ev.workflow) {
+            match w.params.iter().find(|p| p.name == ag.input) {
+                None => self.err(
+                    ev.line,
+                    format!(
+                        "{what}: `against {}`, and `{}` has no such input (it takes {})",
+                        ag.input,
+                        ev.workflow,
+                        if w.params.is_empty() {
+                            "none".to_string()
+                        } else {
+                            w.params
+                                .iter()
+                                .map(|p| format!("`{}`", p.name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
+                    ),
+                ),
+                Some(p) if !matches!(p.ty, Type::Agent) => self.err(
+                    ev.line,
+                    format!(
+                        "{what}: `against {}` hands agents to an input of type `Agent`, and `{}` is a {}",
+                        ag.input,
+                        ag.input,
+                        crate::expr::type_name(&p.ty)
+                    ),
+                ),
+                Some(_) => {}
+            }
+        }
+        if ev.args.iter().any(|(n, _)| n == &ag.input) {
+            self.err(
+                ev.line,
+                format!(
+                    "{what}: `{}` is given by `against`; take it out of `run`",
+                    ag.input
+                ),
+            );
+        }
+        if ag.agents.len() < 2 {
+            self.err(
+                ev.line,
+                format!("{what}: `against` sets two agents or more side by side"),
+            );
+        }
+        let mut seen = HashSet::new();
+        for name in &ag.agents {
+            if !seen.insert(name) {
+                self.err(ev.line, format!("{what}: `against` names `{name}` twice"));
+            }
+            match self.f.agent(name) {
+                None => {
+                    let hint = near(name, self.f.agents.iter().map(|a| a.name.as_str()));
+                    self.err(
+                        ev.line,
+                        format!("{what}: `against` names `{name}`, which is not an agent{hint}"),
+                    );
+                }
+                Some(a) if a.required() > 0 => self.err(
+                    ev.line,
+                    format!(
+                        "{what}: `against` names `{name}`, which takes inputs (`{}`): give them defaults, or name it in the `run` as `{name}(...)`",
+                        a.signature()
+                    ),
+                ),
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+impl<'a> Checker<'a> {
     /// An eval names a workflow it may start, inputs it has, a role of the
     /// program, questions the program asks, and scores read on `case` and
     /// `result` alone.
@@ -318,6 +395,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
+            }
+            if let Some(ag) = &ev.against {
+                self.against(ev, ag, &what);
             }
             for (n, _, _) in &ev.answers {
                 if !asks.contains(n.as_str()) {
@@ -1820,6 +1900,8 @@ impl<'a> Checker<'a> {
                     ),
                     ("thinking", a.thinking.is_some() || gives("thinking")),
                     ("tool_calls", a.tool_calls.is_some()),
+                    ("tools", a.no_tools),
+                    ("context", a.context.is_some()),
                     ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
                 ];
                 for (setting, _) in theirs.iter().filter(|(_, set)| *set) {
@@ -1915,6 +1997,8 @@ impl<'a> Checker<'a> {
                         ("system", a.system.is_some() || a.system_parts.is_some() || a.system_ref.is_some()),
                         ("thinking", a.thinking.is_some() || gives("thinking")),
                         ("tool_calls", a.tool_calls.is_some()),
+                        ("tools", a.no_tools),
+                        ("context", a.context.is_some()),
                         ("max_tokens", a.max_tokens.is_some() || gives("max_tokens")),
                         ("serve", a.serve.is_some()),
                     ];
@@ -1948,6 +2032,51 @@ impl<'a> Checker<'a> {
                     let hint = near(name, self.f.texts.iter().map(|t| t.name.as_str()));
                     self.err(a.line, format!("agent `{}`: `system: {name}` names no imported text (`import \"file.md\" as {name}`){hint}", a.name));
                 }
+            }
+            // What the agent says it holds and cannot do must agree with
+            // the rest of what it says.
+            if let (Some(n), Some(m)) = (a.context, a.max_tokens) {
+                if m >= n {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: `max_tokens: {m}` leaves no room to read in a `context` of {n} tokens",
+                            a.name
+                        ),
+                    );
+                }
+            }
+            if let (Some(n), Some(serve)) = (a.context, a.serve.as_deref()) {
+                if let Some(m) = crate::serve_local::context_of(serve).filter(|m| *m != n) {
+                    self.err(
+                        a.line,
+                        format!(
+                            "agent `{}`: `context: {n}`, and its `serve` starts the server with --ctx-size {m}: say one or the other (without `serve`, the engine starts it with `context`)",
+                            a.name
+                        ),
+                    );
+                }
+            }
+            if a.no_tools && a.tool_calls.as_deref() == Some("native") {
+                self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `tools: none` says it calls no tools, and `tool_calls: native` says it calls them its own way",
+                        a.name
+                    ),
+                );
+            }
+            if a.no_tools
+                && a.does.is_none()
+                && !matches!(a.provider.as_str(), "openai" | "local" | "remote" | "")
+            {
+                self.err(
+                    a.line,
+                    format!(
+                        "agent `{}`: `tools: none` is for a model of the `openai` or `local` door, which is asked for its result directly; `{}` is not",
+                        a.name, a.provider
+                    ),
+                );
             }
             match a.tool_calls.as_deref() {
                 None | Some("native") => {}
@@ -3037,6 +3166,30 @@ impl<'a> Checker<'a> {
                             "task `{}` is given to `{}`, a remote agent, which works with its own tools: `{what}: [{}]` cannot be handed over",
                             t.name,
                             remote.name,
+                            names.join(", ")
+                        ),
+                    );
+                }
+            }
+        }
+        // A model that cannot call tools is given none: the task is refused
+        // here, and not found out on the first turn of a run.
+        if let Some(blind) = performer
+            .and_then(|n| self.f.agent(n))
+            .filter(|a| a.no_tools)
+        {
+            for (what, names) in [
+                ("tools", &t.tools),
+                ("requires", &t.requires),
+                ("answer", &t.answer_from),
+            ] {
+                if !names.is_empty() {
+                    self.err(
+                        t.line,
+                        format!(
+                            "task `{}` is given to `{}`, which says `tools: none`: `{what}: [{}]` needs a model that calls tools (`by:` another agent for this task)",
+                            t.name,
+                            blind.name,
                             names.join(", ")
                         ),
                     );
