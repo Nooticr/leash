@@ -6149,14 +6149,18 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
 <td>fetches models and builds their servers now</td>
 </tr>
 <tr class="even">
+<td><code>leash clean [--keep &lt;program&gt;] [--servers yes] [--dry-run yes]</code></td>
+<td>removes the downloaded models (all, or all but those <code>--keep</code>'s program names), half-done downloads, and with <code>--servers yes</code> the built model servers; prints what it frees</td>
+</tr>
+<tr class="odd">
 <td><code>leash prune &lt;program&gt; [--runs DIR] [--dry-run yes]</code></td>
 <td>carries out <code>keep</code> and <code>redact</code> on finished runs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash docker &lt;program&gt; [--name NAME] [--port 7700]</code></td>
 <td>writes a Dockerfile, a .dockerignore and a compose.yaml</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash --version</code>, <code>leash help</code></td>
 <td>the version; every command</td>
 </tr>
@@ -11021,6 +11025,7 @@ no program, `leash run` uses the current directory.
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
+| `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |
 | `leash prune <program> [--runs DIR] [--dry-run yes]` | carries out `keep` and `redact` on finished runs |
 | `leash docker <program> [--name NAME] [--port 7700]` | writes a Dockerfile, a .dockerignore and a compose.yaml |
 | `leash --version`, `leash help` | the version; every command |
