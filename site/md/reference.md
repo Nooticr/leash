@@ -170,6 +170,7 @@ What to notice:
 | `previous` | what a name was in the round or item before | [previous and round](#previous-and-round) |
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
+| `quota` | what one tenant may use of a server: runs per window, concurrent runs, weight, money | [tenant](#tenant) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
 | `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
@@ -192,6 +193,7 @@ What to notice:
 | `start` | begin a workflow beside what follows | [start and await](#start-and-await) |
 | `task` | work done by an agent | [task](#task) |
 | `team` | goal, metrics and targets shared by the workflows | [team](#team) |
+| `tenant` | the typed profile of each client business a program serves, read as `tenant.field`; in a test, which tenant the run is for | [tenant](#tenant) |
 | `test` | play a run with scripted agents and people | [test](#test) |
 | `tool` | a tool contract inside `tools` or `api` | [Tool contracts](#tool-contracts) |
 | `tools` | a tool server, or programs of the machine; a task's allowlist | [tools](#tools), [Programs of the machine](#programs-of-the-machine) |
@@ -4223,6 +4225,7 @@ policy {
   limit depth <N | unlimited>
   tools verified only
   keep journals <duration>
+  migrate waiting runs <auto | ask | never> [for <workflow>, ...]
   keep notes <duration>
   keep carried <duration>
   redact <emails | phones | cards | ibans | ssns>, ... after <duration>
@@ -4252,6 +4255,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
+| `migrate waiting runs auto` | when a new version is deployed, every waiting run the compiler proves can go on in it is moved (`ask`: proposed to the owner, who approves with `leash versions migrate --approve yes`; `never`: left as it is, the default). `for a, b` limits the line to those workflows. Each move is a `run.migrated` line with its proof; the engine says the signal `version_deployed` (type `VersionDeployed`: `member`, `plan`, `previous`, `policy`, `moved`, `stayed`, `proposed`, `reasons`) once per deployment, to workflows that `on signal version_deployed` |
 | `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
 | `sign journals with JOURNAL_KEY` | every journal line is signed (Ed25519) with the key in that variable (64 hex characters: `openssl rand -hex 32`); a run is refused without it. Journals are always chained; `leash audit --verify` checks both |
 
@@ -5389,6 +5393,56 @@ test "a refusal is kept" {
 
 [SPEC §8, What a business learns](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-business-learns-from-what-is-refused-lessons)
 
+### tenant
+
+```leash
+tenant Shop {
+  name:               Text
+  voice:              Text
+  refund_limit_cents: Int  = 5000
+  zone:               Text = "Europe/Paris"
+  from tool crm.client          // optional: a tool serves the profile
+}
+
+quota {
+  runs 120 per hour
+  concurrent 3
+  weight 2
+  money "40.00" USD per day
+}
+```
+
+**Meaning.** At the top of a file: what the program must know of each client
+business (tenant) it serves, read in workflows, gates, rules and tests as
+`tenant.name`. Each run belongs to one tenant, said on its first line with the
+profile (read once as the run begins, from `tenants/<id>.json` beside the
+program or from the tool, held to the declaration, then read back from the
+journal on replay). A tenant's state is a folder, `<runs>/tenants/<id>/`;
+`default` is the runs folder itself. `quota` says what one tenant may use of
+a server and its weight in the fair queue (`leash serve --max-runs N`). In a
+test, `tenant acme` (profile from `tenants/acme.json`) or `tenant acme = Shop {
+... }` says which tenant the run is for. A windowed `limit` may say `per
+tenant` (it is always counted on the tenant's board).
+
+**Example.**
+
+```leash
+tenant Shop { name: Text  refund_limit_cents: Int = 5000 }
+
+workflow main(cents: Int) -> Text {
+  if cents > tenant.refund_limit_cents { return "{tenant.name}: the owner decides" }
+  return "refunded"
+}
+
+test "acme" {
+  tenant shop1 = Shop { name: "Acme", refund_limit_cents: 100 }
+  run main(cents: 500) as owner
+  expect done
+}
+```
+
+[SPEC §8, tenants](https://github.com/nooticr/leash/blob/main/SPEC.md#one-program-many-client-businesses-tenants)
+
 ### on ready
 
 ```leash
@@ -6215,6 +6269,8 @@ no program, `leash run` uses the current directory.
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
+| `leash versions plan <program> [--runs DIR] [--json yes] [--check yes]` | before deploying: which waiting runs would move and why others would not; `--check yes` exits 1 if any would stay on an earlier version |
+| `leash versions migrate <program> [--runs DIR] [--dry-run yes] [--approve yes] [--run ID] [--as WHO]` | moves the waiting runs the compiler proves safe, as the policy's `migrate waiting runs` says; `--approve yes` is the owner approving |
 | `leash serve <program-or-workspace> [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]` | the HTTP server: runs, schedules, signals, exposed workflows; a workspace serves every member in one process, each at `/members/<name>/` with its own folder `<runs>/<name>/` |
 | `leash schedule <program>` | when each scheduled workflow begins next |
 | `leash team <program> [--runs DIR]` | the team's goal, figures, targets and runs |
