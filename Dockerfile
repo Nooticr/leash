@@ -4,7 +4,7 @@
 #   docker run --rm -v "$PWD/examples/hello:/app" leash run /app name=Ana
 #
 # A program gets an image of its own on top of this one: `leash docker
-# <program>` writes its Dockerfile and its compose.yaml (see README.md).
+# <program>` writes its Dockerfile and its compose.yaml (see the docs: https://nooticr.github.io/leash/docs/running.html).
 
 FROM rust:1-slim-bookworm AS build
 WORKDIR /src

@@ -178,6 +178,18 @@ it measured), and tries again, as in the test above. After two more refusals the
 owner is told. Nothing ends in silence. What the first run downloads and builds is
 described under [Install](install.md#what-a-model-needs).
 
+## Start your own
+
+```bash
+leash new note --agent anthropic   # or `--agent local`: a first agent, with a test that needs no key
+leash test note                    # passes at once: scripted answers, no model, no network
+```
+
+`--agent anthropic` writes one task, its checks, and a test that plays them with
+no model and no key; `leash run` then says what is missing for a real run (the
+variable that holds the key, and the `.env` file to put it in). `--agent local`
+needs no key: the engine fetches a small model the first time it runs.
+
 To use a hosted model instead, see [Agents and models](agents.md); to have a person
 approve the note before it is sent, see [People and approvals](people.md). Next:
 the [language guide](language/programs.md).
