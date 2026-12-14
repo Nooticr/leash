@@ -1564,10 +1564,11 @@ impl<'s> Parser<'s> {
             // when a task this agent performs is out of attempts.
             if key == "on" && self.is_kw("fail") {
                 self.bump();
-                if a.on_fail.is_some() {
-                    return Err(format!("line {line}: agent `{}` has two `on fail`", a.name));
-                }
-                a.on_fail = Some((self.actions_block()?, line));
+                let (kinds, acts) = self.fail_block()?;
+                let (mut list, at) = a.on_fail.take().unwrap_or((vec![], line));
+                crate::failure::merge(&mut list, kinds, acts)
+                    .map_err(|m| format!("line {line}: agent `{}` has {m}", a.name))?;
+                a.on_fail = Some((list, at));
                 continue;
             }
             self.expect_sym(":")?;
@@ -1873,6 +1874,46 @@ impl<'s> Parser<'s> {
         Ok(false)
     }
 
+    /// `fails 409 as ok`, `fails "quota exceeded" as quota`, in a tool's
+    /// contract: how one of its failures is classed. Whether one was there.
+    fn fails_clause(&mut self, t: &mut ApiTool) -> PResult<bool> {
+        if !(self.is_kw("fails") && matches!(self.peek_n(1), Tok::Int(_) | Tok::Str(_))) {
+            return Ok(false);
+        }
+        let line = self.line();
+        self.bump();
+        let (status, text) = match self.bump() {
+            Tok::Int(n) if (100..600).contains(&n) => (Some(n as u16), None),
+            Tok::Str(s) if !s.trim().is_empty() => (None, Some(s)),
+            _ => {
+                return Err(format!(
+                    "line {line}: `fails` takes an HTTP status (409) or the words the tool says (\"quota exceeded\")"
+                ))
+            }
+        };
+        self.expect_kw("as")?;
+        let word = self.ident()?;
+        let class = match word.as_str() {
+            "ok" => crate::failure::FailClass::Ok,
+            w => match crate::failure::FailKind::parse(w) {
+                Some(k) => crate::failure::FailClass::Kind(k),
+                None => {
+                    return Err(format!(
+                        "line {line}: `fails ... as {w}`: `{w}` is `ok` or one of the kinds of failure ({})",
+                        crate::failure::FailKind::names()
+                    ))
+                }
+            },
+        };
+        t.fails.push(crate::failure::FailRule {
+            status,
+            text,
+            class,
+            line,
+        });
+        Ok(true)
+    }
+
     /// `name { get "/path" describe: "..." input { a: Type } output: Type }`:
     /// what the program says of a tool. Only an api's tool has a request.
     fn tool_contract(&mut self, line: usize, api: bool) -> PResult<ApiTool> {
@@ -1901,6 +1942,7 @@ impl<'s> Parser<'s> {
                     self.bump();
                     t.once = true;
                 } else if self.contract_mark(&mut t)? {
+                } else if self.fails_clause(&mut t)? {
                 } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                     let g = self.guard()?;
                     t.guards.push(g);
@@ -1945,6 +1987,7 @@ impl<'s> Parser<'s> {
                 self.bump();
                 t.once = true;
             } else if self.contract_mark(&mut t)? {
+            } else if self.fails_clause(&mut t)? {
             } else if self.is_kw("require") && !matches!(self.peek_n(1), Tok::Sym(":")) {
                 let g = self.guard()?;
                 t.guards.push(g);
@@ -4188,7 +4231,28 @@ impl<'s> Parser<'s> {
                 let line = self.line();
                 self.bump();
                 if self.eat_kw("fail") {
-                    b.hooks.push(Hook::OnFail(self.actions_block()?, line));
+                    let (kinds, acts) = self.fail_block()?;
+                    // One list holds a workflow's whole `on fail`: the kinds
+                    // join the hook already there. A second plain block is a
+                    // hook of its own, as it always was.
+                    let last = b.hooks.iter_mut().rev().find_map(|h| match h {
+                        Hook::OnFail(l, _) => Some(l),
+                        _ => None,
+                    });
+                    match (last, kinds) {
+                        (Some(list), kinds)
+                            if kinds.is_some() || crate::failure::plain(list).is_empty() =>
+                        {
+                            crate::failure::merge(list, kinds, acts)
+                                .map_err(|m| format!("line {line}: this workflow has {m}"))?
+                        }
+                        (_, kinds) => {
+                            let mut list = vec![];
+                            crate::failure::merge(&mut list, kinds, acts)
+                                .map_err(|m| format!("line {line}: {m}"))?;
+                            b.hooks.push(Hook::OnFail(list, line));
+                        }
+                    }
                 } else if self.eat_kw("error") {
                     b.hooks.push(Hook::OnError(self.actions_block()?));
                 } else if self.eat_kw("cancel") {
@@ -4297,6 +4361,53 @@ impl<'s> Parser<'s> {
         Ok(s)
     }
 
+    /// A duration of a second or more: `2s`, `10m`, `1h`.
+    fn duration(&mut self, what: &str) -> PResult<String> {
+        let line = self.line();
+        match self.bump() {
+            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 1000) => Ok(d),
+            _ => Err(format!(
+                "line {line}: {what} takes a duration of a second or more: 2s, 10m, 1h"
+            )),
+        }
+    }
+
+    /// What follows `on fail`: nothing (the plain block), or the kinds it is
+    /// for, `auth` or `quota, transient`. Then the block.
+    fn fail_block(&mut self) -> PResult<(Option<(Vec<crate::failure::FailKind>, usize)>, Vec<Action>)> {
+        let line = self.line();
+        let mut kinds = vec![];
+        while matches!(self.peek(), Tok::Ident(_)) {
+            let name = self.ident()?;
+            match crate::failure::FailKind::parse(&name) {
+                Some(k) if !kinds.contains(&k) => kinds.push(k),
+                Some(_) => return Err(format!("line {line}: `on fail` names `{name}` twice")),
+                None => {
+                    let hint = crate::check::near(
+                        &name,
+                        crate::failure::FailKind::ALL.iter().map(|k| k.name()),
+                    );
+                    return Err(format!(
+                        "line {line}: `{name}` is not a kind of failure{hint} (the kinds: {})",
+                        crate::failure::FailKind::names()
+                    ));
+                }
+            }
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        let acts = self.actions_block()?;
+        Ok(((!kinds.is_empty()).then_some((kinds, line)), acts))
+    }
+
+    /// One `on fail` block of a task or an agent, joined to the others.
+    fn fail_into(&mut self, into: &mut Option<Vec<Action>>, who: &str, line: usize) -> PResult<()> {
+        let (kinds, acts) = self.fail_block()?;
+        let list = into.get_or_insert_with(Vec::new);
+        crate::failure::merge(list, kinds, acts).map_err(|m| format!("line {line}: {who} has {m}"))
+    }
+
     fn actions_block(&mut self) -> PResult<Vec<Action>> {
         self.expect_sym("{")?;
         let v = self.actions()?;
@@ -4324,7 +4435,26 @@ impl<'s> Parser<'s> {
                 };
                 v.push(Action::Notify(role, msg));
             } else if self.eat_kw("retry") {
-                v.push(Action::Retry(self.int()? as u32));
+                // `retry 3`, or `retry` alone for one; `retry 3 backoff 2s`
+                // waits 2s before the first retry, 4s before the second...
+                let n = if matches!(self.peek(), Tok::Int(_)) {
+                    self.int()? as u32
+                } else {
+                    1
+                };
+                v.push(Action::Retry(n));
+                if self.eat_kw("backoff") {
+                    v.push(Action::Backoff(self.duration("`backoff`")?));
+                }
+            } else if self.eat_kw("backoff") {
+                v.push(Action::Backoff(self.duration("`backoff`")?));
+            } else if self.eat_kw("wait") {
+                // `wait 1h`; alone, as long as the service said to wait.
+                if matches!(self.peek(), Tok::Dur(_)) {
+                    v.push(Action::Wait(Some(self.duration("`wait`")?)));
+                } else {
+                    v.push(Action::Wait(None));
+                }
             } else if self.eat_kw("escalate") {
                 self.expect_kw("to")?;
                 v.push(Action::Escalate(self.agent_ref()?));
@@ -4363,7 +4493,7 @@ impl<'s> Parser<'s> {
                 v.push(Action::Call(self.ident()?));
             } else {
                 return self.err(
-                    "expected `log`, `notify`, `call`, `retry`, `escalate to`, `ask` or `abort`",
+                    "expected `log`, `notify`, `call`, `retry`, `backoff`, `wait`, `escalate to`, `ask` or `abort`",
                 );
             }
         }
@@ -5005,6 +5135,11 @@ impl<'s> Parser<'s> {
         } else {
             None
         };
+        // `isolated as lost with kind`: and the kind of each failure.
+        let isolated_kind = isolated.is_some() && self.eat_kw("with") && {
+            self.expect_kw("kind")?;
+            true
+        };
         let mut steps = self.block(n)?;
         let apart: Vec<Step> = parts
             .into_iter()
@@ -5026,6 +5161,7 @@ impl<'s> Parser<'s> {
             iter,
             parallel,
             isolated,
+            isolated_kind,
             steps,
             line,
             seq,
@@ -5064,6 +5200,7 @@ impl<'s> Parser<'s> {
             iter: Expr::List((1..=count).map(|i| Expr::Lit(Value::from(i))).collect()),
             parallel: Some(count),
             isolated: None,
+            isolated_kind: false,
             steps: vec![
                 Step::Task(candidate),
                 Step::Yield(Expr::Var(out.clone()), line),
@@ -5272,7 +5409,10 @@ impl<'s> Parser<'s> {
                 t.ensures.push(self.ensure()?);
             } else if self.eat_kw("on") {
                 self.expect_kw("fail")?;
-                t.on_fail = Some(self.actions_block()?);
+                let who = format!("task `{}`", t.name);
+                let mut held = t.on_fail.take();
+                self.fail_into(&mut held, &who, line)?;
+                t.on_fail = held;
             } else {
                 let hint = match self.peek() {
                     Tok::Ident(k) => crate::check::near(

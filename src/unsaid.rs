@@ -299,7 +299,51 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: Option<&[Action]>) -
 }
 
 /// A failure policy in words.
-fn said(acts: &[Action]) -> String {
+fn said(all: &[Action]) -> String {
+    let acts = crate::failure::plain(all);
+    let mut text = if acts.is_empty() && !all.is_empty() {
+        "no plain `on fail`: 3 attempts in all, then the run fails".to_string()
+    } else {
+        said_plain(acts)
+    };
+    for (kinds, _, sect) in crate::failure::sections(all) {
+        let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
+        text.push_str(&format!("; a {} failure: {}", names.join(" or "), said_kind(sect)));
+    }
+    text
+}
+
+fn said_kind(sect: &[Action]) -> String {
+    let r = crate::failure::retries(sect);
+    let mut parts = vec![];
+    if r.count > 0 {
+        let mut t = format!("{} retr{}", r.count, if r.count == 1 { "y" } else { "ies" });
+        if let Some(b) = sect.iter().find_map(|a| match a {
+            Action::Backoff(d) => Some(d.clone()),
+            _ => None,
+        }) {
+            t.push_str(&format!(" with a backoff of {b}"));
+        }
+        if let Some(w) = sect.iter().find_map(|a| match a {
+            Action::Wait(d) => Some(d.clone().unwrap_or_else(|| "what the service said".into())),
+            _ => None,
+        }) {
+            t.push_str(&format!(", {w} before each"));
+        }
+        parts.push(t);
+    }
+    for a in sect {
+        match a {
+            Action::Notify(role, _) => parts.push(format!("`{role}` is told")),
+            Action::Ask(role, _, _) => parts.push(format!("`{role}` is asked what to do")),
+            Action::Abort => parts.push("the run fails".to_string()),
+            _ => {}
+        }
+    }
+    parts.join(", then ")
+}
+
+fn said_plain(acts: &[Action]) -> String {
     let attempts: u32 = 1 + acts
         .iter()
         .map(|a| if let Action::Retry(n) = a { *n } else { 0 })
@@ -316,6 +360,7 @@ fn said(acts: &[Action]) -> String {
             Action::Ask(role, _, _) => parts.push(format!("`{role}` is asked what to do")),
             Action::Abort => parts.push("the run fails".to_string()),
             Action::Call(name) => parts.push(format!("the host's `{name}` is called")),
+            Action::Kind(..) | Action::Wait(_) | Action::Backoff(_) => {}
         }
     }
     parts.join(", then ")

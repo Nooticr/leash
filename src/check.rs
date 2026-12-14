@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 44] = [
+pub const EVENT_KINDS: [&str; 46] = [
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -109,6 +109,8 @@ pub const EVENT_KINDS: [&str; 44] = [
     "tool.called",
     "tool.returned",
     "tool.denied",
+    "tool.broken",
+    "task.backoff",
     "gate.blocked",
     "output.rejected",
     "ensure.passed",
@@ -1779,7 +1781,11 @@ impl<'a> Checker<'a> {
             read.sort();
             read.dedup();
             for name in read {
-                if known.iter().any(|s| s.contains(&name)) {
+                // What a failure says of itself, for a program that has no
+                // name of its own by it (SPEC section 7, failure kinds).
+                if known.iter().any(|s| s.contains(&name))
+                    || crate::failure::NAMES.contains(&name.as_str())
+                {
                     continue;
                 }
                 let hint = near(&name, known.iter().flatten().map(String::as_str));
@@ -2428,7 +2434,93 @@ impl<'a> Checker<'a> {
         walk(self.f, from, from, &mut path).then_some(path)
     }
 
-    fn policy(&mut self, acts: &[Action], line: usize) {
+    /// The `on fail` of a level: its plain actions, then each section for a
+    /// kind of failure.
+    fn policy(&mut self, all: &[Action], line: usize) {
+        let acts = crate::failure::plain(all);
+        let sections = crate::failure::sections(all);
+        self.plain_policy(acts, line, !sections.is_empty());
+        for (kinds, at, sect) in sections {
+            self.kind_policy(kinds, sect, at);
+        }
+    }
+
+    /// `on fail transient { retry 3 backoff 2s }`: what plays for one kind.
+    /// Written in the order played: the retries and the waits before them,
+    /// then who is told, then one `ask` or `abort`. Nobody has to be told: a
+    /// failure it does not mend ends the task, and the run tells whoever began it.
+    fn kind_policy(&mut self, kinds: &[crate::failure::FailKind], acts: &[Action], line: usize) {
+        let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
+        let what = format!("`on fail {}`", names.join(", "));
+        if acts.is_empty() {
+            self.err(line, format!("{what} says nothing: write `retry`, `notify`, `ask` or `abort`"));
+        }
+        let mut stage = 0;
+        let (mut retries, mut backoffs, mut waits) = (0, 0, 0);
+        for a in acts {
+            let (this, name) = match a {
+                Action::Retry(_) => {
+                    retries += 1;
+                    (0, "retry")
+                }
+                Action::Backoff(_) => {
+                    backoffs += 1;
+                    (0, "backoff")
+                }
+                Action::Wait(_) => {
+                    waits += 1;
+                    (0, "wait")
+                }
+                Action::Notify(r, _) => {
+                    self.role(r, line);
+                    (1, "notify")
+                }
+                Action::Ask(r, _, choices) => {
+                    self.role(r, line);
+                    if choices.is_empty() {
+                        self.err(line, "an `ask` needs at least one choice".into());
+                    }
+                    (2, "ask")
+                }
+                Action::Abort => (2, "abort"),
+                Action::Escalate(_) => {
+                    self.err(line, format!("{what}: `escalate to` belongs in the plain `on fail`, which plays for every failure that has no section of its own"));
+                    continue;
+                }
+                Action::Log(_) | Action::Call(_) => {
+                    self.err(line, format!("{what}: `log` and `call` do not belong in `on fail`"));
+                    continue;
+                }
+                Action::Kind(..) => continue,
+            };
+            if this < stage || (this == 2 && stage == 2) {
+                self.err(
+                    line,
+                    format!("{what} is played in this order: `retry`, `backoff` and `wait`, then `notify`, then one `ask` or `abort`: `{name}` is out of place"),
+                );
+            }
+            stage = this.max(stage);
+        }
+        for (n, w) in [(retries, "retry"), (backoffs, "backoff"), (waits, "wait")] {
+            if n > 1 {
+                self.err(line, format!("{what} takes one `{w}`"));
+            }
+        }
+        if (backoffs > 0 || waits > 0) && retries == 0 {
+            self.err(
+                line,
+                format!("{what}: `wait` and `backoff` hold the work before a `retry`, and there is none"),
+            );
+        }
+        if kinds.contains(&crate::failure::FailKind::Output) && (backoffs > 0 || waits > 0) {
+            self.err(
+                line,
+                format!("{what}: the model's own result is not held back: no `wait`, no `backoff`"),
+            );
+        }
+    }
+
+    fn plain_policy(&mut self, acts: &[Action], line: usize, kinds_too: bool) {
         let mut heard = false;
         // The order written is the order played: retries, then who is told,
         // then the question or the stop. 0 = retry, 1 = notify, 2 = the end.
@@ -2452,6 +2544,14 @@ impl<'a> Checker<'a> {
                     );
                     continue;
                 }
+                Action::Wait(_) | Action::Backoff(_) => {
+                    self.err(
+                        line,
+                        "`wait` and `backoff` belong in an `on fail` for a kind of failure (`on fail transient { retry 3 backoff 2s }`)".into(),
+                    );
+                    continue;
+                }
+                Action::Kind(..) => continue,
             };
             if this < stage || (this == 3 && stage == 3) || (this == 0 && stage == 0 && heard) {
                 self.err(
@@ -2486,7 +2586,7 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
-        if !heard {
+        if !heard && !(kinds_too && acts.is_empty()) {
             self.err(
                 line,
                 "`on fail` must `notify` or `ask` someone: no failure is silent".into(),

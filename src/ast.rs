@@ -301,6 +301,15 @@ pub enum Action {
     Abort,
     /// Hands control to a Rust closure the host registered under this name.
     Call(String),
+    /// In an `on fail` list: from here to the next marker, the actions are for
+    /// these failure kinds alone (`on fail auth { ... }`). The plain actions
+    /// come before the first marker.
+    Kind(Vec<crate::failure::FailKind>, usize),
+    /// `wait 1h` in an `on fail <kind>`: held that long before each retry.
+    /// With no duration, as long as the service asked, or a minute.
+    Wait(Option<String>),
+    /// `retry 3 backoff 2s`: the first wait before a retry, doubled each time.
+    Backoff(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1088,6 +1097,9 @@ pub struct For {
     /// `isolated as name`: an item that fails is set aside instead of
     /// failing the loop; `name` is given the list of (position, reason).
     pub isolated: Option<String>,
+    /// `isolated as lost with kind`: each item set aside carries the kind of
+    /// its failure as a third value, (position, reason, kind).
+    pub isolated_kind: bool,
     pub steps: Vec<Step>,
     pub line: usize,
     pub seq: usize,
@@ -1524,6 +1536,9 @@ pub struct ApiTool {
     /// `require amount <= 500 else "a refund is at most 500"`: what the
     /// arguments of a call must satisfy, whoever makes it.
     pub guards: Vec<Guard>,
+    /// `fails 409 as ok`, `fails "quota exceeded" as quota`: how this tool's
+    /// failures are classed when the engine's own reading is not right.
+    pub fails: Vec<crate::failure::FailRule>,
     pub line: usize,
 }
 
