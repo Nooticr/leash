@@ -99,6 +99,42 @@ pub struct ToolResult {
     pub is_error: bool,
 }
 
+/// What a judge is shown beside the result, and asked besides yes or no.
+#[derive(Debug, Clone, Default)]
+pub struct JudgeKit {
+    /// Pictures: `ensure judge by vision "..." with [frame1, frame2]`.
+    pub media: Vec<Attachment>,
+    /// The judge is also asked whether it is sure of its verdict.
+    pub sure: bool,
+}
+
+/// What a judge said: yes or no, why when it is a no, and whether it was
+/// sure (None when it was not asked, or did not say: taken as sure).
+#[derive(Debug, Clone)]
+pub struct Said {
+    pub pass: bool,
+    pub why: String,
+    pub sure: Option<bool>,
+}
+
+/// A picture a judge is shown.
+#[derive(Debug, Clone)]
+pub enum Attachment {
+    /// A file, with the bytes read when the judge was asked.
+    File { name: String, mime: String, bytes: Vec<u8> },
+    /// A picture at an address, fetched by the provider.
+    Url(String),
+}
+
+impl Attachment {
+    pub fn name(&self) -> &str {
+        match self {
+            Attachment::File { name, .. } => name,
+            Attachment::Url(u) => u,
+        }
+    }
+}
+
 /// The conversation of one attempt, in a shape no provider owns.
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -153,6 +189,8 @@ pub struct TurnRequest<'c> {
     pub key: &'c str,
     /// Whether the run was told to stop while this turn is waited for.
     pub halt: &'c Halt,
+    /// Pictures that go with the first message (a judge shown media).
+    pub media: &'c [Attachment],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -268,6 +306,35 @@ pub trait Host: Send {
         output: &Value,
     ) -> Option<(bool, String)> {
         self.judge(agent, task, prompt, output).map(|b| (b, String::new()))
+    }
+    /// A judge's turn with what `judge_why` has not: pictures to look at, and
+    /// a verdict that says whether the judge is sure (`ensure judge by [a, b]
+    /// cascade`). A host that knows neither answers as `judge_why` does, with
+    /// no word on how sure; one that cannot show a picture answers None.
+    fn judge_kit(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        prompt: &str,
+        output: &Value,
+        kit: &JudgeKit,
+    ) -> Option<Said> {
+        if !kit.media.is_empty() {
+            return None;
+        }
+        self.judge_why(agent, task, prompt, output)
+            .map(|(pass, why)| Said { pass, why, sure: None })
+    }
+    /// `best of N by expert "...": the picker reads the candidates and says
+    /// which is best (counted from 1) and why, in a few words. None: no pick.
+    fn pick_one(
+        &mut self,
+        _agent: &AgentDecl,
+        _task: &str,
+        _prompt: &str,
+        _candidates: &[Value],
+    ) -> Option<(usize, String)> {
+        None
     }
     /// The tokens the judge just called took, as (input, output), when the
     /// host knows them.

@@ -3495,7 +3495,30 @@ impl<'a> Typer<'a> {
                 let t = self.expr(e, scopes, &mut vec![], line);
                 self.boolean(&t, line, &format!("`ensure {src}`"));
             }
-            Ensure::Judge(parts, ..) => self.parts(parts, scopes, line),
+            Ensure::Judge(parts, _, by, _) => {
+                self.parts(parts, scopes, line);
+                // What a judge is shown: pictures, and texts that stand for
+                // what is not one (a transcript).
+                if let Some((e, src)) = by.as_ref().and_then(|b| b.with.as_ref()) {
+                    let Some(t) = self.expr(e, scopes, &mut vec![], line) else {
+                        return;
+                    };
+                    let fits = |t: &Type| matches!(plain(t), Type::Image | Type::Url | Type::Text);
+                    let ok = match plain(&t) {
+                        Type::List(i) => fits(i),
+                        other => fits(other),
+                    };
+                    if !ok && !t.is_hole() {
+                        self.err(
+                            line,
+                            format!(
+                                "`with {src}` is {}: a judge is shown pictures (`Image`, `Url`) and texts, one or a list of them",
+                                article(&t)
+                            ),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -3828,6 +3851,9 @@ impl<'a> Typer<'a> {
                     scopes.pop();
                     if let Some(sys) = &t.system {
                         self.parts(sys, scopes, t.line);
+                    }
+                    if let Some(b) = &t.best {
+                        self.parts(&b.prompt, scopes, b.line);
                     }
                     if let Some(acts) = &t.on_fail {
                         self.actions(acts, scopes, t.line);

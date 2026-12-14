@@ -2863,18 +2863,44 @@ impl<'s> Parser<'s> {
             } else if self.eat_kw("judge") {
                 let n = self.ident()?;
                 let by = if self.eat_kw("by") { Some(self.ident()?) } else { None };
+                if self.eat_kw("picks") {
+                    let nth = match self.bump() {
+                        Tok::Int(k) if k >= 1 => k as usize,
+                        _ => return self.err("`picks` is followed by the number of the candidate, from 1"),
+                    };
+                    let why = if matches!(self.peek(), Tok::Str(_)) {
+                        Some(plain(&self.raw_string()?))
+                    } else {
+                        None
+                    };
+                    t.steps.push(TestStep::Pick(n, by, nth, why));
+                    continue;
+                }
                 self.expect_kw("returns")?;
                 let v = match self.ident()?.as_str() {
                     "true" => true,
                     "false" => false,
                     _ => return self.err("a judge returns `true` or `false`"),
                 };
+                // `returns true unsure`: it says yes, and is not sure.
+                let unsure = self.eat_kw("unsure");
                 let why = if matches!(self.peek(), Tok::Str(_)) {
                     Some(plain(&self.raw_string()?))
                 } else {
                     None
                 };
-                t.steps.push(TestStep::Judge(n, by, v, why));
+                t.steps.push(TestStep::Judge(n, by, v, why, !unsure));
+            } else if self.eat_kw("trusted") {
+                let n = self.ident()?;
+                let since = if self.eat_kw("since") {
+                    match self.bump() {
+                        Tok::Int(k) if k >= 0 => k,
+                        _ => return self.err("`since` is followed by how many runs have gone by without a judge"),
+                    }
+                } else {
+                    0
+                };
+                t.steps.push(TestStep::Trusted(n, since));
             } else if self.eat_kw("task") {
                 let n = self.ident()?;
                 let when = if self.eat_kw("when") {
@@ -3050,7 +3076,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `answer`, `later`, `signal`, `cancel as`, `rule` and `expect`",
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `signal`, `cancel as`, `rule` and `expect`",
                 );
             }
         }
@@ -6123,6 +6149,10 @@ impl<'s> Parser<'s> {
             t.num = next_num(n);
             match std::mem::take(&mut self.explore) {
                 (None, None) => Ok(Step::Task(t)),
+                (Some(_), _) | (_, Some(_)) if t.best.is_some() => Err(format!(
+                    "line {line}: task `{}` has `best of` and `explore`: they both make several candidates; keep one",
+                    t.name
+                )),
                 // Each candidate would have to call the tool: a tool that
                 // writes would write once a candidate.
                 (Some(_), Some(_)) if !t.requires.is_empty() => Err(format!(
@@ -7242,6 +7272,7 @@ impl<'s> Parser<'s> {
                 format!("{choice} >= 1 && {choice} <= {count}"),
                 None,
             )],
+            best: None,
             on_fail: t.on_fail.clone(),
             house: true,
             kept: Default::default(),
@@ -7336,6 +7367,7 @@ impl<'s> Parser<'s> {
             allow_empty: false,
             unchecked_ok: false,
             ensures: vec![],
+            best: None,
             on_fail: None,
             house: false,
             kept: Default::default(),
@@ -7414,6 +7446,33 @@ impl<'s> Parser<'s> {
                 self.explore.1 = Some(self.label()?);
             } else if self.setting("autonomy")? {
                 t.autonomy = Some(self.autonomy()?);
+            } else if self.is_kw("best") && self.is_kw_at(1, "of") {
+                if t.best.is_some() {
+                    return self.err("a task says `best of` once");
+                }
+                self.bump();
+                self.bump();
+                let count = match self.bump() {
+                    Tok::Int(n) if (2..=8).contains(&n) => n as u32,
+                    _ => return self.err("`best of` is followed by 2 to 8: how many candidates the task makes"),
+                };
+                if !self.is_kw("by") {
+                    return self.err("`best of 3` says who picks: `best of 3 by expert \"what makes one better\"`");
+                }
+                self.bump();
+                let by = self.agent_ref()?;
+                let pline = self.line();
+                if !matches!(self.peek(), Tok::Str(_)) {
+                    return self.err("`best of 3 by expert` is followed by what makes one candidate better, in quotes");
+                }
+                let raw = self.raw_string()?;
+                t.best = Some(BestOf {
+                    count,
+                    by,
+                    prompt: self.parts(&raw, pline)?,
+                    text: plain(&raw),
+                    line: l,
+                });
             } else if self.is_kw("ensure") {
                 t.ensures.push(self.ensure()?);
             } else if self.eat_kw("on") {
@@ -7442,6 +7501,7 @@ impl<'s> Parser<'s> {
                             "example",
                             "empty",
                             "unchecked",
+                            "best",
                             "ensure",
                             "on",
                         ]
@@ -7450,7 +7510,7 @@ impl<'s> Parser<'s> {
                     _ => String::new(),
                 };
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `remembers`, `knows`, `learns`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `best of`, `ensure` and `on fail`{}",
                     hint
                 ));
             }
@@ -7517,6 +7577,44 @@ impl<'s> Parser<'s> {
         Ok(a)
     }
 
+    /// `10%`, `every 10`, then `after N` (judged runs in a row that passed
+    /// before the step is trusted) and `back N` (runs judged in full after
+    /// a no).
+    fn sample(&mut self) -> PResult<Sample> {
+        let share = if self.eat_kw("every") {
+            match self.bump() {
+                Tok::Int(n) if n >= 2 => SampleShare::Every(n as u32),
+                _ => return self.err("`sample every` is followed by a whole number from 2: one run in so many is judged"),
+            }
+        } else {
+            let pct = match self.bump() {
+                Tok::Int(n) if (1..=99).contains(&n) => n as u32,
+                _ => return self.err("`sample` is followed by a share from 1% to 99% (`sample 10%`), or `every 10`"),
+            };
+            if !self.eat_sym("%") {
+                return self.err("a share is written with `%`: `sample 10%`");
+            }
+            SampleShare::Percent(pct)
+        };
+        let (mut after, mut window) = (SAMPLE_AFTER, SAMPLE_WINDOW);
+        loop {
+            if self.eat_kw("after") {
+                after = match self.bump() {
+                    Tok::Int(n) if n >= 1 => n as u32,
+                    _ => return self.err("`after` is followed by a whole number from 1: judged runs in a row that must pass before the step is trusted"),
+                };
+            } else if self.eat_kw("back") {
+                window = match self.bump() {
+                    Tok::Int(n) if n >= 1 => n as u32,
+                    _ => return self.err("`back` is followed by a whole number from 1: how many runs are judged in full after a no"),
+                };
+            } else {
+                break;
+            }
+        }
+        Ok(Sample { share, after, window })
+    }
+
     fn ensure(&mut self) -> PResult<Ensure> {
         let line = self.line();
         self.expect_kw("ensure")?;
@@ -7546,7 +7644,8 @@ impl<'s> Parser<'s> {
                 } else {
                     None
                 };
-                Some(JudgeBy { agents, quorum, listed, rubric: None, line: jline })
+                let cascade = self.eat_kw("cascade");
+                Some(JudgeBy { agents, quorum, listed, rubric: None, line: jline, cascade, with: None, sample: None })
             } else {
                 None
             };
@@ -7556,6 +7655,9 @@ impl<'s> Parser<'s> {
                 let rline = self.line();
                 self.bump();
                 let name = self.ident()?;
+                if judge.as_ref().is_some_and(|j| j.cascade) {
+                    return self.err("a `rubric` is judged by a quorum, not a `cascade`: `ensure judge by [a, b] quorum 2 rubric NAME`");
+                }
                 match &mut judge {
                     Some(j) => j.rubric = Some(name),
                     None => {
@@ -7565,6 +7667,9 @@ impl<'s> Parser<'s> {
                             listed: false,
                             rubric: Some(name),
                             line: rline,
+                            cascade: false,
+                            with: None,
+                            sample: None,
                         })
                     }
                 }
@@ -7581,6 +7686,29 @@ impl<'s> Parser<'s> {
                 return self.err("`ensure judge` is followed by what the judge is asked, in quotes (`ensure judge by expert \"the reply is polite\"`), or by `rubric` and the name of a rubric");
             }
             let s = self.raw_string()?;
+            let mut judge = judge;
+            // `with [frame1, frame2]` and `sample 10%`, in this order,
+            // after what the judge is asked.
+            if self.is_kw("with") {
+                if judge.is_none() {
+                    return self.err("`with` shows media to a judge that is named: `ensure judge by expert \"...\" with [frame]`");
+                }
+                self.bump();
+                let shown = self.expr_src()?;
+                if let Some(j) = judge.as_mut() {
+                    j.with = Some(shown);
+                }
+            }
+            if self.is_kw("sample") {
+                if judge.is_none() {
+                    return self.err("`sample` is for a judge that is named: `ensure judge by expert \"...\" sample 10%`");
+                }
+                self.bump();
+                let sample = self.sample()?;
+                if let Some(j) = judge.as_mut() {
+                    j.sample = Some(sample);
+                }
+            }
             // What the agent that wrote the result is told besides the
             // judge's own reason.
             let says = if self.is_kw("else") && matches!(self.peek_n(1), Tok::Str(_)) {

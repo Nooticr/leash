@@ -8,7 +8,7 @@ mod scope;
 use crate::ast::*;
 use crate::expr::{self, conform, Env};
 use crate::failure::{self, FailKind, Failure};
-use crate::host::{Call, Host, Msg, ToolResult, ToolSpec, TurnRequest};
+use crate::host::{Call, Host, Msg, Said, ToolResult, ToolSpec, TurnRequest};
 use crate::journal::{key_of, Journal, Shared};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -198,6 +198,34 @@ enum Fault {
     Kinded(Failure, i64),
 }
 
+/// Which of a task's checks are asked now. A task with `best of` asks the
+/// checks it computes of each candidate, and the judges of the one picked.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Asked {
+    #[default]
+    All,
+    /// Not the judges.
+    Computed,
+    /// Only the judges.
+    Judges,
+}
+
+/// The state of a task that makes candidates, and of the checks of a step
+/// that is judged only now and then.
+#[derive(Debug, Clone, Default)]
+struct Picking {
+    /// The candidate being made (counted from 1), 0 when there is none.
+    cand: u32,
+    asked: Asked,
+    /// What names a step's record of judged runs (`sampling::id`): the task
+    /// being validated, and its fingerprint.
+    step: (String, u32),
+    /// The path of the task being validated, for what is written on the journal.
+    path: String,
+    /// The last check asked was a judge this run was not picked to meet.
+    skipped: bool,
+}
+
 /// Why a rule of the policy held a call back.
 enum Held {
     /// `never`: refused as a shut gate refuses.
@@ -283,6 +311,19 @@ impl Host for Guard<'_> {
     }
     fn judge_why(&mut self, a: &AgentDecl, t: &str, p: &str, o: &Value) -> Option<(bool, String)> {
         self.inner.judge_why(a, t, p, o)
+    }
+    fn judge_kit(
+        &mut self,
+        a: &AgentDecl,
+        t: &str,
+        p: &str,
+        o: &Value,
+        kit: &crate::host::JudgeKit,
+    ) -> Option<crate::host::Said> {
+        self.inner.judge_kit(a, t, p, o, kit)
+    }
+    fn pick_one(&mut self, a: &AgentDecl, t: &str, p: &str, c: &[Value]) -> Option<(usize, String)> {
+        self.inner.pick_one(a, t, p, c)
     }
     fn handler(&mut self, c: &Call) -> Result<(), String> {
         self.inner.handler(c)
@@ -748,6 +789,9 @@ pub struct Runtime<'a, 'h> {
     judge_at: (String, u32),
     /// The vote of the last `ensure judge by`, for the event that records it.
     last_vote: Option<Value>,
+    /// What a task with `best of`, a `sample` or media for its judges is in
+    /// the middle of (see `Picking`).
+    picking: Picking,
     /// What the tasks inside a `repeat` are told about it, innermost last.
     rounds: Vec<String>,
     /// For each enclosing `repeat`, the results that measure its round's
@@ -827,6 +871,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_turns: vec![],
             judge_at: (String::new(), 0),
             last_vote: None,
+            picking: Picking::default(),
             till: Arc::new(Mutex::new(())),
             flying: Arc::new(AtomicI64::new(0)),
             default_turns: !file
@@ -1040,6 +1085,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
             judge_turns: vec![],
             judge_at: (String::new(), 0),
             last_vote: None,
+            picking: Picking::default(),
             skew_ms: self.skew_ms,
             frozen: self.frozen,
             no_sleep: self.no_sleep,
@@ -3798,7 +3844,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.rubric_verdict(by, agent, task, output)
             }
             Ensure::Judge(parts, _, by, _) => {
-                let prompt = match self.text_of(parts, "what this `judge` is asked") {
+                let mut prompt = match self.text_of(parts, "what this `judge` is asked") {
                     Ok(p) => p,
                     Err(why) => return (false, why),
                 };
@@ -3819,58 +3865,152 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 if judges.is_empty() {
                     return (false, "no judge answered".into());
                 }
-                let need = by.as_ref().map(|b| b.needed()).unwrap_or(1).clamp(1, judges.len());
+                // A step judged only now and then: this run may not be one
+                // of those judged.
+                let sampled = match by.as_ref().and_then(|b| b.sample.as_ref()) {
+                    Some(s) => match self.sample_gate(en, s) {
+                        Some(state) => Some((s.clone(), state)),
+                        None => {
+                            self.picking.skipped = true;
+                            return (true, String::new());
+                        }
+                    },
+                    None => None,
+                };
+                // What the judges are shown besides the result: pictures,
+                // and the words that stand for what is not (a transcript).
+                let mut kit = crate::host::JudgeKit::default();
+                if let Some((e, src)) = by.as_ref().and_then(|b| b.with.as_ref()) {
+                    match self.shown_to_judges(e, src) {
+                        Ok((media, words)) => {
+                            kit.media = media;
+                            for w in words {
+                                prompt.push_str(&format!(
+                                    "\n\nShown with the result:\n{}",
+                                    expr::one_line(&Value::String(w).to_string())
+                                ));
+                            }
+                        }
+                        Err(why) => return (false, why),
+                    }
+                }
+                let cascade = by.as_ref().is_some_and(|b| b.cascade);
+                let need = if cascade {
+                    1
+                } else {
+                    by.as_ref().map(|b| b.needed()).unwrap_or(1).clamp(1, judges.len())
+                };
                 let (mut yes, mut no) = (0usize, 0usize);
                 let mut votes: Vec<Value> = vec![];
                 let mut reasons: Vec<String> = vec![];
+                // A cascade: the verdict of the judge asked last, and the
+                // words it gave.
+                let mut last: Option<(bool, String)> = None;
+                let mut decided_by: Option<String> = None;
                 for (i, j) in judges.iter().enumerate() {
-                    // Decided: enough have said yes, or too many no for the
-                    // quorum to be reached. The rest are not asked, nor paid.
-                    if yes >= need || judges.len() - no < need {
+                    if cascade {
+                        if decided_by.is_some() {
+                            break;
+                        }
+                    } else if yes >= need || judges.len() - no < need {
+                        // Decided: enough have said yes, or too many no for the
+                        // quorum to be reached. The rest are not asked, nor paid.
                         break;
                     }
-                    let (said, why) = match self.ask_judge(j, i, task, &prompt, output) {
+                    let next = i + 1 < judges.len();
+                    kit.sure = cascade && next;
+                    let (said, why, sure) = match self.ask_judge(j, i, task, &prompt, output, &kit) {
                         Ok(s) => s,
                         Err(why) => {
                             // Not paid for, not asked: counts as a no.
                             no += 1;
                             votes.push(json!({"judge": j.name, "verdict": null}));
-                            reasons.push(why);
+                            reasons.push(why.clone());
+                            last = Some((false, why));
                             continue;
                         }
                     };
                     match said {
                         Some(true) => {
                             yes += 1;
-                            votes.push(json!({"judge": j.name, "verdict": true}));
+                            let mut v = json!({"judge": j.name, "verdict": true});
+                            if sure == Some(false) {
+                                v["sure"] = json!(false);
+                            }
+                            // Unsure of a yes, and another judge to ask: it is asked.
+                            if cascade && sure == Some(false) && next {
+                                v["escalated"] = json!(true);
+                            } else if cascade {
+                                decided_by = Some(j.name.clone());
+                            }
+                            votes.push(v);
+                            last = Some((true, String::new()));
                         }
                         Some(false) => {
                             no += 1;
-                            votes.push(json!({"judge": j.name, "verdict": false, "why": why}));
+                            let mut v = json!({"judge": j.name, "verdict": false, "why": why});
+                            if sure == Some(false) {
+                                v["sure"] = json!(false);
+                            }
+                            if cascade && next {
+                                v["escalated"] = json!(true);
+                            } else if cascade {
+                                decided_by = Some(j.name.clone());
+                            }
+                            votes.push(v);
                             let who = if judges.len() > 1 { format!("{}: ", j.name) } else { String::new() };
                             let line = if why.is_empty() { String::new() } else { format!("{who}{why}") };
+                            if cascade {
+                                // The last asked decides, and says why.
+                                reasons.clear();
+                            }
                             if !line.is_empty() && !reasons.contains(&line) {
                                 reasons.push(line);
                             }
+                            last = Some((false, why));
                         }
                         None => {
                             no += 1;
-                            votes.push(json!({"judge": j.name, "verdict": null}));
-                            reasons.push(if judges.len() > 1 {
+                            let mut v = json!({"judge": j.name, "verdict": null});
+                            if cascade && next {
+                                v["escalated"] = json!(true);
+                            } else if cascade {
+                                decided_by = Some(j.name.clone());
+                            }
+                            votes.push(v);
+                            let line = if judges.len() > 1 {
                                 format!("{} gave no answer", j.name)
                             } else {
                                 "no judge answered".into()
-                            });
+                            };
+                            if cascade {
+                                reasons.clear();
+                            }
+                            reasons.push(line.clone());
+                            last = Some((false, line));
                         }
                     }
                 }
-                let ok = yes >= need;
+                let ok = if cascade {
+                    last.as_ref().is_some_and(|(v, _)| *v)
+                } else {
+                    yes >= need
+                };
                 if by.is_some() {
-                    self.last_vote = Some(json!({
+                    let mut vote = json!({
                         "quorum": need, "judges": judges.len(), "yes": yes, "no": no,
                         "passed": ok, "votes": votes,
                         "skipped": judges.iter().skip(votes.len()).map(|j| j.name.clone()).collect::<Vec<_>>(),
-                    }));
+                    });
+                    if cascade {
+                        vote["cascade"] = json!(true);
+                        vote["decided_by"] = json!(decided_by.or_else(|| judges.last().map(|j| j.name.clone())));
+                        vote.as_object_mut().map(|m| m.remove("quorum"));
+                    }
+                    self.last_vote = Some(vote);
+                }
+                if let Some((s, state)) = sampled {
+                    self.sample_verdict(&s, &state, ok);
                 }
                 if ok {
                     (true, String::new())
@@ -3884,6 +4024,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
     /// One judge's turn: asked of its model (or read back from the journal
     /// when this very question was put at this very step), paid for in its own
     /// name, masked and held back as that agent's policy says. Err: not asked.
+    /// What comes back: its verdict, its reason, and whether it was sure
+    /// (None: not asked, or not said).
     fn ask_judge(
         &mut self,
         j: &AgentDecl,
@@ -3891,9 +4033,22 @@ impl<'a, 'h> Runtime<'a, 'h> {
         task: &str,
         prompt: &str,
         output: &Value,
-    ) -> Result<(Option<bool>, String), String> {
+        kit: &crate::host::JudgeKit,
+    ) -> Result<(Option<bool>, String, Option<bool>), String> {
         let key = {
-            let n = format!("{}\u{0}{prompt}\u{0}{output}", j.name);
+            let mut n = format!("{}\u{0}{prompt}\u{0}{output}", j.name);
+            // Asked with pictures, or for how sure it is, it is asked
+            // another question: not one an earlier answer stands for.
+            for m in &kit.media {
+                if let crate::host::Attachment::File { bytes, .. } = m {
+                    n.push_str(&format!("\u{0}media:{:08x}", crate::journal::key_of(&[&String::from_utf8_lossy(bytes)])));
+                } else {
+                    n.push_str(&format!("\u{0}media:{}", m.name()));
+                }
+            }
+            if kit.sure {
+                n.push_str("\u{0}sure");
+            }
             format!("{:08x}", crate::journal::key_of(&[&n]))
         };
         let (at, attempt) = self.judge_at.clone();
@@ -3915,14 +4070,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
             if let Some(d) = back {
                 let again = json!({
                     "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": 0,
-                    "verdict": d["verdict"], "why": d["why"], "replayed": true,
+                    "verdict": d["verdict"], "why": d["why"], "sure": d["sure"], "replayed": true,
                     "input_tokens": 0, "output_tokens": 0, "money": money(j, 0, 0),
                 });
                 self.judge_turns.push(again);
-                return Ok((d["verdict"].as_bool(), d["why"].as_str().unwrap_or("").to_string()));
+                return Ok((
+                    d["verdict"].as_bool(),
+                    d["why"].as_str().unwrap_or("").to_string(),
+                    d["sure"].as_bool(),
+                ));
             }
         }
         let _ = attempt;
+        // A picture is not text: what the policy masks or denies cannot be
+        // taken out of one, so a judge under such a policy is not shown any.
+        if !kit.media.is_empty() {
+            if let Some(why) = crate::media::cannot_see(self.file, j) {
+                return Err(format!("judge `{}` cannot be shown media: {why}", j.name));
+            }
+        }
         if let Some(why) = self.over_limit() {
             return Err(why);
         }
@@ -3944,7 +4110,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let held_back = if counts.is_empty() { None } else { Some(counts) };
         let began = Instant::now();
         let said = match &held_back {
-            None => self.host.judge_why(j, task, &prompt, &output),
+            None if kit.media.is_empty() && !kit.sure => {
+                self.host.judge_why(j, task, &prompt, &output).map(|(pass, why)| Said { pass, why, sure: None })
+            }
+            None => self.host.judge_kit(j, task, &prompt, &output, kit),
             Some(_) => None,
         };
         let ms = began.elapsed().as_millis() as i64;
@@ -3952,19 +4121,100 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let (input, output_tokens) = self.host.judge_tokens();
         // What a quarantined judge says in words is not carried to anyone:
         // its yes or no is all that leaves it.
-        let (verdict, why) = match said {
-            Some((b, w)) => (Some(b), if j.quarantined { String::new() } else { reason_line(&w) }),
-            None => (None, String::new()),
+        let (verdict, why, sure) = match said {
+            Some(s) => (Some(s.pass), if j.quarantined { String::new() } else { reason_line(&s.why) }, s.sure),
+            None => (None, String::new(), None),
         };
-        self.judge_turns.push(json!({
+        let mut turn = json!({
             "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": ms,
             "verdict": verdict, "why": why,
             "held_back": held_back.as_ref().map(|c| c.keys().map(|k| k.word()).collect::<Vec<_>>()),
             "input_tokens": input, "output_tokens": output_tokens,
             "money": money(j, input, output_tokens),
-        }));
+        });
+        if kit.sure {
+            turn["sure"] = json!(sure);
+        }
+        if !kit.media.is_empty() {
+            turn["media"] = json!(kit.media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>());
+        }
+        self.judge_turns.push(turn);
         let _ = i;
-        Ok((verdict, why))
+        Ok((verdict, why, sure))
+    }
+
+    /// What `with [...]` shows the judges now: the values it names, as
+    /// pictures to look at and words to read.
+    fn shown_to_judges(
+        &mut self,
+        e: &Expr,
+        src: &str,
+    ) -> Result<(Vec<crate::host::Attachment>, Vec<String>), String> {
+        let v = self.eval(e).map_err(|m| format!("judge: `with {src}`: {m}"))?;
+        let items: Vec<Value> = match v {
+            Value::Array(items) => items,
+            Value::Null => vec![],
+            one => vec![one],
+        };
+        crate::media::shown(&items, self.file.root.as_deref(), self.host.live())
+            .map_err(|m| format!("judge: {m}"))
+    }
+
+    /// Whether this run is judged by a step that is judged only now and
+    /// then. Decided once for the step and the attempt, from what the board
+    /// holds of the step's record, and written on the journal before it is
+    /// acted on: asked again after a crash, the journal answers. Some: judge
+    /// it, with what is needed to note the verdict. None: not this one.
+    fn sample_gate(&mut self, en: &Ensure, s: &Sample) -> Option<(String, String)> {
+        let (a, n) = self.judge_at.clone();
+        let board = self.board.clone();
+        let (task, def) = self.picking.step.clone();
+        if a.is_empty() {
+            return Some((String::new(), String::new()));
+        }
+        let src = en.src();
+        let nk = crate::journal::key_of(&[&src, &n.to_string()]);
+        let id = crate::sampling::id(&task, def, &src);
+        let key = format!("{}:{a}:{n}:{:08x}", self.run_id, crate::journal::key_of(&[&src]));
+        // Decided already for this attempt: not decided again.
+        if let Some(ev) = self.journal.recorded(&a, "judge.sampled", nk) {
+            return (ev["data"]["decision"] == "judged").then_some((id, key));
+        }
+        // Passed over in an earlier attempt of this run: it stays so.
+        let before = self.journal.with(|j| {
+            j.events
+                .iter()
+                .rev()
+                .find(|e| {
+                    e["addr"] == a.as_str() && e["kind"] == "judge.sampled" && e["data"]["ensure"] == src.as_str()
+                })
+                .map(|e| e["data"]["decision"].clone())
+        });
+        let rec = board.as_ref().map(|b| crate::sampling::read(&**b, &id)).unwrap_or_default();
+        let (judged, why) = match (&before, &board) {
+            (_, None) => (true, "nothing keeps a record of judged runs here".to_string()),
+            (Some(d), _) if d == "skipped" => (false, "not judged for this run in an earlier attempt".to_string()),
+            _ => crate::sampling::decide(s, &rec, &self.run_id, &format!("{a}:{src}")),
+        };
+        let p = self.picking.path.clone();
+        self.emit(&a, &p, "judge.sampled", nk, crate::sampling::event(&src, s, &rec, judged, &why));
+        if let (Some(b), true) = (&board, before.as_ref().is_none_or(|d| d != "skipped")) {
+            crate::sampling::decided(&**b, &format!("{key}#decided"), &id, &rec, judged, n <= 1);
+        }
+        judged.then_some((id, key))
+    }
+
+    /// The verdict of a judged run is added to the step's record: a yes
+    /// to its streak, a no (or none) ends it and puts the runs that follow
+    /// back under a judge.
+    fn sample_verdict(&mut self, s: &Sample, state: &(String, String), ok: bool) {
+        let (id, key) = state;
+        if id.is_empty() {
+            return;
+        }
+        if let Some(b) = &self.board {
+            crate::sampling::judged(&**b, &format!("{key}#verdict"), id, s, ok);
+        }
     }
 
     // ---- tasks ----
@@ -4386,7 +4636,11 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }
             let attempt = failed + self.journal.interrupted(&a) + 1;
             let given = json!(up.values);
-            let done = self.attempt(t, agent, &given, &a, &p, attempt);
+            let done = if t.best.is_some() {
+                self.attempt_best(t, agent, &given, &a, &p, attempt)
+            } else {
+                self.attempt(t, agent, &given, &a, &p, attempt)
+            };
             // What was asked for this attempt is its own: a later check
             // (the workflow's, a person's answer) asks again.
             self.early.clear();
@@ -4498,6 +4752,223 @@ impl<'a, 'h> Runtime<'a, 'h> {
         Ok(())
     }
 
+    /// An attempt of a task with `best of N by expert "..."`: the agent makes
+    /// N candidates, one after the other and each as a whole attempt (its
+    /// tools, its turns); each is held to the task's computed checks, and
+    /// those that fail are dropped. Of those left, another agent picks the
+    /// best and says why; the one picked is held to the task's judges. With
+    /// none left, the attempt fails and the task's `on fail` plays as for any
+    /// refusal: the next attempt makes N more.
+    #[allow(clippy::too_many_arguments)]
+    fn attempt_best(
+        &mut self,
+        t: &'a Task,
+        agent: &AgentDecl,
+        given: &Value,
+        a: &str,
+        p: &str,
+        attempt: u32,
+    ) -> Result<(Value, i64), Fault> {
+        let b = t.best.as_ref().expect("a task with `best of`");
+        let mut turns = 0i64;
+        let mut kept: Vec<(u32, Value)> = vec![];
+        let mut dropped: Vec<(u32, String)> = vec![];
+        let mut out = Ok(());
+        for k in 1..=b.count {
+            self.picking.cand = k;
+            self.picking.asked = Asked::Computed;
+            match self.attempt(t, agent, given, a, p, attempt) {
+                Ok((v, n)) => {
+                    turns += n;
+                    kept.push((k, v));
+                }
+                Err(Fault::Attempt(m, n)) => {
+                    turns += n;
+                    dropped.push((k, m));
+                }
+                Err(Fault::Kinded(f, n)) if f.kind == FailKind::Output => {
+                    turns += n;
+                    dropped.push((k, f.reason));
+                }
+                Err(other) => {
+                    out = Err(other);
+                    break;
+                }
+            }
+            if let Some((_, why)) = dropped.last().filter(|(c, _)| *c == k) {
+                let why = why.clone();
+                self.emit(a, p, "candidate.dropped", attempt, json!({"candidate": k, "reason": why}));
+            }
+        }
+        self.picking.cand = 0;
+        self.picking.asked = Asked::All;
+        out?;
+        if kept.is_empty() {
+            let why: Vec<String> = dropped
+                .iter()
+                .map(|(k, m)| format!("candidate {k}: {}", expr::one_line(m)))
+                .collect();
+            return Err(Fault::Kinded(
+                Failure::of_output(&format!(
+                    "none of the {} candidates passed the task's checks ({})",
+                    b.count,
+                    why.join("; ")
+                )),
+                turns,
+            ));
+        }
+        // One left needs no judge: nothing is picked from one.
+        let (choice, why) = if kept.len() == 1 {
+            (0usize, "the only candidate that passed the checks".to_string())
+        } else {
+            match self.pick(t, b, &kept, a, p, attempt) {
+                Ok(c) => c,
+                Err(why) => {
+                    return Err(Fault::Kinded(
+                        Failure::of_output(&format!("`best of {}`: {why}", b.count)),
+                        turns,
+                    ))
+                }
+            }
+        };
+        let (number, winner) = kept[choice].clone();
+        self.emit(
+            a,
+            p,
+            "candidate.picked",
+            attempt,
+            json!({
+                "candidates": b.count, "passed": kept.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+                "dropped": dropped.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+                "choice": number, "why": why, "output": winner,
+                "picker": b.by.name,
+            }),
+        );
+        // What is left to ask of it: the task's judges.
+        self.picking.asked = Asked::Judges;
+        let held = self.validate(t, Some(agent), &winner, a, p, attempt);
+        self.picking.asked = Asked::All;
+        match held {
+            Ok(()) => Ok((winner, turns)),
+            Err(m) => Err(Fault::Kinded(Failure::of_output(&m), turns)),
+        }
+    }
+
+    /// The agent that picks reads the candidates that passed, and names the
+    /// best with its reason. Asked of its model, or read back from the
+    /// journal when this very question was put at this very step: a task
+    /// played again picks the same without calling anyone. Paid for in the
+    /// picker's name and under its policy (what it may not read is masked,
+    /// or the pick is not asked). Gives the index in `kept`, and the reason.
+    fn pick(
+        &mut self,
+        t: &'a Task,
+        b: &BestOf,
+        kept: &[(u32, Value)],
+        a: &str,
+        p: &str,
+        attempt: u32,
+    ) -> Result<(usize, String), String> {
+        let picker = self.bind_agent(&b.by).map_err(|why| format!("the picker: {why}"))?;
+        let j = picker.agent.clone();
+        let prompt = self
+            .text_of(&b.prompt, "what the picker is told makes one candidate better")?;
+        let values: Vec<Value> = kept.iter().map(|(_, v)| v.clone()).collect();
+        let key = {
+            let n = format!("{}\u{0}pick\u{0}{prompt}\u{0}{}", j.name, Value::Array(values.clone()));
+            format!("{:08x}", crate::journal::key_of(&[&n]))
+        };
+        let back = self.journal.with(|jr| {
+            jr.events
+                .iter()
+                .rev()
+                .find(|e| {
+                    e["addr"] == a
+                        && e["kind"] == "agent.turn"
+                        && e["data"]["pick"].is_u64()
+                        && e["data"]["key"] == key.as_str()
+                })
+                .map(|e| e["data"].clone())
+        });
+        if let Some(d) = back {
+            let idx = d["pick"].as_u64().unwrap_or(1) as usize - 1;
+            let again = json!({
+                "judge": true, "agent": j.name, "key": key, "text": prompt, "calls": [], "ms": 0,
+                "pick": d["pick"], "why": d["why"], "replayed": true,
+                "input_tokens": 0, "output_tokens": 0, "money": money(&j, 0, 0),
+            });
+            self.flush_pick(a, p, attempt, again)?;
+            return Ok((idx.min(kept.len() - 1), d["why"].as_str().unwrap_or("").to_string()));
+        }
+        if let Some(why) = self.over_limit() {
+            return Err(why);
+        }
+        self.reserve().map_err(|why| why.to_string())?;
+        // What the picker reads is masked and held back as for a judge.
+        let mut masker = crate::data_policy::Masker::new(crate::data_policy::masked(self.file, &j.name));
+        let prompt_m = masker.text(&prompt);
+        let shown: Vec<Value> = values.iter().map(|v| masker.value(v)).collect();
+        let deny = crate::data_policy::denied_to_model(self.file, &j);
+        let mut counts = crate::data_policy::count_in_text(&prompt_m, &deny);
+        for v in &shown {
+            for (k, n) in crate::data_policy::count_in_value(v, &deny) {
+                *counts.entry(k).or_insert(0) += n;
+            }
+        }
+        if !counts.is_empty() {
+            let kinds: Vec<&str> = counts.keys().map(|k| k.word()).collect();
+            return Err(format!(
+                "`{}` is not shown the candidates: its policy does not let it have {}",
+                j.name,
+                kinds.join(", ")
+            ));
+        }
+        let began = Instant::now();
+        let said = self.host.pick_one(&j, &t.name, &prompt_m, &shown);
+        let ms = began.elapsed().as_millis() as i64;
+        self.charge(0, ms);
+        let (input, output_tokens) = self.host.judge_tokens();
+        // What was said, whether or not it can be used, is paid for.
+        let usable = said
+            .as_ref()
+            .filter(|(n, _)| *n >= 1 && *n <= kept.len())
+            .cloned();
+        let why = usable
+            .as_ref()
+            .map(|(_, w)| if j.quarantined { String::new() } else { reason_line(w) })
+            .unwrap_or_default();
+        let mut turn = json!({
+            "judge": true, "agent": j.name, "key": key, "text": prompt_m, "calls": [], "ms": ms,
+            "why": why, "candidates": kept.iter().map(|(k, _)| *k).collect::<Vec<_>>(),
+            "input_tokens": input, "output_tokens": output_tokens,
+            "money": money(&j, input, output_tokens),
+        });
+        if let Some((n, _)) = &usable {
+            turn["pick"] = json!(n);
+        }
+        let paid = self.flush_pick(a, p, attempt, turn);
+        paid?;
+        match usable {
+            Some((n, _)) => Ok((n - 1, why)),
+            None => Err(match said {
+                Some((n, _)) => format!(
+                    "`{}` picked candidate {n}, and there are {} that passed",
+                    j.name,
+                    kept.len()
+                ),
+                None => format!("`{}` picked none", j.name),
+            }),
+        }
+    }
+
+    /// A pick's turn, counted against the budget and the agent's limits, and
+    /// written down.
+    fn flush_pick(&mut self, a: &str, p: &str, attempt: u32, turn: Value) -> Result<(), String> {
+        self.account(&format!("{a}:{attempt}:pick:{}", turn["key"].as_str().unwrap_or("")), &turn["money"])?;
+        self.emit(a, p, "agent.turn", attempt, turn);
+        Ok(())
+    }
+
     /// One attempt: the agent's whole loop, driven from here. The model is
     /// asked for one turn at a time; each tool it wants is checked against
     /// the task's list and the gates, then called by the runtime, never by
@@ -4574,13 +5045,25 @@ impl<'a, 'h> Runtime<'a, 'h> {
         if agent.quarantined {
             task_tools.retain(|n| n == "submit");
         }
-        self.emit(
-            a,
-            p,
-            "task.started",
-            attempt,
-            json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools}),
-        );
+        // A task that makes candidates begins once, with its first.
+        if self.picking.cand <= 1 {
+            self.emit(
+                a,
+                p,
+                "task.started",
+                attempt,
+                json!({"attempt": attempt, "agent": agent.name, "model": agent.model, "system": system, "goal": as_written, "tools": task_tools}),
+            );
+        }
+        if let (Some(b), true) = (&t.best, self.picking.cand > 0) {
+            self.emit(
+                a,
+                p,
+                "task.candidate",
+                attempt,
+                json!({"candidate": self.picking.cand, "of": b.count, "agent": agent.name, "model": agent.model}),
+            );
+        }
 
         // The agent is handed what its task speaks of, not the whole room:
         // the names in its goal, its own system text and its checks, plus
@@ -5037,6 +5520,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 .unwrap_or("");
             prompt = prompt.replace(CHECKS_HERE, list);
         }
+        if let (Some(b), true) = (&t.best, self.picking.cand > 0) {
+            // In brackets and addressed to the agent, as `explore` does it.
+            prompt.push_str(&format!(
+                "\n\n(A note to you, not part of the answer: {} candidates are written for this task, apart from each other, and the best is kept; this is number {}. Make it as good as you can, in a way of your own rather than the most obvious.)",
+                b.count, self.picking.cand
+            ));
+        }
         let mut messages = vec![Msg::User(prompt)];
         // What the policy does to what a model is sent, and what the engine
         // holds each call to: both are looked at as the turn is made.
@@ -5238,7 +5728,13 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let max_turns = agent.max_turns.unwrap_or(by_default).max(1) as u32;
         // The same when a dead process plays the attempt again, another
         // once the attempt has failed.
-        let turn_key = format!("{}:{a}:{}", self.run_id, self.journal.failed(a));
+        // Each candidate of a `best of` is a run of its own: its turns are
+        // not those another candidate asked the same way.
+        let ctag = match self.picking.cand {
+            0 => String::new(),
+            c => format!("c{c}"),
+        };
+        let turn_key = format!("{}:{a}:{}{ctag}", self.run_id, self.journal.failed(a));
         let mut turns = 0i64;
 
         // An agent that says it calls no tools is not given a task that
@@ -5466,6 +5962,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         given: given_s,
                         key: &key,
                         halt: &self.halt.clone(),
+                        media: &[],
                     })
                     .map_err(|m| {
                         // Said once, whoever said it first.
@@ -5512,14 +6009,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 // The day's total first, the turn's own record after: a process
                 // killed between the two has counted the turn, never missed it.
                 if let Err(why) =
-                    self.account(&format!("{a}:{attempt}:{turn}"), &turn_money(agent, &reply))
+                    self.account(&format!("{a}:{attempt}{ctag}:{turn}"), &turn_money(agent, &reply))
                 {
                     self.flying.fetch_sub(1, Ordering::SeqCst);
                     return Err(Fault::Policy(why));
                 }
                 self.account_windows(
                     &agent.name,
-                    &format!("{a}:{attempt}:{turn}"),
+                    &format!("{a}:{attempt}{ctag}:{turn}"),
                     &turn_money(agent, &reply),
                 );
                 let mut taken = json!({"turn": turn, "text": expr::short(&Value::from(reply.text.clone()), 400), "calls": names,
@@ -7113,7 +7610,16 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let mut failed: Vec<String> = vec![];
         // What refused it, for a task that learns from refusals.
         let mut refusals: Vec<(&'static str, String)> = vec![];
+        self.picking.step = (t.name.clone(), t.def);
+        self.picking.path = p.to_string();
         for en in &t.ensures {
+            // A task that makes candidates asks its computed checks of each,
+            // and its judges of the one that was picked.
+            match (self.picking.asked, en) {
+                (Asked::Computed, Ensure::Judge(..)) => continue,
+                (Asked::Judges, Ensure::Expr(..)) => continue,
+                _ => {}
+            }
             let costly = match en {
                 Ensure::Judge(..) => true,
                 Ensure::Expr(e, _, _) => expr::has_check(e),
@@ -7153,6 +7659,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     Value::String(s) => Value::String(s.chars().take(2000).collect()),
                     other => Value::String(expr::short(other, 2000)),
                 };
+            }
+            // Passed because this run was not picked to be judged: said so.
+            if std::mem::take(&mut self.picking.skipped) {
+                line["sampled"] = json!("skipped");
             }
             self.emit(a, p, kind, n, line);
             if !ok {

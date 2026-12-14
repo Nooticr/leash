@@ -45,6 +45,7 @@ pub mod lsp;
 pub mod machine;
 pub mod math;
 pub mod media;
+pub mod sampling;
 pub mod members;
 pub mod migrate;
 pub mod names;

@@ -1340,10 +1340,29 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["workflow"], 40),
             short(&d["child"], 60)
         ),
+        "agent.turn" if d["pick"].is_u64() => {
+            let by = d["agent"].as_str().map(|a| format!(" by {a}")).unwrap_or_default();
+            format!("pick{by}: candidate {}  ({})", d["pick"], short(&d["why"], 40))
+        }
+        "judge.sampled" => format!("{}: {}", s(&d["decision"]), short(&d["why"], 70)),
+        "candidate.dropped" => format!("candidate {}: {}", d["candidate"], short(&d["reason"], 70)),
+        "candidate.picked" => format!(
+            "candidate {} of {}: {}",
+            d["choice"],
+            d["candidates"],
+            short(&d["why"], 60)
+        ),
+        "task.candidate" => format!("candidate {} of {}", d["candidate"], d["of"]),
         "agent.turn" if d["judge"] == true => {
             let by = d["agent"].as_str().map(|a| format!(" by {a}")).unwrap_or_default();
             format!("judge{by}: {}  ({})", short(&d["text"], 40), d["verdict"])
         }
+        "judge.voted" if d["cascade"] == true => format!(
+            "cascade of {}, decided by {}: {}",
+            d["judges"],
+            s(&d["decided_by"]),
+            if d["passed"] == true { "passed" } else { "refused" }
+        ),
         "judge.voted" => format!(
             "{} of {} (quorum {}): {}",
             d["yes"],

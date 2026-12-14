@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 70] = [
+pub const EVENT_KINDS: [&str; 74] = [
     "memory.read",
     "memory.written",
     "knowledge.retrieved",
@@ -139,6 +139,10 @@ pub const EVENT_KINDS: [&str; 70] = [
     "ensure.passed",
     "ensure.failed",
     "judge.voted",
+    "judge.sampled",
+    "task.candidate",
+    "candidate.dropped",
+    "candidate.picked",
     "loop.expanded",
     "item.failed",
     "ask.waiting",
@@ -2523,7 +2527,11 @@ impl<'a> Checker<'a> {
             let mut expects = 0;
             for s in &t.steps {
                 match s {
-                    TestStep::Task(n, _, _) | TestStep::Judge(n, _, _, _) if !tasks.contains(n.as_str()) => {
+                    TestStep::Task(n, _, _)
+                    | TestStep::Judge(n, _, _, _, _)
+                    | TestStep::Pick(n, _, _, _)
+                    | TestStep::Trusted(n, _)
+                        if !tasks.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no task `{n}`", t.name))
                     }
                     // What the engine works out itself is not said for it.
@@ -3755,6 +3763,35 @@ impl<'a> Checker<'a> {
         if by.listed && by.agents.len() < 2 {
             self.err(by.line, "a list of judges has two at least: for one, write `judge by expert \"...\"`".into());
         }
+        if by.cascade {
+            if by.quorum.is_some() {
+                self.err(
+                    by.line,
+                    "`cascade` and `quorum` together: a cascade asks the next judge only when the one before said no or was unsure, and the last asked decides; a quorum counts yes votes. Keep one".into(),
+                );
+            }
+            if !by.listed {
+                self.err(
+                    by.line,
+                    "`cascade` is for a list of judges, the cheap one first: `judge by [haiku, sonnet] cascade \"...\"`".into(),
+                );
+            }
+        }
+        if let Some((e, src)) = &by.with {
+            self.names(e, scopes, &mut vec![], by.line);
+            if crate::expr::has_check(e) {
+                self.err(by.line, format!("`with {src}` calls a tool: what a judge is shown is written out"));
+            }
+            for r in &by.agents {
+                if r.handed {
+                    continue;
+                }
+                let Some(a) = self.f.agent(&r.name) else { continue };
+                if let Some(why) = crate::media::cannot_see(self.f, a) {
+                    self.err(r.line, format!("judge `{}` is shown media (`with {src}`) and {why}", a.name));
+                }
+            }
+        }
         match by.quorum {
             Some(_) if !by.listed => self.err(
                 by.line,
@@ -3765,6 +3802,47 @@ impl<'a> Checker<'a> {
                 format!("`quorum {q}` of {} judge(s): the quorum cannot be more than the judges", by.agents.len()),
             ),
             _ => {}
+        }
+    }
+
+    /// `best of 3 by expert "..."`: the picker is an agent that can judge, the
+    /// candidates are made by an agent that calls no tool the task requires
+    /// (each candidate would call it), and what it is asked reads what the
+    /// task can read, and the result.
+    fn best_of(&mut self, t: &'a Task, b: &BestOf, scopes: &Scopes) {
+        self.parts(&b.prompt, scopes, b.line);
+        let by = JudgeBy {
+            agents: vec![b.by.clone()],
+            quorum: None,
+            listed: false,
+            rubric: None,
+            line: b.line,
+            cascade: false,
+            with: None,
+            sample: None,
+        };
+        self.judges(&by, scopes);
+        for (what, names) in [("requires", &t.requires), ("answer", &t.answer_from)] {
+            if !names.is_empty() {
+                self.err(
+                    b.line,
+                    format!(
+                        "task `{}` has `best of {}` and `{what}: [{}]`: each candidate would call them. Do that work in a task of its own",
+                        t.name,
+                        b.count,
+                        names.join(", ")
+                    ),
+                );
+            }
+        }
+        if !t.ensures.iter().any(|e| matches!(e, Ensure::Expr(..))) && !t.unchecked_ok {
+            self.err(
+                b.line,
+                format!(
+                    "task `{}` has `best of {}` and no check the runtime computes itself: a picker is a judge, and a task cannot rest on judges alone",
+                    t.name, b.count
+                ),
+            );
         }
     }
 
@@ -4061,6 +4139,9 @@ impl<'a> Checker<'a> {
                 );
             }
             self.names(example, scopes, &mut vec![], t.line);
+        }
+        if let Some(b) = &t.best {
+            self.best_of(t, b, scopes);
         }
         scopes.push(HashSet::from([
             crate::types::WORKED_OUT.to_string(),

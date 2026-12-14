@@ -388,3 +388,95 @@ pub fn draw(
     };
     kept(&bytes, to, false, &url)
 }
+
+/// Why a judge cannot be shown pictures (`ensure judge by vision "..." with
+/// [frame]`), or None when it can. What can be sent: a picture to an agent
+/// of the `anthropic` provider, or of the `openai` provider (any server of
+/// that shape) that is not asked for its answers as JSON text. What cannot be
+/// read by the policy's detectors is not sent where the policy masks or
+/// denies anything to the model: a picture is not text to be masked.
+pub fn cannot_see(f: &crate::ast::File, a: &crate::ast::AgentDecl) -> Option<String> {
+    if a.does.is_some() {
+        return Some("it is a media model (`does:`), which does not judge a result in words".into());
+    }
+    let sees = (a.provider == "anthropic" || a.provider == "openai")
+        && a.tool_calls.as_deref() != Some("json");
+    if !sees {
+        return Some(format!(
+            "its provider (`{}`{}) cannot be sent pictures: only `anthropic` and `openai` agents can",
+            a.provider,
+            if a.tool_calls.as_deref() == Some("json") { ", `tool_calls: json`" } else { "" }
+        ));
+    }
+    let masked = crate::data_policy::masked(f, &a.name);
+    let denied = crate::data_policy::denied_to_model(f, a);
+    if !masked.is_empty() || !denied.is_empty() {
+        return Some(
+            "its data policy masks or denies something to its model, and a picture cannot be read for it: it is not shown pictures".into(),
+        );
+    }
+    None
+}
+
+/// What `with [...]` shows a judge, from the values it names: a picture (a
+/// `Image` is the path of its file; a text that names a picture file; a `Url`
+/// of one) is shown as it is; a text is not a picture and is said in words
+/// (a transcript): handed back in `words`. A file that is not there, or not
+/// a picture, is an error. `check_files` is false where nothing is sent (a
+/// test), so that a test need not have the files.
+pub fn shown(
+    values: &[Value],
+    root: Option<&Path>,
+    check_files: bool,
+) -> Result<(Vec<crate::host::Attachment>, Vec<String>), String> {
+    let mut media = vec![];
+    let mut words = vec![];
+    for v in values {
+        let Some(text) = v.as_str() else {
+            return Err(format!(
+                "`with` shows pictures and texts, and {} is neither",
+                crate::expr::short(v, 60)
+            ));
+        };
+        let is_url = text.starts_with("http://") || text.starts_with("https://");
+        if is_url && named_as(text.split(['?', '#']).next().unwrap_or(text), &IMAGE) {
+            media.push(crate::host::Attachment::Url(text.to_string()));
+        } else if !is_url && named_as(text, &IMAGE) {
+            let given = Path::new(text);
+            let found = if given.is_file() {
+                Some(given.to_path_buf())
+            } else {
+                root.map(|r| r.join(given)).filter(|p| p.is_file())
+            };
+            let name = given
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| text.to_string());
+            match found {
+                Some(path) => {
+                    let bytes = std::fs::read(&path).map_err(|e| format!("{text}: {e}"))?;
+                    match sniff(&bytes) {
+                        Some((end, false)) => media.push(crate::host::Attachment::File {
+                            name,
+                            mime: match end {
+                                "jpg" => "image/jpeg".into(),
+                                e => format!("image/{e}"),
+                            },
+                            bytes,
+                        }),
+                        _ => return Err(format!("`{text}` is not a picture: its first bytes say otherwise")),
+                    }
+                }
+                None if check_files => return Err(format!("`with` names {text}, and there is no such file")),
+                None => media.push(crate::host::Attachment::File { name, mime: "image/png".into(), bytes: vec![] }),
+            }
+        } else if named_as(text, &AUDIO) {
+            return Err(format!(
+                "`with` names {text}, a recording: a judge is shown pictures and words, not sound. Show what it says as a text"
+            ));
+        } else {
+            words.push(text.to_string());
+        }
+    }
+    Ok((media, words))
+}

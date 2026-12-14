@@ -403,6 +403,7 @@ fn probe(file: &File) -> Vec<String> {
         allow_empty: false,
         unchecked_ok: false,
         ensures: vec![exists(OUT)],
+        best: None,
         on_fail: None,
         house: true,
         kept: Default::default(),

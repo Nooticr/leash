@@ -88,6 +88,43 @@ pub(crate) fn eval_in(file: &File, e: &Expr, vars: &Value) -> Result<Value, Stri
 }
 
 impl TestHost<'_> {
+    /// What the test's `judge` lines make this judge say about this task,
+    /// in turn: yes or no, why, and whether it is sure.
+    fn scripted_judge(&mut self, agent: &AgentDecl, task: &str) -> Option<(bool, String, bool)> {
+        let lines: Vec<(&Option<String>, bool, &Option<String>, bool)> = self
+            .test
+            .steps
+            .iter()
+            .filter_map(|s| match s {
+                TestStep::Judge(n, by, v, why, sure) if n == task => Some((by, *v, why, *sure)),
+                _ => None,
+            })
+            .collect();
+        // The lines that name this judge, else those that name none.
+        let named: Vec<_> = lines
+            .iter()
+            .filter(|(by, _, _, _)| by.as_deref() == Some(agent.name.as_str()))
+            .collect();
+        let mine: Vec<_> = if named.is_empty() {
+            lines.iter().filter(|(by, _, _, _)| by.is_none()).collect()
+        } else {
+            named
+        };
+        if mine.is_empty() {
+            return None;
+        }
+        // Answered in turn: the last answer stands from then on.
+        let nth = {
+            let mut asked = self.asked.lock().unwrap();
+            let n = asked.entry(format!("{task}\u{0}{}", agent.name)).or_insert(0usize);
+            let at = *n;
+            *n += 1;
+            at
+        };
+        let (_, v, why, sure) = mine[nth.min(mine.len() - 1)];
+        Some((*v, (**why).clone().unwrap_or_default(), *sure))
+    }
+
     /// Of the test's lines for this task or tool, the one that answers here:
     /// the first whose `when` holds (read in `scope`), else the one written
     /// without a `when`.
@@ -140,7 +177,22 @@ impl TestHost<'_> {
                 }
                 format!("this test does not say what task `{}` does", req.task)
             })?;
-        let script = &attempts[(req.attempt as usize - 1).min(attempts.len() - 1)];
+        // A task that makes candidates takes the lines of its script one
+        // for each candidate it makes, over all of its attempts.
+        let makes_candidates = crate::memory::tasks(self.file)
+            .iter()
+            .any(|t| t.name == req.task && t.best.is_some());
+        let nth = if makes_candidates {
+            let mut asked = self.asked.lock().unwrap();
+            let n = asked.entry(format!("{}\u{0}candidate", req.task)).or_insert(0usize);
+            if req.turn == 0 {
+                *n += 1;
+            }
+            n.saturating_sub(1)
+        } else {
+            req.attempt as usize - 1
+        };
+        let script = &attempts[nth.min(attempts.len() - 1)];
         // First the scripted tool calls, then the result on the next turn.
         if req.turn == 0 && !script.calls.is_empty() {
             let mut calls = vec![];
@@ -306,16 +358,35 @@ impl Host for TestHost<'_> {
     }
 
     fn judge_why(&mut self, agent: &AgentDecl, task: &str, _: &str, _: &Value) -> Option<(bool, String)> {
-        let lines: Vec<(&Option<String>, bool, &Option<String>)> = self
+        self.scripted_judge(agent, task).map(|(v, why, _)| (v, why))
+    }
+
+    fn judge_kit(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        _: &str,
+        _: &Value,
+        kit: &crate::host::JudgeKit,
+    ) -> Option<crate::host::Said> {
+        // What it is shown is on the journal; the script says what it answers.
+        self.scripted_judge(agent, task).map(|(pass, why, sure)| crate::host::Said {
+            pass,
+            why,
+            sure: kit.sure.then_some(sure),
+        })
+    }
+
+    fn pick_one(&mut self, agent: &AgentDecl, task: &str, _: &str, _: &[Value]) -> Option<(usize, String)> {
+        let lines: Vec<(&Option<String>, usize, &Option<String>)> = self
             .test
             .steps
             .iter()
             .filter_map(|s| match s {
-                TestStep::Judge(n, by, v, why) if n == task => Some((by, *v, why)),
+                TestStep::Pick(n, by, k, why) if n == task => Some((by, *k, why)),
                 _ => None,
             })
             .collect();
-        // The lines that name this judge, else those that name none.
         let named: Vec<_> = lines
             .iter()
             .filter(|(by, _, _)| by.as_deref() == Some(agent.name.as_str()))
@@ -328,16 +399,15 @@ impl Host for TestHost<'_> {
         if mine.is_empty() {
             return None;
         }
-        // Answered in turn: the last answer stands from then on.
         let nth = {
             let mut asked = self.asked.lock().unwrap();
-            let n = asked.entry(format!("{task}\u{0}{}", agent.name)).or_insert(0usize);
+            let n = asked.entry(format!("{task}\u{0}{}\u{0}pick", agent.name)).or_insert(0usize);
             let at = *n;
             *n += 1;
             at
         };
-        let (_, v, why) = mine[nth.min(mine.len() - 1)];
-        Some((*v, (**why).clone().unwrap_or_default()))
+        let (_, k, why) = mine[nth.min(mine.len() - 1)];
+        Some((*k, (**why).clone().unwrap_or_default()))
     }
 
     fn handler(&mut self, call: &Call) -> Result<(), String> {
@@ -575,6 +645,21 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     }
                 }
                 (Err(m), _) => fail(&mut report, format!("given `{name}`: {m}")),
+            }
+        }
+    }
+    // A judged step that has its record: every `sample` of the task holds.
+    for s in &test.steps {
+        if let TestStep::Trusted(name, since) = s {
+            for t in crate::memory::tasks(file).into_iter().filter(|t| &t.name == name) {
+                for en in &t.ensures {
+                    if let Ensure::Judge(_, _, Some(by), _) = en {
+                        if let Some(sample) = &by.sample {
+                            let id = crate::sampling::id(&t.name, t.def, &en.src());
+                            crate::sampling::trust(&*board, &id, sample.after as i64, *since);
+                        }
+                    }
+                }
             }
         }
     }

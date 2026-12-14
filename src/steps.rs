@@ -87,6 +87,13 @@ struct Step {
     judge_turns: u64,
     judge_refused: u64,
     judge_undecided: u64,
+    /// `sample`: runs of a judged check that were judged, and passed over.
+    sampled_judged: u64,
+    sampled_skipped: u64,
+    /// `best of`: candidates made and dropped, and picks asked.
+    candidates: u64,
+    dropped: u64,
+    picks: u64,
     refusals: BTreeMap<String, u64>,
     accepted_by: BTreeMap<String, u64>,
     spend: BTreeMap<(String, String), Spend>,
@@ -194,11 +201,25 @@ fn read_exec(step: &mut Step, ex: &Exec, run: &str) {
                 }
             }
             "tool.returned" => step.busy_ms += d["ms"].as_u64().unwrap_or(0),
+            "judge.sampled" => {
+                if d["decision"] == "judged" {
+                    step.sampled_judged += 1;
+                } else {
+                    step.sampled_skipped += 1;
+                }
+            }
+            "task.candidate" => step.candidates += 1,
+            "candidate.dropped" => step.dropped += 1,
             "task.attempt_failed" => last_reason = d["reason"].as_str().unwrap_or("").to_string(),
             "agent.turn" => {
-                let is_judge = d["judge"] == true;
+                // A pick (`best of`) is a judge's turn that says no yes or no.
+                let is_pick = d["pick"].is_u64() || (d["judge"] == true && d["candidates"].is_array());
+                let is_judge = d["judge"] == true && !is_pick;
                 let who = d["agent"].as_str().unwrap_or(&current).to_string();
-                let role = if is_judge {
+                let role = if is_pick {
+                    step.picks += 1;
+                    "picker"
+                } else if is_judge {
                     "judge"
                 } else if who != first {
                     "escalation"
@@ -355,6 +376,8 @@ fn step_json(name: &str, s: &Step, t: &Thresholds) -> Value {
             "refusal_rate": (pct(s.judge_refused, s.judge_turns) * 10.0).round() / 10.0,
             "reasons": refusals.iter().take(3).map(|(r, n)| json!({"reason": r, "count": n})).collect::<Vec<_>>(),
         },
+        "sampling": {"judged": s.sampled_judged, "skipped": s.sampled_skipped},
+        "candidates": {"made": s.candidates, "dropped": s.dropped, "picks": s.picks},
         "escalations": s.escalated,
         "escalation_rate": (escalation * 10.0).round() / 10.0,
         "accepted_by": s.accepted_by,
@@ -417,6 +440,7 @@ pub fn report(program: &Program, o: &Options) -> Value {
                 Some(
                     "task.started" | "task.attempt_failed" | "task.done" | "task.failed"
                         | "agent.turn" | "tool.returned" | "ensure.passed" | "ensure.failed"
+                        | "judge.sampled" | "task.candidate" | "candidate.dropped"
                 )
             ) {
                 continue;
@@ -526,6 +550,20 @@ pub fn text(r: &Value) -> String {
                 for r in j["reasons"].as_array().into_iter().flatten() {
                     out.push_str(&format!("      {}x {}\n", r["count"], r["reason"].as_str().unwrap_or("")));
                 }
+            }
+            let sm = &s["sampling"];
+            if sm["judged"].as_u64().unwrap_or(0) + sm["skipped"].as_u64().unwrap_or(0) > 0 {
+                out.push_str(&format!(
+                    "    sampled judging: {} run(s) judged, {} passed over\n",
+                    sm["judged"], sm["skipped"]
+                ));
+            }
+            let c = &s["candidates"];
+            if c["made"].as_u64().unwrap_or(0) > 0 {
+                out.push_str(&format!(
+                    "    best of: {} candidate(s) made, {} dropped by the checks, {} pick(s) asked\n",
+                    c["made"], c["dropped"], c["picks"]
+                ));
             }
             if let Some(m) = s["accepted_by"].as_object().filter(|m| m.len() > 0) {
                 let by: Vec<String> = m.iter().map(|(a, n)| format!("{a} {n}")).collect();
@@ -752,6 +790,47 @@ workflow main(n: Text = "a") -> Text {
         assert_eq!(s["busy_ms"], 8 * 5 + 4 * 3);
         // The other version was left out, and said so.
         assert_eq!(r["skipped_versions"]["0000other0000"], 1);
+    }
+
+    #[test]
+    fn sampled_judging_and_best_of_are_counted() {
+        let p = Program::parse(PROGRAM).unwrap();
+        let dir = scratch("sampling");
+        let t = now();
+        // A run that made two candidates, dropped one, had one picked (no
+        // judge's turn is counted for it) and was not picked to be judged.
+        let mut j = Journal::new(&p.plan, "s1", t);
+        j.start(1, "small");
+        j.ev("task.candidate", json!({"candidate": 1, "of": 2}));
+        j.turn(100, 10, 120);
+        j.ev("candidate.dropped", json!({"candidate": 1, "reason": "too long"}));
+        j.ev("task.candidate", json!({"candidate": 2, "of": 2}));
+        j.turn(100, 10, 120);
+        j.ev("judge.sampled", json!({"ensure": "judge by e \"x\"", "decision": "skipped", "why": "trusted"}));
+        j.pass_words();
+        j.done(1, "small");
+        j.save(&dir, "s1");
+        let mut j = Journal::new(&p.plan, "s2", t);
+        j.start(1, "small");
+        j.turn(100, 10, 120);
+        j.ev("judge.sampled", json!({"ensure": "judge by e \"x\"", "decision": "judged", "why": "sampled"}));
+        j.judge(json!(true), json!({"agent": "e"}));
+        j.ev("agent.turn", json!({"judge": true, "pick": 2, "agent": "e", "candidates": [1, 2],
+            "input_tokens": 10, "output_tokens": 1, "ms": 1, "money": {"currency": "USD", "micros": 50}}));
+        j.pass_words();
+        j.done(1, "small");
+        j.save(&dir, "s2");
+        let r = report(&p, &opts(&dir));
+        let s = &r["versions"][0]["steps"][0];
+        assert_eq!(s["sampling"], json!({"judged": 1, "skipped": 1}));
+        assert_eq!(s["candidates"], json!({"made": 2, "dropped": 1, "picks": 1}));
+        // The pick is the picker's turn, not a judge's: one judge turn, one pick.
+        assert_eq!(s["judge"]["turns"], 1);
+        let spend = s["spend"].as_array().unwrap();
+        assert!(spend.iter().any(|x| x["agent"] == "e" && x["role"] == "picker" && x["turns"] == 1), "{spend:?}");
+        let said = text(&r);
+        assert!(said.contains("1 run(s) judged, 1 passed over"), "{said}");
+        assert!(said.contains("2 candidate(s) made, 1 dropped"), "{said}");
     }
 
     #[test]

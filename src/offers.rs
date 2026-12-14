@@ -58,8 +58,8 @@ const STEPS: [&str; 30] = [
 ];
 
 /// The words that begin a line of a test.
-const TESTS: [&str; 9] = [
-    "run", "given", "tool", "task", "judge", "answer", "later", "cancel", "expect",
+const TESTS: [&str; 10] = [
+    "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect",
 ];
 
 /// What an agent is given.
@@ -96,7 +96,7 @@ const AGENT: [&str; 29] = [
 ];
 
 /// What a task is given.
-const TASK: [&str; 15] = [
+const TASK: [&str; 16] = [
     "label",
     "by",
     "system",
@@ -110,6 +110,7 @@ const TASK: [&str; 15] = [
     "example",
     "empty",
     "unchecked",
+    "best",
     "ensure",
     "on",
 ];
@@ -1061,6 +1062,18 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             agents(f, &mut out);
             return out.0;
         }
+        // `best of 3 by expert "..."`: who picks.
+        "by" if words(this_line).contains(&"best") => {
+            agents(f, &mut out);
+            return out.0;
+        }
+        "of" if !in_test && words(this_line).first() == Some(&"best") => {
+            return out.0;
+        }
+        "best" if !in_test => {
+            out.add("of", KEYWORD, "best of 3 by expert \"what makes one better\": several candidates, one picked");
+            return out.0;
+        }
         "judge" if !in_test => {
             out.add("by", KEYWORD, "another agent judges");
             out.add("rubric", KEYWORD, "each criterion of a rubric is judged");
@@ -1080,6 +1093,14 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             }
             return out.0;
         }
+        // After `ensure judge by [a, b]`: how several judges are asked, and
+        // what is said after the criterion.
+        "]" if !in_test && words(this_line).contains(&"judge") => {
+            out.add("quorum", KEYWORD, "so many of them must say yes");
+            out.add("cascade", KEYWORD, "the cheap judge first; the next only on a no or when unsure");
+            return out.0;
+        }
+
         "notify" | "as" | "by" => {
             roles(f, &mut out);
             return out.0;
@@ -1103,7 +1124,7 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
             tools(f, false, &mut out);
             return out.0;
         }
-        "task" | "judge" | "answer" | "in" if in_test => {
+        "task" | "judge" | "trusted" | "answer" | "in" if in_test => {
             steps(&seen, &mut out);
             return out.0;
         }

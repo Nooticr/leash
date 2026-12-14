@@ -1,0 +1,240 @@
+// A small cheap model writes; bigger ones choose, judge, and vouch. Four
+// ways to spend the big models' turns where they count.
+//
+//   leash test   examples/judge-more      # all of it, with no model
+//   leash check  examples/judge-more
+//   leash run    examples/judge-more product="a hand-thrown ceramic mug"
+//
+// best of 3 by expert "..."   the writer makes three, the expert picks the best
+// ensure judge by [a, b] cascade "..."   the cheap judge first, the next only
+//                             when it says no or is not sure
+// ensure judge by expert "..." sample 10%   once a step has a record, judge
+//                             one run in ten; the first no puts every run back
+//                             under a judge for a while
+// ensure judge by vision "..." with [frame]   a judge that looks at pictures
+
+use roles { owner }
+
+agent junior {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  system:   "You write short, punchy lines for short videos."
+  on fail { retry 1  escalate to expert  notify owner "No line got past the checks"  abort }
+}
+
+agent expert {
+  provider: anthropic
+  model:    "claude-opus-5-5"
+  system:   "You are a strict editor. You say in one sentence why one is better."
+  on fail { retry 1  notify owner "The expert gave no answer"  abort }
+}
+
+agent haiku {
+  provider: anthropic
+  model:    "claude-haiku-5-5"
+  system:   "You check copy against one criterion."
+}
+
+agent sonnet {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  system:   "You check copy against one criterion, carefully."
+}
+
+agent vision {
+  provider: anthropic
+  model:    "claude-sonnet-5-5"
+  system:   "You look at the pictures you are shown and judge them against one criterion."
+}
+
+workflow main(
+  product: Text  = "a hand-thrown ceramic mug",
+  frame:   Image = "frames/first.png"
+) -> Text {
+  agents: [junior]
+  on fail { notify owner "The video for {product} was stopped"  abort }
+
+  // 1. Best of N: three candidates from the small model. Each must pass the
+  //    task's own checks (the word limit) or it is dropped before the expert
+  //    looks; the expert picks one and says why. With no candidate left, the
+  //    task fails as any does: retried, then handed up.
+  hook: Text = task hook {
+    goal: "Write the first line of a short video about {product}."
+    best of 3 by expert "the strongest first line for a short video about {product}"
+    ensure hook.words <= 12   else "at most twelve words"
+  }
+
+  // 2. A cascade: the cheap judge first. The second is asked only when the
+  //    first says no, or says it is not sure. The last one asked decides.
+  caption: Text = task caption {
+    goal: "Write a caption for a video of {product}: '{hook}'."
+    ensure caption.words <= 30   else "at most thirty words"
+    ensure judge by [haiku, sonnet] cascade
+      "the caption promises nothing {product} cannot do" else "no promises"
+  }
+
+  // 3. Sampled: the expert judges one run in four once ten judged runs in a
+  //    row have passed; a no puts the next twenty back under the expert.
+  tagline: Text = task tagline {
+    goal: "Write a tagline for {product}."
+    ensure tagline.words <= 8   else "at most eight words"
+    ensure judge by expert "the tagline is honest about {product}" sample every 4 after 10 back 20
+  }
+
+  // 4. A judge that looks: it is shown the frame, as a picture.
+  shot: Text = task shot {
+    goal: "Say in one sentence what the first frame shows of {product}."
+    ensure shot.words <= 30   else "at most thirty words"
+    ensure judge by vision "the first frame shows {product}" with [frame]
+  }
+
+  ensure hook.exists
+  return "{hook}\n{caption}\n{tagline}\n{shot}"
+}
+
+test "three candidates: the one over the limit is dropped, the expert picks" {
+  run main() as owner
+  task hook returns "Buy this mug right now because it is wonderful, cheap, warm, and great for everything you drink."
+    then returns "Warm hands, slow mornings."
+    then returns "Thrown by hand, held by you."
+  judge hook by expert picks 2 "the second is the more specific"
+  task caption returns "A mug made slowly, for slow mornings."
+  judge caption by haiku returns true
+  task tagline returns "Made by hand."
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event candidate.dropped in hook
+  expect event candidate.picked in hook
+  expect result.contains("Thrown by hand")
+}
+
+test "no candidate passes: the task is tried again, with three more" {
+  run main() as owner
+  task hook returns "A line that goes on far too long to be a first line for any video at all, really."
+    then returns "Another line that goes on far too long to be a first line for any video, honestly."
+    then returns "Yet another line that goes on far too long to be a first line for a video, truly."
+    then returns "Warm hands, slow mornings."
+    then returns "Held by hand."
+    then returns "Thrown, not made."
+  judge hook by expert picks 1 "the first has the better rhythm"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true
+  task tagline returns "Made by hand."
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event task.attempt_failed in hook
+  expect event candidate.dropped in hook
+}
+
+test "a cascade stops at the cheap judge when it is sure" {
+  run main() as owner
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 1 "warmest"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true
+  judge caption by sonnet returns false "never asked"
+  task tagline returns "Made by hand."
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event judge.voted in caption
+}
+
+test "a cascade goes on to the next judge when the first is not sure" {
+  run main() as owner
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 3 "the plainest"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true unsure
+  judge caption by sonnet returns true
+  task tagline returns "Made by hand."
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event judge.voted in caption
+}
+
+test "a cascade goes on after a no, and the last judge decides" {
+  run main() as owner
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 1 "warmest"
+  task caption returns "Guaranteed to change your life."
+    then returns "A mug made slowly, for slow mornings."
+  judge caption by haiku returns false "it promises too much"
+  judge caption by sonnet returns true
+  judge caption by haiku returns true
+  task tagline returns "Made by hand."
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event judge.voted in caption
+}
+
+test "a step with a record is judged one run in four, and this one is not" {
+  run main() as owner
+  trusted tagline
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 1 "warmest"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true
+  task tagline returns "Made by hand."
+  judge tagline by expert returns false "never asked: this run is not sampled"
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event judge.sampled in tagline
+}
+
+test "the fourth run since the last judge is judged, and a no is heard" {
+  run main() as owner
+  trusted tagline since 3
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 1 "warmest"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true
+  task tagline returns "The best mug on earth." then returns "Made by hand."
+  judge tagline by expert returns false "it claims the best on earth"
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event judge.sampled in tagline
+  expect event task.attempt_failed in tagline
+}
+
+test "with no record yet, every run is judged" {
+  run main() as owner
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 1 "warmest"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true
+  task tagline returns "Made by hand." then returns "Made by hand, for you."
+  judge tagline by expert returns false "judged: no record yet"
+  judge tagline by expert returns true
+  task shot returns "A ceramic mug on a wooden table."
+  judge shot by vision returns true
+  expect done
+  expect event task.attempt_failed in tagline
+}
+
+test "the judge that looks is shown the frame, and says no" {
+  run main(frame: "frames/blurred.png") as owner
+  task hook returns "Warm hands." then returns "Slow mornings." then returns "Held by hand."
+  judge hook by expert picks 1 "warmest"
+  task caption returns "A mug made slowly."
+  judge caption by haiku returns true
+  task tagline returns "Made by hand."
+  judge tagline by expert returns true
+  task shot returns "A blur." then returns "A ceramic mug on a wooden table."
+  judge shot by vision returns false "the frame is blurred: say what is in it"
+  judge shot by vision returns true
+  expect done
+  expect event task.attempt_failed in shot
+}

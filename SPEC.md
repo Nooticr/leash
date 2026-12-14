@@ -2466,6 +2466,64 @@ own `ensure`s, a pick outside the candidates is refused, and all of it is on
 the plan, in the journal and in the audit. The candidates are also there as a
 list, `text_candidates`. It costs N times the task, plus a turn.
 
+### Best of N: candidates picked by another agent
+
+```
+task hook -> h: Text {
+  by:   junior
+  goal: "The first line of a TikTok about {product}"
+  best of 3 by expert "the strongest first line for a TikTok about {product}"
+  ensure h.words <= 12
+}
+```
+
+`explore` has the same model write the candidates and the same model choose.
+`best of N by <agent> "…"` (N from 2 to 8) keeps the cheap model's candidates
+and lets another agent, written as `by:` writes it, pick, with the reason a
+judge gives:
+
+- *Candidates.* The task's agent makes N candidates **inside one attempt**,
+  one after another, each a whole attempt of its own (its tools, its turns, its
+  own conversation; each is told it is one of N and to take an approach of its
+  own, and none sees another). Each is held to the task's type, its `fix`, the
+  engine's own refusals and **every `ensure` that is not a judge** (a computation
+  or a `check`); a candidate that fails is dropped, with its reason
+  (`candidate.dropped`). Nothing a judge says is asked of a candidate that was
+  not picked.
+- *The pick.* The candidates left go to the picker in one turn, as numbered
+  candidates with the criterion in quotes (the text is a value text like a
+  judge's: it reads the task's workflow, not the result). It answers with the
+  number of the best (`pick(choice, why)`) and one short sentence. It is paid
+  for under its own name, price, limits and policy: what its policy masks is
+  masked in the candidates it reads, and a pick that its policy does not let it
+  read is not asked. One left needs no picker (none is asked, none is paid:
+  `why` says so). A picker that names none of the candidates, or answers
+  nothing, fails the attempt. `candidate.picked` records the number of each
+  candidate that passed and was dropped, the choice (counted as the candidates
+  were made), the reason and the value; the pick is an `agent.turn` with `pick`
+  and the picker's `agent`, journaled under the attempt like a judge's.
+- *Then the judges.* The task's `ensure judge` lines are asked of the one
+  picked and of it alone. A no fails the attempt, as for any task.
+- *No candidate left.* When every candidate was dropped the attempt fails
+  (`none of the 3 candidates passed the task's checks (…)`, with each reason),
+  and the task's `on fail` plays as for any refused attempt: `retry`,
+  `escalate to`, notifying. The next attempt makes N candidates again, those
+  before it are told as ever of every refusal. One attempt, whatever N: the
+  journal's `task.started` is written once and `task.candidate` for each.
+- *Replay.* A task that is done is read back from its `task.done`. One that was
+  cut between its candidates and its end finds each candidate's turns on the
+  journal (each candidate has a name of its own) and the pick it was asked,
+  for the same candidates and the same criterion, and calls no model for
+  them: the pick it made is the pick it makes.
+- *What it takes.* A task cannot rest on judges alone, and a picker is a judge:
+  it needs a check the engine computes. It may not `require` a tool or take
+  an `answer` from one (each candidate would call it); it may not also
+  `explore`. `leash steps` counts the candidates made and dropped and the
+  picks, and the picker's turns are its own in the table of money. The test
+  script gives a task's candidates one line of `task` for each, over all of its
+  attempts, and the picker one line `judge hook by expert picks 2 "why"`.
+  It costs N times the task, plus a turn when more than one candidate is left.
+
 ## 5. `ensure`: what "ready" means
 
 ```
@@ -2474,6 +2532,9 @@ ensure check fetch_page(url: fact.source).contains(fact.quote) // the engine cal
 ensure judge "the note promises nothing"                       // a model judges
 ensure judge by expert "the note promises nothing"             // another agent judges
 ensure judge by [expert, critic, checker] quorum 2 "..."       // several do
+ensure judge by [haiku, sonnet] cascade "..."                  // the cheap one first
+ensure judge by expert "..." sample 10%                        // once trusted, one run in ten
+ensure judge by vision "..." with [frame1, frame2]             // a judge that looks
 ```
 
 `judge` is the weakest: a task cannot rest on it alone, and it exists only
@@ -2564,6 +2625,81 @@ for the members of a workspace that `use` it (§8, *An organization*).
 House rules take `ensure judge rubric NAME` too (the agent they are written for
 judges). `leash learn` (§9) proposes a criterion for a rubric when the same
 refusal keeps coming back.
+**A cascade.** `judge by [haiku, sonnet] cascade "…"` puts the cheap judge
+first and asks the next only when the one before **said no or was not sure**;
+the verdict is that of the judge asked last. A judge asked in a cascade (all
+but the last) is given one more thing to say beside its verdict: `sure`, an
+optional `Bool` of the `verdict` tool, false when the result could be taken
+either way or the judge cannot tell from what it has. **Unsure is exactly
+`sure: false`**: a judge that leaves `sure` out, or a host that cannot say, is
+sure. So a sure yes ends the asking (the rest are not asked, nor paid); a no,
+an unsure yes, or no answer at all (a judge that cannot be asked counts as
+unsure here) goes on to the next; and the last judge asked decides, its `sure`
+ignored (it is not asked for it): its yes passes the check, its no fails it,
+and the reason the writer is told is its reason alone. `cascade` goes only
+with a list of two or more judges, in the order they are asked, and **not with
+`quorum`**: a quorum counts yes votes and a cascade lets the last word be one
+judge's, and neither means anything inside the other (a program that writes
+both is refused). The `judge.voted` event of a cascade says `cascade: true` and
+`decided_by`, and each vote carries `sure` (when false) and `escalated` (when
+the next judge was asked after it); a judge's `agent.turn` carries `sure`. The
+question put to a judge in a cascade is not the question put to one alone, so
+the two never read each other's verdicts back from the journal.
+
+**Sampled judging.** `judge by expert "…" sample 10%` (or `sample every 10`)
+spares a judge's turns once a step has a record that can be trusted: a share of
+the runs is judged, the others pass on the checks the engine computes. A step
+is *trusted* after `after N` (default 10) judged runs in a row that passed;
+the first run a judge refuses ends that, and the next `back N` (default 20)
+runs are judged in full, whatever the share says. Written in full:
+`sample 10% after 20 back 50`, `sample every 10 after 5`. The share is 1% to
+99%, or `every` 2 and more. A share is told by the run: whether a run falls in
+it is a function of the run's id and the step, so the same run asked again
+answers the same (and a test run's id is not chosen, which is why tests use
+`every`); `every N` counts the runs that were not judged since the last that
+was. What the state needs, it keeps where the engine keeps what the runs of a
+program share, the team's board, under names that begin with `$judge:` (no
+program can post one): per judged check, its streak, its window, and its count
+of runs not judged. A step is named by its task, its fingerprint and the check,
+so **a task that was changed has no record**. A run's decision is made once, at
+the first attempt that reaches the check, and written on the journal before it
+is acted on (`judge.sampled`: `decision` `judged` or `skipped`, `why`, and the
+figures it was made from); played again, a run reads it back and never decides
+anew, so replay moves no figure and calls no model. A run that was passed over
+stays passed over for the later attempts of the same step (another check may
+have refused it); its check is written `ensure.passed` with `sampled:
+"skipped"`. A run with no board to keep the record is judged. Only the first
+attempt of a run uses a slot of the window. `sample` goes only with `by` (the
+judge that is not named has no record to be named by), it composes with
+`cascade`, `quorum` and `with`, and it is for a check a task has other checks
+beside: as always, a task cannot rest on judges alone, sampled or not.
+`leash steps` says, for each step, how many runs were judged and how many were
+passed over.
+
+**A judge that looks.** `judge by vision "the first frame shows the product"
+with [frame1, frame2]` shows the judge what the list names, in order, beside the
+result. The names are those of the program (what the workflow reads, what an
+earlier task handed in, a value of the task's own): an `Image` (the path of a
+picture file, read from where the engine was started or the program's folder),
+a `Url` or a text that names a picture (`https://…/shot.jpg`; the provider
+fetches it), or a text that is **not** a picture, which is shown in words (a
+transcript of a recording: `with [frame1, transcript]`). A recording is not
+shown to a judge, only what it says: `with [memo]` where `memo` is an `Audio` is
+an error, and the transcript of a task that hears is a text like another. A file
+that is not there, or that is not a picture by its first bytes, is a no that says
+so, and no judge is asked. What is shown goes into the question the judge reads
+from the journal: a judge shown another picture is asked again. The agent must
+be of the `anthropic` provider, or of the `openai` provider (any server that
+takes chat completions with images) not asked for its answers as JSON text
+(`tool_calls: json`): any other, and a media model (`does:`), is refused where
+the program is read, and a judge held as a value, when it is asked. **A picture
+cannot be masked.** What a data policy masks or denies to a model is looked for
+in words, so a judge under a policy that masks or denies something to its model
+is not shown pictures (refused where its agent is named, else when it is asked);
+the words of the question, the result and the transcripts are masked for each
+judge as ever. Whether the model the agent names can see is the program's
+word: a server that answers an image with an error gives no answer, which is a
+no. A judge's `agent.turn` names what it was shown (`media`, by file name).
 
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
@@ -5430,8 +5566,16 @@ scripted with `judge t returns true | false ["why"]`, and by judge with `judge
 t by critic returns false "too long"`: a line that names a judge answers for it,
 a line that names none for every judge of the task. Several lines for one judge
 are its answers in turn, the last one for every question after; a task with a
-`judge` and no such line fails there ("no judge answered"). `expect event` takes the journal's names: `task.done`,
+`judge` and no such line fails there ("no judge answered"). A judge of a
+cascade that says yes without being sure is `judge t by haiku returns true
+unsure`; a task with `best of` takes one line of `task` for each candidate
+it makes (over all its attempts) and a picker is scripted with `judge t by
+expert picks 2 "why"` (the candidate's number among those that passed, from 1);
+and `trusted t` (or `trusted t since 3`) says before the run that the sampled
+checks of task `t` have their record already (and that so many runs have gone
+by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
+`judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
@@ -5694,6 +5838,12 @@ a journal that is hash-chained or signed (§11) reads as any other.
   the agent that took the attempt. Its reason for a no is the turn's `reason`
   when it has one, else the `why` of the `ensure.failed` that follows it.
   Several judge turns before one `ensure` event (a quorum) are each counted.
+- *Sampling and candidates.* A step whose judge is sampled (§5) says how many
+  runs were judged and how many were passed over (`judge.sampled`). A step with
+  `best of` (§4) says how many candidates were made (`task.candidate`), how many
+  the checks dropped (`candidate.dropped`) and how many picks were asked; a
+  picker's turns are counted in the role `picker`, not as a judge's, and its
+  money is its own.
 - *The verdict.* `small model holds` when the first-try pass rate is at least
   `--holds-first-try` (80) percent and the escalation rate at most
   `--holds-escalation` (10); `hand to the big model` when the escalation rate
@@ -7375,6 +7525,13 @@ What the files rest on:
   the judge a program has. A judge is asked through the task's own
   agent unless `ensure judge by <agent>` names another: a stronger model can
   judge what a small one writes, and say why it says no (§5).
+- **Candidates, cascades and sampling are as plain as they look.** The
+  candidates of `best of` are made one after the other, not side by side; a
+  cascade's "not sure" is what the judge says of itself, which a small model
+  does not say well; a sampled judge is spared by the runs' own ids and the
+  figures on the board, so it needs a board that lasts between runs (the
+  command line and the server keep one); and a judge that is shown pictures
+  can only be as good at them as the model behind it (§5).
 - **What a test says the checks let through** is four kinds of wrong
   result, for texts only, against the checks of a task. Five examples
   (`agents`, `company`, `outline`, `outreach`, `triage`) show other parts

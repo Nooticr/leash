@@ -974,7 +974,13 @@ impl LiveHost {
         let messages: Vec<Value> = req
             .messages
             .iter()
-            .map(|m| match m {
+            .enumerate()
+            .map(|(i, m)| match m {
+                Msg::User(t) if i == 0 && !req.media.is_empty() => {
+                    let mut blocks: Vec<Value> = req.media.iter().map(anthropic_image).collect();
+                    blocks.push(json!({"type": "text", "text": t}));
+                    json!({"role": "user", "content": blocks})
+                }
                 Msg::User(t) => json!({"role": "user", "content": t}),
                 // The model's own blocks, reasoning included, go back unchanged.
                 // An assistant turn with nothing in it is refused on replay.
@@ -1112,8 +1118,13 @@ impl LiveHost {
         if !req.system.is_empty() {
             messages.push(json!({"role": "system", "content": req.system}));
         }
-        for m in req.messages {
+        for (i, m) in req.messages.iter().enumerate() {
             match m {
+                Msg::User(t) if i == 0 && !req.media.is_empty() => {
+                    let mut blocks = vec![json!({"type": "text", "text": t})];
+                    blocks.extend(req.media.iter().map(openai_image));
+                    messages.push(json!({"role": "user", "content": blocks}));
+                }
                 Msg::User(t) => messages.push(json!({"role": "user", "content": t})),
                 Msg::Assistant { raw, .. } => messages.push(raw.clone()),
                 Msg::ToolResults(rs) => {
@@ -1999,6 +2010,7 @@ impl Host for LiveHost {
                     given: req.given,
                     key: req.key,
                     halt: req.halt,
+                    media: req.media,
                 };
                 self.openai_json(&asked)
             }
@@ -2131,12 +2143,135 @@ impl Host for LiveHost {
                 given: &Value::Null,
                 key: "",
                 halt: &Default::default(),
+                media: &[],
             })
             .ok()?;
         self.judged = (turn.input_tokens, turn.output_tokens);
         turn.calls.iter().find(|c| c.name == "verdict").and_then(|c| {
             let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
             c.args["pass"].as_bool().map(|b| (b, why))
+        })
+    }
+
+    fn judge_kit(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        prompt: &str,
+        output: &Value,
+        kit: &crate::host::JudgeKit,
+    ) -> Option<crate::host::Said> {
+        let seen = if kit.media.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\nYou are shown {} picture(s) with this message, in this order: {}. They are part of what is judged.",
+                kit.media.len(),
+                kit.media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>().join(", ")
+            )
+        };
+        let sure = if kit.sure {
+            " Also say in `sure` whether you are sure of your verdict: false when the result could reasonably be taken either way, or you cannot tell from what you are given."
+        } else {
+            ""
+        };
+        let question = format!(
+            "Judge this result.\n\nCriterion: {prompt}\n\nResult:\n{}{seen}\n\nCall `verdict` with pass true or false. When the answer is no, say in `why` in one short sentence what is wrong and what to change, so that whoever wrote the result can put it right.{sure}",
+            serde_json::to_string_pretty(output).unwrap_or_default()
+        );
+        let mut props = json!({"pass": {"type": "boolean"}, "why": {"type": "string"}});
+        if kit.sure {
+            props["sure"] = json!({"type": "boolean"});
+        }
+        let tools = [ToolSpec {
+            name: "verdict".into(),
+            description: "Give the verdict.".into(),
+            schema: json!({"type": "object", "properties": props, "required": ["pass"]}),
+        }];
+        let turn = self
+            .turn(&TurnRequest {
+                agent,
+                path: task,
+                task,
+                attempt: 1,
+                turn: 0,
+                system: "You check a result against one criterion. Be strict.",
+                goal: prompt,
+                reads: &[],
+                wants: &crate::ast::Type::Bool,
+                messages: &[Msg::User(question)],
+                tools: &tools,
+                inputs: &Value::Null,
+                scope: &Value::Null,
+                stuck: 0,
+                given: &Value::Null,
+                key: "",
+                halt: &Default::default(),
+                media: &kit.media,
+            })
+            .ok()?;
+        self.judged = (turn.input_tokens, turn.output_tokens);
+        turn.calls.iter().find(|c| c.name == "verdict").and_then(|c| {
+            let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
+            c.args["pass"].as_bool().map(|b| crate::host::Said {
+                pass: b,
+                why,
+                sure: c.args["sure"].as_bool(),
+            })
+        })
+    }
+
+    fn pick_one(
+        &mut self,
+        agent: &AgentDecl,
+        task: &str,
+        prompt: &str,
+        candidates: &[Value],
+    ) -> Option<(usize, String)> {
+        let mut listed = String::new();
+        for (i, c) in candidates.iter().enumerate() {
+            listed.push_str(&format!(
+                "\nCandidate {}:\n{}\n",
+                i + 1,
+                serde_json::to_string_pretty(c).unwrap_or_default()
+            ));
+        }
+        let question = format!(
+            "Several candidates were written for the same task. Choose the best one.\n\nWhat makes one better: {prompt}\n{listed}\nCall `pick` with `choice`, the number of the best candidate (1 to {}), and `why`, one short sentence on what makes it better than the others.",
+            candidates.len()
+        );
+        let tools = [ToolSpec {
+            name: "pick".into(),
+            description: "Name the best candidate.".into(),
+            schema: json!({"type": "object", "properties": {"choice": {"type": "integer"}, "why": {"type": "string"}}, "required": ["choice"]}),
+        }];
+        let turn = self
+            .turn(&TurnRequest {
+                agent,
+                path: task,
+                task,
+                attempt: 1,
+                turn: 0,
+                system: "You choose the best of several candidates against one criterion. Be strict.",
+                goal: prompt,
+                reads: &[],
+                wants: &crate::ast::Type::Int,
+                messages: &[Msg::User(question)],
+                tools: &tools,
+                inputs: &Value::Null,
+                scope: &Value::Null,
+                stuck: 0,
+                given: &Value::Null,
+                key: "",
+                halt: &Default::default(),
+                media: &[],
+            })
+            .ok()?;
+        self.judged = (turn.input_tokens, turn.output_tokens);
+        turn.calls.iter().find(|c| c.name == "pick").and_then(|c| {
+            let why = c.args["why"].as_str().unwrap_or("").trim().to_string();
+            let n = c.args["choice"].as_u64().or_else(|| c.args["choice"].as_str().and_then(|s| s.trim().parse().ok()))?;
+            Some((n as usize, why))
         })
     }
 
@@ -2495,5 +2630,24 @@ mod tests {
             shape_of(&s),
             r#"{"vendor": "<text: as printed at the top>", "days": <whole number>}"#
         );
+    }
+}
+
+/// A picture as Anthropic's messages take it: its bytes in base64, or its
+/// address for the provider to fetch.
+fn anthropic_image(m: &crate::host::Attachment) -> Value {
+    match m {
+        crate::host::Attachment::File { mime, bytes, .. } => json!({"type": "image", "source": {
+            "type": "base64", "media_type": mime, "data": crate::endpoint::base64(bytes)}}),
+        crate::host::Attachment::Url(u) => json!({"type": "image", "source": {"type": "url", "url": u}}),
+    }
+}
+
+/// A picture as chat completions take it: a data address, or its own.
+fn openai_image(m: &crate::host::Attachment) -> Value {
+    match m {
+        crate::host::Attachment::File { mime, bytes, .. } => json!({"type": "image_url", "image_url": {
+            "url": format!("data:{mime};base64,{}", crate::endpoint::base64(bytes))}}),
+        crate::host::Attachment::Url(u) => json!({"type": "image_url", "image_url": {"url": u}}),
     }
 }

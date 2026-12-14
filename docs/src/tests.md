@@ -172,8 +172,16 @@ scripted with `judge t returns true | false ["why"]`, and by judge with `judge
 t by critic returns false "too long"`: a line that names a judge answers for it,
 a line that names none for every judge of the task. Several lines for one judge
 are its answers in turn, the last one for every question after; a task with a
-`judge` and no such line fails there ("no judge answered"). `expect event` takes the journal's names: `task.done`,
+`judge` and no such line fails there ("no judge answered"). A judge of a
+cascade that says yes without being sure is `judge t by haiku returns true
+unsure`; a task with `best of` takes one line of `task` for each candidate
+it makes (over all its attempts) and a picker is scripted with `judge t by
+expert picks 2 "why"` (the candidate's number among those that passed, from 1);
+and `trusted t` (or `trusted t since 3`) says before the run that the sampled
+checks of task `t` have their record already (and that so many runs have gone
+by without being judged), so that a test can play a run that is passed over. `expect event` takes the journal's names: `task.done`,
 `task.attempt_failed`, `task.failed`, `ensure.failed`, `ensure.passed`, `judge.voted`,
+`judge.sampled`, `task.candidate`, `candidate.dropped`, `candidate.picked`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`, `memory.read`,
 `memory.written`, `knowledge.retrieved`, `data.masked`, `data.denied`,
@@ -448,6 +456,12 @@ a journal that is hash-chained or signed ([§11](https://github.com/nooticr/leas
   the agent that took the attempt. Its reason for a no is the turn's `reason`
   when it has one, else the `why` of the `ensure.failed` that follows it.
   Several judge turns before one `ensure` event (a quorum) are each counted.
+- *Sampling and candidates.* A step whose judge is sampled ([§5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)) says how many
+  runs were judged and how many were passed over (`judge.sampled`). A step with
+  `best of` ([§4](https://github.com/nooticr/leash/blob/main/SPEC.md#4-workflow-and-task)) says how many candidates were made (`task.candidate`), how many
+  the checks dropped (`candidate.dropped`) and how many picks were asked; a
+  picker's turns are counted in the role `picker`, not as a judge's, and its
+  money is its own.
 - *The verdict.* `small model holds` when the first-try pass rate is at least
   `--holds-first-try` (80) percent and the escalation rate at most
   `--holds-escalation` (10); `hand to the big model` when the escalation rate

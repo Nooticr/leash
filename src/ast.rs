@@ -228,7 +228,7 @@ pub enum StructItem {
 }
 
 /// Who judges, when not the agent that did the task: `by expert`, or
-/// `by [expert, critic, checker] quorum 2`.
+/// `by [expert, critic, checker] quorum 2`, or `by [haiku, sonnet] cascade`.
 #[derive(Debug, Clone)]
 pub struct JudgeBy {
     pub agents: Vec<AgentRef>,
@@ -241,6 +241,54 @@ pub struct JudgeBy {
     /// agent that wrote the result judges.
     pub rubric: Option<String>,
     pub line: usize,
+    /// `cascade`: the cheap judge first, the next only when it says no or is
+    /// unsure; the last one asked decides. Not with a `quorum`.
+    pub cascade: bool,
+    /// `with [frame1, frame2]`: what the judge is shown besides the result,
+    /// as the expression and its source text.
+    pub with: Option<(Expr, String)>,
+    /// `sample 10%`, `sample every 10`: once the step has a trusted record,
+    /// only a share of its runs are judged.
+    pub sample: Option<Sample>,
+}
+
+/// How much of a judged step is judged once it has a record: a share of
+/// the runs (`sample 10%`) or one run in so many (`sample every 10`), after
+/// `after` judged runs in a row that passed, and for `window` runs back at
+/// every run once a judge has said no.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub share: SampleShare,
+    pub after: u32,
+    pub window: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SampleShare {
+    /// A percentage, 1 to 99.
+    Percent(u32),
+    /// One run in this many, 2 or more.
+    Every(u32),
+}
+
+pub const SAMPLE_AFTER: u32 = 10;
+pub const SAMPLE_WINDOW: u32 = 20;
+
+impl Sample {
+    pub fn spelled(&self) -> String {
+        let share = match self.share {
+            SampleShare::Percent(p) => format!("{p}%"),
+            SampleShare::Every(n) => format!("every {n}"),
+        };
+        let mut out = format!("sample {share}");
+        if self.after != SAMPLE_AFTER {
+            out.push_str(&format!(" after {}", self.after));
+        }
+        if self.window != SAMPLE_WINDOW {
+            out.push_str(&format!(" back {}", self.window));
+        }
+        out
+    }
 }
 
 impl JudgeBy {
@@ -254,9 +302,10 @@ impl JudgeBy {
         } else {
             names.join(", ")
         };
-        let who = match self.quorum {
-            Some(q) => format!("{who} quorum {q}"),
-            None => who,
+        let who = match (self.quorum, self.cascade) {
+            (Some(q), _) => format!("{who} quorum {q}"),
+            (None, true) => format!("{who} cascade"),
+            (None, false) => who,
         };
         match (&self.rubric, self.agents.is_empty()) {
             (Some(r), true) => format!("rubric {r}"),
@@ -264,6 +313,29 @@ impl JudgeBy {
             (None, _) => who,
         }
     }
+    /// What is written after the criterion: `with [...]`, `sample ...`.
+    pub fn tail(&self) -> String {
+        let mut out = String::new();
+        if let Some((_, src)) = &self.with {
+            out.push_str(&format!(" with {src}"));
+        }
+        if let Some(s) = &self.sample {
+            out.push_str(&format!(" {}", s.spelled()));
+        }
+        out
+    }
+}
+
+/// `best of 3 by expert "the strongest first line"`: a task that makes
+/// several candidates and has an agent pick the best, instead of a yes or a
+/// no. The candidates must pass the task's computed checks first.
+#[derive(Debug, Clone)]
+pub struct BestOf {
+    pub count: u32,
+    pub by: AgentRef,
+    pub prompt: Vec<Part>,
+    pub text: String,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -298,7 +370,9 @@ impl Ensure {
             Ensure::Judge(_, _, Some(by), _) if by.rubric.is_some() => {
                 format!("judge by {}", by.spelled())
             }
-            Ensure::Judge(_, s, Some(by), _) => format!("judge by {} \"{s}\"", by.spelled()),
+                        Ensure::Judge(_, s, Some(by), _) => {
+                format!("judge by {} \"{s}\"{}", by.spelled(), by.tail())
+            }
         }
     }
 }
@@ -481,6 +555,9 @@ impl Ensure {
                     for r in &mut by.agents {
                         out.extend(r.args.iter_mut());
                     }
+                    if let Some((e, _)) = &mut by.with {
+                        out.push(e);
+                    }
                 }
                 if let Some(w) = words {
                     parts_mut(w, out);
@@ -535,6 +612,10 @@ impl Step {
                 out.extend(t.kept.exprs_mut());
                 for e in &mut t.ensures {
                     e.exprs_mut(&mut out);
+                }
+                if let Some(b) = &mut t.best {
+                    out.extend(b.by.args.iter_mut());
+                    parts_mut(&mut b.prompt, &mut out);
                 }
                 if let Some(acts) = &mut t.on_fail {
                     actions_mut(acts, &mut out);
@@ -1677,6 +1758,8 @@ pub struct Task {
     /// comes. Without it, a run says at its end which texts no check read.
     pub unchecked_ok: bool,
     pub ensures: Vec<Ensure>,
+    /// `best of 3 by expert "..."`: several candidates, one picked.
+    pub best: Option<BestOf>,
     pub on_fail: Option<Vec<Action>>,
     /// The house rules of its agent are among `ensures` and `fixes` (or it
     /// has none to hold to): settled by the compiler where the agent is
@@ -2532,7 +2615,16 @@ pub enum TestStep {
     /// of a task's result (the judge `by` an agent, or any), with its
     /// reason. Several lines for one judge are its answers in turn, the last
     /// one again and again.
-    Judge(String, Option<String>, bool, Option<String>),
+    Judge(String, Option<String>, bool, Option<String>, bool),
+    /// `judge hook by expert picks 2 "the second is the most specific"`: what
+    /// the agent that picks the best of a task's candidates (`best of`)
+    /// says: the number of the candidate, counted from 1, and why. Several
+    /// lines are its picks in turn.
+    Pick(String, Option<String>, usize, Option<String>),
+    /// `trusted describe`, `trusted describe since 3`: the judged step of
+    /// this task has its record already, before the run: every `sample` of
+    /// it holds, and `since` runs have gone by without being judged.
+    Trusted(String, i64),
     /// `task write when lead.name == "Ana" returns "..."`: what the task
     /// does, when what stands where it runs makes the condition hold.
     Task(String, Vec<ScriptAttempt>, Option<Expr>),

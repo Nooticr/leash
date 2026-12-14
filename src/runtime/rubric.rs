@@ -54,7 +54,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                     break;
                 }
                 asked += 1;
-                let (said, why) = match self.ask_judge(j, i, task, &c.text, output) {
+                let (said, why, _) = match self.ask_judge(j, i, task, &c.text, output, &crate::host::JudgeKit::default()) {
                     Ok(s) => s,
                     Err(why) => {
                         no += 1;

@@ -290,6 +290,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   the judge a program has. A judge is asked through the task's own
   agent unless `ensure judge by <agent>` names another: a stronger model can
   judge what a small one writes, and say why it says no ([§5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)).
+- **Candidates, cascades and sampling are as plain as they look.** The
+  candidates of `best of` are made one after the other, not side by side; a
+  cascade's "not sure" is what the judge says of itself, which a small model
+  does not say well; a sampled judge is spared by the runs' own ids and the
+  figures on the board, so it needs a board that lasts between runs (the
+  command line and the server keep one); and a judge that is shown pictures
+  can only be as good at them as the model behind it ([§5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)).
 - **What a test says the checks let through** is four kinds of wrong
   result, for texts only, against the checks of a task. Five examples
   (`agents`, `company`, `outline`, `outreach`, `triage`) show other parts

@@ -135,7 +135,8 @@ What to notice:
 | `import` | bring in a file | [import](#import) |
 | `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
-| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N`, `judge … rubric NAME`) | [ensure](#ensure), [rubric](#rubric) |
+| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N` or `cascade`, `sample`, `with`, `judge … rubric NAME`) | [ensure](#ensure), [rubric](#rubric) |
+| `best of` | a task setting: N candidates, another agent picks the best | [best of](#best-of) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
 | `learns` | a task setting: shown what was refused before, from a `lessons` store | [Task settings](#task-settings), [lessons](#lessons) |
@@ -2788,6 +2789,7 @@ main(name: Text = "Ana") {
 | `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
+| `best of N by <agent> "…"` | see [best of](#best-of) |
 | `ensure …` | see [ensure](#ensure) |
 | `on fail { … }` | see [on fail](#on-fail) |
 
@@ -2920,6 +2922,47 @@ main(name: Text = "Louis Garnier", company: Text = "Nord") {
 
 [SPEC §4, Open tasks](https://github.com/nooticr/leash/blob/main/SPEC.md#open-tasks-several-candidates-one-kept)
 
+### best of
+
+```leash
+task <name> -> <result>: <type> {
+  goal: "..."
+  best of <2 to 8> by <agent> "<what makes one better>"
+  ensure <a check the engine computes>
+}
+```
+
+**Meaning.** The task's agent makes N candidates inside one attempt, one after
+the other; each is held to the task's type, `fix` and every `ensure` that is
+not a `judge`, and a candidate that fails is dropped. Another agent reads those
+left and picks the best, saying why; the one picked is held to the task's
+`judge`s. Nothing left: the attempt fails and `on fail` (`retry`,
+`escalate to`) plays as for any refusal. One left: no picker is asked. The pick
+and its reason are journaled (`candidate.picked`), the pick is the picker's
+own paid turn, and a run played again reads it back and calls no model. A
+picker is a judge, so the task needs a computed `ensure`; it cannot `require`
+a tool, take an `answer` from one, or also `explore`.
+
+**Example.**
+
+```leash
+agent junior { provider: local  model: hub::text::qwen_1_5b
+  on fail { retry 1  escalate to expert  notify owner "no line passed"  abort } }
+agent expert { provider: anthropic  model: "claude-opus-5-5" }
+
+main(product: Text = "a ceramic mug") {
+  agent: junior
+  task hook -> h: Text {
+    goal: "The first line of a TikTok about {product}"
+    best of 3 by expert "the strongest first line for a TikTok about {product}"
+    ensure h.words <= 12   else "at most twelve words"
+  }
+  return h
+}
+```
+
+[SPEC §4, Best of N](https://github.com/nooticr/leash/blob/main/SPEC.md#best-of-n-candidates-picked-by-another-agent)
+
 ### ensure
 
 ```leash
@@ -2927,7 +2970,8 @@ ensure <condition> [else "<plain words>"]
 ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>"]
 ensure judge "<a criterion, said plainly>" [else "<words>"]
 ensure judge by <agent> "<a criterion>" [else "<words>"]
-ensure judge by [<agent>, <agent>, ...] [quorum N] "<a criterion>" [else "<words>"]
+ensure judge by [<agent>, <agent>, ...] [quorum N | cascade] "<a criterion>"
+       [with [<value>, ...]] [sample <N>% | sample every <N> [after N] [back N]] [else "<words>"]
 ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [else "<words>"]
 ```
 
@@ -2952,6 +2996,18 @@ fails the workflow.
 - `rubric NAME` puts each criterion of a [rubric](#rubric) to the judges as a
   question of its own (the quorum is read for each); the refusal names the
   criteria that failed.
+- `by [a, b] cascade` asks the cheap judge first and the next only when it
+  said no or was not sure (`sure: false`, an optional word of the `verdict`);
+  the judge asked last decides. Not with `quorum`.
+- `sample 10%` (or `sample every 10`): once ten judged runs in a row have
+  passed (`after N`), only that share of runs is judged; a no puts the next
+  twenty (`back N`) runs back under the judge. The record is kept on the
+  team's board, the decision of each run on the journal (`judge.sampled`), and
+  a run played again does not decide again.
+- `with [frame1, frame2]` shows the judge pictures (an `Image`, or a `Url` of
+  a picture) and, in words, any other text (a transcript). For an agent of the
+  `anthropic` or `openai` provider whose policy masks and denies nothing to
+  its model; any other is refused.
 - `else "…"` says the check in plain words. The agent is told it, and it is
   the reason when the check fails. Small models follow these words best.
 
@@ -3954,7 +4010,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `judge.voted`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
@@ -5443,6 +5499,9 @@ never asked for.
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
 | `judge t by critic returns true \| false ["why"]` | what that judge says, when `ensure judge by` names several |
+| `judge t by critic returns true unsure` | a cascade's judge says yes and is not sure |
+| `judge t by expert picks 2 ["why"]` | the candidate a `best of` picker names, among those that passed (from 1) |
+| `trusted t [since N]` | before the run: the sampled checks of task `t` have their record, and `N` runs have gone by without a judge |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
 | `later <duration>` | time goes by: a timeout or a wait comes |

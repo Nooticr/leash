@@ -298,7 +298,7 @@ fn a_line_begins_with_the_words_of_its_place() {
     let test = offered(&dir, "  expect done", "  §\n  expect done");
     assert_eq!(
         test,
-        ["run", "given", "tool", "task", "judge", "answer", "later", "cancel", "expect"]
+        ["run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect"]
     );
     // An agent.
     let agent = offered(&dir, "  provider: anthropic", "  §\n  provider: anthropic");
