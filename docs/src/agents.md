@@ -786,6 +786,19 @@ too and be answered its path (`let file = await hub::text::qwen_0_5b`, in a
 workflow); the call is on record like any, so a run played again does not
 fetch it again.
 
+While a model downloads, a run's screen shows a bar under its header: how
+much has come, of how much, how fast and how long is left; the first build of
+the local model server shows how long it has been going. Without the screen
+(`leash prepare`, a terminal) the bar is redrawn in place; in a log, a line
+every 15 s.
+
+**Freeing the disk.** Models take gigabytes each, and stay in the cache
+until removed. `leash clean` removes every downloaded model, and any half-done
+download; `--keep <program>` keeps the models that program names;
+`--servers yes` also removes the built model servers (building one again
+takes minutes); `--dry-run yes` only says what would go and how much it
+frees. A run that needs a removed model fetches it again.
+
 **Serving.** For an agent that is `provider: local`, the engine fetches the
 model, starts its server on a free port of this machine, waits until it
 answers, and stops it, with all it started, when the run is over or the

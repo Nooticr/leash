@@ -73,6 +73,9 @@ leash: a workflow language for agents
   leash models                           the models a program can name: hub::text::qwen_0_5b, ...
   leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
   leash models check <program>           has a locked model changed on the hub?
+  leash clean  [--keep <program>] [--servers yes] [--dry-run yes]
+                                         remove the downloaded models (all, or all but a program's),
+                                         and with --servers the built model servers
   leash prune  <program> [--runs DIR] [--dry-run yes]
                                          carry out the policy's `keep journals` and `redact` on finished runs,
                                          and remove the versions no journal is on

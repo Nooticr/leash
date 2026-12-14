@@ -71,6 +71,8 @@ const USAGE: &str = "leash: a workflow language for agents
   leash models                           the models a program can name: hub::text::qwen_0_5b, ...
   leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
   leash models check <program>           has a locked model changed on the hub?
+  leash clean  [--keep <program>] [--servers yes] [--dry-run yes]
+                                         remove the downloaded models (all, or all but a program's), and the built model servers
   leash prune  <program> [--runs DIR] [--dry-run yes]
                                          carry out the policy's `keep journals` and `redact` on finished runs,
                                          and remove the versions no journal is on
@@ -307,6 +309,7 @@ fn real_main() -> i32 {
         }
         Some("models") if pos.len() == 3 && pos[1] == "lock" => cmd_models_lock(&pos[2], false),
         Some("models") if pos.len() == 3 && pos[1] == "check" => cmd_models_lock(&pos[2], true),
+        Some("clean") if pos.len() == 1 => cmd_clean(&flags),
         Some("prune") if pos.len() == 2 => cmd_prune(&pos[1], &flags),
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
@@ -499,6 +502,56 @@ fn cmd_models_lock(path: &str, check: bool) -> Result<i32, String> {
         lock.0.len(),
         program.root.join(leash::hub::LOCK).display()
     );
+    Ok(0)
+}
+
+/// `leash clean [--keep <program>] [--servers yes] [--dry-run yes]`: frees the
+/// disk the downloaded models take (gigabytes each). With `--keep`, the models
+/// that program names stay. The built model servers go only with
+/// `--servers yes`: building one again takes minutes. The next run that needs
+/// a model fetches it again.
+fn cmd_clean(flags: &HashMap<String, String>) -> Result<i32, String> {
+    let yes = |k: &str| {
+        flags
+            .get(k)
+            .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
+    };
+    let dry = yes("dry-run");
+    let keep = match flags.get("keep") {
+        Some(p) => hub_models(&load(p)?),
+        None => vec![],
+    };
+    let mb = |n: u64| {
+        if n >= 1_000_000_000 {
+            format!("{:.1} GB", n as f64 / 1e9)
+        } else {
+            format!("{} MB", n / 1_000_000)
+        }
+    };
+    let verb = if dry { "would remove" } else { "removed" };
+    let mut total = 0u64;
+    let models = leash::hub::cache();
+    for c in leash::hub::clean(&models, &keep, dry)? {
+        total += c.bytes;
+        println!("{verb} {}  {}", c.path.display(), mb(c.bytes));
+    }
+    if yes("servers") {
+        let servers = leash::server_build::dir();
+        for c in leash::hub::clean(&servers, &[], dry)? {
+            total += c.bytes;
+            println!("{verb} {}  {}", c.path.display(), mb(c.bytes));
+        }
+    }
+    if total == 0 {
+        println!("nothing to remove in {}", models.display());
+    } else {
+        println!(
+            "{} {} in all{}",
+            if dry { "would free" } else { "freed" },
+            mb(total),
+            if keep.is_empty() { "" } else { " (the models the program names are kept)" }
+        );
+    }
     Ok(0)
 }
 

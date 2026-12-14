@@ -4794,6 +4794,7 @@ no program, `leash run` uses the current directory.
 | `leash models lock\|check <program>` | writes `models.lock`; says whether a locked model changed |
 | `leash tools lock\|check <program>` | writes `tools.lock`; says whether a locked tool changed |
 | `leash prepare <program> [--rebuild yes]` | fetches models and builds their servers now |
+| `leash clean [--keep <program>] [--servers yes] [--dry-run yes]` | removes the downloaded models (all, or all but those `--keep`'s program names), half-done downloads, and with `--servers yes` the built model servers; prints what it frees |
 | `leash prune <program> [--runs DIR] [--dry-run yes]` | carries out `keep` and `redact` on finished runs |
 | `leash docker <program> [--name NAME] [--port 7700]` | writes a Dockerfile, a .dockerignore and a compose.yaml |
 | `leash --version`, `leash help` | the version; every command |

@@ -27,6 +27,70 @@ pub fn cache() -> PathBuf {
     home.join(".cache").join("leash").join("models")
 }
 
+/// A file `leash clean` removes, or would.
+pub struct Cleaned {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// Removes the downloaded models (and half-done downloads), all of them or
+/// all but the files `keep` names (repository, file pattern). Empty folders
+/// left behind go too. `dry`: only says what would go.
+pub fn clean(root: &Path, keep: &[(String, String)], dry: bool) -> Result<Vec<Cleaned>, String> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => walk(&p, out),
+                Ok(_) => out.push(p),
+                Err(_) => {}
+            }
+        }
+    }
+    let mut files = vec![];
+    walk(root, &mut files);
+    files.sort();
+    let mut gone = vec![];
+    for f in files {
+        let Ok(rel) = f.strip_prefix(root) else { continue };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let half_done = name.contains(".part-");
+        let kept = !half_done
+            && keep.iter().any(|(repo, pattern)| {
+                rel.strip_prefix(&format!("{repo}/"))
+                    .is_some_and(|file| matches(pattern, file) || matches(pattern, &name))
+            });
+        if kept {
+            continue;
+        }
+        let bytes = std::fs::symlink_metadata(&f).map(|m| m.len()).unwrap_or(0);
+        if !dry {
+            std::fs::remove_file(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
+        gone.push(Cleaned { path: f, bytes });
+    }
+    if !dry {
+        // Folders left empty, deepest first; the cache folder itself stays.
+        let mut dirs = vec![];
+        fn dirs_of(d: &Path, out: &mut Vec<PathBuf>) {
+            let Ok(rd) = std::fs::read_dir(d) else { return };
+            for e in rd.flatten() {
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs_of(&e.path(), out);
+                    out.push(e.path());
+                }
+            }
+        }
+        dirs_of(root, &mut dirs);
+        for d in dirs {
+            let _ = std::fs::remove_dir(&d);
+        }
+    }
+    Ok(gone)
+}
+
 /// The hub's address: `LEASH_HUB_URL`, for a mirror, or the hub itself.
 pub fn base() -> String {
     std::env::var("LEASH_HUB_URL")
