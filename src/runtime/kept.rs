@@ -1,0 +1,406 @@
+//! What a task reads of what the program remembers and knows, and what it
+//! remembers: see `memory.rs` and `knowledge.rs` for the stores.
+//!
+//! As a task begins, each `reads: [customer(c.id)]` is read once and goes on
+//! the journal (`memory.read`, with the version); each `knows: [policies top
+//! 4]` is searched once and goes on the journal (`knowledge.retrieved`, with
+//! the passages). A task played again, or resumed, finds both there and asks
+//! no store and searches nothing. What a task proposes to write is worked
+//! out when its result is in and every `ensure` has passed, goes on the
+//! `task.done` line, and is written to the store held to the version the
+//! task read (`memory.written`).
+
+use super::*;
+use crate::memory::Mop;
+
+type Saved = Vec<(String, Option<Value>)>;
+
+impl<'a, 'h> Runtime<'a, 'h> {
+    /// Reads what the task says it reads, and finds what it says it knows;
+    /// each is put where the task's goal and checks read it by name. What
+    /// was in the way of those names is kept in `saved`, to be put back.
+    pub(super) fn kept_begin(
+        &mut self,
+        t: &'a Task,
+        a: &str,
+        p: &str,
+        saved: &mut Saved,
+    ) -> R<()> {
+        self.know.clear();
+        for (i, r) in t.kept.reads.iter().enumerate() {
+            let v = self.kept_read(t, r, i as u32, a, p)?;
+            saved.push((r.name.clone(), self.globals.insert(r.name.clone(), v)));
+        }
+        for (j, k) in t.kept.knows.iter().enumerate() {
+            let ids = self.kept_know(t, k, j as u32, a, p)?;
+            saved.push((k.source.clone(), self.globals.insert(k.source.clone(), ids)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn kept_end(&mut self, saved: Saved) {
+        self.know.clear();
+        for (name, old) in saved.into_iter().rev() {
+            match old {
+                Some(v) => self.globals.insert(name, v),
+                None => self.globals.remove(&name),
+            };
+        }
+    }
+
+    fn kept_read(&mut self, t: &Task, r: &KeptRef, i: u32, a: &str, p: &str) -> R<Value> {
+        let shown = format!("task `{}`: `reads: {}({})`", t.name, r.name, r.src);
+        let key_v = self.ev(&r.key)?;
+        let key = crate::memory::key_of(&key_v)
+            .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+        let slot = format!("{}\u{0}{key}", r.name);
+        let session = self.file.session(&r.name);
+        // On the journal: what the run read. Else what this run has read or
+        // written of it already. Else the store, once.
+        let (stored, version) = if let Some(ev) = self.journal.recorded(a, "memory.read", i) {
+            let d = &ev["data"];
+            let v = d["value"].clone();
+            // What an erasure left in a finished run's journal.
+            let v = if v == json!({"erased": true}) { Value::Null } else { v };
+            (v, d["version"].as_u64().unwrap_or(0))
+        } else {
+            let seen = self.kept_seen.lock().unwrap().get(&slot).cloned();
+            let (held, version, cached) = match seen {
+                Some((version, value)) => (value, version, true),
+                None => {
+                    let board = self.board.clone().ok_or_else(|| {
+                        Stop::Failed(format!("{shown}: this run has nowhere to keep it"))
+                    })?;
+                    let got = crate::board::kept(
+                        &*board,
+                        "",
+                        &crate::keep::Op::Memory(Mop::Get {
+                            memory: r.name.clone(),
+                            key: key.clone(),
+                        }),
+                        self.clock(),
+                    )
+                    .map_err(|m| Stop::Failed(format!("{shown}: {m}")))?;
+                    (got["value"].clone(), got["version"].as_u64().unwrap_or(0), false)
+                }
+            };
+            // Nothing written yet, or erased: the blank of its type.
+            let stored = if held.is_null() {
+                match (self.file.memory(&r.name), session) {
+                    (Some(m), _) => crate::memory::start(m, self.file, &key).ok_or_else(|| {
+                        Stop::Failed(format!("{shown}: the type has no blank value"))
+                    })?,
+                    (_, Some(_)) => json!({"turns": []}),
+                    _ => Value::Null,
+                }
+            } else {
+                held
+            };
+            self.emit(
+                a,
+                p,
+                "memory.read",
+                i,
+                json!({"memory": r.name, "key": key, "kind": if session.is_some() { "session" } else { "memory" },
+                    "value": stored, "version": version, "cached": cached}),
+            );
+            (stored, version)
+        };
+        // A scrubbed or old journal says nothing: the blank.
+        let stored = if stored.is_null() {
+            match (self.file.memory(&r.name), session) {
+                (Some(m), _) => crate::memory::start(m, self.file, &key).unwrap_or(Value::Null),
+                (_, Some(_)) => json!({"turns": []}),
+                _ => Value::Null,
+            }
+        } else {
+            stored
+        };
+        self.kept_seen
+            .lock()
+            .unwrap()
+            .insert(slot, (version, stored.clone()));
+        // What the task is given: the record, or the turns.
+        let given = match session {
+            Some(s) => {
+                let turns = stored["turns"].as_array().cloned().unwrap_or_default();
+                let from = turns.len().saturating_sub(s.window);
+                Value::Array(turns[from..].to_vec())
+            }
+            None => stored,
+        };
+        let ty = crate::memory::read_type(self.file, &r.name).expect("checked at compile time");
+        conform(&given, &ty, self.file).map_err(|m| {
+            Stop::Failed(format!(
+                "{shown}: what is kept for `{key}` is not a {} as the program now declares it ({m}): `leash memory <program> erase {} {key}` forgets it",
+                expr::type_name(&ty),
+                r.name
+            ))
+        })?;
+        Ok(given)
+    }
+
+    /// The passages a source gives for one task, found once and on the
+    /// journal. Answers their ids, as the task reads them.
+    fn kept_know(&mut self, t: &'a Task, k: &'a Knows, j: u32, a: &str, p: &str) -> R<Value> {
+        let decl = self
+            .file
+            .knowledge_of(&k.source)
+            .expect("checked at compile time");
+        let untrusted = decl.tool.is_some();
+        let hits: Vec<Value> = if let Some(ev) = self.journal.recorded(a, "knowledge.retrieved", j) {
+            ev["data"]["chunks"].as_array().cloned().unwrap_or_default()
+        } else {
+            let query = match &k.about {
+                Some((e, _)) => expr::text(&self.ev(e)?),
+                None => self.render(&t.goal),
+            };
+            let query: String = query.chars().take(2000).collect();
+            let mut data = json!({"source": k.source, "index": decl.index, "query": query, "top": k.top,
+                "untrusted": untrusted});
+            let hits: Vec<Value> = match &decl.tool {
+                None => crate::knowledge::search(decl, &query, k.top)
+                    .iter()
+                    .map(|h| h.json())
+                    .collect(),
+                Some(tool) => {
+                    data["tool"] = json!(tool);
+                    self.know_from_tool(t, k, tool, &query, j, a, p)?
+                }
+            };
+            data["chunks"] = Value::Array(hits.clone());
+            self.emit(a, p, "knowledge.retrieved", j, data);
+            hits
+        };
+        let ids = hits.iter().map(|h| h["id"].clone()).collect();
+        self.know.push((k.source.clone(), hits, untrusted));
+        Ok(Value::Array(ids))
+    }
+
+    /// A source that is a tool: asked now, through the policy's gates, limits
+    /// and rules like any call, and on the record as one.
+    #[allow(clippy::too_many_arguments)]
+    fn know_from_tool(
+        &mut self,
+        t: &Task,
+        k: &Knows,
+        tool: &str,
+        query: &str,
+        j: u32,
+        a: &str,
+        p: &str,
+    ) -> R<Vec<Value>> {
+        let full = if tool.contains('.') {
+            tool.to_string()
+        } else {
+            self.file.full_tool(tool).unwrap_or_else(|| tool.to_string())
+        };
+        let shown = format!("task `{}`: `knows: [{}]`", t.name, k.source);
+        let mut args = json!({"query": query});
+        if self
+            .file
+            .contract(&full)
+            .is_some_and(|c| c.inputs.iter().any(|(n, ty)| n == "limit" && *ty == Type::Int))
+        {
+            args["limit"] = json!(k.top);
+        }
+        let n = key_of(&["knowledge", &k.source]);
+        if let Some(src) = self.gate(&full, None) {
+            self.emit(a, p, "gate.blocked", n, json!({"tool": full, "require": src, "by": "knowledge"}));
+            return self
+                .task_failed(a, p, &format!("{shown}: `{full}` blocked by gate: {src}"))
+                .map(|_| vec![]);
+        }
+        if let Some(said) = self.journal.tool_broken(&full) {
+            self.emit(a, p, "tool.denied", n, json!({"tool": full, "broken": true}));
+            return self
+                .task_failed(a, p, &format!("{shown}: `{full}` is not connected in this run ({said})"))
+                .map(|_| vec![]);
+        }
+        let key = call_key(&self.run_id, a, &full, &args, j);
+        if let Some(why) = self.over_calls(&full, &key, &args) {
+            self.emit(a, p, "gate.blocked", n, json!({"tool": full, "require": why, "by": "knowledge"}));
+            return self
+                .task_failed(a, p, &format!("{shown}: `{full}` blocked: {why}"))
+                .map(|_| vec![]);
+        }
+        match self.rule_check(a, p, &key, &full, &args, json!({"knowledge": k.source}), None, None) {
+            Ok(()) => {}
+            Err(Held::Shut(m)) => return self.task_failed(a, p, &format!("{shown}: {m}")).map(|_| vec![]),
+            Err(Held::Refused(m)) => return self.task_failed(a, p, &format!("{shown}: {m}")).map(|_| vec![]),
+            Err(Held::Stop(stop)) => return Err(stop),
+        }
+        self.emit(a, p, "tool.called", n, json!({"tool": full, "args": args, "key": key, "by": "knowledge"}));
+        let began = Instant::now();
+        let own = if self.host.answers_for(&full) {
+            None
+        } else {
+            crate::builtin::call_reading(
+                &full,
+                &args,
+                &Value::Null,
+                self.file.root.as_deref(),
+                self.host.writes_files(),
+            )
+        };
+        let result = match own {
+            Some(own) => own,
+            None => self.host.tool_keyed(&full, &args, &key),
+        };
+        let ms = began.elapsed().as_millis() as i64;
+        self.charge(0, ms);
+        let (ok, text) = match &result {
+            Ok(v) => (true, expr::short(v, 400)),
+            Err(m) => (false, m.clone()),
+        };
+        self.emit(a, p, "tool.returned", n, json!({"tool": full, "ok": ok, "result": text, "ms": ms, "by": "knowledge"}));
+        match result {
+            Ok(v) => Ok(crate::knowledge::from_answer(&k.source, &v, k.top)
+                .iter()
+                .map(|c| json!({"id": c.id, "sha": c.sha, "score": null, "text": c.text}))
+                .collect()),
+            Err(m) => self
+                .task_failed(a, p, &format!("{shown}: `{full}` failed: {m}"))
+                .map(|_| vec![]),
+        }
+    }
+
+    /// What the task has been given of its knowledge, to be read beside what
+    /// it reads.
+    pub(super) fn know_text(&self) -> String {
+        let mut s = String::new();
+        for (source, hits, untrusted) in &self.know {
+            s.push_str("\n\n");
+            s.push_str(&crate::knowledge::render(source, hits, *untrusted));
+        }
+        s
+    }
+
+    // ---- what a task remembers ----
+
+    /// What the task proposes to write, worked out from its result and what
+    /// it read: for each memory, the whole record as it would be; for each
+    /// session, the turns as they would be.
+    pub(super) fn kept_proposals(&mut self, t: &Task, out: &Value) -> Result<Vec<Value>, String> {
+        if t.kept.remembers.is_empty() {
+            return Ok(vec![]);
+        }
+        self.scopes.push(HashMap::from([(t.out_name.clone(), out.clone())]));
+        let r = self.proposals_inner(t);
+        self.scopes.pop();
+        r
+    }
+
+    fn proposals_inner(&mut self, t: &Task) -> Result<Vec<Value>, String> {
+        let mut out = vec![];
+        for r in &t.kept.remembers {
+            let shown = format!("`remembers: {}({})`", r.name, r.src);
+            let key_v = self.eval(&r.key).map_err(|m| format!("{shown}: {m}"))?;
+            let key = crate::memory::key_of(&key_v).map_err(|m| format!("{shown}: {m}"))?;
+            let slot = format!("{}\u{0}{key}", r.name);
+            let (version, stored) = self
+                .kept_seen
+                .lock()
+                .unwrap()
+                .get(&slot)
+                .cloned()
+                .ok_or_else(|| format!("{shown}: the task has not read `{}` for `{key}`", r.name))?;
+            let mut values = vec![];
+            for (field, e, src) in &r.fields {
+                let v = self.eval(e).map_err(|m| format!("{shown}: `{field}: {src}`: {m}"))?;
+                values.push((field.clone(), v, src.clone()));
+            }
+            let (kind, value) = if let Some(m) = self.file.memory(&r.name) {
+                let Type::Named(base) = &m.ty else { continue };
+                let decl = self.file.type_decl(base).expect("checked at compile time");
+                let mut record = stored.clone();
+                for (field, v, src) in values {
+                    let ty = &decl.fields.iter().find(|(n, _)| *n == field).expect("checked").1;
+                    conform(&v, ty, self.file).map_err(|m| {
+                        format!("{shown}: `{field}: {src}` is not a {}: {m}", expr::type_name(ty))
+                    })?;
+                    record[field.as_str()] = v;
+                }
+                ("memory", record)
+            } else {
+                let s = self.file.session(&r.name).expect("checked at compile time");
+                let get = |name: &str| {
+                    values
+                        .iter()
+                        .find(|(n, _, _)| n == name)
+                        .map(|(_, v, _)| v.clone())
+                        .unwrap_or(Value::Null)
+                };
+                let (user, assistant) = (get("user"), get("assistant"));
+                for (name, v) in [("user", &user), ("assistant", &assistant)] {
+                    if !v.is_string() {
+                        return Err(format!("{shown}: `{name}` is not a Text"));
+                    }
+                }
+                let mut turns = stored["turns"].as_array().cloned().unwrap_or_default();
+                turns.push(json!({"user": user, "assistant": assistant}));
+                let from = turns.len().saturating_sub(s.window);
+                ("session", json!({"turns": turns[from..].to_vec()}))
+            };
+            out.push(json!({"memory": r.name, "key": key, "kind": kind, "expect": version, "value": value}));
+        }
+        Ok(out)
+    }
+
+    /// Writes what a task proposed, each held to the version the task read,
+    /// and each on the journal. One already on it is not written again.
+    pub(super) fn kept_apply(&mut self, a: &str, p: &str, proposals: &[Value]) -> R<()> {
+        for (i, prop) in proposals.iter().enumerate() {
+            let (memory, key) = (
+                prop["memory"].as_str().unwrap_or("").to_string(),
+                prop["key"].as_str().unwrap_or("").to_string(),
+            );
+            let slot = format!("{memory}\u{0}{key}");
+            if let Some(ev) = self.journal.recorded(a, "memory.written", i as u32) {
+                self.kept_seen.lock().unwrap().insert(
+                    slot,
+                    (ev["data"]["version"].as_u64().unwrap_or(0), ev["data"]["value"].clone()),
+                );
+                continue;
+            }
+            self.stop_here()?;
+            let board = self.board.clone().ok_or_else(|| {
+                Stop::Failed(format!("`remembers: {memory}({key})`: this run has nowhere to keep it"))
+            })?;
+            let op = crate::keep::Op::Memory(Mop::Put {
+                memory: memory.clone(),
+                key: key.clone(),
+                value: prop["value"].clone(),
+                expect: prop["expect"].as_u64().unwrap_or(0),
+                run: self.run_id.clone(),
+            });
+            let id = format!("{}:{a}#remember{i}", self.run_id);
+            let res = crate::board::kept(&*board, &id, &op, self.clock())
+                .map_err(|m| Stop::Failed(format!("`remembers: {memory}({key})`: {m}")))?;
+            let version = res["version"].as_u64().unwrap_or(0);
+            self.emit(
+                a,
+                p,
+                "memory.written",
+                i as u32,
+                json!({"memory": memory, "key": key, "kind": prop["kind"], "value": prop["value"],
+                    "version": version}),
+            );
+            self.kept_seen
+                .lock()
+                .unwrap()
+                .insert(slot, (version, prop["value"].clone()));
+        }
+        Ok(())
+    }
+
+    /// A task that was done when the run was begun again: what it proposed
+    /// to write is on its line, and is written if it was not yet.
+    pub(super) fn kept_finish(&mut self, a: &str, p: &str) -> R<()> {
+        let Some(ev) = self.journal.done_event(a) else {
+            return Ok(());
+        };
+        let proposals = ev["data"]["remembers"].as_array().cloned().unwrap_or_default();
+        self.kept_apply(a, p, &proposals)
+    }
+}

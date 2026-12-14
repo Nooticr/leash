@@ -12,6 +12,8 @@ pub mod autonomy;
 pub mod board;
 pub mod keep;
 pub mod keep_admin;
+pub mod knowledge;
+pub mod memory;
 pub mod builtin;
 pub mod catalogue;
 pub mod chain;
@@ -147,9 +149,11 @@ pub(crate) fn locate(err: &str, files: &[String]) -> String {
 /// Everything the compiler refuses a whole program for, each pass on a
 /// program the one before found nothing to say about.
 pub fn verify(file: &mut ast::File) -> Vec<String> {
+    // The type of a turn of each session, before anything reads a type.
+    let mut errs = memory::derive_types(file);
     // Types that take types, and the methods of each type, are in place
     // before anything reads them.
-    let mut errs = generic::prepare(file);
+    errs.extend(generic::prepare(file));
     // What a value is given to is settled before anything is checked.
     if errs.is_empty() {
         errs = link::link(file);
@@ -738,6 +742,24 @@ pub(crate) fn merge_with(
             text_sources.push(said);
             merged.skills.push(read);
         }
+        // The knowledge it declares from files: each file is read now, whole,
+        // and is part of the program from here on.
+        let mut knowledge = f.knowledge;
+        for k in &mut knowledge {
+            if k.from.is_empty() {
+                continue;
+            }
+            let at = format!("{shown}:{}", k.line % FILE_SPAN);
+            let base = p.parent().unwrap_or(Path::new("."));
+            k.files = knowledge::load(k, base, &root, &at).map_err(|e| vec![e])?;
+            text_sources.push(knowledge::fingerprint(k));
+        }
+        for k in knowledge.iter().filter(|k| k.from.is_empty()) {
+            text_sources.push(knowledge::fingerprint(k));
+        }
+        merged.knowledge.extend(knowledge);
+        merged.memories.extend(f.memories);
+        merged.sessions.extend(f.sessions);
         sources.push(src.clone());
         merged.uses.extend(f.uses);
         merged.models.extend(f.models);
@@ -812,6 +834,13 @@ pub(crate) fn merge_with(
     merged.public.sort();
     merged.root = Some(root.clone());
     merged.lock = tools_lock::read(&root).map_err(|e| vec![e])?;
+    // A source that says `lock` is the files `knowledge.lock` pinned.
+    if !locking {
+        let wrong = knowledge::lock_problems(&merged, &root);
+        if !wrong.is_empty() {
+            return Err(wrong);
+        }
+    }
     Ok(Merged {
         file: merged,
         files,
@@ -1114,6 +1143,12 @@ impl Program {
             return Err(vec![format!(
                 "line {}: `skill` needs files: load the program from disk",
                 s.line
+            )]);
+        }
+        if let Some(k) = file.knowledge.iter().find(|k| !k.from.is_empty()) {
+            return Err(vec![format!(
+                "line {}: `knowledge ... from: \"files\"` needs files: load the program from disk",
+                k.line
             )]);
         }
         let wrong = name_models(&mut file);

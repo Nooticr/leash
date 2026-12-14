@@ -29,11 +29,16 @@ pub struct Rules {
     /// A closed item of a queue is dropped this long after it was closed
     /// (`keep carried`).
     pub keep_carried: Option<Duration>,
+    /// How long each memory and session is kept, and what it is scrubbed of.
+    pub memory: Vec<crate::memory::Rule>,
 }
 
 impl Rules {
     pub fn of(file: &File) -> Rules {
-        let mut rules = Rules::default();
+        let mut rules = Rules {
+            memory: crate::memory::rules(file),
+            ..Rules::default()
+        };
         let span =
             |d: &str| Duration::from_millis(crate::expr::duration_ms(d).unwrap_or(0).max(0) as u64);
         for rule in &file.policy {
@@ -67,6 +72,7 @@ impl Rules {
             && self.redact.is_empty()
             && self.keep_notes.is_none()
             && self.keep_carried.is_none()
+            && self.memory.is_empty()
     }
 
     /// What the rules say of what workflows keep between runs, as one
@@ -79,6 +85,7 @@ impl Rules {
             notes_after: self.keep_notes.map(ms),
             carried_after: self.keep_carried.map(ms),
             redact: self.redact.iter().map(|(k, d)| (k.clone(), ms(*d))).collect(),
+            memory: self.memory.clone(),
         }
     }
 }

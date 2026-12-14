@@ -137,6 +137,9 @@ pub fn used(f: &File) -> bool {
             .iter()
             .flat_map(|e| e.apis.iter().chain(&e.contracts))
             .any(|c| c.untrusted)
+        // What a tool answers as knowledge, and what a conversation holds.
+        || f.knowledge.iter().any(|k| k.tool.is_some())
+        || !f.sessions.is_empty()
 }
 
 /// Whether a tool changes something outside the program, by what its
@@ -964,7 +967,94 @@ impl<'f> Taint<'f> {
         }
     }
 
+    /// A task that reads what the program remembers or knows: a memory's
+    /// untrusted fields, a session's turns (what someone said), a knowledge
+    /// source that comes from a tool are text from outside; and what it
+    /// writes to a memory is read by a later run as the program's own.
     fn task(&mut self, t: &Task) {
+        if t.kept.is_empty() {
+            return self.task_inner(t);
+        }
+        let mut shadowed: Vec<(String, Option<V>)> = vec![];
+        let mark = self.ambient.len();
+        for r in &t.kept.reads {
+            // Whoever writes the key chooses the subject: a customer's
+            // record is not read, nor written, for a name an outsider typed.
+            let key = self.ev(&r.key, &mut vec![]);
+            if let Some(o) = self.whole(&key).origin() {
+                self.err(
+                    r.line,
+                    format!(
+                        "`reads: {}({})`: the key is untrusted text: {o}. Whoever wrote it chooses which subject is read, and written: name the subject by a value the program holds (an id from its own data), narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`",
+                        r.name, r.src
+                    ),
+                );
+            }
+            if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
+                let v = V {
+                    t: T::default(),
+                    ty: Some(ty),
+                };
+                let seen = self.whole(&v);
+                if seen.origin().is_some() {
+                    self.ambient.push(seen);
+                }
+                shadowed.push((r.name.clone(), self.vars.insert(r.name.clone(), v)));
+            }
+        }
+        for k in &t.kept.knows {
+            let Some(decl) = self.f.knowledge_of(&k.source) else { continue };
+            let seen = match &decl.tool {
+                Some(tool) => {
+                    let t = T::of(format!("knowledge `{}`, which comes from the tool `{tool}`", k.source));
+                    self.ambient.push(t.clone());
+                    t
+                }
+                None => T::default(),
+            };
+            let v = V {
+                t: seen,
+                ty: Some(Type::List(Box::new(Type::Text))),
+            };
+            shadowed.push((k.source.clone(), self.vars.insert(k.source.clone(), v)));
+        }
+        self.task_inner(t);
+        self.remembers(t);
+        self.ambient.truncate(mark);
+        for (name, old) in shadowed.into_iter().rev() {
+            match old {
+                Some(v) => self.vars.insert(name, v),
+                None => self.vars.remove(&name),
+            };
+        }
+    }
+
+    /// What a task proposes to write to a memory is kept for a later run,
+    /// which reads it as the program's own: untrusted text goes only into
+    /// a field marked `untrusted`.
+    fn remembers(&mut self, t: &Task) {
+        for r in &t.kept.remembers {
+            let Some(m) = self.f.memory(&r.name) else { continue };
+            let Type::Named(base) = &m.ty else { continue };
+            let Some(decl) = self.f.type_decl(base) else { continue };
+            for (field, e, _) in &r.fields {
+                let v = self.ev(e, &mut vec![]);
+                let Some(o) = self.whole(&v).origin() else { continue };
+                let Some((_, ty)) = decl.fields.iter().find(|(n, _)| n == field) else { continue };
+                if !decl.untrusted.contains(field) && !self.closed(ty, 0) {
+                    self.err(
+                        r.line,
+                        format!(
+                            "`remembers: {}` writes untrusted text into `{field}`: {o}. A memory is read by a later run as the program's own: mark `{field}` `untrusted` in `{base}`, narrow the text to a choice type, or say why it is safe with `.vouch(\"...\")`",
+                            r.name
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    fn task_inner(&mut self, t: &Task) {
         self.line = t.line;
         let mut read = T::default();
         for a in &self.ambient {

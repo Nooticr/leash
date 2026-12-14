@@ -40,7 +40,7 @@ const TREE: &str = "tree";
 
 /// The locks: they are part of a version, and are kept as they were last
 /// played with.
-const LOCKS: [&str; 2] = ["tools.lock", crate::hub::LOCK];
+const LOCKS: [&str; 3] = ["tools.lock", crate::hub::LOCK, crate::knowledge::LOCK];
 
 /// Where the versions of the runs beside `journal` are kept.
 pub fn store_of(journal: &str) -> PathBuf {
@@ -84,6 +84,14 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
             let rel = format!("{}/{}", skill.path, f.path);
             if !all.contains(&rel) {
                 all.push(rel);
+            }
+        }
+    }
+    // The knowledge's files, too.
+    for k in &program.file.knowledge {
+        for f in &k.files {
+            if !all.contains(&f.path) {
+                all.push(f.path.clone());
             }
         }
     }

@@ -472,6 +472,7 @@ impl Step {
                 parts_mut(&mut t.goal, &mut out);
                 out.extend(t.fixes.iter_mut().map(|(e, _)| e));
                 out.extend(t.example.iter_mut().map(|(e, _)| e));
+                out.extend(t.kept.exprs_mut());
                 for e in &mut t.ensures {
                     e.exprs_mut(&mut out);
                 }
@@ -1519,11 +1520,161 @@ pub struct Task {
     /// has none to hold to): settled by the compiler where the agent is
     /// named, by the runtime where it is handed over as a value.
     pub house: bool,
+    /// What the task reads of the memory, the knowledge and the sessions
+    /// the program declares, and what it proposes to write to them.
+    pub kept: TaskKept,
     pub line: usize,
     pub num: usize,
     /// A fingerprint of the task as written, blind to layout: a run records
     /// it, and a changed program can tell which played steps it still agrees with.
     pub def: u32,
+}
+
+/// What a task says of the long-term memory, the knowledge sources and the
+/// conversation sessions of the program (`reads: [customer(c.id)]`,
+/// `remembers: customer(c.id) { language }`, `knows: [policies top 4]`).
+#[derive(Debug, Clone, Default)]
+pub struct TaskKept {
+    /// `reads: [customer(c.id)]`: a memory or a session, read for one key as
+    /// the task begins.
+    pub reads: Vec<KeptRef>,
+    /// `remembers: customer(c.id) { language, last_issue: r.summary }`.
+    pub remembers: Vec<Remembers>,
+    /// `knows: [policies top 4]`.
+    pub knows: Vec<Knows>,
+}
+
+impl TaskKept {
+    pub fn is_empty(&self) -> bool {
+        self.reads.is_empty() && self.remembers.is_empty() && self.knows.is_empty()
+    }
+    /// Every expression written in it: the keys, the values, the queries.
+    pub fn exprs_mut(&mut self) -> Vec<&mut Expr> {
+        let mut out = vec![];
+        out.extend(self.reads.iter_mut().map(|r| &mut r.key));
+        for r in &mut self.remembers {
+            out.push(&mut r.key);
+            out.extend(r.fields.iter_mut().map(|(_, e, _)| e));
+        }
+        for k in &mut self.knows {
+            if let Some((e, _)) = &mut k.about {
+                out.push(e);
+            }
+        }
+        out
+    }
+}
+
+/// One memory or session read for one key: `customer(c.id)`.
+#[derive(Debug, Clone)]
+pub struct KeptRef {
+    pub name: String,
+    pub key: Expr,
+    /// The key as written.
+    pub src: String,
+    pub line: usize,
+}
+
+/// `remembers: customer(c.id) { language, last_issue: r.summary }`: what the
+/// task proposes to write to a memory, or to append to a session
+/// (`{ user: m.text, assistant: r.reply }`). Each field is its name and the
+/// value it takes, and the value as written; `language` alone stands for
+/// the same field of the task's result.
+#[derive(Debug, Clone)]
+pub struct Remembers {
+    pub name: String,
+    pub key: Expr,
+    pub src: String,
+    pub fields: Vec<(String, Expr, String)>,
+    pub line: usize,
+}
+
+/// `knows: [policies top 4 about ticket.body]`: the passages of a knowledge
+/// source the engine finds before the model is asked. With no `about`, the
+/// query is the task's goal.
+#[derive(Debug, Clone)]
+pub struct Knows {
+    pub source: String,
+    pub top: usize,
+    pub about: Option<(Expr, String)>,
+    pub line: usize,
+}
+
+/// `memory customer: Profile by customer_id { keep 365d  redact emails after
+/// 30d  erase on request }`: what the program remembers of each subject,
+/// from one run to another. A record of the type, named by the field after
+/// `by`.
+#[derive(Debug, Clone)]
+pub struct MemoryDecl {
+    pub name: String,
+    pub ty: Type,
+    pub by: String,
+    /// `keep 365d`: a subject nobody has written for this long is dropped.
+    pub keep: Option<String>,
+    /// `redact emails after 30d`.
+    pub redact: Vec<(Vec<String>, String)>,
+    /// `erase on request`: `leash memory ... erase` may forget a subject.
+    pub erasable: bool,
+    pub line: usize,
+}
+
+/// `session chat by ticket { window 20 turns  keep 30d }`: the turns of one
+/// conversation, kept by its key, a bounded number of them.
+#[derive(Debug, Clone)]
+pub struct SessionDecl {
+    pub name: String,
+    pub by: String,
+    pub window: usize,
+    pub keep: Option<String>,
+    pub redact: Vec<(Vec<String>, String)>,
+    pub erasable: bool,
+    pub line: usize,
+}
+
+impl SessionDecl {
+    /// The type of a turn of the session: `chat` has `ChatTurn`.
+    pub fn turn_type(&self) -> String {
+        let mut s: String = self
+            .name
+            .split('_')
+            .map(|w| {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect();
+        s.push_str("Turn");
+        s
+    }
+}
+
+/// `knowledge policies { from: "kb/policies/*.md"  index: bm25  lock }`:
+/// text the program holds, found by the engine before a task's model is
+/// asked.
+#[derive(Debug, Clone, Default)]
+pub struct KnowledgeDecl {
+    pub name: String,
+    /// `from: "kb/policies/*.md"`: files of the program (a glob, or a path).
+    pub from: Vec<String>,
+    /// `from tool crm.search_articles`: asked for passages, and untrusted.
+    pub tool: Option<String>,
+    /// `index: bm25`.
+    pub index: String,
+    /// `lock`: a `knowledge.lock` pins every file by its hash.
+    pub lock: bool,
+    /// The files it was read from, as the program holds them.
+    pub files: Vec<KnowFile>,
+    pub line: usize,
+}
+
+/// One file of a knowledge source: its path from the program's folder, the
+/// hash of its bytes, and its text.
+#[derive(Debug, Clone, Default)]
+pub struct KnowFile {
+    pub path: String,
+    pub sha: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -2151,6 +2302,9 @@ pub enum Expectation {
 #[derive(Debug, Clone)]
 pub enum TestStep {
     Given(String, Expr),
+    /// `given customer("42") = Profile { ... }`: what a memory (or, as a
+    /// list of turns, a session) held of one subject before the run.
+    GivenKept(String, Expr, Expr),
     /// `tool fetch_page when url.contains("acme") returns "..."`: what the
     /// tool answers, when the call's arguments, read by name, make the
     /// condition hold (always, without one).
@@ -2352,6 +2506,12 @@ pub struct File {
     pub signals: Vec<SignalDecl>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
+    /// `memory customer: Profile by customer_id { ... }`.
+    pub memories: Vec<MemoryDecl>,
+    /// `knowledge policies { from: "kb/*.md" }`.
+    pub knowledge: Vec<KnowledgeDecl>,
+    /// `session chat by ticket { window 20 turns }`.
+    pub sessions: Vec<SessionDecl>,
     pub team: Option<Team>,
     /// The `rule name for set.tool { ... }` lines of the policy: how far an
     /// agent may act alone on each call, and how far the owner may move it.
@@ -2401,10 +2561,22 @@ impl File {
     pub fn queue(&self, name: &str) -> Option<&QueueDecl> {
         self.queues.iter().find(|q| q.name == name)
     }
-    /// Whether any workflow keeps notes or the program carries work: the
-    /// run needs the board's store.
+    pub fn memory(&self, name: &str) -> Option<&MemoryDecl> {
+        self.memories.iter().find(|m| m.name == name)
+    }
+    pub fn session(&self, name: &str) -> Option<&SessionDecl> {
+        self.sessions.iter().find(|m| m.name == name)
+    }
+    pub fn knowledge_of(&self, name: &str) -> Option<&KnowledgeDecl> {
+        self.knowledge.iter().find(|m| m.name == name)
+    }
+    /// Whether any workflow keeps notes or the program carries work or
+    /// remembers: the run needs the board's store.
     pub fn keeps(&self) -> bool {
-        !self.queues.is_empty() || self.workflows.iter().any(|w| !w.body.notes.is_empty())
+        !self.queues.is_empty()
+            || !self.memories.is_empty()
+            || !self.sessions.is_empty()
+            || self.workflows.iter().any(|w| !w.body.notes.is_empty())
     }
     pub fn signal(&self, name: &str) -> Option<&SignalDecl> {
         self.signals.iter().find(|s| s.name == name)

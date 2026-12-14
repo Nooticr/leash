@@ -311,6 +311,43 @@ impl Host for TestHost<'_> {
     }
 }
 
+/// What a memory or a session held of one subject before the run.
+fn given_kept(
+    file: &File,
+    board: &dyn crate::board::Board,
+    name: &str,
+    key: &Expr,
+    value: &Expr,
+) -> Result<(), String> {
+    use crate::keep::Op;
+    use crate::memory::Mop;
+    let key = crate::memory::key_of(&eval_in(file, key, &Value::Null)?)?;
+    let v = eval_in(file, value, &Value::Null)?;
+    let ty = crate::memory::read_type(file, name).ok_or_else(|| format!("no memory or session `{name}`"))?;
+    crate::expr::conform(&v, &ty, file)
+        .map_err(|m| format!("not a {}: {m}", crate::expr::type_name(&ty)))?;
+    let stored = if file.session(name).is_some() { json!({"turns": v}) } else { v };
+    let got = crate::board::kept(
+        board,
+        "",
+        &Op::Memory(Mop::Get { memory: name.into(), key: key.clone() }),
+        0,
+    )?;
+    crate::board::kept(
+        board,
+        "",
+        &Op::Memory(Mop::Put {
+            memory: name.into(),
+            key,
+            value: stored,
+            expect: got["version"].as_u64().unwrap_or(0),
+            run: "a test".into(),
+        }),
+        0,
+    )?;
+    Ok(())
+}
+
 /// What an expectation can read: the run's result and the team's figures.
 fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::Board) -> Value {
     use crate::keep::Op;
@@ -344,6 +381,32 @@ fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::
             })
             .collect();
         scope.insert(q.name.clone(), Value::Array(list));
+    }
+    // What is remembered: each memory as the list of what it holds of its
+    // subjects, by key; each session as the list of its conversations, each
+    // the list of its turns.
+    for name in file.memories.iter().map(|m| &m.name).chain(file.sessions.iter().map(|s| &s.name)) {
+        let all = crate::board::kept(
+            board,
+            "",
+            &Op::Memory(crate::memory::Mop::List { memory: name.clone() }),
+            0,
+        )
+        .unwrap_or_default();
+        let list: Vec<Value> = all
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["erased"] != true)
+            .map(|e| {
+                if file.session(name).is_some() {
+                    e["value"]["turns"].clone()
+                } else {
+                    e["value"].clone()
+                }
+            })
+            .collect();
+        scope.insert(name.clone(), Value::Array(list));
     }
     let posted = board.read().unwrap_or_default();
     for m in file.team.iter().flat_map(|t| &t.metrics) {
@@ -442,6 +505,11 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     // The team's board for this test: its own, begun from what the test gives.
     let board = Arc::new(crate::board::MemoryBoard::default());
     for s in &test.steps {
+        if let TestStep::GivenKept(name, key, value) = s {
+            if let Err(m) = given_kept(file, &*board, name, key, value) {
+                fail(&mut report, format!("given `{name}(...)`: {m}"));
+            }
+        }
         if let TestStep::Given(name, e) = s {
             match (eval_in(file, e, &Value::Null), file.metric(name)) {
                 (Ok(v), Some(metric)) => {

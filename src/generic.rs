@@ -417,6 +417,10 @@ pub fn each_expr(file: &mut File, f: &mut dyn FnMut(&mut Expr)) {
                 TestStep::Given(_, e)
                 | TestStep::Tool(_, e, _)
                 | TestStep::Answer(_, _, Some(e)) => go(e, f),
+                TestStep::GivenKept(_, k, e) => {
+                    go(k, f);
+                    go(e, f);
+                }
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
                         for (_, args) in &mut a.calls {

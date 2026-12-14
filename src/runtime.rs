@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+mod kept;
+
 pub enum Stop {
     /// A human has to answer before this branch can go on.
     Waiting,
@@ -673,6 +675,12 @@ pub struct Runtime<'a, 'h> {
     /// that the run last read or wrote (shared by what runs side by side).
     kept_wf: String,
     note_versions: Arc<Mutex<HashMap<String, u64>>>,
+    /// What this run has read or written of each memory and session, by
+    /// name and subject: the version, and the value as kept.
+    kept_seen: Arc<Mutex<HashMap<String, (u64, Value)>>>,
+    /// What the task being played was given of its knowledge: the source,
+    /// the passages, and whether they came from outside.
+    know: Vec<(String, Vec<Value>, bool)>,
     run_id: String,
     /// What began this run, when it was not a person: see `Spawn::origin`.
     pub origin: Value,
@@ -787,6 +795,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: Default::default(),
             kept_wf: String::new(),
             note_versions: Default::default(),
+            kept_seen: Default::default(),
+            know: vec![],
             run_id: String::new(),
             origin: Value::Null,
             refused: None,
@@ -965,6 +975,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             board_at_start: self.board_at_start.clone(),
             kept_wf: self.kept_wf.clone(),
             note_versions: self.note_versions.clone(),
+            kept_seen: self.kept_seen.clone(),
+            know: vec![],
             run_id: self.run_id.clone(),
             origin: self.origin.clone(),
             refused: None,
@@ -3709,6 +3721,29 @@ impl<'a, 'h> Runtime<'a, 'h> {
     // ---- tasks ----
 
     fn task(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
+        if t.kept.is_empty() {
+            return self.task_run(t, addr, path, idx);
+        }
+        let a = format!("{addr}.{}{idx}", t.num);
+        let p = format!("{path}/{}{idx}", t.name);
+        // Done already: what it proposed to write is on its line, and is
+        // written if the run stopped before it was.
+        if self.journal.done(&a).is_some() {
+            self.task_run(t, addr, path, idx)?;
+            return self.kept_finish(&a, &p);
+        }
+        self.stop_here()?;
+        let mut saved = vec![];
+        let begun = self.kept_begin(t, &a, &p, &mut saved);
+        let r = match begun {
+            Ok(()) => self.task_run(t, addr, path, idx),
+            Err(e) => Err(e),
+        };
+        self.kept_end(saved);
+        r
+    }
+
+    fn task_run(&mut self, t: &'a Task, addr: &str, path: &str, idx: &str) -> R<()> {
         let a = format!("{addr}.{}{idx}", t.num);
         let p = format!("{path}/{}{idx}", t.name);
         if let Some(v) = self.journal.done(&a) {
@@ -4084,7 +4119,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                             .is_ok()
                         {
                             let by = ans["by"].as_str().unwrap_or("human").to_string();
-                            self.finish(t, &a, &p, v, 0, 0, &by, None, level);
+                            self.finish(t, &a, &p, v, 0, 0, &by, None, level)?;
                             return Ok(());
                         }
                     }
@@ -4122,7 +4157,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         &agent.name,
                         Some(agent),
                         level,
-                    );
+                    )?;
                     return Ok(());
                 }
                 Err(Fault::Budget(why)) => {
@@ -4297,6 +4332,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // what `reads:` adds.
         let scope = self.snapshot();
         let mut wanted: Vec<String> = t.reads.clone();
+        wanted.extend(t.kept.reads.iter().map(|r| r.name.clone()));
         // The goal is written before the output exists: a name in it is the
         // one from around the task, even when the output takes the same name.
         let mut bound = vec![];
@@ -4439,8 +4475,9 @@ impl<'a, 'h> Runtime<'a, 'h> {
         // five times as much. Said once and in words alone, a task cost a
         // third more than said twice.
         let can_read = format!(
-            "\n\nWhat you can read:\n{}",
-            serde_json::to_string_pretty(&read).unwrap_or_default()
+            "\n\nWhat you can read:\n{}{}",
+            serde_json::to_string_pretty(&read).unwrap_or_default(),
+            self.know_text()
         );
         let mut prompt = if plain {
             can_read.trim_start().to_string()
@@ -7067,32 +7104,38 @@ impl<'a, 'h> Runtime<'a, 'h> {
         by: &str,
         agent: Option<&AgentDecl>,
         level: Autonomy,
-    ) {
+    ) -> R<()> {
         // What no check of the task read is written with its result: the
         // run says it at its end.
         let unread = self.unchecked(t, agent, &v);
+        // What the task proposes to write to memory, worked out now from
+        // its result, and written once its line is on the record.
+        let remembers = match self.kept_proposals(t, &v) {
+            Ok(r) => r,
+            Err(m) => return self.task_failed(a, p, &m),
+        };
         // The task got there: what was said about its trouble is settled,
         // and says nothing of a failure that may come later. (A review found
         // that after an answered failure question, a later failure of
         // something else was told to nobody.)
         self.told.store(false, Ordering::SeqCst);
-        self.emit(
-            a,
-            p,
-            "task.done",
-            attempt,
-            if unread.is_empty() {
-                json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def})
-            } else {
-                json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def, "unchecked": unread})
-            },
-        );
+        let mut done = if unread.is_empty() {
+            json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def})
+        } else {
+            json!({"output": v, "attempt": attempt, "by": by, "cost": cost, "def": t.def, "unchecked": unread})
+        };
+        if !remembers.is_empty() {
+            done["remembers"] = Value::Array(remembers.clone());
+        }
+        self.emit(a, p, "task.done", attempt, done);
         self.bind(&t.out_name, v);
+        self.kept_apply(a, p, &remembers)?;
         self.around(false, Target::Task, a, p);
         if level == Autonomy::Notify {
             let label = t.label.clone().unwrap_or_else(|| t.name.clone());
             self.note_deciders(a, p, &format!("\"{label}\" is done"));
         }
+        Ok(())
     }
 
     /// Whether the policy in force for the task being played has a section

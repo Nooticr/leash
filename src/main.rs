@@ -123,6 +123,12 @@ const USAGE: &str = "leash: a workflow language for agents
                                          `queue release|ready|drop ID`, `queue close ID done|blocked [why]`
   leash policy show <program>            what each agent may do with each tool: the program's policy and the
                                          `policy for` of each agent, auto / notify / ask / never
+  leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
+                                         what the program remembers of each subject: show it, or erase one
+                                         (a tombstone, and the subject taken out of finished runs' journals)
+  leash knowledge <program> lock | check | search SOURCE WORDS
+                                         the files each knowledge source holds, pinned in knowledge.lock;
+                                         and what a source finds for some words
   leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
@@ -286,6 +292,8 @@ fn real_main() -> i32 {
                 | "team"
                 | "emit"
                 | "notes"
+                | "memory"
+                | "knowledge"
                 | "rules"
                 | "carried"
                 | "tick"
@@ -431,6 +439,12 @@ fn real_main() -> i32 {
             }
             0
         }),
+        Some("memory") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
+            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+            leash::memory::command(&program.file, &board, std::path::Path::new(dir), &pos[2..])
+        }),
+        Some("knowledge") if pos.len() >= 2 => cmd_knowledge(&pos[1], &pos[2..]),
         Some("rules") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
             let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
             if pos.len() > 2 {
@@ -804,6 +818,72 @@ fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
         println!("nothing is old enough");
     }
     Ok(0)
+}
+
+/// `leash knowledge <program> lock | check | search SOURCE WORDS`: the files
+/// each knowledge source holds, pinned in `knowledge.lock`; and what a source
+/// finds for some words, as a task would be given it.
+fn cmd_knowledge(path: &str, args: &[String]) -> Result<i32, String> {
+    match args {
+        [c] if c == "lock" => {
+            let program = Program::load_locking(path).map_err(|errs| {
+                let shown: Vec<String> = errs.iter().map(|e| leash::with_source(e)).collect();
+                format!("{}\n{} error(s): nothing was locked", shown.join("\n"), errs.len())
+            })?;
+            if !program.file.knowledge.iter().any(|k| k.lock) {
+                println!("no knowledge source says `lock`: nothing to pin");
+                return Ok(0);
+            }
+            let file = program.root.join(leash::knowledge::LOCK);
+            std::fs::write(&file, leash::knowledge::lock_text(&program.file))
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+            for k in program.file.knowledge.iter().filter(|k| k.lock) {
+                println!("{}: {} file(s) locked", k.name, k.files.len());
+            }
+            println!("written to {}", file.display());
+            Ok(0)
+        }
+        [c] if c == "check" => {
+            let program = load(path)?;
+            for k in &program.file.knowledge {
+                match &k.tool {
+                    Some(t) => println!("{}: from the tool {t} (untrusted)", k.name),
+                    None => println!(
+                        "{}: {} file(s), {} passage(s){}",
+                        k.name,
+                        k.files.len(),
+                        leash::knowledge::chunks_of(k).len(),
+                        if k.lock { ", locked" } else { "" }
+                    ),
+                }
+            }
+            Ok(0)
+        }
+        [c, source, words @ ..] if c == "search" && !words.is_empty() => {
+            let program = load(path)?;
+            let k = program
+                .file
+                .knowledge_of(source)
+                .ok_or_else(|| format!("no knowledge source `{source}`"))?;
+            if k.tool.is_some() {
+                return Err(format!("`{source}` comes from a tool: it is asked by a run, not from here"));
+            }
+            let hits = leash::knowledge::search(k, &words.join(" "), 4);
+            if hits.is_empty() {
+                println!("nothing in `{source}` shares a word with that");
+            }
+            for h in hits {
+                println!(
+                    "{:<32} {:>6.3}  {}",
+                    h.chunk.id,
+                    h.score,
+                    leash::expr::short(&h.chunk.text.clone().into(), 80)
+                );
+            }
+            Ok(0)
+        }
+        _ => Err("usage: leash knowledge <program> lock | check | search SOURCE WORDS".into()),
+    }
 }
 
 /// Writes `tools.lock`. A person runs this after reading what each tool's

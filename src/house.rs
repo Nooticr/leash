@@ -405,6 +405,7 @@ fn probe(file: &File) -> Vec<String> {
         ensures: vec![exists(OUT)],
         on_fail: None,
         house: true,
+        kept: Default::default(),
         line,
         num: 1,
         def: 0,

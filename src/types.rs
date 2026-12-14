@@ -547,6 +547,10 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
                 | TestStep::Tool(_, e, _)
                 | TestStep::Signal(_, e, _)
                 | TestStep::Answer(_, _, Some(e)) => read(e, test.line, &mut t),
+                TestStep::GivenKept(_, k, e) => {
+                    read(k, test.line, &mut t);
+                    read(e, test.line, &mut t);
+                }
                 TestStep::Task(_, attempts, _) => {
                     for a in attempts {
                         for (_, e) in a.calls.iter().flat_map(|(_, args)| args) {
@@ -3719,6 +3723,79 @@ impl<'a> Typer<'a> {
         agree.then(|| if same { first } else { plain(&first).clone() })
     }
 
+    /// The names a task reads of what the program remembers and knows, with
+    /// their types; the keys and queries are typed where the task stands.
+    fn kept_names(&mut self, t: &Task, scopes: &mut Scopes) -> HashMap<String, Ty> {
+        let mut names = HashMap::new();
+        for r in &t.kept.reads {
+            let got = self.expr(&r.key, scopes, &mut vec![], r.line);
+            if let Some(g) = &got {
+                if !matches!(g.solid(), Type::Text | Type::Int) {
+                    self.err(
+                        r.line,
+                        format!(
+                            "`reads: {}({})`: a subject is named by a text or a number, and this is {}",
+                            r.name,
+                            r.src,
+                            article(g)
+                        ),
+                    );
+                }
+            }
+            if let Some(ty) = crate::memory::read_type(self.f, &r.name) {
+                names.insert(r.name.clone(), Some(ty));
+            }
+        }
+        for k in &t.kept.knows {
+            if let Some((e, src)) = &k.about {
+                let got = self.expr(e, scopes, &mut vec![], k.line);
+                self.fits(&got, &Type::Text, k.line, &format!("`about {src}`"));
+            }
+            if self.f.knowledge_of(&k.source).is_some() {
+                names.insert(k.source.clone(), Some(Type::List(Box::new(Type::Text))));
+            }
+        }
+        names
+    }
+
+    /// What a task proposes to write: each value is of the field's type.
+    fn remembers(&mut self, t: &Task, scopes: &mut Scopes) {
+        for r in &t.kept.remembers {
+            let got = self.expr(&r.key, scopes, &mut vec![], r.line);
+            if let Some(g) = &got {
+                if !matches!(g.solid(), Type::Text | Type::Int) {
+                    self.err(
+                        r.line,
+                        format!("`remembers: {}({})`: a subject is named by a text or a number, and this is {}", r.name, r.src, article(g)),
+                    );
+                }
+            }
+            for (field, e, src) in &r.fields {
+                let want = match (self.f.memory(&r.name), self.f.session(&r.name)) {
+                    (Some(m), _) => match &m.ty {
+                        Type::Named(base) => self
+                            .f
+                            .type_decl(base)
+                            .and_then(|d| d.fields.iter().find(|(n, _)| n == field))
+                            .map(|(_, ty)| ty.clone()),
+                        _ => None,
+                    },
+                    (None, Some(_)) => Some(Type::Text),
+                    _ => None,
+                };
+                let Some(want) = want else { continue };
+                self.member(e, &Some(want.clone()), r.line);
+                let got = self.expr(e, scopes, &mut vec![], r.line);
+                self.fits(
+                    &got,
+                    &want,
+                    r.line,
+                    &format!("`{field}: {src}`, which `{}` remembers,", r.name),
+                );
+            }
+        }
+    }
+
     fn steps(&mut self, steps: &[Step], scopes: &mut Scopes, out: &Type, wf: &str) {
         for s in steps {
             match s {
@@ -3727,6 +3804,13 @@ impl<'a> Typer<'a> {
                         self.agent_ref(by, scopes);
                     }
                     self.media_task(t, scopes);
+                    // What it reads of memory, sessions and knowledge: the
+                    // keys are read here, the names are the task's own.
+                    let kept_names = self.kept_names(t, scopes);
+                    let kept_pushed = !kept_names.is_empty();
+                    if kept_pushed {
+                        scopes.push(kept_names);
+                    }
                     // `{checks}` and, in a `repeat`, `{rounds}`: what the
                     // engine tells the task, as texts its goal may place.
                     let mut said = HashMap::new();
@@ -3778,7 +3862,11 @@ impl<'a> Typer<'a> {
                     for en in &t.ensures {
                         self.ensure(en, scopes, t.line);
                     }
+                    self.remembers(t, scopes);
                     scopes.pop();
+                    if kept_pushed {
+                        scopes.pop();
+                    }
                     bind(scopes, &t.out_name, Some(t.out_type.clone()), None);
                 }
                 Step::Workflow(w) => {

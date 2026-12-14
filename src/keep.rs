@@ -179,17 +179,25 @@ pub enum Op {
         reason: String,
     },
     ItemDrop { queue: String, id: String },
-    /// `keep notes`, `keep carried` and `redact`, carried out.
+    /// `keep notes`, `keep carried` and `redact`, carried out; and what each
+    /// memory and session says of how long it is kept.
     Sweep {
         notes_after: Option<u64>,
         carried_after: Option<u64>,
         redact: Vec<(Vec<Kind>, u64)>,
+        memory: Vec<crate::memory::Rule>,
     },
+    /// What a program remembers of each subject (`memory.rs`).
+    Memory(crate::memory::Mop),
 }
 
 impl Op {
     fn changes(&self) -> bool {
-        !matches!(self, Op::Notes { .. } | Op::Items { .. })
+        match self {
+            Op::Memory(m) => m.changes(),
+            Op::Notes { .. } | Op::Items { .. } => false,
+            _ => true,
+        }
     }
 }
 
@@ -198,7 +206,7 @@ fn section(doc: &mut Value) -> &mut Map<String, Value> {
         *doc = json!({});
     }
     let m = doc.as_object_mut().unwrap();
-    for k in ["notes", "queues"] {
+    for k in ["notes", "queues", "memory"] {
         m.entry(k).or_insert_with(|| json!({}));
     }
     m.entry("results").or_insert_with(|| json!([]));
@@ -517,12 +525,14 @@ fn run(m: &mut Map<String, Value>, op: &Op, now: u64) -> Result<Value, String> {
             let had = items(m, queue).remove(id).is_some();
             Ok(json!({"dropped": had as usize}))
         }
+        Op::Memory(op) => crate::memory::apply(m, op, now),
         Op::Sweep {
             notes_after,
             carried_after,
             redact,
+            memory,
         } => {
-            let (mut dropped, mut scrubbed) = (0, 0);
+            let (mut dropped, mut scrubbed) = crate::memory::sweep(m, memory, now);
             let age = |at: u64| now.saturating_sub(at);
             let kinds_for = |at: u64| -> Vec<Kind> {
                 redact

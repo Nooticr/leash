@@ -290,6 +290,16 @@ fn declarations(file: &File) -> u32 {
     for a in file.agents.iter().filter(|a| !a.skills.is_empty()) {
         all.push_str(&format!("skills {} {:?}\n", a.name, a.skills));
     }
+    // What is remembered and known: each with the type of what it holds.
+    for m in &file.memories {
+        all.push_str(&format!("memory {} {} by {}\n", m.name, spelled(&m.ty, file), m.by));
+    }
+    for s in &file.sessions {
+        all.push_str(&format!("session {} by {} window {}\n", s.name, s.by, s.window));
+    }
+    for k in &file.knowledge {
+        all.push_str(&format!("{}\n", crate::knowledge::fingerprint(k).replace('\0', " ")));
+    }
     key_of(&[&all])
 }
 

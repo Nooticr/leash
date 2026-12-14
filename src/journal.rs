@@ -769,6 +769,14 @@ impl Journal {
             .get(&format!("{addr}|{kind}|{n}|0"))
             .map(|i| self.events[*i].clone())
     }
+    /// The event that ended the task at this address, as written.
+    pub fn done_event(&self, addr: &str) -> Option<Value> {
+        self.events
+            .iter()
+            .rev()
+            .find(|e| e["kind"] == "task.done" && e["addr"] == addr)
+            .cloned()
+    }
     pub fn started(&self, addr: &str) -> u32 {
         self.started.get(addr).copied().unwrap_or(0)
     }
@@ -1146,6 +1154,9 @@ impl Shared {
     pub fn recorded(&self, addr: &str, kind: &str, n: u32) -> Option<Value> {
         self.with(|j| j.recorded(addr, kind, n))
     }
+    pub fn done_event(&self, addr: &str) -> Option<Value> {
+        self.with(|j| j.done_event(addr))
+    }
     pub fn started(&self, addr: &str) -> u32 {
         self.with(|j| j.started(addr))
     }
@@ -1279,6 +1290,25 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["value"], 40),
             short(&d["now"], 40),
             d["version"]
+        ),
+        "memory.read" => format!(
+            "{} {}: version {}{}",
+            s(&d["memory"]),
+            s(&d["key"]),
+            d["version"],
+            if d["cached"] == true { " (as this run had it)" } else { "" }
+        ),
+        "memory.written" => format!(
+            "{} {}: now version {}",
+            s(&d["memory"]),
+            s(&d["key"]),
+            d["version"]
+        ),
+        "knowledge.retrieved" => format!(
+            "{}: {} passage(s) for \"{}\"",
+            s(&d["source"]),
+            d["chunks"].as_array().map(|c| c.len()).unwrap_or(0),
+            short(&d["query"], 40)
         ),
         "queue.put" => format!(
             "{} {}: {}{}",

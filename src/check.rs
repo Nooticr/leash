@@ -79,7 +79,10 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 63] = [
+pub const EVENT_KINDS: [&str; 66] = [
+    "memory.read",
+    "memory.written",
+    "knowledge.retrieved",
     "rule.applied",
     "policy.applied",
     "limit.window",
@@ -207,6 +210,9 @@ pub fn check(f: &File) -> Vec<String> {
     c.exposes();
     c.program_policy();
     for (line, m) in crate::keep::check(f) {
+        c.err(line, m);
+    }
+    for (line, m) in crate::memory::check(f) {
         c.err(line, m);
     }
     for (line, m) in crate::autonomy::check(f) {
@@ -1553,6 +1559,15 @@ impl<'a> Checker<'a> {
                 format!("`{name}` is one of the team's metrics: choose another name (to change it, `post {name} = ...`)"),
             );
         }
+        if self.f.memory(name).is_some()
+            || self.f.session(name).is_some()
+            || self.f.knowledge_of(name).is_some()
+        {
+            self.err(
+                line,
+                format!("`{name}` is a memory, a session or a knowledge source of the program: choose another name"),
+            );
+        }
     }
 
     fn bind(&mut self, scopes: &mut Scopes, name: &str, line: usize) {
@@ -2516,6 +2531,25 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
+                    TestStep::GivenKept(n, _, _)
+                        if self.f.memory(n).is_none() && self.f.session(n).is_none() =>
+                    {
+                        self.err(
+                            t.line,
+                            format!(
+                                "test \"{}\": `given {n}(...)`: no memory or session of that name{}",
+                                t.name,
+                                near(
+                                    n,
+                                    self.f
+                                        .memories
+                                        .iter()
+                                        .map(|m| m.name.as_str())
+                                        .chain(self.f.sessions.iter().map(|s| s.name.as_str()))
+                                )
+                            ),
+                        );
+                    }
                     TestStep::Given(n, _)
                         if !self.f.context.contains(n)
                             && self.f.metric(n).is_none()
@@ -2636,6 +2670,9 @@ impl<'a> Checker<'a> {
                                 // What the workflow kept, and the work carried.
                                 known.extend(self.f.workflow(&t.workflow).into_iter().flat_map(|w| w.body.notes.iter().map(|n| n.name.clone())));
                                 known.extend(self.f.queues.iter().map(|q| q.name.clone()));
+                                // What is remembered, as each subject's value.
+                                known.extend(self.f.memories.iter().map(|m| m.name.clone()));
+                                known.extend(self.f.sessions.iter().map(|m| m.name.clone()));
                                 let scopes = vec![known];
                                 self.names(x, &scopes, &mut vec![], *line);
                                 // `expect result == "zzz"` where the result is
@@ -3822,6 +3859,36 @@ impl<'a> Checker<'a> {
                 );
             }
         }
+        // What the task reads of memory, sessions and knowledge: the keys
+        // and queries are read where the task stands; the names are the
+        // task's own, for its goal, its checks and what it remembers.
+        for r in &t.kept.reads {
+            self.names(&r.key, scopes, &mut vec![], r.line);
+        }
+        for k in &t.kept.knows {
+            if let Some((e, _)) = &k.about {
+                self.names(e, scopes, &mut vec![], k.line);
+            }
+        }
+        let mut kept_names: HashSet<String> = HashSet::new();
+        kept_names.extend(
+            t.kept
+                .reads
+                .iter()
+                .filter(|r| self.f.memory(&r.name).is_some() || self.f.session(&r.name).is_some())
+                .map(|r| r.name.clone()),
+        );
+        kept_names.extend(
+            t.kept
+                .knows
+                .iter()
+                .filter(|k| self.f.knowledge_of(&k.source).is_some())
+                .map(|k| k.source.clone()),
+        );
+        let kept_pushed = !kept_names.is_empty();
+        if kept_pushed {
+            scopes.push(kept_names);
+        }
         // What the engine tells a task beside its goal, the goal may say
         // itself, by name: `{checks}`, the task's checks in words, and
         // inside a `repeat` `{rounds}`, what the loop aims for and what the
@@ -3927,7 +3994,17 @@ impl<'a> Checker<'a> {
         for en in &t.ensures {
             self.ensure(en, scopes, t.line);
         }
+        // What it remembers is written from its result and what it read.
+        for r in &t.kept.remembers {
+            self.names(&r.key, scopes, &mut vec![], r.line);
+            for (_, e, _) in &r.fields {
+                self.names(e, scopes, &mut vec![], r.line);
+            }
+        }
         scopes.pop();
+        if kept_pushed {
+            scopes.pop();
+        }
         self.bind(scopes, &t.out_name, t.line);
     }
 

@@ -2,6 +2,8 @@ use crate::ast::*;
 use crate::lexer::{lex, Tok, Token, CLOSE, OPEN};
 use serde_json::Value;
 
+mod kept;
+
 pub type PResult<T> = Result<T, String>;
 
 pub struct Parser<'s> {
@@ -1221,6 +1223,9 @@ impl<'s> Parser<'s> {
                 let (decl, methods) = self.impl_decl()?;
                 f.impls.push(decl);
                 f.fns.extend(methods);
+            } else if self.at_kept_decl() {
+                // `memory`, `knowledge`, `session`
+                self.kept_decl(&mut f)?;
             } else if self.is_kw("queue")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym(":"))
@@ -2661,6 +2666,15 @@ impl<'s> Parser<'s> {
                 }
             } else if self.eat_kw("given") {
                 let n = self.ident()?;
+                if self.eat_sym("(") {
+                    // `given customer("42") = Profile { ... }`: what a memory
+                    // or a session held of one subject before the run.
+                    let key = self.expr()?;
+                    self.expect_sym(")")?;
+                    self.expect_sym("=")?;
+                    t.steps.push(TestStep::GivenKept(n, key, self.expr()?));
+                    continue;
+                }
                 self.expect_sym("=")?;
                 t.steps.push(TestStep::Given(n, self.expr()?));
             } else if self.eat_kw("tool") {
@@ -5748,6 +5762,11 @@ impl<'s> Parser<'s> {
                     "line {line}: task `{}` is open (`explore`) and `requires` a tool: each candidate would call it. Do the tool's work in a task of its own",
                     t.name
                 )),
+                // Each candidate would write what it remembers, side by side.
+                (Some(_), Some(_)) if !t.kept.remembers.is_empty() => Err(format!(
+                    "line {line}: task `{}` is open (`explore`) and `remembers`: each candidate would write. Remember what the picked one says in a task after it",
+                    t.name
+                )),
                 (Some(count), Some(criterion)) if (2..=8).contains(&count) => {
                     Ok(self.explored(t, count, criterion, n))
                 }
@@ -6858,6 +6877,7 @@ impl<'s> Parser<'s> {
             )],
             on_fail: t.on_fail.clone(),
             house: true,
+            kept: Default::default(),
             line,
             num: next_num(n),
             def: crate::journal::key_of(&[&t.def.to_string(), "pick", &criterion]),
@@ -6951,6 +6971,7 @@ impl<'s> Parser<'s> {
             ensures: vec![],
             on_fail: None,
             house: false,
+            kept: Default::default(),
             line,
             num: 0,
             def: 0,
@@ -7001,7 +7022,18 @@ impl<'s> Parser<'s> {
             } else if self.setting("tools")? {
                 t.tools = self.ident_list()?;
             } else if self.setting("reads")? {
-                t.reads = self.ident_list()?;
+                t.reads = self.reads_list(&mut t.kept)?;
+            } else if self.setting("remembers")? {
+                let mut r = self.remembers()?;
+                // `language` alone stands for the same field of the result.
+                for (field, e, _) in &mut r.fields {
+                    if matches!(e, Expr::Var(v) if v.is_empty()) {
+                        *e = Expr::Field(Box::new(Expr::Var(t.out_name.clone())), field.clone());
+                    }
+                }
+                t.kept.remembers.push(r);
+            } else if self.setting("knows")? {
+                t.kept.knows.extend(self.knows_list()?);
             } else if self.setting("requires")? {
                 t.requires = self.ident_list()?;
             } else if self.setting("answer")? {
@@ -7032,6 +7064,8 @@ impl<'s> Parser<'s> {
                             "tools",
                             "requires",
                             "reads",
+                            "remembers",
+                            "knows",
                             "autonomy",
                             "fix",
                             "example",
@@ -7045,7 +7079,7 @@ impl<'s> Parser<'s> {
                     _ => String::new(),
                 };
                 return self.err(&format!(
-                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`{}",
+                    "a task takes `label`, `by`, `system`, `goal`, `tools`, `requires`, `reads`, `remembers`, `knows`, `autonomy`, `fix`, `example`, `empty: ok`, `unchecked: ok`, `ensure` and `on fail`{}",
                     hint
                 ));
             }

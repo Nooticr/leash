@@ -1,0 +1,904 @@
+//! What a program remembers of each subject from one run to the next: a
+//! `memory` (a record per customer, per order), and a `session` (the last
+//! turns of one conversation).
+//!
+//! Both live on the board, in the same section as notes and carried work
+//! (`keep.rs`), under the same lock:
+//!
+//! ```text
+//! { "memory": { name: { key: {value, version, at, by, erased} } } }
+//! ```
+//!
+//! A task reads one subject as it begins (`reads: [customer(c.id)]`); the
+//! value goes on the journal (`memory.read`) with its version, and the run
+//! never asks the store again for what it has read. A task proposes what to
+//! write (`remembers: customer(c.id) { language }`); the engine writes it
+//! after every `ensure` of the task has passed, held to the version the run
+//! read (`memory.written`). Erasing a subject writes a tombstone: a version
+//! that holds nothing.
+
+use crate::ast::{File, MemoryDecl, SessionDecl, Step, Task, Type};
+use crate::redact::{self, Kind};
+use serde_json::{json, Map, Value};
+
+/// What a subject may hold, as JSON: the most a memory of one subject, or
+/// the turns of one conversation, may weigh.
+pub const LIMIT: usize = 64 * 1024;
+
+/// One change to what is remembered, or one question of it.
+#[derive(Debug, Clone)]
+pub enum Mop {
+    /// What is held of a subject: `{value, version, erased}`. Changes nothing.
+    Get { memory: String, key: String },
+    /// The subjects of a memory. Changes nothing.
+    List { memory: String },
+    /// A run's write: only if the subject is still at the version the run
+    /// read (a subject never written is at version 0).
+    Put {
+        memory: String,
+        key: String,
+        value: Value,
+        expect: u64,
+        run: String,
+    },
+    /// A person forgets a subject: a tombstone, a version that holds nothing.
+    Erase {
+        memory: String,
+        key: String,
+        by: String,
+    },
+}
+
+impl Mop {
+    pub fn changes(&self) -> bool {
+        matches!(self, Mop::Put { .. } | Mop::Erase { .. })
+    }
+}
+
+/// What the retention rules say of one memory or session.
+#[derive(Debug, Clone, Default)]
+pub struct Rule {
+    pub memory: String,
+    pub keep: Option<u64>,
+    pub redact: Vec<(Vec<Kind>, u64)>,
+}
+
+/// The rules of every memory and session of the program, in milliseconds.
+pub fn rules(file: &File) -> Vec<Rule> {
+    let ms = |d: &str| crate::expr::duration_ms(d).unwrap_or(0).max(0) as u64;
+    let kinds = |ks: &[String]| -> Vec<Kind> { ks.iter().filter_map(|k| Kind::of(k)).collect() };
+    let mut out = vec![];
+    for m in &file.memories {
+        out.push(Rule {
+            memory: m.name.clone(),
+            keep: m.keep.as_deref().map(ms),
+            redact: m.redact.iter().map(|(k, d)| (kinds(k), ms(d))).collect(),
+        });
+    }
+    for s in &file.sessions {
+        out.push(Rule {
+            memory: s.name.clone(),
+            keep: s.keep.as_deref().map(ms),
+            redact: s.redact.iter().map(|(k, d)| (kinds(k), ms(d))).collect(),
+        });
+    }
+    out.retain(|r| r.keep.is_some() || !r.redact.is_empty());
+    out
+}
+
+fn table<'a>(m: &'a mut Map<String, Value>, memory: &str) -> &'a mut Map<String, Value> {
+    if !m.get("memory").is_some_and(Value::is_object) {
+        m.insert("memory".into(), json!({}));
+    }
+    m["memory"]
+        .as_object_mut()
+        .unwrap()
+        .entry(memory)
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .unwrap()
+}
+
+/// Carries `op` out on the kept section.
+pub fn apply(m: &mut Map<String, Value>, op: &Mop, now: u64) -> Result<Value, String> {
+    match op {
+        Mop::Get { memory, key } => {
+            let held = table(m, memory).get(key).cloned();
+            Ok(match held {
+                Some(h) => json!({
+                    "value": h["value"], "version": h["version"], "erased": h["erased"] == true,
+                    "at": h["at"], "by": h["by"],
+                }),
+                None => json!({"value": null, "version": 0, "erased": false}),
+            })
+        }
+        Mop::List { memory } => {
+            let t = table(m, memory);
+            let mut all: Vec<Value> = t
+                .iter()
+                .map(|(k, h)| {
+                    json!({"key": k, "value": h["value"], "version": h["version"],
+                        "erased": h["erased"] == true, "at": h["at"], "by": h["by"]})
+                })
+                .collect();
+            all.sort_by_key(|v| v["key"].as_str().unwrap_or("").to_string());
+            Ok(Value::Array(all))
+        }
+        Mop::Put {
+            memory,
+            key,
+            value,
+            expect,
+            run,
+        } => {
+            let t = table(m, memory);
+            let held = t.get(key).cloned();
+            let version = held.as_ref().map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+            if *expect != version {
+                let by = held
+                    .as_ref()
+                    .and_then(|h| h["by"].as_str())
+                    .unwrap_or("a person");
+                let at = held
+                    .as_ref()
+                    .and_then(|h| h["at"].as_u64())
+                    .map(crate::keep::show)
+                    .unwrap_or_default();
+                let what = if held.as_ref().is_some_and(|h| h["erased"] == true) {
+                    "erased"
+                } else {
+                    "wrote"
+                };
+                return Err(format!(
+                    "another run or a person {what} `{memory}` for `{key}` while this one was playing: {by}, at {at}, made it version {version}, and this run read version {expect}. Nothing was written; start the run again to read what is there now"
+                ));
+            }
+            if value.to_string().len() > LIMIT {
+                return Err(format!(
+                    "`{memory}` for `{key}` would hold more than {} KB: a memory is what the next run must know, not a record of what happened (the journal is that)",
+                    LIMIT / 1024
+                ));
+            }
+            t.insert(
+                key.clone(),
+                json!({"value": value, "version": version + 1, "at": now, "by": run}),
+            );
+            Ok(json!({"version": version + 1}))
+        }
+        Mop::Erase { memory, key, by } => {
+            let t = table(m, memory);
+            let held = t.get(key).cloned();
+            let version = held.as_ref().map_or(0, |h| h["version"].as_u64().unwrap_or(0));
+            let existed = held
+                .as_ref()
+                .is_some_and(|h| h["erased"] != true && !h["value"].is_null());
+            t.insert(
+                key.clone(),
+                json!({"value": null, "version": version + 1, "at": now, "by": by, "erased": true}),
+            );
+            Ok(json!({"version": version + 1, "existed": existed}))
+        }
+    }
+}
+
+/// `keep` and `redact`, carried out. Answers how many subjects were dropped
+/// and how many were scrubbed.
+pub fn sweep(m: &mut Map<String, Value>, rules: &[Rule], now: u64) -> (usize, usize) {
+    let (mut dropped, mut scrubbed) = (0, 0);
+    for rule in rules {
+        let t = table(m, &rule.memory);
+        let age = |h: &Value| now.saturating_sub(h["at"].as_u64().unwrap_or(0));
+        if let Some(keep) = rule.keep {
+            let old: Vec<String> = t
+                .iter()
+                .filter(|(_, h)| age(h) >= keep)
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in old {
+                t.remove(&k);
+                dropped += 1;
+            }
+        }
+        for h in t.values_mut() {
+            let kinds: Vec<Kind> = rule
+                .redact
+                .iter()
+                .filter(|(_, after)| age(h) >= *after)
+                .flat_map(|(k, _)| k.iter().copied())
+                .collect();
+            if kinds.is_empty() {
+                continue;
+            }
+            let mut touched = false;
+            redact::walk(&mut h["value"], &mut |s| {
+                let t = redact::personal(s, &kinds);
+                touched |= t != s;
+                t
+            });
+            scrubbed += touched as usize;
+        }
+    }
+    (dropped, scrubbed)
+}
+
+// ---- what a subject is before anyone has written it ----
+
+/// The value a type is when nothing was written: nothing in a text, zero,
+/// false, an empty list, none.
+pub fn blank(ty: &Type, f: &File, depth: usize) -> Option<Value> {
+    if depth > 4 {
+        return None;
+    }
+    match ty {
+        Type::Text => Some(json!("")),
+        Type::Int => Some(json!(0)),
+        Type::Bool => Some(json!(false)),
+        Type::List(_) => Some(json!([])),
+        Type::Optional(_) => Some(Value::Null),
+        Type::Named(n) => {
+            let d = f.type_decl(n)?;
+            if d.fields.is_empty() || !d.variants.is_empty() || !d.choices.is_empty() {
+                return None;
+            }
+            let mut o = Map::new();
+            for (name, t) in &d.fields {
+                o.insert(name.clone(), blank(t, f, depth + 1)?);
+            }
+            Some(Value::Object(o))
+        }
+        _ => None,
+    }
+}
+
+/// What a memory holds of a subject that has none: every field blank, and
+/// the field that names it the key.
+pub fn start(m: &MemoryDecl, f: &File, key: &str) -> Option<Value> {
+    let mut v = blank(&m.ty, f, 0)?;
+    let by_int = matches!(
+        &m.ty,
+        Type::Named(n) if f.type_decl(n).is_some_and(|d| d.fields.iter().any(|(x, t)| *x == m.by && *t == Type::Int))
+    );
+    v[m.by.as_str()] = if by_int {
+        key.parse::<i64>().map(Value::from).unwrap_or(json!(0))
+    } else {
+        json!(key)
+    };
+    Some(v)
+}
+
+/// The type of one turn of a session, made once the program is whole.
+/// Answers what is wrong: a type of the program that has its name.
+pub fn derive_types(file: &mut File) -> Vec<String> {
+    let mut made = vec![];
+    let mut wrong = vec![];
+    for s in &file.sessions {
+        match file.types.iter().find(|t| t.name == s.turn_type()) {
+            Some(t) if t.line == s.line && t.fields.len() == 2 => continue,
+            Some(_) => wrong.push(format!(
+                "line {}: session `{}` gives its turns a type, `{}`, and the program already has a type of that name: choose another name for the session",
+                s.line,
+                s.name,
+                s.turn_type()
+            )),
+            None => made.push(turn_of(s)),
+        }
+    }
+    file.types.extend(made);
+    wrong
+}
+
+fn turn_of(s: &SessionDecl) -> crate::ast::TypeDecl {
+    crate::ast::TypeDecl {
+        name: s.turn_type(),
+        params: vec![],
+        origin: None,
+        fields: vec![
+            ("user".to_string(), Type::Text),
+            ("assistant".to_string(), Type::Text),
+        ],
+        docs: vec![
+            ("user".into(), "what was said to the agent".into()),
+            ("assistant".into(), "what the agent answered".into()),
+        ],
+        choices: vec![],
+        // What a conversation holds is what someone outside said, and what
+        // a model made of it.
+        untrusted: vec!["user".to_string(), "assistant".to_string()],
+        variants: vec![],
+        line: s.line,
+    }
+}
+
+/// The type a name of the kept kind has where a task reads it: a memory is
+/// a record of its type, a session a list of turns.
+pub fn read_type(f: &File, name: &str) -> Option<Type> {
+    if let Some(m) = f.memory(name) {
+        return Some(m.ty.clone());
+    }
+    f.session(name)
+        .map(|s| Type::List(Box::new(Type::Named(s.turn_type()))))
+}
+
+/// The key a value stands for: a text or a number, as text.
+pub fn key_of(v: &Value) -> Result<String, String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Ok(s.clone()),
+        Value::Number(n) => Ok(n.to_string()),
+        Value::String(_) => Err("its key is empty, and a subject needs one".into()),
+        other => Err(format!("its key is {other}, which cannot name a subject (a text or a number does)")),
+    }
+}
+
+// ---- what the compiler refuses ----
+
+/// The steps of every workflow, nested ones too, with the tasks among them.
+pub fn tasks<'a>(f: &'a File) -> Vec<&'a Task> {
+    fn walk<'a>(steps: &'a [Step], out: &mut Vec<&'a Task>) {
+        for s in steps {
+            match s {
+                Step::Task(t) => out.push(t),
+                Step::Workflow(w) => walk(&w.body.steps, out),
+                _ => {}
+            }
+            for b in s.blocks() {
+                walk(b, out);
+            }
+        }
+    }
+    let mut out = vec![];
+    for w in &f.workflows {
+        walk(&w.body.steps, &mut out);
+    }
+    out
+}
+
+fn blank_why(ty: &Type, f: &File, depth: usize) -> Option<String> {
+    match ty {
+        Type::Text | Type::Int | Type::Bool | Type::List(_) | Type::Optional(_) => None,
+        Type::Named(n) => match f.type_decl(n) {
+            Some(d) if !d.choices.is_empty() => Some(format!(
+                "`{n}` is one of a few texts, which has no value before one is written: make it `{n}?`"
+            )),
+            Some(d) if !d.variants.is_empty() => Some(format!(
+                "`{n}` is an enum, which has no value before one is written: make it `{n}?`"
+            )),
+            Some(d) if depth < 4 => d.fields.iter().find_map(|(_, t)| blank_why(t, f, depth + 1)),
+            _ => None,
+        },
+        other => Some(format!(
+            "a {} has no value before one is written: make it optional (`{}?`)",
+            crate::expr::type_name(other),
+            crate::expr::type_name(other)
+        )),
+    }
+}
+
+/// What the compiler refuses of memories, sessions, and what tasks say of
+/// them: each with its line.
+pub fn check(f: &File) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = vec![];
+    let mut names: Vec<(&str, usize, &str)> = vec![];
+    for m in &f.memories {
+        names.push((&m.name, m.line, "memory"));
+    }
+    for s in &f.sessions {
+        names.push((&s.name, s.line, "session"));
+    }
+    for k in &f.knowledge {
+        names.push((&k.name, k.line, "knowledge"));
+    }
+    for (i, (n, line, kind)) in names.iter().enumerate() {
+        if names[..i].iter().any(|(m, _, _)| m == n) {
+            out.push((*line, format!("{kind} `{n}`: the name is already taken by another memory, session or knowledge source")));
+        }
+        if f.queue(n).is_some()
+            || f.metric(n).is_some()
+            || f.texts.iter().any(|t| &t.name == n)
+            || f.context.iter().any(|c| c == n)
+            || matches!(*n, "today" | "started" | "result")
+            || f.workflows.iter().any(|w| {
+                w.params.iter().any(|p| &p.name == n) || w.body.notes.iter().any(|x| &x.name == n)
+            })
+        {
+            out.push((
+                *line,
+                format!("{kind} `{n}`: the name is also a queue, a figure, a text, an input or a note: choose another"),
+            ));
+        }
+    }
+    let kinds_ok = |kinds: &[String], line: usize, out: &mut Vec<(usize, String)>| {
+        for k in kinds {
+            if Kind::of(k).is_none() {
+                out.push((
+                    line,
+                    format!("`redact {k}`: the kinds are emails, phones, cards, ibans and ssns"),
+                ));
+            }
+        }
+    };
+    for m in &f.memories {
+        for (k, _) in &m.redact {
+            kinds_ok(k, m.line, &mut out);
+        }
+        let Type::Named(base) = &m.ty else {
+            out.push((m.line, format!("memory `{}`: what is remembered of a subject is a record: a type with fields", m.name)));
+            continue;
+        };
+        match f.type_decl(base) {
+            Some(t) if !t.fields.is_empty() && t.variants.is_empty() && t.choices.is_empty() && t.params.is_empty() => {
+                match t.fields.iter().find(|(n, _)| n == &m.by) {
+                    None => out.push((
+                        m.line,
+                        format!("memory `{}` names its subjects by `{}`, and `{base}` has no such field", m.name, m.by),
+                    )),
+                    Some((_, ty)) if !matches!(ty, Type::Text | Type::Int) => out.push((
+                        m.line,
+                        format!("memory `{}`: `{base}.{}` names a subject, so it is a Text or an Int", m.name, m.by),
+                    )),
+                    _ => {}
+                }
+                for (n, ty) in t.fields.iter().filter(|(n, _)| n != &m.by) {
+                    if let Some(why) = blank_why(ty, f, 0) {
+                        out.push((
+                            m.line,
+                            format!("memory `{}`: field `{n}` of `{base}`: {why} (a subject is read before anything was written about it, and every field then has a blank)", m.name),
+                        ));
+                    }
+                }
+            }
+            _ => out.push((
+                m.line,
+                format!("memory `{}`: `{base}` is not a record type declared in the program", m.name),
+            )),
+        }
+    }
+    for s in &f.sessions {
+        for (k, _) in &s.redact {
+            kinds_ok(k, s.line, &mut out);
+        }
+    }
+    for k in &f.knowledge {
+        crate::knowledge::check_decl(f, k, &mut out);
+    }
+    // What tasks say of them.
+    for t in tasks(f) {
+        let k = &t.kept;
+        if k.is_empty() {
+            continue;
+        }
+        let mut read: Vec<(&str, &str)> = vec![];
+        for r in &k.reads {
+            if f.memory(&r.name).is_none() && f.session(&r.name).is_none() {
+                out.push((
+                    r.line,
+                    format!(
+                        "task `{}`: `reads: {}(...)`: no memory or session of that name{}",
+                        t.name,
+                        r.name,
+                        crate::check::near(
+                            &r.name,
+                            f.memories
+                                .iter()
+                                .map(|m| m.name.as_str())
+                                .chain(f.sessions.iter().map(|s| s.name.as_str()))
+                        )
+                    ),
+                ));
+            } else if read.iter().any(|(n, _)| *n == r.name) {
+                out.push((
+                    r.line,
+                    format!("task `{}` reads `{}` twice: a task reads one subject of each", t.name, r.name),
+                ));
+            } else {
+                read.push((&r.name, &r.src));
+            }
+        }
+        for r in &k.remembers {
+            let mem = f.memory(&r.name);
+            let ses = f.session(&r.name);
+            if mem.is_none() && ses.is_none() {
+                out.push((
+                    r.line,
+                    format!("task `{}`: `remembers: {}(...)`: no memory or session of that name", t.name, r.name),
+                ));
+                continue;
+            }
+            match read.iter().find(|(n, _)| *n == r.name) {
+                None => out.push((
+                    r.line,
+                    format!(
+                        "task `{}` writes `{}` without reading it: a write is held to the version the task read, so add `{}({})` to its `reads`",
+                        t.name, r.name, r.name, r.src
+                    ),
+                )),
+                Some((_, src)) if *src != r.src => out.push((
+                    r.line,
+                    format!(
+                        "task `{}` reads `{}({src})` and writes `{}({})`: a task writes the subject it read",
+                        t.name, r.name, r.name, r.src
+                    ),
+                )),
+                _ => {}
+            }
+            let mut seen: Vec<&str> = vec![];
+            for (field, _, _) in &r.fields {
+                if seen.contains(&field.as_str()) {
+                    out.push((r.line, format!("`remembers: {}`: `{field}` is written twice", r.name)));
+                }
+                seen.push(field);
+            }
+            if let Some(m) = mem {
+                if let Type::Named(base) = &m.ty {
+                    if let Some(d) = f.type_decl(base) {
+                        for (field, _, _) in &r.fields {
+                            if *field == m.by {
+                                out.push((r.line, format!("`remembers: {}`: `{field}` names the subject, which the key already says", r.name)));
+                            } else if !d.fields.iter().any(|(n, _)| n == field) {
+                                out.push((
+                                    r.line,
+                                    format!(
+                                        "`remembers: {}`: `{base}` has no field `{field}`{}",
+                                        r.name,
+                                        crate::check::near(field, d.fields.iter().map(|(n, _)| n.as_str()))
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if ses.is_some() {
+                let said: Vec<&str> = r.fields.iter().map(|(n, _, _)| n.as_str()).collect();
+                if said.len() != 2 || !said.contains(&"user") || !said.contains(&"assistant") {
+                    out.push((
+                        r.line,
+                        format!("`remembers: {}`: a turn of a session is `{{ user: ..., assistant: ... }}`: what was said, and what the agent answered", r.name),
+                    ));
+                }
+            }
+        }
+        for n in &k.knows {
+            if f.knowledge_of(&n.source).is_none() {
+                out.push((
+                    n.line,
+                    format!(
+                        "task `{}`: `knows: [{}]`: no knowledge source of that name{}",
+                        t.name,
+                        n.source,
+                        crate::check::near(&n.source, f.knowledge.iter().map(|k| k.name.as_str()))
+                    ),
+                ));
+            }
+        }
+        let mut seen: Vec<&str> = vec![];
+        for n in &k.knows {
+            if seen.contains(&n.source.as_str()) {
+                out.push((n.line, format!("task `{}` knows `{}` twice", t.name, n.source)));
+            }
+            seen.push(&n.source);
+        }
+    }
+    out
+}
+
+// ---- what a person does: `leash memory` ----
+
+fn now() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+fn kind_of<'a>(file: &'a File, name: &str) -> Result<(bool, bool), String> {
+    if let Some(m) = file.memory(name) {
+        return Ok((true, m.erasable));
+    }
+    if let Some(s) = file.session(name) {
+        return Ok((false, s.erasable));
+    }
+    let known: Vec<&str> = file
+        .memories
+        .iter()
+        .map(|m| m.name.as_str())
+        .chain(file.sessions.iter().map(|s| s.name.as_str()))
+        .collect();
+    Err(format!(
+        "no memory or session `{name}`{}",
+        if known.is_empty() {
+            " (this program declares none)".to_string()
+        } else {
+            format!(" (it has: {})", known.join(", "))
+        }
+    ))
+}
+
+/// What the store holds of one subject, as a person reads it.
+pub fn show_one(
+    file: &File,
+    board: &dyn crate::board::Board,
+    memory: &str,
+    key: &str,
+) -> Result<Value, String> {
+    kind_of(file, memory)?;
+    let r = crate::board::kept(
+        board,
+        "",
+        &crate::keep::Op::Memory(Mop::Get {
+            memory: memory.into(),
+            key: key.into(),
+        }),
+        now(),
+    )?;
+    Ok(json!({"memory": memory, "key": key, "value": r["value"], "version": r["version"],
+        "erased": r["erased"], "at": r["at"].as_u64().map(crate::keep::show), "by": r["by"]}))
+}
+
+/// Every subject of a memory.
+pub fn list(file: &File, board: &dyn crate::board::Board, memory: &str) -> Result<Value, String> {
+    kind_of(file, memory)?;
+    let r = crate::board::kept(
+        board,
+        "",
+        &crate::keep::Op::Memory(Mop::List {
+            memory: memory.into(),
+        }),
+        now(),
+    )?;
+    Ok(Value::Array(
+        r.as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| {
+                json!({"key": e["key"], "version": e["version"], "erased": e["erased"],
+                    "at": e["at"].as_u64().map(crate::keep::show), "value": e["value"]})
+            })
+            .collect(),
+    ))
+}
+
+/// Forgets a subject: a tombstone in the store, the subject's values taken
+/// out of the journals of finished runs under `runs`, and a line in the
+/// journal of erasures that says who did it and when.
+pub fn erase(
+    file: &File,
+    board: &dyn crate::board::Board,
+    runs: Option<&std::path::Path>,
+    memory: &str,
+    key: &str,
+    by: &str,
+) -> Result<Value, String> {
+    let (_, erasable) = kind_of(file, memory)?;
+    if !erasable {
+        return Err(format!(
+            "`{memory}` does not say `erase on request`: a memory that a person may ask to have forgotten declares it, so that the program a run was planned from says so"
+        ));
+    }
+    let r = crate::board::kept(
+        board,
+        "",
+        &crate::keep::Op::Memory(Mop::Erase {
+            memory: memory.into(),
+            key: key.into(),
+            by: by.into(),
+        }),
+        now(),
+    )?;
+    let scrubbed = match runs {
+        Some(dir) => scrub_journals(dir, memory, key),
+        None => 0,
+    };
+    if let Some(dir) = runs {
+        // Written by the journal's own writer, like every other line.
+        let path = dir.join("memory.erasures.journal");
+        if std::fs::create_dir_all(dir).is_ok() {
+            if let Ok(mut j) = crate::journal::Journal::open(path.to_str(), "memory", false) {
+                let n = j.events.len();
+                j.emit(
+                    &format!("erase:{n}:{memory}:{key}"),
+                    "memory",
+                    "memory.erased",
+                    0,
+                    json!({"memory": memory, "key": key, "by": by, "version": r["version"],
+                        "existed": r["existed"], "journals": scrubbed}),
+                );
+            }
+        }
+    }
+    Ok(json!({"memory": memory, "key": key, "version": r["version"], "existed": r["existed"],
+        "journals": scrubbed}))
+}
+
+fn is_subject(d: &Value, memory: &str, key: &str) -> bool {
+    d["memory"] == memory && d["key"] == key
+}
+
+/// What the journals of finished runs hold of a subject, taken out: the
+/// value on a `memory.read` or a `memory.written`, and on what a task
+/// proposed to write. The events stay, their order and addresses too.
+fn scrub_journals(dir: &std::path::Path, memory: &str, key: &str) -> usize {
+    fn journals(dir: &std::path::Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for e in entries.flatten() {
+            let Ok(t) = e.file_type() else { continue };
+            let p = e.path();
+            if t.is_dir() && depth > 0 {
+                journals(&p, depth - 1, out);
+            } else if t.is_file() && p.extension().is_some_and(|x| x == "jsonl") {
+                out.push(p);
+            }
+        }
+    }
+    let gone = json!({"erased": true});
+    let rewrite = |text: &str| -> Option<String> {
+        if !text.contains(key) {
+            return None;
+        }
+        let mut changed = false;
+        let mut out = String::with_capacity(text.len());
+        for line in text.lines() {
+            let new = serde_json::from_str::<Value>(line).ok().and_then(|mut ev| {
+                let mut touched = false;
+                match ev["kind"].as_str() {
+                    Some("memory.read" | "memory.written") if is_subject(&ev["data"], memory, key) => {
+                        ev["data"]["value"] = gone.clone();
+                        touched = true;
+                    }
+                    Some("task.done") => {
+                        if let Some(list) = ev["data"]["remembers"].as_array_mut() {
+                            for p in list.iter_mut().filter(|p| is_subject(p, memory, key)) {
+                                p["value"] = gone.clone();
+                                touched = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                touched.then(|| ev.to_string())
+            });
+            match new {
+                Some(l) => {
+                    changed = true;
+                    out.push_str(&l);
+                }
+                None => out.push_str(line),
+            }
+            out.push('\n');
+        }
+        changed.then_some(out)
+    };
+    let mut all = vec![];
+    journals(dir, 3, &mut all);
+    let mut n = 0;
+    for path in all {
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let ended = text
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .and_then(|l| serde_json::from_str::<Value>(l).ok())
+            .is_some_and(|ev| matches!(ev["kind"].as_str(), Some("run.done" | "run.failed" | "run.cancelled")));
+        if !ended || rewrite(&text).is_none() {
+            continue;
+        }
+        let name = path.to_string_lossy().to_string();
+        let Ok(_turn) = crate::journal::take_turn(&name) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let Some(new) = rewrite(&text) else { continue };
+        let tmp = std::path::PathBuf::from(format!("{name}.scrubbing"));
+        if crate::private::write(&tmp, new).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+            n += 1;
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+    n
+}
+
+/// `leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY]`
+pub fn command(
+    file: &File,
+    board: &dyn crate::board::Board,
+    runs: &std::path::Path,
+    args: &[String],
+) -> Result<i32, String> {
+    match args {
+        [] => {
+            if file.memories.is_empty() && file.sessions.is_empty() {
+                println!("this program remembers nothing: no `memory` or `session` is declared");
+            }
+            for m in &file.memories {
+                let n = list(file, board, &m.name)?.as_array().map_or(0, |a| a.len());
+                println!(
+                    "{:<16} memory   {} subject(s), named by `{}`{}",
+                    m.name,
+                    n,
+                    m.by,
+                    if m.erasable { ", erase on request" } else { "" }
+                );
+            }
+            for s in &file.sessions {
+                let n = list(file, board, &s.name)?.as_array().map_or(0, |a| a.len());
+                println!(
+                    "{:<16} session  {} conversation(s), {} turns each at most",
+                    s.name, n, s.window
+                );
+            }
+        }
+        [c, memory] if c == "list" => {
+            for e in list(file, board, memory)?.as_array().into_iter().flatten() {
+                println!(
+                    "{:<20} version {:<4} {}{}",
+                    e["key"].as_str().unwrap_or(""),
+                    e["version"],
+                    e["at"].as_str().unwrap_or(""),
+                    if e["erased"] == true { "  (erased)" } else { "" }
+                );
+            }
+        }
+        [c, memory, key] if c == "show" => {
+            let r = show_one(file, board, memory, key)?;
+            if r["erased"] == true {
+                println!("`{memory}` for `{key}`: erased (version {}, {})", r["version"], r["at"].as_str().unwrap_or(""));
+            } else if r["value"].is_null() {
+                println!("`{memory}` for `{key}`: nothing is remembered (version 0)");
+            } else {
+                println!(
+                    "`{memory}` for `{key}`: version {}, written {} by {}\n{}",
+                    r["version"],
+                    r["at"].as_str().unwrap_or(""),
+                    r["by"].as_str().unwrap_or(""),
+                    serde_json::to_string_pretty(&r["value"]).unwrap_or_default()
+                );
+            }
+        }
+        [c, memory, key] if c == "erase" => {
+            let by = std::env::var("USER").unwrap_or_else(|_| "a person".into());
+            let r = erase(file, board, Some(runs), memory, key, &by)?;
+            println!(
+                "erased `{memory}` for `{key}`: now version {}{}; {} journal(s) of finished runs lost what they held of it",
+                r["version"],
+                if r["existed"] == true { "" } else { " (nothing was remembered of it)" },
+                r["journals"]
+            );
+        }
+        _ => {
+            return Err(
+                "usage: leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]"
+                    .into(),
+            )
+        }
+    }
+    Ok(0)
+}
+
+/// The server's routes: `GET /memory`, `GET /memory/{name}`, `GET
+/// /memory/{name}/{key}`, `DELETE /memory/{name}/{key}`.
+pub fn route(
+    file: &File,
+    board: &dyn crate::board::Board,
+    runs: &std::path::Path,
+    method: &str,
+    segments: &[&str],
+    by: &str,
+) -> (u16, Value) {
+    let fail = |status: u16, m: String| (status, json!({"error": m}));
+    match (method, segments) {
+        ("GET", ["memory"]) => (
+            200,
+            json!({"memory": file.memories.iter().map(|m| json!({"name": m.name, "by": m.by, "erase_on_request": m.erasable})).collect::<Vec<_>>(),
+                "sessions": file.sessions.iter().map(|s| json!({"name": s.name, "by": s.by, "window": s.window, "erase_on_request": s.erasable})).collect::<Vec<_>>()}),
+        ),
+        ("GET", ["memory", name]) => match list(file, board, name) {
+            Ok(v) => (200, json!({"subjects": v})),
+            Err(m) => fail(404, m),
+        },
+        ("GET", ["memory", name, key]) => match show_one(file, board, name, key) {
+            Ok(v) => (200, v),
+            Err(m) => fail(404, m),
+        },
+        ("DELETE", ["memory", name, key]) => match erase(file, board, Some(runs), name, key, by) {
+            Ok(v) => (200, v),
+            Err(m) if m.contains("erase on request") => fail(403, m),
+            Err(m) => fail(404, m),
+        },
+        _ => fail(404, "no such route".into()),
+    }
+}
