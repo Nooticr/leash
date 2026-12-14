@@ -329,3 +329,116 @@ impl<'s> Parser<'s> {
         Ok(out)
     }
 }
+
+impl<'s> Parser<'s> {
+    /// `tenant Shop { name: Text  refund_limit_cents: Int = 5000  from tool
+    /// crm.client }` or `quota { runs 60 per hour  concurrent 3  weight 2
+    /// money "50.00" USD per day }`.
+    pub(super) fn tenant_decl(&mut self, f: &mut File) -> PResult<()> {
+        let line = self.line();
+        if self.eat_kw("quota") {
+            self.expect_sym("{")?;
+            if f.quota.is_some() {
+                return Err(format!("line {line}: a program has one `quota`"));
+            }
+            let mut q = QuotaDecl {
+                weight: 1,
+                line,
+                ..Default::default()
+            };
+            while !self.is_sym("}") {
+                let l = self.line();
+                if self.eat_kw("runs") {
+                    let n = self.int()?;
+                    let tail = self.limit_tail(l)?;
+                    match tail {
+                        (Some(w), false, None, None) => q.runs.push((w, n)),
+                        _ => {
+                            return Err(format!(
+                                "line {l}: `runs N per hour|day|week|month|30d`: the runs a tenant may begin in a window"
+                            ))
+                        }
+                    }
+                } else if self.eat_kw("concurrent") {
+                    q.concurrent = Some(self.int()?);
+                } else if self.eat_kw("weight") {
+                    q.weight = self.int()?;
+                    if q.weight < 1 {
+                        return Err(format!("line {l}: a weight is 1 or more"));
+                    }
+                } else if self.is_kw("money") {
+                    // The money a tenant may spend: the board of each tenant
+                    // is its own, so a windowed limit is that tenant's.
+                    let pol = self.limit_line(l, None)?;
+                    f.policy.push(pol);
+                } else {
+                    return Err(format!(
+                        "line {l}: a quota holds `runs N per hour`, `concurrent N`, `weight N` and `money \"50.00\" USD per day`, found {}",
+                        super::describe(self.peek())
+                    ));
+                }
+                self.eat_sym(",");
+            }
+            self.expect_sym("}")?;
+            f.quota = Some(q);
+            return Ok(());
+        }
+        self.expect_kw("tenant")?;
+        let name = self.ident()?;
+        self.expect_sym("{")?;
+        if f.tenant.is_some() {
+            return Err(format!("line {line}: a program has one `tenant` profile"));
+        }
+        let mut fields: Vec<Param> = vec![];
+        let mut tool = None;
+        while !self.is_sym("}") {
+            let l = self.line();
+            if self.is_kw("from") && matches!(self.peek_n(1), Tok::Ident(w) if w == "tool") {
+                self.bump();
+                self.bump();
+                tool = Some(self.dotted()?);
+            } else {
+                let fname = self.ident()?;
+                self.expect_sym(":")?;
+                let ty = self.ty()?;
+                let default = if self.eat_sym("=") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                if fields.iter().any(|x| x.name == fname) {
+                    return Err(format!("line {l}: the tenant has two fields `{fname}`"));
+                }
+                fields.push(Param {
+                    name: fname,
+                    ty,
+                    default,
+                    untrusted: false,
+                    labels: Default::default(),
+                });
+            }
+            self.eat_sym(",");
+        }
+        self.expect_sym("}")?;
+        // The profile is a record: its type is declared under its name.
+        f.types.push(TypeDecl {
+            name: name.clone(),
+            params: vec![],
+            origin: None,
+            fields: fields.iter().map(|p| (p.name.clone(), p.ty.clone())).collect(),
+            docs: vec![],
+            choices: vec![],
+            untrusted: vec![],
+            labels: vec![],
+            variants: vec![],
+            line,
+        });
+        f.tenant = Some(TenantDecl {
+            name,
+            fields,
+            tool,
+            line,
+        });
+        Ok(())
+    }
+}

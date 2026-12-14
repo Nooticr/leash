@@ -481,6 +481,9 @@ pub fn settle(f: &File, next: usize) -> (Vec<String>, crate::generic::Settled) {
         globals.extend(f.texts.iter().map(|x| (x.name.clone(), Some(Type::Text))));
         globals.insert("today".into(), Some(Type::Text));
         globals.insert("started".into(), Some(Type::Text));
+        if let Some(t) = &f.tenant {
+            globals.insert("tenant".into(), Some(Type::Named(t.name.clone())));
+        }
         globals.extend(f.team.iter().flat_map(|t| {
             t.metrics
                 .iter()

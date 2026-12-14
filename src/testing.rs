@@ -683,6 +683,40 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             _ => {}
         }
     }
+    // Whose run it is: `tenant acme` reads `tenants/acme.json`, `tenant acme
+    // = Shop { ... }` is the profile as written. A program with a `tenant`
+    // is tested for one.
+    let (tenant_id, profile) = match test.steps.iter().find_map(|s| match s {
+        TestStep::Tenant(id, v, l) => Some((id, v, l)),
+        _ => None,
+    }) {
+        Some((id, v, l)) => {
+            let got = crate::tenant::check(id).and_then(|_| match v {
+                Some(e) => eval_in(file, e, &Value::Null)
+                    .and_then(|v| crate::tenant::resolve(file, id, &v)),
+                None => crate::tenant::from_file(file, id),
+            });
+            match got {
+                Ok(p) => (id.clone(), p),
+                Err(m) => {
+                    fail(&mut report, format!("line {l}: {m}"));
+                    return report;
+                }
+            }
+        }
+        None if file.tenant.is_some() => {
+            fail(
+                &mut report,
+                format!(
+                    "the program declares `tenant {}`: say which tenant the test is for, `tenant acme` (its profile is read from `tenants/acme.json`) or `tenant acme = {} {{ ... }}`",
+                    file.tenant.as_ref().map(|t| t.name.as_str()).unwrap_or(""),
+                    file.tenant.as_ref().map(|t| t.name.as_str()).unwrap_or("")
+                ),
+            );
+            return report;
+        }
+        None => (crate::tenant::DEFAULT.to_string(), Value::Null),
+    };
     let begun: Arc<Mutex<Vec<String>>> = Arc::default();
     // Where the clock stands when the run begins, if the test says.
     let frozen: Option<u64> = test.steps.iter().find_map(|s| match s {
@@ -735,6 +769,8 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         rt.seen(watched.clone());
         rt.holes = Some(holes.clone());
         rt.who = test.who.clone();
+        rt.tenant = tenant_id.clone();
+        rt.profile = profile.clone();
         rt.frozen = frozen;
         rt.halt_on(stopper.halt());
         rt.skew_ms = skew;

@@ -27,8 +27,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct Server {
-    program: Program,
+    program: Arc<Program>,
     runs: String,
+    /// Whose runs these are: `default` for the runs folder itself, or a
+    /// tenant, whose folder is `<runs>/tenants/<id>` (`tenant.rs`). Every
+    /// path of this server is made from `runs`, so what a tenant's server
+    /// reads and writes is its folder and no other.
+    tenant: String,
+    /// The tenants of this server, shared by the server of each of them.
+    tenants: Arc<Tenants>,
+    /// The profile of the tenant read for a run about to begin, by run id.
+    profiles: Mutex<std::collections::HashMap<String, Value>>,
     /// Runs accepted whose journal has no first line yet, with their workflow.
     starting: Mutex<std::collections::HashMap<String, String>>,
     /// The person who started a run, by name, from the request that began
@@ -82,6 +91,26 @@ struct RemoteState {
     publish_now: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// How many signals each consumer has taken, for the member's account.
     taken: AtomicU64,
+}
+
+/// The tenants of a served program: one server of its own for each, over its
+/// own folder, made when the tenant first begins something (or when its
+/// folder is found), and the one fair queue they share.
+struct Tenants {
+    /// The default tenant's server: the one the others were made from.
+    root: std::sync::OnceLock<Arc<Server>>,
+    map: Mutex<std::collections::HashMap<String, Arc<Server>>>,
+    gate: crate::tenant::Gate,
+    addr: Mutex<String>,
+}
+
+/// How many runs of all tenants are played at once (`--max-runs`): the rest
+/// wait their turn, by tenant, in the fair queue. 0: no limit.
+static MAX_RUNS: AtomicU64 = AtomicU64::new(0);
+
+/// Sets the number of runs played at once, for the servers made after.
+pub fn max_runs(n: usize) {
+    MAX_RUNS.store(n as u64, Ordering::SeqCst);
 }
 
 /// A workspace's transport: where signals between members go when the members
@@ -164,7 +193,7 @@ pub fn serve_streaming(
     let (token, loopback) = guard(addr, &[&program])?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let server = build(
-        program,
+        Arc::new(program),
         runs,
         stream,
         token,
@@ -208,7 +237,7 @@ pub fn serve_member(
     let (token, loopback) = guard(addr, &[&program])?;
     let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     let server = build(
-        program,
+        Arc::new(program),
         runs,
         stream,
         token,
@@ -279,7 +308,7 @@ pub fn serve_workspace_over(
             continue;
         }
         let server = build(
-            m.program,
+            Arc::new(m.program),
             &format!("{runs}/{}", m.name),
             stream,
             token.clone(),
@@ -329,6 +358,116 @@ pub fn serve_workspace_over(
     Ok(())
 }
 
+/// The server of a tenant of this program, made when it is first needed. A
+/// tenant that has no folder yet is made only when something is to begin in
+/// it (`create`): looking at one that does not exist is a 404, and creates
+/// nothing. Where the program asks for a profile kept in a file, a tenant
+/// with none is not made.
+fn tenant_server(server: &Arc<Server>, id: &str, create: bool) -> Result<Arc<Server>, (u16, String)> {
+    crate::tenant::check(id).map_err(|m| (400, m))?;
+    let Some(root) = server.tenants.root.get().cloned() else {
+        return Err((500, "the server is not ready".into()));
+    };
+    if id == "default" {
+        return Ok(root);
+    }
+    let mut map = server.tenants.map.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = map.get(id) {
+        return Ok(s.clone());
+    }
+    let dir = crate::tenant::dir_of(std::path::Path::new(&root.runs), id).map_err(|m| (400, m))?;
+    if !create && !dir.is_dir() {
+        return Err((404, format!("no tenant `{id}`")));
+    }
+    let file = &root.program.file;
+    if let (true, Some(decl)) = (create, &file.tenant) {
+        if decl.tool.is_none() {
+            crate::tenant::from_file(file, id).map_err(|m| (422, m))?;
+        }
+    }
+    let made = build_for(
+        root.program.clone(),
+        &dir.to_string_lossy(),
+        root.stream,
+        root.token.clone(),
+        root.loopback,
+        root.me.clone(),
+        root.peers.clone(),
+        root.remote.as_ref().map(|r| Remote {
+            transport: r.transport.clone(),
+            workspace: r.workspace.clone(),
+        }),
+        id,
+        root.tenants.clone(),
+        root.secret.clone(),
+    )
+    .map_err(|m| (500, m))?;
+    map.insert(id.to_string(), made.clone());
+    drop(map);
+    let addr = server.tenants.addr.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    start_member(&made, &addr);
+    Ok(made)
+}
+
+/// Makes the server of every tenant the folder of the runs (or the profiles
+/// of the program) says exists, so that what is waiting in them is picked up
+/// and their schedules run.
+fn start_tenants(server: &Arc<Server>) {
+    let mut ids = crate::tenant::ids(std::path::Path::new(&server.runs));
+    if server.program.file.tenant.is_some() {
+        ids.extend(crate::tenant::profile_ids(&server.program.file));
+    }
+    ids.sort();
+    ids.dedup();
+    for id in ids.into_iter().filter(|i| i != "default") {
+        if let Err((_, m)) = tenant_server(server, &id, true) {
+            eprintln!("leash: tenant `{id}` is not served: {m}");
+        }
+    }
+}
+
+/// `/tenants/{id}/...` and the header `X-Leash-Tenant`: which tenant a call
+/// is for, and the path left once the prefix is taken off. A call that says
+/// two tenants is refused.
+fn tenant_of_request(req: &Request) -> Result<Option<(String, String)>, String> {
+    let by_header = req.headers.get("x-leash-tenant").map(|h| h.trim().to_string());
+    let segs: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    let by_path = match segs.as_slice() {
+        ["tenants", id, rest @ ..] if !rest.is_empty() => {
+            Some((id.to_string(), format!("/{}", rest.join("/"))))
+        }
+        _ => None,
+    };
+    match (by_path, by_header) {
+        (Some((a, _)), Some(b)) if a != b => Err(format!(
+            "the path is for tenant `{a}` and the header X-Leash-Tenant for `{b}`: one call, one tenant"
+        )),
+        (Some(x), _) => Ok(Some(x)),
+        (None, Some(h)) if segs.first() != Some(&"tenants") => Ok(Some((h, req.path.clone()))),
+        (None, Some(_)) => Err("X-Leash-Tenant goes with a path of the program, not with /tenants".into()),
+        (None, None) => Ok(None),
+    }
+}
+
+/// The path without `/tenants/{id}`, for telling whether it is an endpoint's.
+fn strip_tenant_prefix(path: &str) -> String {
+    let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match segs.as_slice() {
+        ["tenants", _, rest @ ..] if !rest.is_empty() => format!("/{}", rest.join("/")),
+        _ => path.to_string(),
+    }
+}
+
+/// What a tenant is, for `GET /tenants` and `GET /tenants/{id}`: its
+/// profile, its runs by state, its quota used.
+fn tenant_json(root: &Arc<Server>, id: &str) -> Value {
+    let (runs_dir, in_map) = match crate::tenant::dir_of(std::path::Path::new(&root.runs), id) {
+        Ok(d) => (d, id == "default" || root.tenants.map.lock().unwrap().contains_key(id)),
+        Err(m) => return json!({"id": id, "error": m}),
+    };
+    crate::tenant::summary(&root.program.file, id, &runs_dir, crate::inbox::now_ms(), in_map)
+}
+
 /// What answers on a workspace's address: the members, and the organization.
 struct Front {
     members: Vec<(String, Arc<Server>)>,
@@ -348,7 +487,11 @@ impl Front {
         let segs: Vec<&str> = path.trim_matches('/').split('/').collect();
         match segs.as_slice() {
             ["members", name, rest @ ..] => self.member(name).is_some_and(|s| {
-                endpoint::find(&s.program.file, &format!("/{}", rest.join("/"))).is_some()
+                endpoint::find(
+                    &s.program.file,
+                    &strip_tenant_prefix(&format!("/{}", rest.join("/"))),
+                )
+                .is_some()
             }),
             _ => false,
         }
@@ -413,6 +556,20 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
         };
         return respond(&stream, 401, &json!({"error": why}));
     }
+    // A signal of one tenant: `/tenants/{id}/signals`, or the header.
+    let (tenant, segments): (String, Vec<&str>) = match segments.as_slice() {
+        ["tenants", id, rest @ ..] if !rest.is_empty() => (id.to_string(), rest.to_vec()),
+        _ => (
+            req.headers
+                .get("x-leash-tenant")
+                .map(|t| t.trim().to_string())
+                .unwrap_or_else(|| "default".to_string()),
+            segments.clone(),
+        ),
+    };
+    if let Err(m) = crate::tenant::check(&tenant) {
+        return respond(&stream, 400, &json!({"error": m}));
+    }
     match (req.method.as_str(), segments.as_slice()) {
         ("GET", ["org"]) | ("GET", [""]) => respond(&stream, 200, &front.org),
         ("GET", ["members"]) => {
@@ -465,6 +622,14 @@ fn handle_front(front: &Arc<Front>, stream: TcpStream) -> std::io::Result<()> {
             let mut told = serde_json::Map::new();
             let mut code = 200;
             for (n, s) in hearers {
+                let s = &match tenant_server(s, &tenant, true) {
+                    Ok(t) => t,
+                    Err((c, m)) => {
+                        code = code.max(c);
+                        told.insert(n.clone(), json!({"error": m}));
+                        continue;
+                    }
+                };
                 let (c, body) = post_signal(s, signal, &b["value"], by, Some(&id));
                 code = code.max(c);
                 told.insert(n.clone(), body);
@@ -506,7 +671,7 @@ fn guard(addr: &str, programs: &[&Program]) -> Result<(Option<String>, bool), St
 /// runs made.
 #[allow(clippy::too_many_arguments)]
 fn build(
-    program: Program,
+    program: Arc<Program>,
     runs: &str,
     stream: bool,
     token: Option<String>,
@@ -515,16 +680,73 @@ fn build(
     peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
     remote: Option<Remote>,
 ) -> Result<Arc<Server>, String> {
+    let here = crate::tenant::of_dir(
+        &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs)),
+    );
+    if here != "default" {
+        return Err(format!(
+            "{runs} is the folder of tenant `{here}`: `leash serve` serves every tenant from the runs folder above it (`--runs {}`)",
+            crate::tenant::root_of(
+                &std::fs::canonicalize(runs).unwrap_or_else(|_| std::path::PathBuf::from(runs))
+            )
+            .display()
+        ));
+    }
+    let tenants = Arc::new(Tenants {
+        root: std::sync::OnceLock::new(),
+        map: Mutex::new(Default::default()),
+        gate: crate::tenant::Gate::new(match MAX_RUNS.load(Ordering::SeqCst) {
+            0 => None,
+            n => Some(n as usize),
+        }),
+        addr: Mutex::new(String::new()),
+    });
+    let server = build_for(program, runs, stream, token, loopback, me, peers, remote, "default", tenants.clone(), secret())?;
+    let _ = tenants.root.set(server.clone());
+    Ok(server)
+}
+
+/// The key an endpoint's callers present for a tenant: the variable
+/// `<NAME>__<TENANT>` (the tenant in capitals, `-` as `_`) where the tenant
+/// has one of its own. A tenant other than `default` has no door the shared
+/// key opens: a caller of one tenant's endpoint must not be able to name
+/// another's.
+fn endpoint_key_var(name: &str, tenant: &str) -> String {
+    if tenant == "default" {
+        name.to_string()
+    } else {
+        format!("{name}__{}", tenant.to_ascii_uppercase().replace('-', "_"))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_for(
+    program: Arc<Program>,
+    runs: &str,
+    stream: bool,
+    token: Option<String>,
+    loopback: bool,
+    me: String,
+    peers: Arc<std::sync::OnceLock<Vec<(String, Arc<Server>)>>>,
+    remote: Option<Remote>,
+    tenant: &str,
+    tenants: Arc<Tenants>,
+    secret: Vec<u8>,
+) -> Result<Arc<Server>, String> {
     crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     // An endpoint's key is read once, here: a server that cannot check its
     // callers does not open the door.
     let mut keys = std::collections::HashMap::new();
     for (w, e) in endpoint::all(&program.file) {
         if let Some(name) = &e.key {
+            let name = &endpoint_key_var(name, tenant);
             match std::env::var(name).ok().filter(|v| !v.is_empty()) {
                 Some(v) => {
                     keys.insert(e.path.clone(), v);
                 }
+                // A tenant with no key of its own has no door: the shared
+                // key is not the key of a tenant.
+                None if tenant != "default" => {}
                 None => {
                     return Err(format!(
                         "endpoint \"{}\" (`{}`): its callers present the token `{name}` holds, and `{name}` is not set",
@@ -542,6 +764,9 @@ fn build(
     Ok(Arc::new(Server {
         program,
         runs: runs.to_string(),
+        tenant: tenant.to_string(),
+        tenants,
+        profiles: Mutex::new(Default::default()),
         starting: Mutex::new(Default::default()),
         starters: Mutex::new(Default::default()),
         active: Mutex::new(HashSet::new()),
@@ -549,7 +774,7 @@ fn build(
         counter: AtomicU64::new(0),
         keys,
         limiter: Mutex::new(endpoint::Limiter::default()),
-        secret: secret(),
+        secret,
         stream,
         loopback,
         old: Mutex::new(Default::default()),
@@ -559,7 +784,7 @@ fn build(
         remote: remote.map(|r| RemoteState {
             transport: r.transport,
             workspace: r.workspace,
-            records: transport::Records::open(std::path::Path::new(runs)),
+            records: transport::Records::open_for(std::path::Path::new(runs), tenant),
             publish_now: Mutex::new(None),
             taken: AtomicU64::new(0),
         }),
@@ -570,12 +795,17 @@ fn build(
 /// up the runs that were under way, and begins the sweep of waiting runs,
 /// the clock of its schedules and the look at carried work.
 fn start_member(server: &Arc<Server>, addr: &str) {
-    let tag = if server.me.is_empty() {
-        String::new()
-    } else {
-        format!("[{}] ", server.me)
+    let tag = match (server.me.is_empty(), server.tenant.as_str()) {
+        (true, "default") => String::new(),
+        (false, "default") => format!("[{}] ", server.me),
+        (true, t) => format!("[tenant {t}] "),
+        (false, t) => format!("[{} tenant {t}] ", server.me),
     };
-    for (w, e) in endpoint::all(&server.program.file) {
+    let is_default = server.tenant == "default";
+    if is_default {
+        *server.tenants.addr.lock().unwrap_or_else(|e| e.into_inner()) = addr.to_string();
+    }
+    for (w, e) in endpoint::all(&server.program.file).into_iter().filter(|_| is_default) {
         println!(
             "leash: {tag}`{}` is exposed at http://{addr}{}{} as {}{}",
             w.name,
@@ -593,7 +823,7 @@ fn start_member(server: &Arc<Server>, addr: &str) {
             }
         );
     }
-    if server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
+    if is_default && server.token.is_none() && !endpoint::all(&server.program.file).is_empty() {
         println!(
             "leash: {tag}no LEASH_TOKEN: the server's own routes (/runs, /workflows, ...) answer only to programs of this machine. Behind a proxy, set one"
         );
@@ -750,8 +980,21 @@ fn start_member(server: &Arc<Server>, addr: &str) {
     // The clock: every scheduled workflow begins at its moments, from the
     // moment the server started. What was due while it was down is not made
     // up for; a moment it has already begun (same id) is not begun twice.
+    // Not for a tenant the program cannot serve: with a profile to be found
+    // in a file and none there, nothing could begin; it is said once.
+    let unserved = server.program.file.tenant.as_ref().filter(|d| d.tool.is_none()).and_then(|_| {
+        crate::tenant::from_file(&server.program.file, &server.tenant).err()
+    });
+    if let Some(why) = &unserved {
+        if server.program.file.workflows.iter().any(|w| !w.body.schedules.is_empty()) {
+            eprintln!("leash: {tag}its schedules do not run: {why}");
+        }
+    }
     let clock = server.clone();
     std::thread::spawn(move || {
+        if unserved.is_some() {
+            return;
+        }
         let now = || chrono::Utc::now().timestamp_millis();
         let mut last: std::collections::HashMap<(String, usize), i64> = Default::default();
         let mut previous: std::collections::HashMap<(String, usize), String> = Default::default();
@@ -863,8 +1106,14 @@ fn start_member(server: &Arc<Server>, addr: &str) {
         let ready = server.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(10));
-            begin_ready(&ready);
+            if crate::tenant::from_file_ok(&ready.program.file, &ready.tenant) {
+                begin_ready(&ready);
+            }
         });
+    }
+    // The tenants whose folders, or profiles, are there.
+    if is_default {
+        start_tenants(server);
     }
 }
 
@@ -1040,7 +1289,9 @@ pub(crate) fn query_value<'q>(query: &'q str, key: &str) -> Option<&'q str> {
 
 fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
     let file = &server.program.file;
-    let Some(req) = read_request(&stream, &|p| endpoint::find(file, p).is_some()) else {
+    let Some(req) = read_request(&stream, &|p| {
+        endpoint::find(file, &strip_tenant_prefix(p)).is_some()
+    }) else {
         return respond(
             &stream,
             400,
@@ -1066,8 +1317,40 @@ fn own_ok(server: &Server, req: &Request) -> bool {
     }
 }
 
-fn handle_request(server: &Arc<Server>, stream: TcpStream, req: Request) -> std::io::Result<()> {
+fn handle_request(server: &Arc<Server>, stream: TcpStream, mut req: Request) -> std::io::Result<()> {
     let file = &server.program.file;
+    // Which tenant the call is for: its own server answers, over its own
+    // folder. Only the default tenant's server routes; a tenant's server
+    // knows no other tenant.
+    if server.tenant == "default" {
+        match tenant_of_request(&req) {
+            Err(m) => return respond(&stream, 400, &json!({"error": m})),
+            Ok(Some((id, rest))) => {
+                let is_door = endpoint::find(file, &rest).is_some();
+                if !is_door && !own_ok(server, &req) {
+                    return respond(&stream, 401, &json!({"error": "missing or wrong bearer token"}));
+                }
+                // Only a call that begins something makes a tenant: a run,
+                // a signal, or a call at one of its doors. An answer, a
+                // cancel or a look at a tenant that is not there is a 404.
+                let create = req.method == "POST"
+                    && (is_door || matches!(rest.trim_matches('/'), "runs" | "signals"));
+                let made = tenant_server(server, &id, create);
+                return match made {
+                    Ok(ts) => {
+                        req.path = rest;
+                        req.headers.remove("x-leash-tenant");
+                        handle_request(&ts, stream, req)
+                    }
+                    Err((_, _)) if is_door => {
+                        respond(&stream, 404, &json!({"error": "no such endpoint"}))
+                    }
+                    Err((code, m)) => respond(&stream, code, &json!({"error": m})),
+                };
+            }
+            Ok(None) => {}
+        }
+    }
     // The endpoints of the program, for whoever looks for them: each is
     // listed to those it would let in.
     if req.method == "GET" && req.path.trim_end_matches('/') == "/.well-known/leash.json" {
@@ -1236,6 +1519,30 @@ fn handle_request(server: &Arc<Server>, stream: TcpStream, req: Request) -> std:
             )
         }
         ("POST", ["runs"]) => start(server, &stream, &req),
+        // The tenants: who is served, what each has, what each has used.
+        ("GET", ["tenants"]) if server.tenant == "default" => {
+            let mut ids = crate::tenant::ids(std::path::Path::new(&server.runs));
+            ids.extend(crate::tenant::profile_ids(&server.program.file));
+            ids.sort();
+            ids.dedup();
+            let list: Vec<Value> = ids.iter().map(|i| tenant_json(server, i)).collect();
+            respond(&stream, 200, &json!({"tenants": list}))
+        }
+        ("GET", ["tenants", id]) if server.tenant == "default" => {
+            match crate::tenant::check(id) {
+                Err(m) => respond(&stream, 400, &json!({"error": m})),
+                Ok(()) => {
+                    let known = *id == "default"
+                        || std::path::Path::new(&server.runs).join(crate::tenant::FOLDER).join(id).is_dir()
+                        || crate::tenant::profile_ids(&server.program.file).iter().any(|p| p == id);
+                    if known {
+                        respond(&stream, 200, &tenant_json(server, id))
+                    } else {
+                        respond(&stream, 404, &json!({"error": format!("no tenant `{id}`")}))
+                    }
+                }
+            }
+        }
         // Something happened outside: the application says so, and every
         // workflow that listens to that signal begins a run.
         ("POST", ["signals"]) => {
@@ -1483,7 +1790,7 @@ fn post_signal(
                     &r.role,
                     r.origin.clone(),
                 ) {
-                    return (500, json!({"error": m, "begun": begun}));
+                    return (begin_code(&m), json!({"error": m, "begun": begun}));
                 }
                 begun.push(json!({"workflow": r.workflow, "id": r.id}));
             }
@@ -1709,7 +2016,7 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
             .insert(id.clone(), who.to_string());
     }
     if let Err(e) = begin(server, &id, &wf.name, inputs, context, &role, Value::Null) {
-        return respond(stream, 500, &json!({"error": e}));
+        return respond(stream, begin_code(&e), &json!({"error": e}));
     }
     respond(
         stream,
@@ -1742,6 +2049,29 @@ fn begin(
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
         spawn_run(server, id.to_string(), None);
         return Ok(());
+    }
+    // Whose run it is: the tenant's profile, where the program asks for one
+    // that is kept in a file, read now so that a tenant with none (or a
+    // wrong one) is refused before there is a run; then the tenant's quota.
+    // A profile a tool serves is read by the engine as the run begins.
+    if let Some(decl) = &server.program.file.tenant {
+        if decl.tool.is_none() {
+            let p = crate::tenant::from_file(&server.program.file, &server.tenant)?;
+            server.profiles.lock().unwrap().insert(id.to_string(), p);
+        }
+    }
+    {
+        let playing = server.active.lock().unwrap().len();
+        if let Err(m) = crate::tenant::admit(
+            &server.program.file,
+            &server.tenant,
+            std::path::Path::new(&server.runs),
+            crate::inbox::now_ms(),
+            playing,
+        ) {
+            server.profiles.lock().unwrap().remove(id);
+            return Err(m);
+        }
     }
     server
         .starting
@@ -1776,6 +2106,21 @@ fn begin(
         )),
     );
     Ok(())
+}
+
+/// The status a refusal to begin a run is answered with: a tenant over its
+/// quota is told to wait (429), one with no usable profile cannot be served
+/// (422), anything else is the server's.
+fn begin_code(m: &str) -> u16 {
+    if m.starts_with("tenant `") {
+        if m.contains("the quota is") {
+            429
+        } else {
+            422
+        }
+    } else {
+        500
+    }
 }
 
 /// The workflow, its inputs, its context, who starts it, and what began it.
@@ -1823,6 +2168,23 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     engine = engine.stream(crate::stream_file(&path));
                 }
                 let who = server.starters.lock().unwrap().get(&id).cloned();
+                engine = engine.tenant(&server.tenant);
+                if let Some(p) = server.profiles.lock().unwrap().remove(&id) {
+                    engine = engine.tenant_profile(p);
+                }
+                // The fair queue: where the server plays fewer runs at once
+                // than there are ready, the next place goes to the tenant
+                // that has had the least for its weight.
+                let _place = server.tenants.gate.take(
+                    &server.tenant,
+                    server
+                        .program
+                        .file
+                        .quota
+                        .as_ref()
+                        .map(|q| q.weight.max(1) as u64)
+                        .unwrap_or(1),
+                );
                 let run = engine
                     .starter(who.as_deref())
                     .journal(&path)
@@ -1862,6 +2224,12 @@ fn spawn_run(server: &Arc<Server>, id: String, launch: Option<Launch>) {
                     Ok(_) => break,
                     Err(m) => {
                         eprintln!("leash: run {id}: {m}");
+                        // A run refused before its first line (a tenant whose
+                        // profile a tool would not give) does not exist.
+                        if std::fs::metadata(&path).is_ok_and(|m| m.len() == 0) {
+                            let _ = std::fs::remove_file(&path);
+                            server.starting.lock().unwrap().remove(&id);
+                        }
                         break;
                     }
                 };
@@ -1907,6 +2275,10 @@ fn hand_over(server: &Arc<Server>, sig: &crate::inbox::Signal) -> Result<Vec<Val
         if *name == server.me || !other.hears.contains(&sig.name) {
             continue;
         }
+        // The member's server for the same tenant: a signal of one tenant
+        // is never handed to another's.
+        let other = &tenant_server(other, &server.tenant, true)
+            .map_err(|(_, m)| format!("member `{name}`: {m}"))?;
         out.extend(deliver(
             other,
             &server.me,
@@ -2089,9 +2461,11 @@ fn start_remote(server: &Arc<Server>) {
         *r.publish_now.lock().unwrap() = Some(tx);
         let server = boot.clone();
         std::thread::spawn(move || publish(&server, rx));
-        // Saying it is up.
-        let server = boot.clone();
-        std::thread::spawn(move || beats(&server));
+        // Saying it is up: the member does, once, not each of its tenants.
+        if boot.tenant == "default" {
+            let server = boot.clone();
+            std::thread::spawn(move || beats(&server));
+        }
     });
 }
 
@@ -2152,8 +2526,10 @@ fn publish(server: &Arc<Server>, wake: std::sync::mpsc::Receiver<()>) {
 
 fn consume(server: &Arc<Server>, signal: &str) {
     let r = server.remote.as_ref().unwrap();
-    let durable = transport::durable_of(&server.me, signal);
-    let filter = transport::subject_of(&r.workspace, signal);
+    // A tenant's consumer hears its tenant's subject and no other: the
+    // filter is exact, and `pump` refuses what comes by another subject.
+    let durable = transport::durable_for(&server.me, signal, &server.tenant);
+    let filter = transport::subject_for(&r.workspace, &server.tenant, signal);
     let mut said = String::new();
     loop {
         let mut consumer = match r.transport.consumer(&r.workspace, &durable, &filter) {
@@ -2526,7 +2902,7 @@ fn start_exposed(
         &e.role,
         json!({"endpoint": e.path}),
     )
-    .map_err(|m| (500, m, None))?;
+    .map_err(|m| (begin_code(&m), m, None))?;
     Ok((id, true))
 }
 

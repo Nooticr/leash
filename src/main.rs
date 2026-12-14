@@ -33,6 +33,9 @@ const USAGE: &str = "leash: a workflow language for agents
                                          people and the rules the owner may adjust
   leash run    [program] [workflow] [name=value ...]
                 [--as ROLE] [--who NAME] [--input JSON] [--context JSON]
+                [--tenant ID]          the client business the run is for (the program's
+                                       `tenant` profile is read once and journaled); its runs
+                                       are kept in <runs>/tenants/ID, the default is none
                 [--journal RUN.jsonl]  keep the run, to resume or answer it
                 [--quiet yes]          print only what the program says
                 [--stream yes|thinking] the models' answers as they come, on the error output
@@ -91,13 +94,22 @@ const USAGE: &str = "leash: a workflow language for agents
                                          < 30%); `too few runs` under --min-runs. Only runs of this
                                          version of the program count unless --all-versions yes
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
-               [--transport nats://host:4222]
+               [--transport nats://host:4222] [--max-runs N]
+                                         --max-runs: runs played at once, shared by the tenants in a
+                                         fair queue (a tenant with the least for its weight goes next)
                                          a member of a workspace served alone, on a machine of its own:
                                          the signals it says are published from its journals to NATS
                                          JetStream and the ones it hears are taken from there, each
                                          once in effect (`LEASH_TRANSPORT` says the same);
                                          `tls://` for TLS, and LEASH_NATS_CA / _CERT / _KEY / _NKEY /
                                          _CREDS name the CA, client certificate, NKey seed, .creds file
+  leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]
+                                         the client businesses a program serves: their profiles
+                                         (`tenant` in the program, `tenants/ID.json` beside it), runs
+                                         by state, and quota used; `check` holds every profile file
+                                         to the declaration. `--tenant ID` on status, audit, answer,
+                                         cancel, scores, steps, judges, learn, memory, notes, carried,
+                                         emit, tick, rules, team and versions reads that tenant's folder
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -272,6 +284,35 @@ fn real_main() -> i32 {
         println!("{USAGE}");
         return 0;
     }
+    // `--tenant ID`: a tenant's state is its folder, `<runs>/tenants/ID`. A
+    // command that reads `--runs` is pointed at it here, once, so that none
+    // can forget; `serve` and `tenants` take the runs folder above, and `run`
+    // makes the journal's folder itself.
+    if let Some(t) = flags.get("tenant").cloned() {
+        if let Err(e) = leash::tenant::check(&t) {
+            eprintln!("leash: --tenant: {e}");
+            return 1;
+        }
+        let cmd = pos.first().map(String::as_str);
+        if cmd == Some("serve") {
+            eprintln!("leash: `serve` serves every tenant: a call says which (`/tenants/ID/runs`, or the header X-Leash-Tenant)");
+            return 1;
+        }
+        let keeps_root = matches!(cmd, Some("tenants" | "run"))
+            || (cmd == Some("emit") && pos.get(1).is_some_and(|p| leash::workspace::is_workspace(p)));
+        if !keeps_root {
+            let root = flags.get("runs").cloned().unwrap_or_else(|| "runs".into());
+            match leash::tenant::dir_of(std::path::Path::new(&root), &t) {
+                Ok(d) => {
+                    flags.insert("runs".into(), d.to_string_lossy().to_string());
+                }
+                Err(e) => {
+                    eprintln!("leash: --tenant: {e}");
+                    return 1;
+                }
+            }
+        }
+    }
     // A flag no command reads would be ignored without a word: `--tims 3`
     // would play every case once and look as if it had listened.
     for name in flags.keys() {
@@ -332,6 +373,7 @@ fn real_main() -> i32 {
                 | "carried"
                 | "tick"
                 | "org"
+                | "tenants"
         )
     );
     let tools_cmd = pos.first().is_some_and(|c| c == "tools" || c == "policy");
@@ -399,7 +441,21 @@ fn real_main() -> i32 {
             for l in leash::data_policy::show(&p.file) {
                 println!("  {l}");
             }
-            0
+            // The profile files of the tenants, held to `tenant { ... }`.
+            let mut code = 0;
+            if p.file.tenant.is_some() {
+                let all = tenant_profiles(&p);
+                for (_, r) in &all {
+                    if let Err(m) = r {
+                        println!("  {m}");
+                        code = 1;
+                    }
+                }
+                if !all.is_empty() && code == 0 {
+                    println!("  tenants: {} profile(s) hold", all.len());
+                }
+            }
+            code
         }),
         Some("test") if pos.len() == 2 && leash::workspace::is_workspace(&pos[1]) => {
             cmd_test_workspace(&pos[1], flags.get("holes").map(String::as_str))
@@ -466,6 +522,7 @@ fn real_main() -> i32 {
         Some("schedule") if pos.len() == 2 => cmd_schedule(&pos[1]),
         Some("team") if pos.len() == 2 => cmd_team(&pos[1], &flags),
         Some("emit") if pos.len() == 3 => cmd_emit(&pos[1], &pos[2], &flags),
+        Some("tenants") if (2..=4).contains(&pos.len()) => cmd_tenants(&pos[1..], &flags),
         Some(c @ ("notes" | "carried")) if pos.len() >= 2 => {
             load(&pos[1]).and_then(|program| {
                 let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
@@ -1474,6 +1531,117 @@ fn wake(journal: &std::path::Path, program: &str, env_file: Option<&String>) -> 
 /// that goes wrong after loses it. Every workflow that listens begins a run
 /// of its own (or gathers it), and every run that waits for it is woken.
 /// `--id` is the sender's own name for the event: the same id is one signal.
+/// A journal named with `--tenant` must be that tenant's: a run of another
+/// tenant is not shown, answered or stopped through it.
+fn tenant_guard(journal: &str, flags: &HashMap<String, String>) -> Result<(), String> {
+    if let Some(t) = flags.get("tenant") {
+        let place = leash::tenant::of_journal(journal);
+        if &place != t {
+            return Err(format!(
+                "{journal} is not a run of tenant `{t}` (it is in the folder of tenant `{place}`)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every `tenants/*.json` held to the program's `tenant` declaration: the
+/// ids and what is wrong with each.
+fn tenant_profiles(program: &Program) -> Vec<(String, Result<Value, String>)> {
+    leash::tenant::profile_ids(&program.file)
+        .into_iter()
+        .map(|id| {
+            let r = leash::tenant::from_file(&program.file, &id);
+            (id, r)
+        })
+        .collect()
+}
+
+/// `leash tenants <program> [list | show ID | check] [--runs DIR]`.
+fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(&words[0])?;
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    let json = flags.get("format").is_some_and(|f| f == "json");
+    let now = leash::inbox::now_ms();
+    let what = words.get(1).map(String::as_str).unwrap_or("list");
+    let decl = program.file.tenant.as_ref();
+    match (what, words.get(2)) {
+        ("check", None) => {
+            let Some(decl) = decl else {
+                println!("the program declares no `tenant`: there is no profile to check");
+                return Ok(0);
+            };
+            let all = tenant_profiles(&program);
+            let mut bad = 0;
+            for (id, r) in &all {
+                match r {
+                    Ok(_) => println!("ok: tenant `{id}`"),
+                    Err(m) => {
+                        bad += 1;
+                        println!("{m}");
+                    }
+                }
+            }
+            if all.is_empty() {
+                println!(
+                    "no profile file in {}: tenants of `tenant {}` are given by {}",
+                    leash::tenant::profiles_dir(&program.file).display(),
+                    decl.name,
+                    decl.tool.as_deref().map(|t| format!("the tool `{t}`")).unwrap_or_else(|| "a file `tenants/ID.json` each".into())
+                );
+            }
+            Ok(if bad > 0 { 1 } else { 0 })
+        }
+        ("list", None) => {
+            let mut ids = leash::tenant::ids(&runs);
+            ids.extend(leash::tenant::profile_ids(&program.file));
+            ids.sort();
+            ids.dedup();
+            let rows: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    let dir = leash::tenant::dir_of(&runs, id).unwrap_or_else(|_| runs.clone());
+                    leash::tenant::summary(&program.file, id, &dir, now, false)
+                })
+                .collect();
+            if json {
+                println!("{}", serde_json::to_string_pretty(&serde_json::json!({"tenants": rows})).map_err(|e| e.to_string())?);
+                return Ok(0);
+            }
+            for r in &rows {
+                let profile = match &r["profile"] {
+                    Value::Null => String::new(),
+                    p if p["ok"] == true => "  profile ok".to_string(),
+                    p if p["ok"] == false && r["id"] == "default" => {
+                        "  profile: none (the default tenant: runs that name no tenant)".to_string()
+                    }
+                    p if p["ok"] == false => "  profile: WRONG".to_string(),
+                    p => format!("  profile {}", p["from"].as_str().unwrap_or("")),
+                };
+                println!("{}  runs {}{profile}", r["id"].as_str().unwrap_or(""), r["runs"]["total"]);
+            }
+            if rows.len() == 1 && decl.is_none() {
+                println!("(only the default tenant: no `--tenant`, no tenant folder)");
+            }
+            Ok(0)
+        }
+        ("show", Some(id)) => {
+            leash::tenant::check(id)?;
+            let dir = leash::tenant::dir_of(&runs, id)?;
+            let known = id == "default"
+                || dir.is_dir()
+                || leash::tenant::profile_ids(&program.file).iter().any(|p| p == id);
+            if !known {
+                return Err(format!("no tenant `{id}` (no folder {}, no profile file)", dir.display()));
+            }
+            let sum = leash::tenant::summary(&program.file, id, &dir, now, false);
+            println!("{}", serde_json::to_string_pretty(&sum).map_err(|e| e.to_string())?);
+            Ok(0)
+        }
+        _ => Err("usage: leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]".into()),
+    }
+}
+
 fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let by = flags
         .get("as")
@@ -1526,7 +1694,9 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
                 run: by.clone(),
                 step: "emit".into(),
             };
-            t.publish(&leash::transport::subject_of(ws.name(), signal), &id, &env.to_bytes())?;
+            let tenant = flags.get("tenant").map(String::as_str).unwrap_or("default");
+            let id = if tenant == "default" { id } else { format!("{tenant}~{id}") };
+            t.publish(&leash::transport::subject_for(ws.name(), tenant, signal), &id, &env.to_bytes())?;
             println!(
                 "signal {signal} ({id}) published to {}; the members that hear it ({}) take it from there",
                 t.describe(),
@@ -1537,6 +1707,12 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
         for m in hearers {
             println!("{}:", m.name);
             let dir = format!("{runs}/{}", m.name);
+            let dir = match flags.get("tenant") {
+                Some(t) => leash::tenant::dir_of(std::path::Path::new(&dir), t)?
+                    .to_string_lossy()
+                    .to_string(),
+                None => dir,
+            };
             emit_into(
                 &m.program,
                 &m.dir.to_string_lossy(),
@@ -2721,6 +2897,32 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     ) {
         return Err("--unchecked takes `say` (the default) or `fail`".into());
     }
+    // `--tenant ID`: the run is kept in the tenant's folder,
+    // `<runs>/tenants/ID` (`--runs`, `.leash/runs` by default). A journal
+    // named with no folder is put there; one named elsewhere is refused by
+    // the engine, which will not keep a tenant's run beside another's.
+    let tenant = flags.get("tenant").cloned();
+    let tenant_dir = match &tenant {
+        Some(t) => {
+            let root = flags.get("runs").map(String::as_str).unwrap_or(".leash/runs");
+            Some(leash::tenant::dir_of(std::path::Path::new(root), t)?)
+        }
+        None => None,
+    };
+    let owned;
+    let flags = match (&tenant_dir, flags.get("journal")) {
+        (Some(d), Some(j))
+            if std::path::Path::new(j)
+                .parent()
+                .is_none_or(|p| p.as_os_str().is_empty()) =>
+        {
+            let mut f = flags.clone();
+            f.insert("journal".into(), d.join(j).to_string_lossy().to_string());
+            owned = f;
+            &owned
+        }
+        _ => flags,
+    };
     let program = load(path)?;
     // A run that began on an earlier version of the program finishes on it:
     // it is read back from the versions kept beside its journal.
@@ -2862,6 +3064,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     // right here, and the run goes on from where it stood.
     let journal: Option<String> = match flags.get("journal") {
         Some(j) => Some(j.clone()),
+        // A tenant's run is always kept, in the tenant's folder.
+        None if tenant_dir.is_some() => {
+            let dir = tenant_dir.clone().unwrap();
+            leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+            Some(
+                dir.join(format!("{}-{stamp}.jsonl", wf.name))
+                    .to_string_lossy()
+                    .to_string(),
+            )
+        }
         None if tree => {
             let dir = std::path::Path::new(".leash").join("runs");
             leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -2874,6 +3087,17 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         None => None,
     };
+    // A new run of a tenant is held to its quota (the runs it may begin in
+    // a window; what is playing at once is the server's to count).
+    if let (Some(t), Some(d), true) = (&tenant, &tenant_dir, begun.is_none()) {
+        // The profile, where a file holds it: a tenant with none (or a wrong
+        // one) is refused before a folder or a journal is made for it.
+        if program.file.tenant.as_ref().is_some_and(|x| x.tool.is_none()) {
+            leash::tenant::from_file(&program.file, t)?;
+        }
+        leash::private::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        leash::tenant::admit(&program.file, t, d, leash::inbox::now_ms(), 0)?;
+    }
     // A `spawn` step begins a process of its own, on a journal beside this
     // run's, and this run goes on without it.
     let beside = journal
@@ -2969,6 +3193,9 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         }
         if let Some(j) = &journal {
             engine = engine.journal(j);
+        }
+        if let Some(t) = &tenant {
+            engine = engine.tenant(t);
         }
         // `--stream yes`: the models' answers as they come, on the error output
         // so that what the run prints stays as it was; `--stream thinking`
@@ -3551,6 +3778,7 @@ fn cmd_answer(
     answer: &str,
     flags: &HashMap<String, String>,
 ) -> Result<i32, String> {
+    tenant_guard(path, flags)?;
     let role = flags
         .get("as")
         .ok_or("--as ROLE is required: who is answering?")?;
@@ -3595,6 +3823,7 @@ fn cmd_answer(
 /// Stops a run, and the runs it spawned when asked. A run nobody is playing
 /// is wound up here; one that another process plays stops at its next step.
 fn cmd_cancel(program: &str, path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    tenant_guard(path, flags)?;
     let role = flags
         .get("as")
         .ok_or("--as ROLE is required: who is stopping the run?")?;
@@ -3652,6 +3881,7 @@ fn cmd_status(
     flags: &HashMap<String, String>,
 ) -> Result<i32, String> {
     use std::io::IsTerminal;
+    tenant_guard(path, flags)?;
     let watch = flags
         .get("watch")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
@@ -3891,6 +4121,7 @@ fn cmd_audit(
     journal: &str,
     flags: &HashMap<String, String>,
 ) -> Result<i32, String> {
+    tenant_guard(journal, flags)?;
     let program = load(program)?;
     let json = flags.get("format").is_some_and(|f| f == "json");
     // Read against the version the run is on.
@@ -3997,8 +4228,22 @@ fn cmd_serve_workspace(path: &str, flags: &HashMap<String, String>) -> Result<i3
     let stream = flags
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    set_max_runs(flags)?;
     leash::serve::serve_workspace_over(ws, runs, &format!("{host}:{port}"), stream, transport_of(flags)?)?;
     Ok(0)
+}
+
+/// `--max-runs N`: how many runs the server plays at once.
+fn set_max_runs(flags: &HashMap<String, String>) -> Result<(), String> {
+    if let Some(n) = flags.get("max-runs") {
+        let n: usize = n
+            .parse()
+            .ok()
+            .filter(|n| *n >= 1)
+            .ok_or("--max-runs takes a number of runs, 1 or more")?;
+        leash::serve::max_runs(n);
+    }
+    Ok(())
 }
 
 fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
@@ -4024,6 +4269,7 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     let stream = flags
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    set_max_runs(flags)?;
     // A member in a process of its own talks to the others over a transport.
     if let Some(transport) = transport_of(flags)? {
         let (workspace, member) = leash::workspace::membership(path)?.ok_or_else(|| {

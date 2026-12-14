@@ -1312,6 +1312,13 @@ impl<'s> Parser<'s> {
             } else if self.at_kept_decl() {
                 // `memory`, `knowledge`, `session`
                 self.kept_decl(&mut f)?;
+            } else if (self.is_kw("tenant")
+                && matches!(self.peek_n(1), Tok::Ident(_))
+                && matches!(self.peek_n(2), Tok::Sym("{")))
+                || (self.is_kw("quota") && matches!(self.peek_n(1), Tok::Sym("{")))
+            {
+                // `tenant Shop { ... }`, `quota { ... }`
+                self.tenant_decl(&mut f)?;
             } else if self.is_kw("queue")
                 && matches!(self.peek_n(1), Tok::Ident(_))
                 && matches!(self.peek_n(2), Tok::Sym(":"))
@@ -3017,6 +3024,16 @@ impl<'s> Parser<'s> {
                     when,
                     line: l,
                 });
+            } else if self.is_kw("tenant") && matches!(self.peek_n(1), Tok::Ident(_)) {
+                // `tenant acme`, `tenant acme = Shop { name: "Acme" }`
+                self.bump();
+                let id = self.ident()?;
+                let value = if self.eat_sym("=") {
+                    Some(self.expr()?)
+                } else {
+                    None
+                };
+                t.steps.push(TestStep::Tenant(id, value, l));
             } else if self.eat_kw("clock") {
                 let at = self.string()?;
                 if chrono::DateTime::parse_from_rfc3339(&at).is_err() {
@@ -5518,6 +5535,11 @@ impl<'s> Parser<'s> {
                     Tok::Ident(w) if w == "run" => {
                         self.bump();
                         run = true;
+                    }
+                    // `per tenant`: said aloud what is always so. Each tenant
+                    // has a board of its own, and a window is counted on it.
+                    Tok::Ident(w) if w == "tenant" && !matches!(self.peek_n(1), Tok::Sym("(")) => {
+                        self.bump();
                     }
                     Tok::Ident(name) if matches!(self.peek_n(1), Tok::Sym("(")) => {
                         self.bump();

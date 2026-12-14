@@ -44,10 +44,10 @@ const STRUCT: u8 = 22;
 const EVENT: u8 = 23;
 
 /// The words that begin a declaration at the top of a file.
-const TOP: [&str; 25] = [
+const TOP: [&str; 27] = [
     "workflow", "task", "agent", "type", "enum", "fn", "trait", "impl", "rule", "tools", "api",
     "handlers", "signal", "policy", "team", "test", "eval", "use", "import", "public", "private",
-    "let", "skill", "rubric", "lessons",
+    "let", "skill", "rubric", "lessons", "tenant", "quota",
 ];
 
 /// The words that begin a line of a workflow.
@@ -58,8 +58,9 @@ const STEPS: [&str; 30] = [
 ];
 
 /// The words that begin a line of a test.
-const TESTS: [&str; 10] = [
+const TESTS: [&str; 11] = [
     "run", "given", "tool", "task", "judge", "trusted", "answer", "later", "cancel", "expect",
+    "tenant",
 ];
 
 /// What an agent is given.
@@ -659,6 +660,9 @@ fn steps(seen: &Names, out: &mut Out) {
 
 /// Whatever a value may be made of: what the program declares.
 fn values(f: &ast::File, out: &mut Out) {
+    if let Some(t) = &f.tenant {
+        out.add("tenant", VARIABLE, &format!("profile of the client: {}", t.name));
+    }
     if let Some(team) = &f.team {
         for m in &team.metrics {
             out.add(&m.name, VARIABLE, &format!("metric: {}", type_name(&m.ty)));

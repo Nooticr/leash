@@ -1872,6 +1872,36 @@ pub struct MemoryDecl {
     pub line: usize,
 }
 
+/// `tenant Shop { name: Text  voice: Text  refund_limit_cents: Int = 5000 }`:
+/// the typed profile of each client business (tenant) the program serves,
+/// read as `tenant.name` in workflows. The values come from the operator.
+#[derive(Debug, Clone)]
+pub struct TenantDecl {
+    /// The name of the profile's type.
+    pub name: String,
+    /// The fields, with their defaults.
+    pub fields: Vec<Param>,
+    /// `from tool crm.client`: a tool of the application answers with the
+    /// profile of a tenant (called with `{"tenant": id}`) instead of a file
+    /// `tenants/<id>.json`.
+    pub tool: Option<String>,
+    pub line: usize,
+}
+
+/// `quota { runs 60 per hour  runs 500 per day  concurrent 3  weight 2 }`:
+/// what each tenant may use of a server, and its share of the server's
+/// attention (a fair queue weighted by `weight`).
+#[derive(Debug, Clone, Default)]
+pub struct QuotaDecl {
+    /// Runs a tenant may begin in a window.
+    pub runs: Vec<(Window, i64)>,
+    /// Runs of a tenant playing at the same time.
+    pub concurrent: Option<i64>,
+    /// The tenant's share among the ready runs of all tenants (1 by default).
+    pub weight: i64,
+    pub line: usize,
+}
+
 /// `rubric brand_voice { "speaks as 'we'"  should "one emoji at most" }`:
 /// a named set of criteria, declared once and judged one by one by
 /// `ensure judge by expert rubric brand_voice`.
@@ -2637,6 +2667,10 @@ pub enum TestStep {
     Task(String, Vec<ScriptAttempt>, Option<Expr>),
     /// Step name, choice, value for `provide`.
     Answer(String, String, Option<Expr>),
+    /// `tenant acme`, or `tenant acme = Shop { name: "Acme" }`: the client
+    /// business the run is for, with its profile from `tenants/acme.json` or
+    /// as written here.
+    Tenant(String, Option<Expr>, usize),
     /// `later 49h`: when nobody answers, this much time goes by.
     Later(String),
     /// `signal customer_replied(Reply { ... })`: while the run waits, this
@@ -2830,6 +2864,12 @@ pub struct File {
     pub signals: Vec<SignalDecl>,
     /// `queue fixes: Fix by store`: work carried from one run to a later one.
     pub queues: Vec<QueueDecl>,
+    /// `tenant Shop { name: Text  refund_limit_cents: Int = 5000 }`: what the
+    /// program must know of each client business it serves.
+    pub tenant: Option<TenantDecl>,
+    /// `quota { runs 60 per hour  concurrent 3  weight 2 }`: what one tenant
+    /// may use of the server, and its share among them.
+    pub quota: Option<QuotaDecl>,
     /// `memory customer: Profile by customer_id { ... }`.
     pub memories: Vec<MemoryDecl>,
     /// `knowledge policies { from: "kb/*.md" }`.

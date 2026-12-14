@@ -264,6 +264,7 @@ pub fn check(f: &File) -> Vec<String> {
     // After the types: a rule may be about one of them.
     c.rules();
     c.team();
+    c.tenant_decl();
     c.apis();
     c.contracts();
     let mut seen = HashSet::new();
@@ -286,6 +287,8 @@ pub fn check(f: &File) -> Vec<String> {
             )
             // The day and the moment the run began, the same however often it is played.
             .chain(["today".to_string(), "started".to_string()])
+            // The profile of the client business the run is for.
+            .chain(f.tenant.iter().map(|_| "tenant".to_string()))
             .chain(w.body.notes.iter().map(|n| n.name.clone()))
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
@@ -592,6 +595,7 @@ impl<'a> Checker<'a> {
                             .flat_map(|t| t.metrics.iter().map(|m| m.name.clone())),
                     )
                     .chain(crate::policy_scope::hours_in(cond))
+                    .chain(self.f.tenant.iter().map(|_| "tenant".to_string()))
                     .collect()];
                 self.names(cond, &scopes, &mut vec![], *line);
                 if program && !known(self, pattern) {
@@ -1057,6 +1061,65 @@ impl<'a> Checker<'a> {
                         Some(_) => {}
                     }
                     rest = &rest[i + j + 1..];
+                }
+            }
+        }
+    }
+
+    /// The profile of the tenants and what a server lets each use: its tool
+    /// exists, its fields are data a file can hold, its defaults fit, and its
+    /// numbers are numbers a server can keep.
+    fn tenant_decl(&mut self) {
+        if let Some(q) = &self.f.quota {
+            if q.concurrent.is_some_and(|c| c < 1) {
+                self.err(q.line, "`quota`: `concurrent` is 1 or more".to_string());
+            }
+            if q.runs.iter().any(|(_, n)| *n < 1) {
+                self.err(q.line, "`quota`: `runs` is 1 or more in a window".to_string());
+            }
+        }
+        let Some(d) = &self.f.tenant else {
+            return;
+        };
+        if let Some(tool) = &d.tool {
+            let known = self.f.tools.iter().any(|e| {
+                e.names
+                    .iter()
+                    .any(|n| &format!("{}.{n}", e.name) == tool)
+            });
+            if !known {
+                self.err(
+                    d.line,
+                    format!("`tenant {}`: `from tool {tool}` is no tool of the program", d.name),
+                );
+            }
+        }
+        for p in &d.fields {
+            self.ty(&p.ty, d.line);
+            if matches!(p.ty.solid(), Type::Agent) {
+                self.err(
+                    d.line,
+                    format!("`tenant {}`: `{}` is an agent: a profile is data an operator writes", d.name, p.name),
+                );
+            }
+            if let Some(def) = &p.default {
+                let globals = std::collections::HashMap::new();
+                let env = crate::expr::Env {
+                    file: self.f,
+                    globals: &globals,
+                    scopes: &[],
+                    agents: &[],
+                };
+                match crate::expr::eval(def, &env, &mut Vec::new(), &mut crate::host::NoHost) {
+                    Ok(v) => {
+                        if let Err(m) = crate::expr::conform(&v, &p.ty, self.f) {
+                            self.err(d.line, format!("`tenant {}`: the default of `{}`: {m}", d.name, p.name));
+                        }
+                    }
+                    Err(m) => self.err(
+                        d.line,
+                        format!("`tenant {}`: the default of `{}` is a plain value: {m}", d.name, p.name),
+                    ),
                 }
             }
         }
@@ -1575,8 +1638,9 @@ impl<'a> Checker<'a> {
                 ),
             );
         }
-        // The day and the moment the run began are the language's own.
-        if matches!(name, "today" | "started") {
+        // The day and the moment the run began are the language's own, and
+        // so is `tenant` where the program has a tenant profile.
+        if matches!(name, "today" | "started") || (name == "tenant" && self.f.tenant.is_some()) {
             self.err(
                 line,
                 format!("`{name}` is the language's own (when the run began): choose another name"),
@@ -2131,6 +2195,7 @@ impl<'a> Checker<'a> {
                     .chain(self.f.context.iter().cloned())
                     .chain(self.f.texts.iter().map(|t| t.name.clone()))
                     .chain(["today".to_string(), "started".to_string()])
+                    .chain(self.f.tenant.iter().map(|_| "tenant".to_string()))
                     .collect()];
                 self.escalation_values(acts, &scope);
                 self.words(

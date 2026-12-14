@@ -767,6 +767,10 @@ pub struct Runtime<'a, 'h> {
     /// The person who started it, when the run was started with a name
     /// (`--who`): what `approve ... not starter` tells people apart by.
     pub who: Option<String>,
+    /// The tenant the run is for, and its profile (`tenant.name` in the
+    /// program): both on the run's first line, read back from it on replay.
+    pub tenant: String,
+    pub profile: Value,
     /// The moment the gates weigh the call in hand at, from the journal.
     call_at: Option<u64>,
     /// Whether the program has any policy of an agent's own: then each
@@ -891,6 +895,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             fresh: false,
             role: String::new(),
             who: None,
+            tenant: String::new(),
+            profile: Value::Null,
             call_at: None,
             scoped: crate::policy_scope::scoped(file),
             spawner: None,
@@ -1072,6 +1078,8 @@ impl<'a, 'h> Runtime<'a, 'h> {
             fresh: false,
             role: self.role.clone(),
             who: self.who.clone(),
+            tenant: self.tenant.clone(),
+            profile: self.profile.clone(),
             call_at: None,
             scoped: self.scoped,
             spawner: self.spawner.clone(),
@@ -1234,6 +1242,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
             {
                 let mut data = json!({"workflow": wf.name, "inputs": inputs, "context": context, "by": role, "decl": self.file.decl,
                     "id": new_run_id(), "board": figures, "notes": notes, "origin": self.origin});
+                // Whose run it is, and what the program knows of them: said
+                // here, once, and read back from here whenever it is played.
+                data["tenant"] = json!(if self.tenant.is_empty() { crate::tenant::DEFAULT } else { &self.tenant });
+                if self.file.tenant.is_some() {
+                    data["profile"] = self.profile.clone();
+                }
                 if let Some(who) = &self.who {
                     data["who"] = json!(who);
                 }
@@ -1260,6 +1274,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
             self.board_at_start = kept;
         }
         self.globals.extend(self.board_at_start.clone());
+        // The tenant's profile, as the first line holds it.
+        if self.file.tenant.is_some() {
+            let kept = self
+                .journal
+                .with(|j| j.events.first().map(|e| e["data"]["profile"].clone()))
+                .unwrap_or(Value::Null);
+            self.globals.insert("tenant".into(), kept);
+        }
         // The day and the moment the run began, read from its first line:
         // the same in whichever process, on whichever day, it is played on.
         if let Some(ts) = self

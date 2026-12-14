@@ -64,6 +64,7 @@ pub mod judges;
 pub mod learn;
 pub mod scoring;
 pub mod steps;
+pub mod tenant;
 pub mod serve;
 pub mod serve_local;
 pub mod skills;
@@ -792,6 +793,22 @@ pub(crate) fn merge_with(
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
         merged.queues.extend(f.queues);
+        for (mine, theirs, what) in [
+            (merged.tenant.is_some(), f.tenant.is_some(), "`tenant` profile"),
+            (merged.quota.is_some(), f.quota.is_some(), "`quota`"),
+        ] {
+            if mine && theirs {
+                return Err(vec![format!(
+                    "a program has one {what}: two of its files declare one"
+                )]);
+            }
+        }
+        if f.tenant.is_some() {
+            merged.tenant = f.tenant;
+        }
+        if f.quota.is_some() {
+            merged.quota = f.quota;
+        }
         if f.team.is_some() {
             if merged.team.is_some() {
                 return Err(vec![
@@ -1297,7 +1314,22 @@ impl Program {
             .first()
             .and_then(|e| e["data"]["workflow"].as_str());
         let wf = me.workflow(name)?;
-        Ok(audit::audit(&me.file, wf, &j.events))
+        let mut a = audit::audit(&me.file, wf, &j.events);
+        // Whose run it is: what the first line says and the folder it is in
+        // are one tenant, or the journal was moved or edited.
+        if let Some(first) = j.events.first() {
+            let said = tenant::recorded(first);
+            let place = tenant::of_journal(journal);
+            if said != place {
+                a.problems.insert(
+                    0,
+                    format!(
+                        "this run says it is tenant `{said}`'s, and its journal is in the folder of tenant `{place}`"
+                    ),
+                );
+            }
+        }
+        Ok(a)
     }
 
     /// Each place the program says untrusted text is safe where it may not
@@ -1366,6 +1398,10 @@ pub struct Engine<'a> {
     no_sleep: bool,
     who: Option<String>,
     frozen: Option<u64>,
+    /// The tenant the run is for, and its profile when the operator already
+    /// read it (the server does, before it accepts a run).
+    tenant: Option<String>,
+    profile: Option<Value>,
 }
 
 impl<'a> Engine<'a> {
@@ -1389,7 +1425,25 @@ impl<'a> Engine<'a> {
             no_sleep: false,
             who: None,
             frozen: None,
+            tenant: None,
+            profile: None,
         }
+    }
+
+    /// The client business the run is for. A tenant other than `default`
+    /// keeps its runs in `<runs>/tenants/<id>/`: a journal elsewhere is
+    /// refused, so that what the run keeps beside it (board, inbox, versions)
+    /// is the tenant's own.
+    pub fn tenant(mut self, id: &str) -> Self {
+        self.tenant = Some(id.to_string());
+        self
+    }
+
+    /// The profile of the tenant, already read and checked (`tenant::resolve`):
+    /// the engine then reads none.
+    pub fn tenant_profile(mut self, profile: Value) -> Self {
+        self.profile = Some(profile);
+        self
     }
 
     /// The engine's clock stands at this moment (milliseconds since 1970) when
@@ -1623,6 +1677,62 @@ impl<'a> Engine<'a> {
             }
         }
         let resumed_from = journal.loaded;
+        // Whose run it is: said once, when it begins, and never changed. By
+        // where the journal is (a tenant's folder), by what the engine was
+        // told, and by what the first line says: all three agree or nothing
+        // is played.
+        let (tenant_id, profile) = {
+            let place = self.journal.as_deref().map(tenant::of_journal);
+            let id = match (&self.tenant, &place) {
+                (Some(t), place) => {
+                    tenant::check(t)?;
+                    if let (Some(p), Some(j)) = (place, self.journal.as_deref()) {
+                        if p != t {
+                            return Err(format!(
+                                "tenant `{t}`: its runs are kept in <runs>/tenants/{t}/, and {j} is not there{}",
+                                if p == tenant::DEFAULT { String::new() } else { format!(" (it is tenant `{p}`'s)") }
+                            ));
+                        }
+                    }
+                    t.clone()
+                }
+                (None, Some(p)) => p.clone(),
+                (None, None) => tenant::DEFAULT.to_string(),
+            };
+            match journal.events.first() {
+                Some(first) => {
+                    let said = tenant::recorded(first);
+                    if said != id {
+                        return Err(format!(
+                            "this run belongs to tenant `{said}`, not to `{id}`: a run keeps its tenant from its first line"
+                        ));
+                    }
+                    (id, first["data"]["profile"].clone())
+                }
+                None => {
+                    let profile = match (self.program.file.tenant.is_some(), self.profile.take()) {
+                        (false, _) => Value::Null,
+                        (true, Some(p)) => p,
+                        (true, None) => {
+                            match tenant::fetch(&self.program.file, &id, &mut *self.host) {
+                                Ok(p) => p,
+                                Err(m) => {
+                                    // A run refused before it began leaves no
+                                    // empty journal behind.
+                                    if let Some(j) = self.journal.as_deref() {
+                                        if std::fs::metadata(j).is_ok_and(|m| m.len() == 0) {
+                                            let _ = std::fs::remove_file(j);
+                                        }
+                                    }
+                                    return Err(m);
+                                }
+                            }
+                        }
+                    };
+                    (id, profile)
+                }
+            }
+        };
         // A run belongs to what it was started with. Resuming it under other
         // inputs or another role would play a different run on the same record.
         let recorded = journal.events.first().map(|e| e["data"].clone());
@@ -1661,6 +1771,8 @@ impl<'a> Engine<'a> {
         ));
         let mut rt = Runtime::new(&self.program.file, &mut *self.host, journal, self.observers);
         rt.who = self.who.clone();
+        rt.tenant = tenant_id;
+        rt.profile = profile;
         rt.frozen = self.frozen;
         if let Some(s) = self.spawner {
             rt.spawner(s);

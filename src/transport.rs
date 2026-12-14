@@ -133,6 +133,46 @@ pub fn dead_subject_of(workspace: &str, signal: &str) -> String {
     format!("leash.{}.dead.{}", plain(workspace), plain(signal))
 }
 
+/// The subject of a signal of a tenant: the signal's own for `default`, and
+/// the tenant's id after it for any other, so that a consumer of one tenant
+/// (an exact filter) never meets the messages of another.
+pub fn subject_for(workspace: &str, tenant: &str, signal: &str) -> String {
+    match tenant {
+        "" | "default" => subject_of(workspace, signal),
+        t => format!("{}.{}", subject_of(workspace, signal), plain(t)),
+    }
+}
+
+pub fn dead_subject_for(workspace: &str, tenant: &str, signal: &str) -> String {
+    match tenant {
+        "" | "default" => dead_subject_of(workspace, signal),
+        t => format!("{}.{}", dead_subject_of(workspace, signal), plain(t)),
+    }
+}
+
+/// The durable consumer of a member for a signal of a tenant.
+pub fn durable_for(member: &str, signal: &str, tenant: &str) -> String {
+    match tenant {
+        "" | "default" => durable_of(member, signal),
+        t => format!("{}-{}", durable_of(member, signal), plain(t)),
+    }
+}
+
+/// The tenant a signal's subject is for: `leash.<ws>.signal.<signal>` is
+/// `default`'s, and one more word is the tenant's.
+pub fn tenant_of_subject(subject: &str) -> String {
+    let words: Vec<&str> = subject.split('.').collect();
+    match words.get(4) {
+        Some(t) => t.to_string(),
+        None => "default".to_string(),
+    }
+}
+
+/// The signal a subject is for.
+pub fn signal_of_subject(subject: &str) -> String {
+    subject.split('.').nth(3).unwrap_or("").to_string()
+}
+
 pub fn stream_of(workspace: &str) -> String {
     format!("LEASH_{}", plain(workspace))
 }
@@ -321,15 +361,24 @@ pub struct Records {
     /// For each journal, its length when it was last read whole and all of
     /// what it says was published: it is not read again until it grows.
     seen: Mutex<HashMap<PathBuf, u64>>,
+    /// Whose records they are.
+    tenant: String,
 }
 
 impl Records {
     pub fn open(runs: &Path) -> Records {
+        Records::open_for(runs, "default")
+    }
+
+    /// The records of one tenant's folder: what it publishes goes to the
+    /// subjects of its tenant, and it takes nothing from another's.
+    pub fn open_for(runs: &Path, tenant: &str) -> Records {
         let dir = folder(runs);
         Records {
             published: Ledger::open(dir.join("published.jsonl")),
             dead: Ledger::open(dir.join("dead-letters.jsonl")),
             seen: Mutex::new(HashMap::new()),
+            tenant: tenant.to_string(),
         }
     }
 
@@ -389,8 +438,13 @@ impl Records {
                 }
                 transport
                     .publish(
-                        &subject_of(workspace, &env.signal),
-                        &env.id,
+                        &subject_for(workspace, &self.tenant, &env.signal),
+                        // Two tenants may make the same run id: the log's own
+                        // dedup must not take one for the other.
+                        &match self.tenant.as_str() {
+                            "default" | "" => env.id.clone(),
+                            t => format!("{t}~{}", env.id),
+                        },
                         &env.to_bytes(),
                     )
                     .map_err(|m| format!("publishing `{}`: {m}", env.signal))?;
@@ -435,8 +489,9 @@ impl Records {
         if fresh {
             // For whoever watches; the record above is what counts.
             let _ = transport.publish(
-                &dead_subject_of(
+                &dead_subject_for(
                     workspace,
+                    &self.tenant,
                     if signal.is_empty() { "unknown" } else { signal },
                 ),
                 &format!("dead:{member}:{id}"),
@@ -482,7 +537,7 @@ pub fn pump(
     let env = match Envelope::from_bytes(&m.payload) {
         Ok(e) => e,
         Err(why) => {
-            let signal = m.subject.rsplit('.').next().unwrap_or("").to_string();
+            let signal = signal_of_subject(&m.subject);
             records.bury(
                 transport,
                 workspace,
@@ -494,6 +549,23 @@ pub fn pump(
             return consumer.ack(&m).map(|_| true);
         }
     };
+    // A message of another tenant's subject is not this tenant's, whatever
+    // the filter was: it is refused, not taken.
+    if tenant_of_subject(&m.subject) != records.tenant {
+        records.bury(
+            transport,
+            workspace,
+            member,
+            &m,
+            &env.signal,
+            &format!(
+                "a message for tenant `{}`, met by tenant `{}`",
+                tenant_of_subject(&m.subject),
+                records.tenant
+            ),
+        )?;
+        return consumer.ack(&m).map(|_| true);
+    }
     // What this member said itself is already in its own inbox.
     if env.member == member {
         return consumer.ack(&m).map(|_| true);
