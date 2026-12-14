@@ -96,6 +96,7 @@ policy {
   limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
   limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
+  sign journals with JOURNAL_KEY                         // every journal line is signed (§11)
 }
 ```
 
@@ -148,6 +149,11 @@ imported add their lines to it.
   when the last journal on it does.
   `keep notes 180d` and `keep carried 30d` say the same of what workflows
   keep between runs ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *What outlives a run*).
+- **`sign journals with JOURNAL_KEY`**: every line of every journal is signed
+  with the Ed25519 key held in that variable of the machine, and a run is
+  refused where the variable is not set. Journals are chained whether or not
+  they are signed; the signature is what shows a journal rewritten whole ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs),
+  *A journal that shows when it was edited*).
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and the team's figures, as they stand at the
   moment of the call, and nothing else.
@@ -302,3 +308,69 @@ person's yes (to a proposal, or an `always`), and no setting reaches past the
 bounds the code writes.
 
 <!-- spec:end -->
+<!-- spec:begin "What a policy would have done" level=3 -->
+
+### What a policy would have done: `leash policy check`
+
+A change to the policy is a change to what agents may do. Replay calls nothing:
+every call a run made, and every answer it was given, is in its journal. So a
+policy can be put to the journals of runs that really happened before it is
+adopted:
+
+```
+leash policy check new.leash --against runs/
+leash policy check new.leash --against runs/r41.jsonl,runs/r42.jsonl --format json
+```
+
+`--against` is a folder of journals (found to a depth of three), or journals
+separated by commas. For each call a run made, or was refused, the command
+weighs the program's `approve`, `gate`, `limit` and `rule` lines as the engine
+does (the gates first, then the limits on calls, then who must say yes, then
+the rules) and says what each would do now against what happened:
+
+| Fate | Meaning |
+|---|---|
+| `let through` | nothing in the policy holds the call |
+| `notified` | a rule at `notify`: it goes, and those who decide are told |
+| `asked` | a person of a role must say yes first (`approve`, or a rule's `ask`) |
+| `refused` | a gate that does not hold, a limit reached, a rule at `never` |
+
+Nothing is played: no model is asked, no tool is called, no journal is written
+to. The output is a count of calls by what happened and what would happen now
+(`let through -> refused  5`), then each call that would be treated
+differently, with the journal and the event it is, its arguments, and the
+reason, then and now. `--format json` has the same, call by call, for a
+review or a pipeline. The command exits 1 when any call would be treated
+differently, or a run would have been stopped by a limit; 0 when none would.
+
+- *What is counted.* A limit on calls or on a total counts the calls the new
+  policy would have let through before the call, in the order the run made
+  them: a call it would have refused did not happen, and does not count. A
+  call counted twice in a journal (made again after a crash) counts once.
+- *Limits on the whole run.* `limit turns` and `limit money` (per run) say
+  where the run would have stopped: before which model turn, and which later
+  calls would never have been made (they are marked, and left out of the
+  counts of changes). `limit money … per day` counts every run of a day
+  together and is not replayed; the report says so.
+- *The rules' settings.* A rule's setting lives on the board ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access), *Rules the
+  owner can adjust*). If the folder holds `board.json` its settings are read
+  and held to the bounds of the program as it is now, and the report says so;
+  `--settings code` puts the code's own arms alone, `--settings board` insists
+  on a board.
+- *What a gate reads.* A policy gate reads the context and the team's figures.
+  The journal holds the context the run was given, the figures as it began,
+  and each `post` it made; that is what the gate reads here. A gate that reads
+  something the journal does not hold is not guessed: the call is listed apart
+  as one the journal cannot settle.
+- *Arguments on record.* A call a policy refused before the call was made has
+  its arguments in the `gate.blocked` line from this version on; in an older
+  journal it is listed, but a rule or a total that needs its arguments cannot
+  be settled for it, and is said so. Calls to `check` tools of an `ensure` and
+  `autonomy` of workflows and tasks are not part of the policy and are not
+  replayed.
+- *Runs on other versions.* A journal from an earlier version of the program is
+  put to the program given, whatever plan it was played on: the point is to ask
+  what the policy as it is now would have done.
+
+<!-- spec:end -->
+

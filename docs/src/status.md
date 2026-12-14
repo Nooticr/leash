@@ -53,6 +53,14 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   starts: a changed member is served after a restart, and the runs of the old
   one go on under the version they began on. A member started alone, outside
   its workspace's process, tells nobody else.
+- **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
+  short at its end, nor one rewritten whole and, if it is not signed, chained
+  again ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): write the head down elsewhere, or sign. `leash policy check`
+  does not replay `limit money … per day`, nor the `autonomy` of workflows and
+  tasks, and a gate that reads what a journal does not hold is left unsettled
+  ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)). `eval live` scores finished runs with one yes or no per criterion; no
+  score is a number, and a run that is not in the share is never scored ([§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
+
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that

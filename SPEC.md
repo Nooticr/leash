@@ -3700,6 +3700,7 @@ policy {
   limit steps 1000000000                                 // one evaluation (`unlimited` lifts it)
   limit depth 1000000                                    // calls of an `fn` open at once
   tools verified only                                    // no tool that was not verified
+  sign journals with JOURNAL_KEY                         // every journal line is signed (§11)
 }
 ```
 
@@ -3752,6 +3753,11 @@ imported add their lines to it.
   when the last journal on it does.
   `keep notes 180d` and `keep carried 30d` say the same of what workflows
   keep between runs (§8, *What outlives a run*).
+- **`sign journals with JOURNAL_KEY`**: every line of every journal is signed
+  with the Ed25519 key held in that variable of the machine, and a run is
+  refused where the variable is not set. Journals are chained whether or not
+  they are signed; the signature is what shows a journal rewritten whole (§11,
+  *A journal that shows when it was edited*).
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and the team's figures, as they stand at the
   moment of the call, and nothing else.
@@ -3900,6 +3906,68 @@ policy {
 What a rule does not do: nothing a run does changes the setting but a
 person's yes (to a proposal, or an `always`), and no setting reaches past the
 bounds the code writes.
+
+### What a policy would have done: `leash policy check`
+
+A change to the policy is a change to what agents may do. Replay calls nothing:
+every call a run made, and every answer it was given, is in its journal. So a
+policy can be put to the journals of runs that really happened before it is
+adopted:
+
+```
+leash policy check new.leash --against runs/
+leash policy check new.leash --against runs/r41.jsonl,runs/r42.jsonl --format json
+```
+
+`--against` is a folder of journals (found to a depth of three), or journals
+separated by commas. For each call a run made, or was refused, the command
+weighs the program's `approve`, `gate`, `limit` and `rule` lines as the engine
+does (the gates first, then the limits on calls, then who must say yes, then
+the rules) and says what each would do now against what happened:
+
+| Fate | Meaning |
+|---|---|
+| `let through` | nothing in the policy holds the call |
+| `notified` | a rule at `notify`: it goes, and those who decide are told |
+| `asked` | a person of a role must say yes first (`approve`, or a rule's `ask`) |
+| `refused` | a gate that does not hold, a limit reached, a rule at `never` |
+
+Nothing is played: no model is asked, no tool is called, no journal is written
+to. The output is a count of calls by what happened and what would happen now
+(`let through -> refused  5`), then each call that would be treated
+differently, with the journal and the event it is, its arguments, and the
+reason, then and now. `--format json` has the same, call by call, for a
+review or a pipeline. The command exits 1 when any call would be treated
+differently, or a run would have been stopped by a limit; 0 when none would.
+
+- *What is counted.* A limit on calls or on a total counts the calls the new
+  policy would have let through before the call, in the order the run made
+  them: a call it would have refused did not happen, and does not count. A
+  call counted twice in a journal (made again after a crash) counts once.
+- *Limits on the whole run.* `limit turns` and `limit money` (per run) say
+  where the run would have stopped: before which model turn, and which later
+  calls would never have been made (they are marked, and left out of the
+  counts of changes). `limit money … per day` counts every run of a day
+  together and is not replayed; the report says so.
+- *The rules' settings.* A rule's setting lives on the board (§8, *Rules the
+  owner can adjust*). If the folder holds `board.json` its settings are read
+  and held to the bounds of the program as it is now, and the report says so;
+  `--settings code` puts the code's own arms alone, `--settings board` insists
+  on a board.
+- *What a gate reads.* A policy gate reads the context and the team's figures.
+  The journal holds the context the run was given, the figures as it began,
+  and each `post` it made; that is what the gate reads here. A gate that reads
+  something the journal does not hold is not guessed: the call is listed apart
+  as one the journal cannot settle.
+- *Arguments on record.* A call a policy refused before the call was made has
+  its arguments in the `gate.blocked` line from this version on; in an older
+  journal it is listed, but a rule or a total that needs its arguments cannot
+  be settled for it, and is said so. Calls to `check` tools of an `ensure` and
+  `autonomy` of workflows and tasks are not part of the policy and are not
+  replayed.
+- *Runs on other versions.* A journal from an earlier version of the program is
+  put to the program given, whatever plan it was played on: the point is to ask
+  what the policy as it is now would have done.
 
 ### A team: several workflows, one goal
 
@@ -4561,6 +4629,54 @@ eval "on Haiku, held-out, 5 rounds" = desk(care, "evals/fresh.json", rounds: 5)
   any eval: a workflow that does not exist, a score that names a stranger. A
   template nothing makes is not checked.
 
+### Live scoring: `eval live`
+
+An `eval` plays the program on cases the owner chose. What the program really
+does, on the runs customers started, is read from their journals, by a judge,
+on a share of the runs that finish:
+
+```
+eval live "tone" sample 10% {
+  workflow support                  // only the runs of this workflow (all, without)
+  judge referee                     // an agent of the program: the only model called
+  score "polite": "The reply is polite and promises no refund" at least 90%
+  score "on topic": "The reply answers what the customer asked"
+}
+```
+
+- *Which runs.* A run is in the share when the hash of the eval's name and
+  the run's id falls under the percentage: nothing else decides, so the same
+  runs are in it whenever, and by whichever process, it is asked. A run counts
+  once it has ended `done` (a failed or cancelled run has no result to
+  judge), in the folder given with `--runs` (`runs` by default).
+- *What the judge is shown.* The run's workflow, the inputs it was given, the
+  calls it made to tools (the first thirty, with their arguments) and the result
+  it returned, read from its journal. For each `score` it is asked its
+  criterion and says yes or no, as an `ensure judge` does; no answer is
+  recorded as such and is not a no.
+- *The judge's journal.* The judge is the only model call, and it is written
+  down as a journal of its own, `scores/<eval>/<run>.jsonl` beside the runs
+  (chained, and signed where the policy signs journals, §11): its turns, its
+  tokens and money, and each verdict. The run's own journal is only read. A
+  run scored is not scored again, a judge cut short goes on from the
+  criterion it was at, and `keep journals` and `redact` of the policy apply to
+  these journals as to any.
+- *Doing it.* `leash score <program> [--runs DIR] [--eval NAME]` scores the
+  runs in the share that have not been scored. `leash serve` does the same
+  every thirty seconds, for a program that has an `eval live`.
+- *Reading it.* `leash scores <program> [--runs DIR] [--format json]` says, for
+  each eval, how many runs have finished, how many are in the share, how many
+  are scored and how many wait; for each score how many runs it held on and the
+  rate; the latest misses, with their journals; and what the judge cost.
+  It exits 1 when a score is under its `at least`, so that a schedule or a
+  monitor can say so.
+- *The compiler holds it to what exists:* a workflow and an agent of the
+  program, a share above 0% and up to 100%, scores named once, and a `judge`
+  and at least one `score`.
+
+An `eval live` scores runs after the fact; it changes none of them, and
+no run waits for it.
+
 ### What the checks would let through
 
 A test hands a task a right result. After the tests, `leash test` makes
@@ -4682,7 +4798,10 @@ read.
   itself; a rule asked with the wrong number or type of values;
 - a line of the `policy` that could never apply: a tool or a role that does
   not exist, a money limit in a currency no agent is priced in, or with an
-  agent that has no price;
+  agent that has no price; two `sign journals with` lines;
+- an `eval live` with no `judge` or no `score`, a judge that is not an agent
+  of the program, a workflow that does not exist, a share not above 0% and up
+  to 100%, a score named twice;
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;
@@ -5255,6 +5374,70 @@ looking at it again changes nothing. What it spent is counted from its journal,
 so a budget holds across pauses. Reading or answering a run that does
 not exist does not create it.
 
+### A journal that shows when it was edited
+
+Each line the engine writes carries the hash of the line before it (`prev`) and
+its own (`h`): SHA-256 over the text of the line up to its `h`. The first
+line's `prev` is made from the plan's fingerprint, so a journal is bound to the
+program it was played on, and every line is bound to every line before it.
+A line that is edited, removed, added or moved no longer fits the one after it,
+and the chain breaks there:
+
+```
+leash audit my-program/ runs/r1.jsonl --verify
+chain: BROKEN at line 6 (event 6, said 1.3): its hash does not match what it says: the line was edited
+  the 5 event(s) before it hold; nothing from it on can be trusted
+```
+
+`leash audit` always says how the chain stands, in one line; with `--verify` it
+is held to it: exit 1 on the first line that does not hold (the file's line
+number, its event, and what was wrong: a line that was edited; one that does
+not follow the line before it, because a line was removed, inserted or moved
+there; one with no hash among lines that have), and on a journal with no chain
+at all. `--format json` gives the same as data. The head, the hash of the last
+line, is printed on an intact journal: written down elsewhere (a ticket, a
+timestamping service), it is what shows a journal cut short at its end, which a
+chain cannot show alone.
+
+- *Signing.* With `sign journals with JOURNAL_KEY` in the policy (§8), each
+  line also carries `sig`, an Ed25519 signature of its hash, made with the
+  key in that variable (a 32-byte seed as 64 hexadecimal characters:
+  `openssl rand -hex 32`). A chain alone shows an edit to whoever checks it;
+  it cannot show a whole journal rewritten and chained again. A signature
+  can, to whoever holds the public key. A run is refused where the variable is
+  not set, and the first line says the journal is signed, with which variable
+  and which public key; a line added to it later (an answer, a stop, a
+  migration) is signed too, and refused where the key is not held. `--verify`
+  checks the signatures against the public key of the key in the variable, or
+  against one given with `--pubkey HEX`: the one the auditor trusts, since a
+  key a journal names itself proves nothing. A signed journal whose signatures
+  cannot be checked fails `--verify`, and says which variable or `--pubkey` to
+  give.
+- *Older journals.* A journal written before chaining has no hashes. It is read,
+  played on, and audited as it was, and `leash audit` says it is *unchained*:
+  nothing in it can be checked. When such a run is played on, the lines
+  written from then on are chained from a hash of the lines before them, and
+  the journal reads as unchained up to there and chained from there.
+- *Crashes.* A half-written last line was never recorded and is cut off when
+  the run is played again, as before; the chain goes on from the last whole
+  line. A half line that a later writer left behind is not an event and is not
+  part of the chain: it is counted and said, and the chain holds around it.
+  Another process adding a line while the run is played (an answer) takes the
+  file's lock for the length of its write, and each writer chains to what the
+  file really ends on.
+- *Changing a journal on purpose.* `leash prune` taking personal data out of
+  a finished run (`redact`) writes the journal again with the chain made anew;
+  the first line then says (`resealed`, in its data) what was done and the
+  head the journal had before, and `leash audit` says so (it is refused for a
+  signed journal where the key is not held).
+  `leash fork` writes a journal of its own, chained from its first line, and its
+  `run.forked` line says the hash of the line of the old run it went on from.
+  A journal changed any other way breaks.
+
+What this does not do: it does not keep anyone from editing a file; it makes
+the edit show. Nor does it say the engine told the truth about the world: a
+tool's answer is on record as it was given.
+
 ### A run as a trace
 
 ```
@@ -5548,6 +5731,9 @@ that holds the certificate.
 | `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
 | `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
+| `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11) |
+| `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
+| `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
 | `leash migrate` | carries a parked run over to the newest version, when what it waits for is in it |
 | `leash versions` | lists the versions of the program that runs are on, and prunes those no run needs |
@@ -5814,6 +6000,14 @@ What the files rest on:
   starts: a changed member is served after a restart, and the runs of the old
   one go on under the version they began on. A member started alone, outside
   its workspace's process, tells nobody else.
+- **Assurance.** The journal's chain shows an edit; it cannot show a journal cut
+  short at its end, nor one rewritten whole and, if it is not signed, chained
+  again (§11): write the head down elsewhere, or sign. `leash policy check`
+  does not replay `limit money … per day`, nor the `autonomy` of workflows and
+  tasks, and a gate that reads what a journal does not hold is left unsettled
+  (§8). `eval live` scores finished runs with one yes or no per criterion; no
+  score is a number, and a run that is not in the share is never scored (§9).
+
 - **Versions are kept beside each journal's folder**, one copy of a version
   for each folder of journals (a program played from several `--journal`
   folders is copied to each), and a kept version is read by the engine that

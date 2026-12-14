@@ -480,6 +480,70 @@ looking at it again changes nothing. What it spent is counted from its journal,
 so a budget holds across pauses. Reading or answering a run that does
 not exist does not create it.
 
+### A journal that shows when it was edited
+
+Each line the engine writes carries the hash of the line before it (`prev`) and
+its own (`h`): SHA-256 over the text of the line up to its `h`. The first
+line's `prev` is made from the plan's fingerprint, so a journal is bound to the
+program it was played on, and every line is bound to every line before it.
+A line that is edited, removed, added or moved no longer fits the one after it,
+and the chain breaks there:
+
+```
+leash audit my-program/ runs/r1.jsonl --verify
+chain: BROKEN at line 6 (event 6, said 1.3): its hash does not match what it says: the line was edited
+  the 5 event(s) before it hold; nothing from it on can be trusted
+```
+
+`leash audit` always says how the chain stands, in one line; with `--verify` it
+is held to it: exit 1 on the first line that does not hold (the file's line
+number, its event, and what was wrong: a line that was edited; one that does
+not follow the line before it, because a line was removed, inserted or moved
+there; one with no hash among lines that have), and on a journal with no chain
+at all. `--format json` gives the same as data. The head, the hash of the last
+line, is printed on an intact journal: written down elsewhere (a ticket, a
+timestamping service), it is what shows a journal cut short at its end, which a
+chain cannot show alone.
+
+- *Signing.* With `sign journals with JOURNAL_KEY` in the policy ([§8](https://github.com/nooticr/leash/blob/main/SPEC.md#8-people-and-access)), each
+  line also carries `sig`, an Ed25519 signature of its hash, made with the
+  key in that variable (a 32-byte seed as 64 hexadecimal characters:
+  `openssl rand -hex 32`). A chain alone shows an edit to whoever checks it;
+  it cannot show a whole journal rewritten and chained again. A signature
+  can, to whoever holds the public key. A run is refused where the variable is
+  not set, and the first line says the journal is signed, with which variable
+  and which public key; a line added to it later (an answer, a stop, a
+  migration) is signed too, and refused where the key is not held. `--verify`
+  checks the signatures against the public key of the key in the variable, or
+  against one given with `--pubkey HEX`: the one the auditor trusts, since a
+  key a journal names itself proves nothing. A signed journal whose signatures
+  cannot be checked fails `--verify`, and says which variable or `--pubkey` to
+  give.
+- *Older journals.* A journal written before chaining has no hashes. It is read,
+  played on, and audited as it was, and `leash audit` says it is *unchained*:
+  nothing in it can be checked. When such a run is played on, the lines
+  written from then on are chained from a hash of the lines before them, and
+  the journal reads as unchained up to there and chained from there.
+- *Crashes.* A half-written last line was never recorded and is cut off when
+  the run is played again, as before; the chain goes on from the last whole
+  line. A half line that a later writer left behind is not an event and is not
+  part of the chain: it is counted and said, and the chain holds around it.
+  Another process adding a line while the run is played (an answer) takes the
+  file's lock for the length of its write, and each writer chains to what the
+  file really ends on.
+- *Changing a journal on purpose.* `leash prune` taking personal data out of
+  a finished run (`redact`) writes the journal again with the chain made anew;
+  the first line then says (`resealed`, in its data) what was done and the
+  head the journal had before, and `leash audit` says so (it is refused for a
+  signed journal where the key is not held).
+  `leash fork` writes a journal of its own, chained from its first line, and its
+  `run.forked` line says the hash of the line of the old run it went on from.
+  A journal changed any other way breaks.
+
+What this does not do: it does not keep anyone from editing a file; it makes
+the edit show. Nor does it say the engine told the truth about the world: a
+tool's answer is on record as it was given.
+
 ### A run as a trace
 
 ```

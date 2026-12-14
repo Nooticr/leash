@@ -351,6 +351,58 @@ eval "on Haiku, held-out, 5 rounds" = desk(care, "evals/fresh.json", rounds: 5)
 
 <!-- spec:end -->
 
+<!-- spec:begin "Live scoring" level=3 -->
+
+### Live scoring: `eval live`
+
+An `eval` plays the program on cases the owner chose. What the program really
+does, on the runs customers started, is read from their journals, by a judge,
+on a share of the runs that finish:
+
+```
+eval live "tone" sample 10% {
+  workflow support                  // only the runs of this workflow (all, without)
+  judge referee                     // an agent of the program: the only model called
+  score "polite": "The reply is polite and promises no refund" at least 90%
+  score "on topic": "The reply answers what the customer asked"
+}
+```
+
+- *Which runs.* A run is in the share when the hash of the eval's name and
+  the run's id falls under the percentage: nothing else decides, so the same
+  runs are in it whenever, and by whichever process, it is asked. A run counts
+  once it has ended `done` (a failed or cancelled run has no result to
+  judge), in the folder given with `--runs` (`runs` by default).
+- *What the judge is shown.* The run's workflow, the inputs it was given, the
+  calls it made to tools (the first thirty, with their arguments) and the result
+  it returned, read from its journal. For each `score` it is asked its
+  criterion and says yes or no, as an `ensure judge` does; no answer is
+  recorded as such and is not a no.
+- *The judge's journal.* The judge is the only model call, and it is written
+  down as a journal of its own, `scores/<eval>/<run>.jsonl` beside the runs
+  (chained, and signed where the policy signs journals, [§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): its turns, its
+  tokens and money, and each verdict. The run's own journal is only read. A
+  run scored is not scored again, a judge cut short goes on from the
+  criterion it was at, and `keep journals` and `redact` of the policy apply to
+  these journals as to any.
+- *Doing it.* `leash score <program> [--runs DIR] [--eval NAME]` scores the
+  runs in the share that have not been scored. `leash serve` does the same
+  every thirty seconds, for a program that has an `eval live`.
+- *Reading it.* `leash scores <program> [--runs DIR] [--format json]` says, for
+  each eval, how many runs have finished, how many are in the share, how many
+  are scored and how many wait; for each score how many runs it held on and the
+  rate; the latest misses, with their journals; and what the judge cost.
+  It exits 1 when a score is under its `at least`, so that a schedule or a
+  monitor can say so.
+- *The compiler holds it to what exists:* a workflow and an agent of the
+  program, a share above 0% and up to 100%, scores named once, and a `judge`
+  and at least one `score`.
+
+An `eval live` scores runs after the fact; it changes none of them, and
+no run waits for it.
+
+<!-- spec:end -->
+
 <!-- spec:begin "What the checks would let through" level=3 -->
 
 ### What the checks would let through

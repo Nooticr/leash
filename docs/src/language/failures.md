@@ -283,7 +283,10 @@ handler's error is an event (`handler.failed`).
   itself; a rule asked with the wrong number or type of values;
 - a line of the `policy` that could never apply: a tool or a role that does
   not exist, a money limit in a currency no agent is priced in, or with an
-  agent that has no price;
+  agent that has no price; two `sign journals with` lines;
+- an `eval live` with no `judge` or no `score`, a judge that is not an agent
+  of the program, a workflow that does not exist, a share not above 0% and up
+  to 100%, a score named twice;
 - a signal emitted with the wrong type, a listener whose first input is not
   the signal, a metric posted with the wrong type, a `target` that is not a
   condition on the metrics;

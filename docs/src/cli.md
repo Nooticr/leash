@@ -58,7 +58,27 @@ leash: a workflow language for agents
                                          the run; in a terminal, as the tree `leash run`
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends
-  leash audit  <program> <RUN.jsonl>     was the whole plan played?
+  leash audit  <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]
+                                         was the whole plan played? And is the journal as the run wrote
+                                         it: each line carries the hash of the line before it, and a
+                                         signature where the policy says `sign journals with KEY`.
+                                         --verify: say the first line that was edited, removed or
+                                         added, and exit 1 when the chain or a signature does not hold
+                                         (a journal from before chaining is said to be unchained)
+  leash policy check <program> --against RUNS-DIR|RUN.jsonl[,...] [--format json] [--settings code]
+                                         what the program's policy (approve, gate, limits, rules) would
+                                         have done to the calls of real past runs, read from their
+                                         journals: nothing is played, no model or tool is called. Says
+                                         which calls would now be refused, asked about, notified or let
+                                         through, against what happened. Exits 1 if any would change
+  leash score  <program> [--runs DIR] [--eval NAME]
+                                         the program's `eval live` blocks: score the sample of finished
+                                         runs under DIR that has not been scored yet, with the judge
+                                         the eval names (the only model call; kept in a journal of its own)
+  leash scores <program> [--runs DIR] [--format json]
+                                         what the live scoring found: for each `eval live`, how many
+                                         runs were scored and how often each criterion held. Exits 1
+                                         when one is under its `at least`
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
   leash history <RUN.jsonl>              the points of a run one can go back to
   leash trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
@@ -134,7 +154,10 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash answer <journal> <ask> <answer> --as <role>` | a person's answer to a waiting question |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `leash status <journal>` | where a run stands, who is awaited, what it cost |
-| `leash audit <program> <journal>` | whether the whole plan was played |
+| `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; `--verify` exits 1 on the first line edited, removed or added, or on a signature that does not verify |
+| `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
+| `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
+| `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash trace <journal> [--to URL] [--out FILE]` | the run as OpenTelemetry spans (OTLP/JSON, `gen_ai.*` attributes): printed, written, or sent to a collector; `leash run --trace URL` sends it when the run ends |
 | `leash history <journal>` | the points a run can go back to: each step that ended, each question, each round |
 | `leash fork <program> <journal> --to NEW --at N` | a new run of the run as it stood after event N, or with `--set STEP=JSON` a step's result changed; played on, it asks only what comes after |

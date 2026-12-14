@@ -3918,6 +3918,7 @@ policy {
   keep notes <duration>
   keep carried <duration>
   redact <emails | phones | cards | ibans | ssns>, ... after <duration>
+  sign journals with <VARIABLE>
 }
 ```
 
@@ -3938,6 +3939,7 @@ they say. A program has one policy; imported files add their lines to it.
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
 | `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
+| `sign journals with JOURNAL_KEY` | every journal line is signed (Ed25519) with the key in that variable (64 hex characters: `openssl rand -hex 32`); a run is refused without it. Journals are always chained; `leash audit --verify` checks both |
 
 Each line can also be written as a sentence, which means the same:
 `owner approves mail.* within 24h`, `at most 20 calls to mail.*`,
@@ -3947,6 +3949,15 @@ Each line can also be written as a sentence, which means the same:
 
 A line that could never apply (a tool or role that does not exist, a currency
 no agent is priced in) is refused.
+
+A changed policy can be put to the journals of runs that already happened
+before it is adopted: `leash policy check new/ --against runs/` says which of
+their calls it would now refuse, ask a person about, notify or let through,
+against what happened, calling no model and no tool (`--format json` for a
+pipeline). See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
+`sign journals with KEY` signs every journal line, and `leash audit <program>
+<journal> --verify` shows the first line edited, removed or added ([SPEC §11, A
+journal that shows when it was edited](https://github.com/nooticr/leash/blob/main/SPEC.md#a-journal-that-shows-when-it-was-edited)).
 
 **Example.**
 
@@ -4795,6 +4806,54 @@ eval "on the big model, five rounds" = notes(big, rounds: 5)
 
 [SPEC §9, One eval, played with different values](https://github.com/nooticr/leash/blob/main/SPEC.md#one-eval-played-with-different-values)
 
+### eval live
+
+```leash
+eval live "<title>" sample <N>% {
+  [workflow <name>]
+  judge <agent>
+  score "<name>": "<what the judge says yes to>" [at least <N>%]
+  ...
+}
+```
+
+**Meaning.** Scores what the program really did. A run is in the share when
+a hash of the eval's name and the run's id falls under `N%`, so the same runs
+are always chosen. For each finished run in the share (ended `done`; only the
+runs of `workflow` when it is given), the judge is shown the inputs, the
+calls and the result, read from the journal, and answers each `score` yes or
+no. The judge is the only model call; it is written in a journal of its own
+under `runs/scores/`. `leash score <program>` does it for the runs not yet
+scored (`leash serve` does it by itself); `leash scores <program>` says how
+often each score held, the latest misses and what the judge cost, and exits 1
+when a score is under its `at least`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer  { provider: local  model: hub::text::qwen_0_5b }
+agent referee { provider: local  model: hub::text::qwen_0_5b }
+
+workflow main(name: Text) -> Text {
+  agent: writer
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+
+eval live "tone" sample 10% {
+  workflow main
+  judge referee
+  score "polite": "The sentence is polite and warm" at least 90%
+}
+```
+
+[SPEC §9, Live scoring](https://github.com/nooticr/leash/blob/main/SPEC.md#live-scoring-eval-live)
+
 ## Common mistakes the compiler refuses
 
 Each program below is refused by `leash check`. The compiler names the line
@@ -5177,7 +5236,10 @@ no program, `leash run` uses the current directory.
 | `leash rules <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, within the bounds in the code |
 | `leash rules <program> reset <rule> --as ROLE` | gives a rule back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
-| `leash audit <program> <RUN.jsonl>` | was the whole plan played? |
+| `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); `--verify` exits 1 on the first line edited, removed or added |
+| `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
+| `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
+| `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
