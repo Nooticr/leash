@@ -825,6 +825,12 @@ pub enum Policy {
     /// `tools verified only`: every tool the program lets in has a contract,
     /// a test that calls it and, on an MCP server, an entry in `tools.lock`.
     VerifiedOnly(usize),
+    /// `keep journals 90d`: a finished run's journal is deleted this long
+    /// after the run last wrote to it (`spina prune`, and the server).
+    KeepJournals(String, usize),
+    /// `redact emails, cards after 7d`: a finished run's journal no longer
+    /// holds these kinds of personal data once it is this old.
+    Redact(Vec<String>, String, usize),
 }
 
 /// Whether a tool's full name (`set.tool`) is one a pattern speaks of.

@@ -225,7 +225,7 @@ pub fn fork(
         text.push('\n');
     }
     let tmp = format!("{to}.writing");
-    std::fs::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
+    crate::private::write(&tmp, text).map_err(|e| format!("{to}: {e}"))?;
     std::fs::rename(&tmp, to).map_err(|e| format!("{to}: {e}"))?;
     Ok(Forked {
         kept: cut,

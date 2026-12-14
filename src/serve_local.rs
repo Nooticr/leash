@@ -40,7 +40,7 @@ impl Drop for Servers {
 /// program's directory.
 pub fn model_path(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> {
     if let Some((repo, file)) = &a.source {
-        return crate::hub::download(repo, file);
+        return crate::hub::download_in(repo, file, root);
     }
     let p = Path::new(&a.model);
     let p = if p.is_absolute() {
@@ -60,9 +60,9 @@ pub fn model_path(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> 
 
 /// The second file of an agent's model, when it has one: fetched from the
 /// same repository.
-fn with_path(a: &AgentDecl) -> Result<Option<String>, String> {
+fn with_path(a: &AgentDecl, root: Option<&Path>) -> Result<Option<String>, String> {
     match (&a.source, &a.with) {
-        (Some((repo, _)), Some(pattern)) => crate::hub::download(repo, pattern).map(Some),
+        (Some((repo, _)), Some(pattern)) => crate::hub::download_in(repo, pattern, root).map(Some),
         _ => Ok(None),
     }
 }
@@ -75,7 +75,7 @@ pub fn ready(a: &AgentDecl, root: Option<&Path>) -> Result<String, String> {
     let asked = template.split_whitespace().next().unwrap_or_default();
     let built = crate::server_build::resolve(asked)?;
     let model = model_path(a, root)?;
-    let with = with_path(a)?;
+    let with = with_path(a, root)?;
     Ok(format!(
         "`{asked}`{}; {model}{}",
         match &built {
@@ -248,7 +248,7 @@ impl Servers {
         let built = crate::server_build::resolve(asked)
             .map_err(|why| format!("agent `{}`: {why}", a.name))?;
         let model = model_path(a, root)?;
-        let with = with_path(a)?;
+        let with = with_path(a, root)?;
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map(|a| a.port())
@@ -279,13 +279,36 @@ impl Servers {
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
-        let out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&log)
-            .map_err(|e| format!("{}: {e}", log.display()))?;
+        let out =
+            crate::private::create_new(&log).map_err(|e| format!("{}: {e}", log.display()))?;
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let mut cmd = Command::new(program);
+        // The servers the engine knows are told where to listen, whatever
+        // their defaults or the environment (`LLAMA_ARG_HOST`) say: this
+        // machine's own address. A model server has no key of its own.
+        let name = Path::new(asked)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if matches!(name.as_str(), "llama-server" | "whisper-server")
+            && !args
+                .iter()
+                .any(|w| w == "--host" || w.starts_with("--host="))
+        {
+            cmd.args(["--host", "127.0.0.1"]);
+        }
+        // Nor does it need the keys of the machine: what a program names as
+        // a key stays with the engine, not with every server it starts.
+        if !std::env::var("SPINA_SERVE_ENV").is_ok_and(|v| v.trim() == "inherit") {
+            for (var, _) in std::env::vars_os() {
+                let Some(var) = var.to_str().map(String::from) else {
+                    continue;
+                };
+                if crate::redact::looks_like_a_key(&var) {
+                    cmd.env_remove(var);
+                }
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

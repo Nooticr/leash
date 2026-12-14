@@ -761,6 +761,13 @@ The key goes in `Authorization: Bearer`, or in the header named by `header:
 answer in JSON is read as the value it is; a refusal by the service (a 4xx, a
 5xx after it was tried again) is the tool's failure, with what it said.
 
+What goes into the path is one segment of it: a value is percent-encoded, and
+`.` or `..` is refused, since a server folds them into the path and the call
+would land on a route the program never wrote. The key goes only where the
+program addressed it (see *What the engine fetches, sends and keeps*, §3): to
+`https://`, or to this machine; and a redirect is not followed, so the service
+that answered does not choose where the key goes next.
+
 ### What the program says of a tool
 
 A tool on an MCP server is described by its server, and what a server says is
@@ -1094,6 +1101,10 @@ and how far it is.
 | `SPINA_TOOLS` | `machine`: build with the machine's own tools or not at all; `own`: with the engine's, whatever the machine has |
 | `SPINA_GIT=off` | sources as archives, on a network that lets no git through |
 | `SPINA_SOURCES_URL`, `SPINA_TOOLS_URL` | mirrors: of the projects' repositories instead of `https://github.com`, of the tools' archives (by file name) instead of PyPI |
+| `SPINA_HUB_VERIFY=off` | take a file the hub keeps no checksum for, as it comes (a mirror that was named is taken so already, with a line saying it) |
+| `SPINA_PLAIN_HTTP=allow` | a key may go over plain `http://` to another machine, and the hub may be one: a private network with no certificates |
+| `SPINA_SERVE_ENV=inherit` | a model server the engine starts gets the keys of the machine in its environment |
+| `SPINA_OPEN=yes` (or `spina serve --open yes`) | the server may listen beyond this machine with no `SPINA_TOKEN` |
 
 A server of your own choosing is one you put on the machine's path or
 name in `serve`: the engine builds only what is missing.
@@ -1295,6 +1306,103 @@ tools are the program's own words, and the plan's fingerprint covers them.
 A call to a tool server or a handler that gets no answer within its `timeout`
 is tried again, then reported as failed: a silent server never holds a run. A
 server that has forgotten the session (it was restarted) is greeted again.
+
+### What the engine fetches, sends and keeps
+
+The engine runs on machines that hold keys, and its journals hold customers'
+words. What it does with the network and the disk is written down, and held.
+
+**What it fetches is what was named.**
+
+- *Tools of the build* (CMake, Ninja, Zig) are archives of a version and a
+  SHA-256 written in the engine; one whose checksum differs is deleted
+  unopened.
+- *Sources of a server* (llama.cpp, whisper.cpp, stable-diffusion.cpp) are
+  fetched at a commit written in the engine. By git, the commit is its own
+  hash: what is built is checked to be that commit, and a nested repository
+  too. Without git, the host's archive must say it is of that commit (the
+  pax header `git archive` writes), and where the engine holds a digest of
+  the sources (`tree`: the checksum of each file with its path, summed) the
+  unpacked files must have it. `SPINA_BUILD=latest` is the one way out: it
+  builds the sources of the day.
+- *Models of the hub* are fetched at the commit the hub's listing was read
+  at (not at `main` by the time the file is asked for), and kept only if
+  their size and SHA-256 are the ones the hub keeps for the file (it stores
+  every large file by that checksum). A file that is not that is deleted, not
+  kept, not run. The hub is spoken to over `https://` only
+  (`SPINA_PLAIN_HTTP=allow` for a mirror on a private network). A file the
+  hub keeps no checksum for is refused from the hub itself and taken, with a
+  line saying so, from a mirror that was named (`SPINA_HUB_VERIFY=off` takes
+  it from the hub too).
+- ***models.lock*** pins models in the program, as `Cargo.lock` does crates:
+
+  ```
+  spina models lock  <program>     # writes models.lock beside the program
+  spina models check <program>     # has a locked model changed on the hub?
+  ```
+
+  For each model of the hub the program names, the lock holds the file the
+  pattern meant, the commit the listing was read at, the SHA-256 and the
+  size. Writing it reads the listing and downloads nothing; it is a
+  person's yes. A program with a lock fetches each model at the locked commit
+  without asking for a listing, and refuses a file that is not the locked
+  one: a repository that changes under the program (another file under the
+  same name, a rewritten history) changes nothing that runs. A file in the
+  cache is used only if it is the locked one (it is read through once, then
+  remembered). A model that the lock does not name was let in after it was
+  written, and the run does not begin. Commit the lock with the program.
+
+**What it sends.** A request that carries a key goes to `https://` or to this
+machine; to plain `http://` on another machine it does not go (the error
+says so, without the key; `SPINA_PLAIN_HTTP=allow` says a private network is
+meant). A redirect is never followed by the engine's own requests: a 3xx
+answer is the tool's failure, with where it pointed, since a key sent to the
+address the program wrote is not meant for the one a service names. The host
+of an address is read as a server reads it (`http://127.0.0.1@evil.example/`
+is `evil.example`). What a service says is read through the keys of the
+machine: a value that a program names as a key (`key: NAME`, or a model's),
+or that a variable of the machine called `*_API_KEY`, `*_TOKEN`, `*_SECRET`
+or `*_PASSWORD` holds, is replaced by `[secret:NAME]` in an error before an
+agent or a person reads it, and an address in an error is shown without its
+name and password or its query.
+
+**What it starts.** The model servers the engine builds are told to listen on
+`127.0.0.1`, on a port the system picks for each run, whatever their defaults
+or `LLAMA_ARG_HOST` say. A server it starts does not get the keys of the
+machine in its environment (`SPINA_SERVE_ENV=inherit` hands them over, for a
+`serve` that is a proxy to a hosted model). `run_python` and the tools of the
+machine (`root`) have only the environment they are given.
+
+**What it keeps.** Journals, their feeds, the journals of evals and the log of a
+model server are created for their owner alone (`0600` in a folder `0700`)
+where the system has such things; a file that exists keeps its mode. No key
+is ever written to a journal: the values of the keys of the machine, as
+above, are replaced by `[secret:NAME]` in every event before it is written. A
+`.env` that other accounts can read is said so, at the start of a run.
+
+Personal data is what a program says it is, in the policy:
+
+```
+policy {
+  keep   journals 90d                   // a finished run's journal is deleted this long after its last line
+  redact emails, cards after 7d         // and loses these kinds of data once it is this old
+}
+```
+
+`redact` takes `emails`, `phones` (nine to fifteen digits that begin with `+`
+or `0`), `cards` (thirteen to nineteen digits that add up as a card's do),
+`ibans` (checked by their digits) and `ssns` (`078-05-1120`). The data goes
+from each event's `data` (inputs, prompts, answers, tool arguments and
+results) and becomes a mark (`[email]`); the events, their order and their
+addresses stay, so that the run still reads as the run it was. `after` is
+required: a run's result is read from its journal, and whoever began the run
+needs the time to read it. Only a run that has ended is touched; one that
+waits for a person is read again when they answer. A run scrubbed can still
+be read, audited and forked from, with what is left.
+
+`spina prune <program> [--runs DIR] [--dry-run yes]` carries it out on the
+journals in `runs/` and in `.spina/`; `spina serve` does it when it starts and
+every hour. Nothing else deletes a journal.
 
 ## 4. Workflow and task
 
@@ -2687,6 +2795,9 @@ imported add their lines to it.
   answered, the person is told it is a call already made. With `timeout`, a question nobody answered in that time
   is a no, said in the engine's name: a run does not wait on a person for
   ever, and a schedule is not held up by one forgotten question.
+- **`keep journals 90d`** and **`redact emails, cards after 7d`**: how long
+  what a run held is kept, written once for every run. See *What the engine
+  fetches, sends and keeps* (§3).
 - **`gate`**: the same as a workflow's gate, for the whole program. Its
   condition reads the context and the team's figures, as they stand at the
   moment of the call, and nothing else.
@@ -3630,6 +3741,14 @@ those that were in progress. An invalid launch (unknown workflow, input or
 context, wrong type, a role without the right) is refused at once, before a run
 exists. If `SPINA_TOKEN` is set every call must carry it. The role (`as`) is
 the one the calling application announces: it is the one that knows its users.
+
+A server with no token is open to the applications of this machine and to no
+page in a browser: a call that says where a page came from (`Origin`, or a
+`Sec-Fetch-Site` of another site) is refused, as is one that reaches the
+address under a name that is not this machine's (a DNS rebinding), since a
+browser reaches `127.0.0.1` as easily as its owner does and the routes serve
+no page. Beyond this machine (`--host 0.0.0.0`) it does not start without a
+`SPINA_TOKEN`, unless `--open yes` says that is meant.
 
 These routes are for the application that owns the program: whoever may
 call them says which role it acts as, and sees every step. They are not a

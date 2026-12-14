@@ -1,0 +1,349 @@
+//! How long what a run held is kept: `keep journals 90d` and `redact emails,
+//! cards after 7d` in a program's `policy`, carried out on the journals of
+//! finished runs by `spina prune` and, hourly, by `spina serve`.
+//!
+//! Only a run that has ended is touched: a run that waits for a person is
+//! read again when they answer. A journal is not edited as it is written;
+//! when it is old enough, the text of each event's `data` is rewritten with
+//! the personal data in it replaced by a mark (`[email]`), under the turn
+//! that answers take, so that nothing is written into it meanwhile. The
+//! shape of the journal (its events, their order, their addresses and keys)
+//! is not changed, so a scrubbed run still reads as the run it was, and a
+//! run forked from it starts from what is left.
+
+use crate::ast::{File, Policy};
+use crate::redact::{self, Kind};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// What a program says of how long its journals live.
+#[derive(Debug, Clone, Default)]
+pub struct Rules {
+    /// Finished runs are deleted when this old.
+    pub keep: Option<Duration>,
+    /// Finished runs lose these kinds of data when this old.
+    pub redact: Vec<(Vec<Kind>, Duration)>,
+}
+
+impl Rules {
+    pub fn of(file: &File) -> Rules {
+        let mut rules = Rules::default();
+        let span =
+            |d: &str| Duration::from_millis(crate::expr::duration_ms(d).unwrap_or(0).max(0) as u64);
+        for rule in &file.policy {
+            match rule {
+                Policy::KeepJournals(d, _) => {
+                    // Several lines: the shortest holds.
+                    let d = span(d);
+                    rules.keep = Some(rules.keep.map_or(d, |k| k.min(d)));
+                }
+                Policy::Redact(kinds, d, _) => {
+                    let kinds = kinds.iter().filter_map(|k| Kind::of(k)).collect();
+                    rules.redact.push((kinds, span(d)));
+                }
+                _ => {}
+            }
+        }
+        rules
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keep.is_none() && self.redact.is_empty()
+    }
+}
+
+/// What a sweep did, or would do.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub deleted: Vec<PathBuf>,
+    pub redacted: Vec<PathBuf>,
+    /// Journals left alone though they are old enough, and why.
+    pub kept: Vec<(PathBuf, String)>,
+}
+
+/// Whether the run has ended: its last event says so.
+fn ended(text: &str) -> bool {
+    text.lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .and_then(|l| serde_json::from_str::<Value>(l).ok())
+        .is_some_and(|ev| {
+            matches!(
+                ev["kind"].as_str(),
+                Some("run.done" | "run.failed" | "run.cancelled")
+            )
+        })
+}
+
+fn journals(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let Ok(t) = e.file_type() else { continue };
+        let p = e.path();
+        if t.is_dir() && depth > 0 {
+            journals(&p, depth - 1, out);
+        } else if t.is_file() && p.extension().is_some_and(|x| x == "jsonl") {
+            out.push(p);
+        }
+    }
+}
+
+/// The files that go with a journal: `run.jsonl.stream`, `.stop`...
+fn sidecars(journal: &Path) -> Vec<PathBuf> {
+    let (Some(dir), Some(name)) = (journal.parent(), journal.file_name()) else {
+        return vec![];
+    };
+    let prefix = format!("{}.", name.to_string_lossy());
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.path())
+        .collect()
+}
+
+/// The journals under `dir` (and the folders in it, to a depth of three),
+/// kept, scrubbed or deleted as the rules say. With `dry`, nothing is done.
+pub fn sweep(dir: &Path, rules: &Rules, dry: bool) -> Report {
+    sweep_at(dir, rules, dry, SystemTime::now())
+}
+
+pub fn sweep_at(dir: &Path, rules: &Rules, dry: bool, now: SystemTime) -> Report {
+    let mut report = Report::default();
+    if rules.is_empty() {
+        return report;
+    }
+    let mut all = vec![];
+    journals(dir, 3, &mut all);
+    all.sort();
+    for path in all {
+        let age = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .unwrap_or_default();
+        let wants_keep = rules.keep.is_some_and(|k| age >= k);
+        let kinds: Vec<Kind> = rules
+            .redact
+            .iter()
+            .filter(|(_, after)| age >= *after)
+            .flat_map(|(k, _)| k.iter().copied())
+            .collect();
+        if !wants_keep && kinds.is_empty() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !ended(&text) {
+            report
+                .kept
+                .push((path, "the run has not ended".to_string()));
+            continue;
+        }
+        if sidecars(&path)
+            .iter()
+            .any(|s| s.to_string_lossy().ends_with(".playing"))
+        {
+            report
+                .kept
+                .push((path, "a process is playing it".to_string()));
+            continue;
+        }
+        if wants_keep {
+            if !dry {
+                for s in sidecars(&path) {
+                    let _ = std::fs::remove_file(s);
+                }
+                if std::fs::remove_file(&path).is_err() {
+                    continue;
+                }
+            }
+            report.deleted.push(path);
+            continue;
+        }
+        match scrub(&path, &text, &kinds, dry) {
+            Ok(true) => report.redacted.push(path),
+            Ok(false) => {}
+            Err(why) => report.kept.push((path, why)),
+        }
+    }
+    report
+}
+
+/// The text of a journal with `kinds` of personal data taken out of what
+/// its events hold. `None` when there is nothing to take out.
+pub fn scrubbed(text: &str, kinds: &[Kind]) -> Option<String> {
+    let mut changed = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        let rewritten = serde_json::from_str::<Value>(line)
+            .ok()
+            .filter(|v| v.is_object() && v.get("data").is_some())
+            .and_then(|mut ev| {
+                let mut touched = false;
+                redact::walk(&mut ev["data"], &mut |s| {
+                    let t = redact::personal(s, kinds);
+                    touched |= t != s;
+                    t
+                });
+                touched.then(|| ev.to_string())
+            });
+        match rewritten {
+            Some(l) => {
+                changed = true;
+                out.push_str(&l);
+            }
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    changed.then_some(out)
+}
+
+fn scrub(path: &Path, text: &str, kinds: &[Kind], dry: bool) -> Result<bool, String> {
+    if scrubbed(text, kinds).is_none() {
+        return Ok(false);
+    }
+    if dry {
+        return Ok(true);
+    }
+    let name = path.to_string_lossy().to_string();
+    // The turn answers take, so that nothing is added while it is rewritten;
+    // and what is read is read again under it.
+    let _turn = crate::journal::take_turn(&name)?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{name}: {e}"))?;
+    let Some(new) = scrubbed(&text, kinds) else {
+        return Ok(false);
+    };
+    let tmp = PathBuf::from(format!("{name}.scrubbing"));
+    let _ = std::fs::remove_file(&tmp);
+    crate::private::write(&tmp, new).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{name}: {e}")
+    })?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(kind: &str, data: Value) -> String {
+        json!({"ts": 1, "plan": "p", "addr": "a", "path": "w", "kind": kind, "k": "a|x|0|0", "data": data}).to_string()
+    }
+
+    fn journal(dir: &Path, name: &str, ended: bool, body: &str) -> PathBuf {
+        let p = dir.join(name);
+        let mut text = line("run.started", json!({"inputs": {"to": body}}));
+        text.push('\n');
+        text.push_str(&line(
+            "agent.turn",
+            json!({"text": format!("I will write to {body} now")}),
+        ));
+        text.push('\n');
+        if ended {
+            text.push_str(&line("run.done", json!({"output": "sent"})));
+            text.push('\n');
+        }
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_finished_run_loses_its_personal_data_and_keeps_its_shape() {
+        let dir = std::env::temp_dir().join(format!("spina-retention-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let done = journal(&dir, "done.jsonl", true, "ada@example.org");
+        let open = journal(&dir, "open.jsonl", false, "ada@example.org");
+        let rules = Rules {
+            keep: None,
+            redact: vec![(vec![Kind::Emails], Duration::from_secs(7 * 86400))],
+        };
+        // Not old enough: nothing changes.
+        assert!(sweep(&dir, &rules, false).redacted.is_empty());
+        let later = SystemTime::now() + Duration::from_secs(8 * 86400);
+        // Dry: said, not done.
+        let r = sweep_at(&dir, &rules, true, later);
+        assert_eq!(r.redacted, vec![done.clone()]);
+        assert!(std::fs::read_to_string(&done)
+            .unwrap()
+            .contains("ada@example.org"));
+        let r = sweep_at(&dir, &rules, false, later);
+        assert_eq!(r.redacted, vec![done.clone()]);
+        assert_eq!(r.kept.len(), 1, "{:?}", r.kept);
+        let text = std::fs::read_to_string(&done).unwrap();
+        assert!(!text.contains("ada@example.org"), "{text}");
+        let events: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(events[0]["data"]["inputs"]["to"], "[email]");
+        assert_eq!(events[1]["data"]["text"], "I will write to [email] now");
+        assert_eq!(events[1]["addr"], "a");
+        assert_eq!(events[2]["kind"], "run.done");
+        // A run that has not ended is left to the person it waits for.
+        assert!(std::fs::read_to_string(&open)
+            .unwrap()
+            .contains("ada@example.org"));
+        // Done once: nothing more to do.
+        assert!(sweep_at(&dir, &rules, false, later).redacted.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_finished_run_is_deleted_with_what_goes_with_it() {
+        let dir = std::env::temp_dir().join(format!("spina-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let done = journal(&dir, "r1.jsonl", true, "x");
+        let open = journal(&dir, "r2.jsonl", false, "x");
+        std::fs::write(dir.join("r1.jsonl.stream"), "{}").unwrap();
+        std::fs::write(dir.join("r10.jsonl"), "not a journal").unwrap();
+        let rules = Rules {
+            keep: Some(Duration::from_secs(3600)),
+            redact: vec![],
+        };
+        let later = SystemTime::now() + Duration::from_secs(7200);
+        let r = sweep_at(&dir, &rules, false, later);
+        assert_eq!(r.deleted, vec![done.clone()]);
+        assert!(!done.exists() && !dir.join("r1.jsonl.stream").exists());
+        assert!(open.exists(), "a run that has not ended stays");
+        // `r1.jsonl`'s sidecars are `r1.jsonl.*`: not `r10.jsonl`.
+        assert!(dir.join("r10.jsonl").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_rules_are_read_from_the_policy() {
+        let p = crate::Program::parse(
+            r#"
+use roles { owner }
+policy {
+  keep journals 90d
+  keep journals for 30d
+  redact emails, cards after 7d
+  redact phones after 1d
+}
+agent a { provider: openai model: "m" }
+workflow main() -> Text {
+  agent: a
+  on fail { retry 0 then notify owner "x" then abort }
+  task t -> note: Text { goal: "Say hello" ensure note.exists }
+  return note
+}"#,
+        );
+        let p = p.unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        let rules = Rules::of(&p.file);
+        assert_eq!(rules.keep, Some(Duration::from_secs(30 * 86400)));
+        assert_eq!(rules.redact.len(), 2);
+        assert_eq!(rules.redact[0].0, vec![Kind::Emails, Kind::Cards]);
+    }
+}

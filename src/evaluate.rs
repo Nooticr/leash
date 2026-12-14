@@ -269,7 +269,7 @@ pub fn run(p: &Program, ev: &EvalDecl, opts: &Options) -> Result<Value, String> 
             Some((_, name)) => dir.join(name),
             None => dir.clone(),
         };
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        crate::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let next = AtomicUsize::new(0);
         let done: Mutex<Vec<Played>> = Mutex::new(vec![]);
         let width = opts.parallel.max(1).min(jobs.len());

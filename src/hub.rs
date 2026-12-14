@@ -2,10 +2,16 @@
 //! machine: `huggingface::download("Qwen/Qwen2.5-0.5B-Instruct-GGUF",
 //! "q4_k_m")`, or an agent whose model is `huggingface(...)`.
 
-use serde_json::Value;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The hub itself: the only address whose word on a file's checksum is
+/// taken without a lock.
+const HUB: &str = "https://huggingface.co";
 
 /// Where models are kept: `SPINA_MODELS`, or `~/.cache/spina/models`.
 pub fn cache() -> PathBuf {
@@ -58,7 +64,7 @@ pub fn matches(pattern: &str, name: &str) -> bool {
 
 fn agent(url: &str) -> ureq::Agent {
     // A mirror on this machine is reached directly, not through a proxy.
-    let local = url.contains("://127.0.0.1") || url.contains("://localhost");
+    let local = crate::net::is_local(url);
     ureq::AgentBuilder::new()
         .try_proxy_from_env(!local)
         .timeout_connect(Duration::from_secs(30))
@@ -67,6 +73,16 @@ fn agent(url: &str) -> ureq::Agent {
 }
 
 fn get(url: &str) -> Result<ureq::Response, String> {
+    // What the hub says of a file's checksum is what the file is held to:
+    // over plain http to another machine, anyone on the way could change
+    // both.
+    if url.starts_with("http://") && !crate::net::is_local(url) && !crate::net::plain_http_allowed()
+    {
+        return Err(format!(
+            "{}: the hub's address is not https, and what it says of a file's checksum could be changed on the way. Use an https:// address (`SPINA_HUB_URL`); on a private network, `SPINA_PLAIN_HTTP=allow` says it is meant",
+            crate::net::hide(url)
+        ));
+    }
     let mut req = agent(url).get(url);
     // The token goes to the hub over https only, never to a plain address.
     if let Ok(token) = std::env::var("HF_TOKEN") {
@@ -75,14 +91,44 @@ fn get(url: &str) -> Result<ureq::Response, String> {
         }
     }
     req.call().map_err(|e| match e {
-        ureq::Error::Status(code, _) => format!("the hub answered {code} for {url}"),
+        ureq::Error::Status(code, _) => {
+            format!("the hub answered {code} for {}", crate::net::hide(url))
+        }
         other => format!("the hub could not be reached: {other}"),
     })
+}
+
+/// A file of the hub, as the hub names it at one revision: what a download
+/// is held to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick {
+    pub file: String,
+    /// The commit of the repository the listing was read at: the file is
+    /// fetched at this one, not at whatever `main` is by then.
+    pub revision: Option<String>,
+    /// The checksum the hub keeps of the file (every large file is stored
+    /// by it), and its size.
+    pub sha256: Option<String>,
+    pub size: Option<u64>,
 }
 
 /// The file of a repository that a pattern names: one, or a refusal that
 /// lists what there is.
 pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
+    resolve(repo, pattern).map(|p| p.file)
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn is_revision(s: &str) -> bool {
+    s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The file of a repository that a pattern names, with the revision it was
+/// listed at and the checksum the hub holds for it.
+pub fn resolve(repo: &str, pattern: &str) -> Result<Pick, String> {
     let ok = |s: &str, extra: &str| {
         !s.is_empty()
             && s.chars()
@@ -96,10 +142,15 @@ pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
     if !ok(pattern, "*") {
         return Err(format!("`{pattern}` is not a file name or a part of one"));
     }
-    let r = get(&format!("{}/api/models/{repo}", base()))?;
+    // `blobs`: the size and checksum of each file, with the listing.
+    let r = get(&format!("{}/api/models/{repo}?blobs=true", base()))?;
     let v: Value = r
         .into_json()
         .map_err(|e| format!("the hub's answer: {e}"))?;
+    let revision = v["sha"]
+        .as_str()
+        .filter(|s| is_revision(s))
+        .map(String::from);
     let all: Vec<String> = v["siblings"]
         .as_array()
         .into_iter()
@@ -111,7 +162,27 @@ pub fn pick(repo: &str, pattern: &str) -> Result<String, String> {
         all.iter().filter(|f| matches(pattern, f)).collect(),
     );
     match found.as_slice() {
-        [one] => Ok((*one).clone()),
+        [one] => {
+            let sibling = v["siblings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|s| s["rfilename"].as_str() == Some(one.as_str()));
+            let lfs = sibling.map(|s| &s["lfs"]);
+            let sha256 = lfs
+                .and_then(|l| l["sha256"].as_str().or(l["oid"].as_str()))
+                .map(|h| h.trim_start_matches("sha256:").to_ascii_lowercase())
+                .filter(|h| is_sha256(h));
+            let size = lfs
+                .and_then(|l| l["size"].as_u64())
+                .or_else(|| sibling.and_then(|s| s["size"].as_u64()));
+            Ok(Pick {
+                file: (*one).clone(),
+                revision,
+                sha256,
+                size,
+            })
+        }
         [] => Err(format!(
             "no file of `{repo}` matches `{pattern}`. It has: {}",
             all.iter().take(30).cloned().collect::<Vec<_>>().join(", ")
@@ -198,26 +269,265 @@ fn cached(repo: &str, pattern: &str) -> Option<String> {
     }
 }
 
+/// `models.lock`, beside a program: for each model of the hub it names, the
+/// file the pattern meant, the commit of the repository it was read at and
+/// the checksum of the file. Written by `spina models lock`, read at every
+/// run, like `Cargo.lock` or `go.sum`: the model that runs is the model that
+/// was looked at, whatever the repository says today.
+pub const LOCK: &str = "models.lock";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Locked {
+    pub file: String,
+    pub revision: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Lock(pub BTreeMap<String, Locked>);
+
+fn lock_key(repo: &str, pattern: &str) -> String {
+    format!("{repo}::{pattern}")
+}
+
+impl Lock {
+    /// The lock beside a program, if it has one.
+    pub fn read(root: &Path) -> Result<Option<Lock>, String> {
+        let path = root.join(LOCK);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
+        let bad = |why: String| {
+            format!(
+                "{}: {why}: write it again with `spina models lock`",
+                path.display()
+            )
+        };
+        let v: Value = serde_json::from_str(&text).map_err(|e| bad(format!("not JSON ({e})")))?;
+        let Some(models) = v["models"].as_object() else {
+            return Err(bad("no `models`".into()));
+        };
+        let mut lock = Lock::default();
+        for (key, e) in models {
+            let (Some(file), Some(revision), Some(sha256), Some(size)) = (
+                e["file"].as_str(),
+                e["revision"].as_str().filter(|r| is_revision(r)),
+                e["sha256"].as_str().filter(|h| is_sha256(h)),
+                e["size"].as_u64(),
+            ) else {
+                return Err(bad(format!(
+                    "`{key}` lacks its file, revision, sha256 or size"
+                )));
+            };
+            if file.split('/').any(|p| p == ".." || p.is_empty()) || file.starts_with('/') {
+                return Err(bad(format!("`{key}`: `{file}` is not a file name")));
+            }
+            lock.0.insert(
+                key.clone(),
+                Locked {
+                    file: file.to_string(),
+                    revision: revision.to_string(),
+                    sha256: sha256.to_ascii_lowercase(),
+                    size,
+                },
+            );
+        }
+        Ok(Some(lock))
+    }
+
+    pub fn write(&self, root: &Path) -> Result<(), String> {
+        let models: serde_json::Map<String, Value> = self
+            .0
+            .iter()
+            .map(|(k, l)| {
+                (
+                    k.clone(),
+                    json!({"file": l.file, "revision": l.revision, "sha256": l.sha256, "size": l.size}),
+                )
+            })
+            .collect();
+        let text = serde_json::to_string_pretty(&json!({ "models": models })).unwrap_or_default();
+        let path = root.join(LOCK);
+        std::fs::write(&path, format!("{text}\n")).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn get(&self, repo: &str, pattern: &str) -> Option<&Locked> {
+        self.0.get(&lock_key(repo, pattern))
+    }
+}
+
+/// What the hub says of a model today, as an entry of the lock: read from
+/// the listing, nothing downloaded. A file the hub keeps no checksum of
+/// cannot be locked: the lock would hold nothing to hold it to.
+pub fn lock_entry(repo: &str, pattern: &str) -> Result<(String, Locked), String> {
+    let p = resolve(repo, pattern)?;
+    let (Some(revision), Some(sha256), Some(size)) = (p.revision, p.sha256, p.size) else {
+        return Err(format!(
+            "the hub keeps no checksum of `{}` in `{repo}` (only files it stores as large files have one): it cannot be locked",
+            p.file
+        ));
+    };
+    Ok((
+        lock_key(repo, pattern),
+        Locked {
+            file: p.file,
+            revision,
+            sha256,
+            size,
+        },
+    ))
+}
+
+/// Where the engine notes that a file of the cache was checked against its
+/// checksum, so that it is not read through again at every run.
+fn note_of(path: &Path) -> PathBuf {
+    let rel = path.strip_prefix(cache()).unwrap_or(path);
+    let mut note = cache().join(".checked").join(rel).into_os_string();
+    note.push(".sha256");
+    PathBuf::from(note)
+}
+
+fn sha256_of(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+    }
+    Ok(hex(&hash.finalize()))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a file looked like when it was checked: its size and the time it was
+/// last written. A note of a check is good for the file it was made for, as
+/// long as it is not written again.
+fn stamp(path: &Path) -> String {
+    let m = std::fs::metadata(path).ok();
+    let nanos = m
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("{} {nanos}", m.map(|m| m.len()).unwrap_or(0))
+}
+
+fn note(path: &Path, sha256: &str) {
+    let note = note_of(path);
+    if let Some(dir) = note.parent() {
+        let _ = crate::private::create_dir_all(dir);
+    }
+    let _ = crate::private::write(&note, format!("{sha256} {}\n", stamp(path)));
+}
+
+/// Whether the file in the cache is the one with this checksum and size:
+/// read through once, then remembered (until the file is written again).
+fn holds(path: &Path, sha256: &str, size: u64) -> bool {
+    if !path
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == size)
+    {
+        return false;
+    }
+    if std::fs::read_to_string(note_of(path))
+        .is_ok_and(|t| t.trim() == format!("{sha256} {}", stamp(path)))
+    {
+        return true;
+    }
+    if sha256_of(path).is_ok_and(|h| h == sha256) {
+        note(path, sha256);
+        return true;
+    }
+    false
+}
+
+/// The model on this machine, downloaded the first time it is asked for.
 pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
+    download_in(repo, pattern, None)
+}
+
+/// The same, for a program: held to the `models.lock` beside it, if it has
+/// one, so that the file is the one that was locked, fetched at the commit
+/// that was locked, and checked against the checksum that was locked.
+pub fn download_in(repo: &str, pattern: &str, root: Option<&Path>) -> Result<String, String> {
     if repo.split('/').any(|p| p == ".." || p.is_empty()) || repo.starts_with('/') {
         return Err(format!("`{repo}` is not a repository's name"));
     }
-    if let Some(path) = cached(repo, pattern) {
-        return Ok(path);
-    }
-    let file = pick(repo, pattern)?;
+    let lock = match root {
+        Some(r) => Lock::read(r)?,
+        None => None,
+    };
+    let locked = match &lock {
+        Some(l) => Some(l.get(repo, pattern).cloned().ok_or_else(|| {
+            format!(
+                "{LOCK} has no entry for `{repo}` `{pattern}`: the model was let in after the lock was written. Read what it is, then `spina models lock`"
+            )
+        })?),
+        None => None,
+    };
+    let pick = match &locked {
+        Some(l) => {
+            let path = cache().join(repo).join(&l.file);
+            if holds(&path, &l.sha256, l.size) {
+                return Ok(path.to_string_lossy().to_string());
+            }
+            Pick {
+                file: l.file.clone(),
+                revision: Some(l.revision.clone()),
+                sha256: Some(l.sha256.clone()),
+                size: Some(l.size),
+            }
+        }
+        None => {
+            if let Some(path) = cached(repo, pattern) {
+                return Ok(path);
+            }
+            resolve(repo, pattern)?
+        }
+    };
+    let file = &pick.file;
     if file.split('/').any(|p| p == ".." || p.is_empty()) {
         return Err(format!("`{file}` is not a file name"));
     }
-    let path = cache().join(repo).join(&file);
+    let path = cache().join(repo).join(file);
     if path.metadata().is_ok_and(|m| m.len() > 0) {
-        return Ok(path.to_string_lossy().to_string());
+        match (&pick.sha256, pick.size) {
+            (Some(h), Some(n)) if holds(&path, h, n) => {
+                return Ok(path.to_string_lossy().to_string())
+            }
+            // The hub keeps no checksum of it: it is what it was.
+            (None, _) => return Ok(path.to_string_lossy().to_string()),
+            _ => {}
+        }
     }
+    fetch(repo, &pick, &path)
+}
+
+/// Whether a file the hub gave no checksum for may be kept: from a mirror
+/// the person chose, yes, said once; from the hub itself, no.
+fn unverified_ok() -> bool {
+    let off = std::env::var("SPINA_HUB_VERIFY").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off"));
+    off || base() != HUB
+}
+
+fn fetch(repo: &str, pick: &Pick, path: &Path) -> Result<String, String> {
+    let file = &pick.file;
     std::fs::create_dir_all(path.parent().unwrap())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     // A name of this download's own: two runs fetching the same model at
     // once each write their own copy, and the second rename is harmless.
-    let mut part = path.clone().into_os_string();
+    let mut part = path.to_path_buf().into_os_string();
     part.push(format!(
         ".part-{}-{}",
         std::process::id(),
@@ -227,7 +537,10 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
             .unwrap_or(0)
     ));
     let part = PathBuf::from(part);
-    let r = get(&format!("{}/{repo}/resolve/main/{file}", base()))?;
+    // At the commit the listing was read at, not at the head of `main` by
+    // the time the file is asked for.
+    let at = pick.revision.as_deref().unwrap_or("main");
+    let r = get(&format!("{}/{repo}/resolve/{at}/{file}", base()))?;
     let expected: Option<u64> = r.header("content-length").and_then(|v| v.parse().ok());
     let mut reader = r.into_reader();
     let mut out = std::fs::OpenOptions::new()
@@ -243,6 +556,7 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
     };
     eprintln!("spina: fetching the model {repo}/{file}{size}, once");
     let began = std::time::Instant::now();
+    let mut hash = Sha256::new();
     let copied = (|| -> std::io::Result<u64> {
         use std::io::Read;
         let mut buf = vec![0u8; 1 << 16];
@@ -253,6 +567,7 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
                 return Ok(got);
             }
             out.write_all(&buf[..n])?;
+            hash.update(&buf[..n]);
             got += n as u64;
             if told.elapsed() >= Duration::from_secs(15) {
                 told = std::time::Instant::now();
@@ -284,15 +599,63 @@ pub fn download(repo: &str, pattern: &str) -> Result<String, String> {
             expected.map(|n| n.to_string()).unwrap_or("more".into())
         ));
     }
+    // What came is what the hub keeps under that name: the same size, the
+    // same checksum. Anything else is not kept, nor run.
+    let sum = hex(&hash.finalize());
+    if pick.size.is_some_and(|n| n != got) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "downloading `{file}`: {got} bytes came, and the hub lists {}",
+            pick.size.unwrap_or(0)
+        ));
+    }
+    match &pick.sha256 {
+        Some(want) if *want != sum => {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!(
+                "`{repo}/{file}` is not the file that was asked for: its checksum is {sum}, not {want}. Nothing of it was kept or run"
+            ));
+        }
+        Some(_) => {}
+        None if unverified_ok() => eprintln!(
+            "spina: the hub gave no checksum for {repo}/{file}: the file is not verified (its checksum is {sum})"
+        ),
+        None => {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!(
+                "the hub gave no checksum for `{repo}/{file}`, so what came cannot be verified; nothing was kept. (`SPINA_HUB_VERIFY=off` takes the file as it comes.)"
+            ));
+        }
+    }
     // Only a whole file takes the name: a download cut halfway is fetched
     // again, not mistaken for the model.
-    std::fs::rename(&part, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if pick.sha256.is_some() {
+        note(path, &sum);
+    }
     Ok(path.to_string_lossy().to_string())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{matches, narrow};
+    use super::{matches, narrow, unverified_ok};
+
+    /// A file the hub keeps no checksum for is taken from a mirror that was
+    /// named, and never from the hub itself unless the person says so.
+    #[test]
+    fn the_hub_itself_is_never_taken_unverified() {
+        std::env::remove_var("SPINA_HUB_VERIFY");
+        std::env::remove_var("SPINA_HUB_URL");
+        assert!(!unverified_ok());
+        std::env::set_var("SPINA_HUB_URL", "https://huggingface.co/");
+        assert!(!unverified_ok());
+        std::env::set_var("SPINA_HUB_URL", "https://mirror.example.com");
+        assert!(unverified_ok());
+        std::env::remove_var("SPINA_HUB_URL");
+        std::env::set_var("SPINA_HUB_VERIFY", "off");
+        assert!(unverified_ok());
+        std::env::remove_var("SPINA_HUB_VERIFY");
+    }
 
     fn pick<'a>(pattern: &str, files: &'a [String]) -> Vec<&'a str> {
         narrow(

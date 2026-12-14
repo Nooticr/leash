@@ -1129,7 +1129,9 @@ pub fn offers(file: &Path, line: usize, character: usize) -> Vec<Offer> {
                 return out.0;
             }
             (_, "policy") => {
-                out.words(&["approve", "gate", "limit", "only", "timeout"]);
+                out.words(&[
+                    "approve", "gate", "limit", "only", "timeout", "keep", "redact",
+                ]);
                 return out.0;
             }
             (_, "tools" | "api" | "handlers") => {

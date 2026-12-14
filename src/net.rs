@@ -1,0 +1,221 @@
+//! What the engine holds true of every address it speaks to.
+//!
+//! - **Where a request goes is read the way a server reads it.** The host of
+//!   `http://127.0.0.1@evil.example/` is `evil.example`: the part before the
+//!   `@` is a name and a password, not a place. Reading it the other way
+//!   would send the request round the proxy, as if it were this machine's.
+//! - **A key travels over a channel that protects it.** A request that
+//!   carries one goes to `https://`, or to this machine; to a plain
+//!   `http://` address of another machine only when the person who runs the
+//!   program says so (`SPINA_PLAIN_HTTP=allow`: a private network that has
+//!   no certificates, a container beside its service).
+//! - **A key is sent where it was addressed.** A redirect is never followed
+//!   by a request that carries one: the service that answered does not get
+//!   to say where the key goes next.
+//! - **An address is shown without what is secret in it**: a name and a
+//!   password before the `@`, the query of a link.
+
+/// The host of an address, as a server would read it: without its scheme,
+/// its name and password, its port, its brackets, or what follows it. In
+/// lower case.
+pub fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("");
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    host.to_ascii_lowercase()
+}
+
+/// Whether the address is one of this machine's own.
+pub fn is_local(url: &str) -> bool {
+    let host = host_of(url);
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn scheme_of(url: &str) -> String {
+    url.split_once("://")
+        .map(|(s, _)| s.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// Whether plain `http://` may carry a key to another machine: only when
+/// the person who runs the program has said so.
+pub fn plain_http_allowed() -> bool {
+    std::env::var("SPINA_PLAIN_HTTP").is_ok_and(|v| v.trim().eq_ignore_ascii_case("allow"))
+}
+
+/// Refuses to send a request that would put a key on the wire in the clear,
+/// or one that is not http at all.
+pub fn guard(url: &str, carries_a_key: bool) -> Result<(), String> {
+    match scheme_of(url).as_str() {
+        "https" => Ok(()),
+        "http" => {
+            if carries_a_key && !is_local(url) && !plain_http_allowed() {
+                Err(format!(
+                    "{}: a key is never sent over plain http to another machine; use an https:// address. (On a private network that has no certificates, `SPINA_PLAIN_HTTP=allow` says it is meant.)",
+                    hide(url)
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        other => Err(format!(
+            "{}: `{}` is not an address the engine speaks to (http or https)",
+            hide(url),
+            if other.is_empty() { "no scheme" } else { other }
+        )),
+    }
+}
+
+/// Whether a request's headers carry a key.
+pub fn carries_a_key(headers: &[(&str, String)]) -> bool {
+    headers.iter().any(|(k, _)| {
+        let k = k.to_ascii_lowercase();
+        k == "authorization"
+            || k == "x-api-key"
+            || k == "api-key"
+            || k.ends_with("-key")
+            || k.ends_with("-token")
+            || k.ends_with("-secret")
+    })
+}
+
+/// The answer to a request that was told to follow no redirect, when it is
+/// one: what the person is told.
+pub fn redirected(url: &str, r: &ureq::Response) -> Option<String> {
+    if !(300..400).contains(&r.status()) || r.status() == 304 {
+        return None;
+    }
+    Some(format!(
+        "{} answered {} and sent the request on to {}: a redirect is not followed, so that a key goes only where the program addressed it. Write the address it points to",
+        hide(url),
+        r.status(),
+        hide(r.header("location").unwrap_or("somewhere else"))
+    ))
+}
+
+/// An address as it may be written in a message, a journal or a report: no
+/// name and password, no query (its values are what a link keeps secret).
+pub fn hide(url: &str) -> String {
+    let (scheme, rest) = match url.split_once("://") {
+        Some((s, r)) => (format!("{s}://"), r),
+        None => (String::new(), url),
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let (path, rest) = match tail.find(['?', '#']) {
+        Some(i) => (&tail[..i], &tail[i..]),
+        None => (tail, ""),
+    };
+    let query = if rest.starts_with('?') { "?…" } else { "" };
+    format!("{scheme}{authority}{path}{query}")
+}
+
+/// A text with every address in it shown by `hide`.
+pub fn hide_in(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = ["https://", "http://"]
+        .iter()
+        .filter_map(|p| rest.find(p))
+        .min()
+    {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')' | '`'))
+            .unwrap_or(tail.len());
+        // The colon, comma or full stop that follows an address in a
+        // sentence is the sentence's.
+        let end = tail[..end].trim_end_matches([':', ',', '.', ';']).len();
+        out.push_str(&hide(&tail[..end]));
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether a piece of text put in a path is a way to climb out of it: `.` and
+/// `..` are dot segments that a server (or the proxy before it) folds into
+/// the path, whatever percent signs surround them.
+pub fn climbs(segment: &str) -> bool {
+    let s = segment.trim();
+    s == "." || s == ".." || s.eq_ignore_ascii_case("%2e") || s.eq_ignore_ascii_case("%2e%2e")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_is_read_as_a_server_reads_it() {
+        assert_eq!(
+            host_of("https://api.example.com/v1/x?y=1"),
+            "api.example.com"
+        );
+        assert_eq!(host_of("http://127.0.0.1:8080/v1"), "127.0.0.1");
+        assert_eq!(
+            host_of("http://127.0.0.1:80@evil.example/x"),
+            "evil.example"
+        );
+        assert_eq!(host_of("http://user:pw@Host.Example:9/"), "host.example");
+        assert_eq!(host_of("http://[::1]:7700/x"), "::1");
+        assert_eq!(host_of("https://evil.example#@127.0.0.1/"), "evil.example");
+        assert_eq!(host_of("https://evil.example?@127.0.0.1/"), "evil.example");
+        assert!(is_local("http://localhost:1/x"));
+        assert!(is_local("http://127.0.0.1@localhost/x"));
+        assert!(is_local("http://[::1]/x"));
+        assert!(!is_local("http://127.0.0.1:80@evil.example/x"));
+        assert!(!is_local("http://localhost.evil.example/x"));
+    }
+
+    #[test]
+    fn a_key_does_not_travel_in_the_clear_to_another_machine() {
+        assert!(guard("https://api.example.com/v1", true).is_ok());
+        assert!(guard("http://127.0.0.1:8080/v1", true).is_ok());
+        assert!(guard("http://localhost/v1", true).is_ok());
+        assert!(guard("http://api.example.com/v1", false).is_ok());
+        let why = guard("http://api.example.com/v1?token=abc", true).unwrap_err();
+        assert!(why.contains("plain http") && !why.contains("abc"), "{why}");
+        assert!(guard("http://127.0.0.1@evil.example/", true).is_err());
+        assert!(guard("file:///etc/passwd", false).is_err());
+        assert!(guard("gopher://x/", false).is_err());
+        assert!(carries_a_key(&[("authorization", "Bearer x".into())]));
+        assert!(carries_a_key(&[("X-Api-Key", "x".into())]));
+        assert!(carries_a_key(&[("x-service-token", "x".into())]));
+        assert!(!carries_a_key(&[("accept", "application/json".into())]));
+    }
+
+    #[test]
+    fn an_address_is_shown_without_what_is_secret_in_it() {
+        assert_eq!(
+            hide("https://bob:hunter2@api.example.com/v1/x?token=abc&y=2#frag"),
+            "https://api.example.com/v1/x?…"
+        );
+        assert_eq!(
+            hide("https://api.example.com/v1"),
+            "https://api.example.com/v1"
+        );
+        assert_eq!(
+            hide_in(
+                "HTTP 401 from GET https://a:b@h.example/p?k=1: nope (see https://h.example/x?z=1)"
+            ),
+            "HTTP 401 from GET https://h.example/p?…: nope (see https://h.example/x?…)"
+        );
+        assert_eq!(hide_in("no address here"), "no address here");
+    }
+
+    #[test]
+    fn a_dot_segment_is_a_way_out_of_the_path() {
+        assert!(climbs("..") && climbs(".") && climbs("%2E%2e"));
+        assert!(!climbs("a.b") && !climbs("...") && !climbs("..x"));
+    }
+}

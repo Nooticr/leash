@@ -122,6 +122,7 @@ fn recipe(
         project: "a stand-in",
         repo,
         commit: Box::leak(commit.to_string().into_boxed_str()),
+        tree: "",
         flags: &[],
         nested,
         cuda: &["-DGGML_CUDA=ON"],
@@ -413,6 +414,7 @@ fn a_server_the_machine_lacks_is_built_once_and_found_again() {
             path: "inner",
             repo: "leejet/ggml",
             commit: Box::leak(inner_commit.clone().into_boxed_str()),
+            tree: "",
         }]));
     let before = built.metadata().unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));

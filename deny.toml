@@ -1,0 +1,49 @@
+# cargo-deny: what the engine is allowed to be built from.
+#
+#   cargo install cargo-deny --locked
+#   cargo deny check
+#
+# The engine is run on machines that hold keys and customers' words; every
+# crate it links is code that runs there. Four things are checked: no crate
+# with a known vulnerability (RustSec's database), none under a licence the
+# project cannot ship, none from anywhere but crates.io, and no crate twice
+# where one would do.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "Unlicense",
+    "0BSD",
+    "MPL-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# One TLS stack at most, and not the system's OpenSSL: the engine's own
+# connections are made through rustls.
+deny = [{ crate = "openssl" }, { crate = "openssl-sys" }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

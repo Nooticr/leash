@@ -34,9 +34,13 @@ pub mod media;
 pub mod members;
 pub mod migrate;
 pub mod names;
+pub mod net;
 pub mod offers;
 pub mod parser;
 pub mod plan;
+pub mod private;
+pub mod redact;
+pub mod retention;
 pub mod runtime;
 pub mod schedule;
 pub mod serve;
@@ -59,19 +63,13 @@ pub use host::{Call, Host};
 /// them as they come.
 pub fn stream_file(journal: &str) -> host::Sink {
     let path = format!("{journal}.stream");
-    let file = std::sync::Mutex::new(
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .ok(),
-    );
+    let file = std::sync::Mutex::new(crate::private::append(&path).ok());
     std::sync::Arc::new(move |p: &host::Piece| {
         use std::io::Write;
         if let Some(f) = file.lock().unwrap().as_mut() {
             let line = serde_json::json!({
                 "path": p.path, "task": p.task, "attempt": p.attempt,
-                "kind": p.kind, "text": p.text,
+                "kind": p.kind, "text": redact::text(&p.text),
             });
             let _ = writeln!(f, "{line}");
         }
@@ -1598,6 +1596,12 @@ pub fn load_dotenv(program: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let shown = file.to_string_lossy().to_string();
+    // Keys written where every account of the machine can read them.
+    if private::readable_by_others(&file) {
+        eprintln!(
+            "spina: {shown} holds keys and can be read by other accounts of this machine: `chmod 600 {shown}`"
+        );
+    }
     load_env(&shown, false)?;
     Ok(Some(shown))
 }

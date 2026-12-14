@@ -338,7 +338,7 @@ fn address(package: &Package) -> String {
 /// A file fetched whole, its checksum computed as it comes. A line now and
 /// then says how far it is: an archive can be a hundred megabytes.
 pub fn download(url: &str, to: &Path, what: &str) -> Result<String, String> {
-    let local = url.contains("://127.0.0.1") || url.contains("://localhost");
+    let local = crate::net::is_local(url);
     let agent = ureq::AgentBuilder::new()
         .try_proxy_from_env(!local)
         .timeout_connect(Duration::from_secs(30))

@@ -48,7 +48,7 @@ const USAGE: &str = "spina: a workflow language for agents
                                          draws (its program named, or this directory's);
                                          --watch: kept up to date until the run ends
   spina audit  <program> <RUN.jsonl>     was the whole plan played?
-  spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes]
+  spina serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
   spina history <RUN.jsonl>              the points of a run one can go back to
   spina trace  <RUN.jsonl> [--to http://collector:4318] [--out FILE] [--service NAME]
                                          the run as OpenTelemetry spans (OTLP/JSON): printed, written,
@@ -60,6 +60,10 @@ const USAGE: &str = "spina: a workflow language for agents
   spina migrate <program> <RUN.jsonl>    carry a waiting run over to a changed program
   spina doctor <program>                 the keys and addresses this machine must hold
   spina models                           the models a program can name: hub::text::qwen_0_5b, ...
+  spina models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
+  spina models check <program>           has a locked model changed on the hub?
+  spina prune  <program> [--runs DIR] [--dry-run yes]
+                                         carry out the policy's `keep journals` and `redact` on finished runs
   spina prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
   spina docker <program> [--name NAME] [--port 7700] [--force yes]
                                          write a Dockerfile, a .dockerignore and a compose.yaml
@@ -215,6 +219,9 @@ fn real_main() -> i32 {
             print!("{}", spina::catalogue::listing());
             Ok(0)
         }
+        Some("models") if pos.len() == 3 && pos[1] == "lock" => cmd_models_lock(&pos[2], false),
+        Some("models") if pos.len() == 3 && pos[1] == "check" => cmd_models_lock(&pos[2], true),
+        Some("prune") if pos.len() == 2 => cmd_prune(&pos[1], &flags),
         Some("docker") if pos.len() == 2 => cmd_docker(&pos[1], &flags),
         Some("tools") if pos.len() == 3 && pos[1] == "lock" => cmd_tools_lock(&pos[2]),
         Some("tools") if pos.len() == 3 && pos[1] == "check" => cmd_tools_check(&pos[2]),
@@ -262,6 +269,135 @@ fn load(path: &str) -> Result<Program, String> {
             errs.len()
         )
     })
+}
+
+/// The models of the hub a program names: each repository with each file
+/// pattern, once.
+fn hub_models(program: &Program) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = vec![];
+    for a in &program.file.agents {
+        if let Some((repo, file)) = &a.source {
+            all.push((repo.clone(), file.clone()));
+            if let Some(with) = &a.with {
+                all.push((repo.clone(), with.clone()));
+            }
+        }
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// `spina models lock <program>`: writes `models.lock`, the file each model
+/// of the hub is today, the commit it is at and its checksum, read from the
+/// hub's listing (nothing is downloaded). A person runs this after reading
+/// what it says: the lock is their yes. `check` says what has changed since.
+fn cmd_models_lock(path: &str, check: bool) -> Result<i32, String> {
+    let program = load(path)?;
+    let models = hub_models(&program);
+    if models.is_empty() {
+        println!("no model of the hub in this program: nothing to lock");
+        return Ok(0);
+    }
+    let old = spina::hub::Lock::read(&program.root)?;
+    if check && old.is_none() {
+        println!("no models.lock: nothing is locked (`spina models lock` writes it)");
+        return Ok(1);
+    }
+    let mut lock = spina::hub::Lock::default();
+    let mut bad = 0;
+    for (repo, pattern) in &models {
+        match spina::hub::lock_entry(repo, pattern) {
+            Ok((key, now)) => {
+                let before = old.as_ref().and_then(|l| l.get(repo, pattern));
+                let what = match before {
+                    Some(b) if *b == now => "unchanged",
+                    Some(_) => {
+                        bad += 1;
+                        "CHANGED on the hub"
+                    }
+                    None => {
+                        bad += 1;
+                        "not locked"
+                    }
+                };
+                println!(
+                    "{repo:<36} {:<34} {}  {} MB  {what}",
+                    now.file,
+                    &now.sha256[..12],
+                    now.size / 1_000_000
+                );
+                if check {
+                    // What is locked is what stays: only said.
+                    if let Some(b) = before {
+                        lock.0.insert(key, b.clone());
+                    }
+                } else {
+                    lock.0.insert(key, now);
+                }
+            }
+            Err(why) => {
+                bad += 1;
+                println!("{repo:<36} {pattern}: {why}");
+            }
+        }
+    }
+    if check {
+        return Ok(i32::from(bad > 0));
+    }
+    if bad > 0 && lock.0.len() < models.len() {
+        return Err("some model could not be locked: nothing was written".into());
+    }
+    lock.write(&program.root)?;
+    println!(
+        "{} model(s) in {}",
+        lock.0.len(),
+        program.root.join(spina::hub::LOCK).display()
+    );
+    Ok(0)
+}
+
+/// `spina prune <program> [--runs DIR] [--dry-run yes]`: what the policy says
+/// of how long journals live (`keep journals`, `redact`), carried out on the
+/// journals of finished runs in `--runs` (default `runs`) and the ones the
+/// program's evals keep in `.spina`.
+fn cmd_prune(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
+    let program = load(path)?;
+    let rules = spina::retention::Rules::of(&program.file);
+    if rules.is_empty() {
+        println!("this program's policy says nothing of how long journals live: `keep journals 90d`, `redact emails after 7d`");
+        return Ok(0);
+    }
+    let dry = flags
+        .get("dry-run")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));
+    let runs = std::path::PathBuf::from(flags.get("runs").map(String::as_str).unwrap_or("runs"));
+    let mut seen = 0;
+    for dir in [runs, program.root.join(".spina")] {
+        let r = spina::retention::sweep(&dir, &rules, dry);
+        for p in &r.deleted {
+            println!(
+                "{} {}",
+                if dry { "would delete" } else { "deleted" },
+                p.display()
+            );
+        }
+        for p in &r.redacted {
+            println!(
+                "{} {}",
+                if dry { "would scrub" } else { "scrubbed" },
+                p.display()
+            );
+        }
+        for (p, why) in &r.kept {
+            println!("kept {}: {why}", p.display());
+        }
+        seen += r.deleted.len() + r.redacted.len();
+    }
+    if seen == 0 {
+        println!("nothing is old enough");
+    }
+    Ok(0)
 }
 
 /// Writes `tools.lock`. A person runs this after reading what each tool's
@@ -466,7 +602,7 @@ fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result
         None => Value::Null,
     };
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
-    std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
+    spina::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let begun = spina::signal_from_outside(&program, signal, &value, by)?;
     if begun.is_empty() {
         println!("signal {signal}: nobody listens");
@@ -1485,7 +1621,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         Some(j) => Some(j.clone()),
         None if tree => {
             let dir = std::path::Path::new(".spina").join("runs");
-            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            spina::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
             Some(
                 dir.join(format!("{}-{stamp}.jsonl", wf.name))
@@ -2381,6 +2517,13 @@ fn cmd_serve(path: &str, flags: &HashMap<String, String>) -> Result<i32, String>
     let runs = flags.get("runs").map(String::as_str).unwrap_or("runs");
     // On this machine only, unless told otherwise.
     let host = flags.get("host").map(String::as_str).unwrap_or("127.0.0.1");
+    // Beyond this machine without a `SPINA_TOKEN`, only when it is meant.
+    if flags
+        .get("open")
+        .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"))
+    {
+        std::env::set_var("SPINA_OPEN", "yes");
+    }
     let stream = flags
         .get("stream")
         .is_some_and(|v| !matches!(v.as_str(), "no" | "false" | "off"));

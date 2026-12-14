@@ -143,6 +143,14 @@ impl LiveHost {
     }
 
     pub fn new(file: &File) -> LiveHost {
+        // What the program names as keys is never written to a journal.
+        crate::redact::register(
+            file.tools
+                .iter()
+                .chain(&file.handler_sets)
+                .filter_map(|e| e.key.clone())
+                .chain(file.agents.iter().filter_map(|a| a.key.clone())),
+        );
         // An address kept in a variable of the machine (`url: SERVICE_URL`)
         // is read here, once: where a service lives is the machine's to say.
         let placed = |e: &Endpoint| {
@@ -189,11 +197,16 @@ impl LiveHost {
                 })
                 .collect(),
             sessions: HashMap::new(),
+            // No redirect is followed: a key goes where the program
+            // addressed it, and the service that answered does not get to
+            // say where it goes next (`net.rs`).
             http: ureq::AgentBuilder::new()
                 .try_proxy_from_env(true)
+                .redirects(0)
                 .timeout(Duration::from_secs(600))
                 .build(),
             local: ureq::AgentBuilder::new()
+                .redirects(0)
                 .timeout(Duration::from_secs(600))
                 .build(),
             next_id: 0,
@@ -228,7 +241,17 @@ impl LiveHost {
             let v = left
                 .remove(name)
                 .ok_or_else(|| format!("`{}` needs `{name}`", tool.name))?;
-            path.push_str(&encoded(&crate::expr::text(&v)));
+            let given = crate::expr::text(&v);
+            // `..` is a way out of the path the program wrote: the server
+            // (or a proxy before it) folds it into the path, and the call
+            // lands on a route the program never named.
+            if crate::net::climbs(&given) {
+                return Err(format!(
+                    "`{}`: `{name}` is `{given}`, which climbs out of the path `{}`",
+                    tool.name, tool.path
+                ));
+            }
+            path.push_str(&encoded(&given));
             rest = &rest[(j + 1).min(rest.len())..];
         }
         path.push_str(rest);
@@ -243,14 +266,10 @@ impl LiveHost {
             url.push_str(if url.contains('?') { "&" } else { "?" });
             url.push_str(&q.join("&"));
         }
-        let host = url
-            .split("://")
-            .nth(1)
-            .unwrap_or("")
-            .split(['/', ':'])
-            .next()
-            .unwrap_or("");
-        let agent = if matches!(host, "127.0.0.1" | "localhost") {
+        let key_set = key_of(&ep.key, "");
+        crate::net::guard(&url, key_set.is_some())?;
+        let shown = crate::net::hide(&url);
+        let agent = if crate::net::is_local(&url) {
             &self.local
         } else {
             &self.http
@@ -262,9 +281,9 @@ impl LiveHost {
                 .request(&method, &url)
                 .timeout(call_limit(ep))
                 .set("accept", "application/json");
-            if let Some(k) = key_of(&ep.key, "") {
+            if let Some(k) = &key_set {
                 req = match &ep.header {
-                    Some(h) => req.set(h, &k),
+                    Some(h) => req.set(h, k),
                     None => req.set("authorization", &format!("Bearer {k}")),
                 };
             }
@@ -279,7 +298,10 @@ impl LiveHost {
             };
             match sent {
                 Ok(r) => {
-                    let text = r.into_string().map_err(|e| format!("{url}: {e}"))?;
+                    if let Some(why) = crate::net::redirected(&url, &r) {
+                        return Err(why);
+                    }
+                    let text = r.into_string().map_err(|e| format!("{shown}: {e}"))?;
                     // JSON is read as the value it is; anything else is text.
                     return Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)));
                 }
@@ -300,10 +322,16 @@ impl LiveHost {
                 Err(ureq::Error::Status(code, r)) => {
                     let text = r.into_string().unwrap_or_default();
                     let short: String = text.chars().take(300).collect();
-                    return Err(format!("HTTP {code} from {method} {url}: {short}"));
+                    // Services echo the key they were given, and the address
+                    // with it.
+                    return Err(crate::redact::text(&format!(
+                        "HTTP {code} from {method} {shown}: {short}"
+                    )));
                 }
                 Err(_) if tries < 3 => std::thread::sleep(Duration::from_secs(tries * 2)),
-                Err(e) => return Err(format!("{method} {url}: {e}")),
+                Err(e) => {
+                    return Err(crate::redact::text(&format!("{method} {shown}: {e}")));
+                }
             }
         }
     }
@@ -367,14 +395,9 @@ impl LiveHost {
         limit: Option<Duration>,
         most: u64,
     ) -> Result<ureq::Response, String> {
-        let host = url
-            .split("://")
-            .nth(1)
-            .unwrap_or("")
-            .split(['/', ':'])
-            .next()
-            .unwrap_or("");
-        let agent = if matches!(host, "127.0.0.1" | "localhost") {
+        crate::net::guard(url, crate::net::carries_a_key(headers))?;
+        let shown = crate::net::hide(url);
+        let agent = if crate::net::is_local(url) {
             &self.local
         } else {
             &self.http
@@ -393,7 +416,10 @@ impl LiveHost {
         let resp = loop {
             tries += 1;
             let again = match req.clone().send_string(&text) {
-                Ok(r) => break r,
+                Ok(r) => match crate::net::redirected(url, &r) {
+                    Some(why) => return Err(why),
+                    None => break r,
+                },
                 Err(ureq::Error::Status(code, r)) => {
                     let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
                     if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < most {
@@ -401,14 +427,16 @@ impl LiveHost {
                     } else {
                         let text = r.into_string().unwrap_or_default();
                         let short: String = text.chars().take(300).collect();
-                        return Err(format!("HTTP {code} from {url}: {short}"));
+                        return Err(crate::redact::text(&format!(
+                            "HTTP {code} from {shown}: {short}"
+                        )));
                     }
                 }
                 Err(e) if tries < most.saturating_sub(1) => {
                     let _ = e;
                     tries * 2
                 }
-                Err(e) => return Err(format!("{url}: {e}")),
+                Err(e) => return Err(crate::redact::text(&format!("{shown}: {e}"))),
             };
             std::thread::sleep(Duration::from_secs(again));
         };
@@ -754,14 +782,7 @@ impl LiveHost {
 
     /// This machine's own addresses are reached directly; no proxy can.
     fn agent_for(&self, url: &str) -> &ureq::Agent {
-        let host = url
-            .split("://")
-            .nth(1)
-            .unwrap_or("")
-            .split(['/', ':'])
-            .next()
-            .unwrap_or("");
-        if matches!(host, "127.0.0.1" | "localhost") {
+        if crate::net::is_local(url) {
             &self.local
         } else {
             &self.http
@@ -1408,18 +1429,8 @@ impl LiveHost {
         headers: &[(&str, String)],
         limit: Duration,
     ) -> Result<(u16, Value), String> {
-        let host = url
-            .split("://")
-            .nth(1)
-            .unwrap_or("")
-            .split(['/', ':'])
-            .next()
-            .unwrap_or("");
-        let agent = if matches!(host, "127.0.0.1" | "localhost") {
-            &self.local
-        } else {
-            &self.http
-        };
+        crate::net::guard(url, crate::net::carries_a_key(headers))?;
+        let agent = self.agent_for(url);
         let mut req = agent.get(url).timeout(limit);
         for (k, v) in headers {
             req = req.set(k, v);
@@ -1427,7 +1438,12 @@ impl LiveHost {
         let (code, text) = match req.call() {
             Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
             Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
-            Err(e) => return Err(format!("{url}: {e}")),
+            Err(e) => {
+                return Err(crate::redact::text(&format!(
+                    "{}: {e}",
+                    crate::net::hide(url)
+                )))
+            }
         };
         let v = serde_json::from_str(&text).unwrap_or(Value::Null);
         Ok((code, v))
@@ -1907,7 +1923,7 @@ impl Host for LiveHost {
         if self.tools.get(set).is_some_and(|e| e.hub) {
             let repo = args["repo"].as_str().unwrap_or("");
             let file = args["file"].as_str().unwrap_or("gguf");
-            return crate::hub::download(repo, file).map(Value::from);
+            return crate::hub::download_in(repo, file, self.file.root.as_deref()).map(Value::from);
         }
         if let Some(ep) = self.tools.get(set).filter(|e| !e.apis.is_empty()) {
             let tool = ep

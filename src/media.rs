@@ -169,9 +169,14 @@ fn sent(
     loop {
         tries += 1;
         let (code, r) = match send().map_err(|e| *e) {
-            Ok(r) => return Ok(r),
+            Ok(r) => return crate::net::redirected(url, &r).map_or(Ok(r), Err),
             Err(ureq::Error::Status(code, r)) => (code, r),
-            Err(e) => return Err(format!("{url}: {e}")),
+            Err(e) => {
+                return Err(crate::redact::text(&format!(
+                    "{}: {e}",
+                    crate::net::hide(url)
+                )))
+            }
         };
         if matches!(code, 429 | 500 | 502 | 503 | 529) && tries < 4 {
             let wait = r.header("retry-after").and_then(|v| v.parse::<u64>().ok());
@@ -182,7 +187,10 @@ fn sent(
         }
         let text = r.into_string().unwrap_or_default();
         let short: String = text.chars().take(300).collect();
-        return Err(format!("HTTP {code} from {url}: {short}"));
+        return Err(crate::redact::text(&format!(
+            "HTTP {code} from {}: {short}",
+            crate::net::hide(url)
+        )));
     }
 }
 
@@ -243,6 +251,7 @@ pub fn hear(
     hint: &str,
 ) -> Result<String, String> {
     let url = format!("{base}/audio/transcriptions");
+    crate::net::guard(&url, key.is_some())?;
     let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     if bytes.is_empty() {
         return Err(format!("{} is empty", file.display()));
@@ -323,6 +332,7 @@ pub fn speak(
     to: &Path,
 ) -> Result<String, String> {
     let url = format!("{base}/audio/speech");
+    crate::net::guard(&url, key.is_some())?;
     let mut body = json!({"model": model, "input": text, "response_format": "wav"});
     if let Some(v) = voice {
         body["voice"] = json!(v);
@@ -349,6 +359,7 @@ pub fn draw(
     to: &Path,
 ) -> Result<String, String> {
     let url = format!("{base}/images/generations");
+    crate::net::guard(&url, key.is_some())?;
     let mut body = json!({"model": model, "prompt": prompt, "n": 1});
     if let Some(s) = size {
         body["size"] = json!(s);

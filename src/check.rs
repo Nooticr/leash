@@ -505,7 +505,22 @@ impl<'a> Checker<'a> {
         }
         for rule in &self.f.policy {
             match rule {
-                Policy::VerifiedOnly(_) => {}
+                Policy::VerifiedOnly(_) | Policy::KeepJournals(..) => {}
+                Policy::Redact(kinds, _, line) => {
+                    for k in kinds {
+                        if crate::redact::Kind::of(k).is_none() {
+                            let all: Vec<&str> =
+                                crate::redact::KINDS.iter().map(|k| k.word()).collect();
+                            self.err(
+                                *line,
+                                format!(
+                                    "policy: `redact {k}`: the engine knows {}",
+                                    all.join(", ")
+                                ),
+                            );
+                        }
+                    }
+                }
                 Policy::Approve(pattern, role, _, line) => {
                     if !known(self, pattern) {
                         self.err(*line, format!("policy: `{pattern}` matches no declared tool (write `set.tool` or `set.*`)"));

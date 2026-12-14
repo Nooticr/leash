@@ -1124,6 +1124,45 @@ impl<'s> Parser<'s> {
                             f.policy
                                 .push(Policy::LimitMoney(micros, currency, amount, daily, line));
                         }
+                    } else if self.is_kw("keep")
+                        && matches!(self.peek_n(1), Tok::Ident(w) if w == "journals")
+                    {
+                        // `keep journals 90d`, `keep journals for 90d`
+                        self.bump();
+                        self.bump();
+                        self.eat_kw("for");
+                        match self.bump() {
+                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 3_600_000) => {
+                                f.policy.push(Policy::KeepJournals(d, line));
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: `keep journals` takes a duration of an hour or more: `keep journals 90d`"
+                                ))
+                            }
+                        }
+                    } else if self.is_kw("redact") {
+                        // `redact emails, cards after 7d`
+                        self.bump();
+                        let mut kinds = vec![self.ident()?];
+                        while self.eat_sym(",") {
+                            kinds.push(self.ident()?);
+                        }
+                        if !self.eat_kw("after") {
+                            return Err(format!(
+                                "line {line}: `redact` says after how long: `redact emails, cards after 7d` (a run's result is read from its journal; the caller needs time to read it)"
+                            ));
+                        }
+                        match self.bump() {
+                            Tok::Dur(d) if crate::expr::duration_ms(&d).is_some_and(|ms| ms >= 60_000) => {
+                                f.policy.push(Policy::Redact(kinds, d, line));
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "line {line}: `after` takes a duration of a minute or more: `redact emails after 7d`"
+                                ))
+                            }
+                        }
                     } else if self.eat_kw("limit") {
                         if self.eat_kw("tool_call") {
                             let pattern = self.dotted()?;
@@ -1161,7 +1200,7 @@ impl<'s> Parser<'s> {
                         }
                     } else {
                         return Err(format!(
-                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}` and `only verified tools`"
+                            "line {line}: a policy holds `role approves set.tool`, `at most N calls to set.tool`, `at most N turns`, `at most 2.00 USD`, `gate tool_call ... {{ require ... }}`, `only verified tools`, `keep journals 90d` and `redact emails, cards after 7d`"
                         ));
                     }
                     self.eat_sym(",");

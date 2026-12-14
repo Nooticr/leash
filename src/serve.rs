@@ -45,6 +45,8 @@ struct Server {
     /// Ask the models for their answers as they come, and keep the pieces
     /// beside each journal for the owner's feed (`spina serve --stream yes`).
     stream: bool,
+    /// The server listens on this machine's own address only.
+    loopback: bool,
 }
 
 struct Request {
@@ -73,9 +75,28 @@ pub fn serve_streaming(
     addr: &str,
     stream: bool,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
-    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    crate::private::create_dir_all(runs).map_err(|e| format!("{runs}: {e}"))?;
     let token = std::env::var("SPINA_TOKEN").ok().filter(|t| !t.is_empty());
+    let loopback = {
+        let host = addr.rsplit_once(':').map_or(addr, |(h, _)| h);
+        let host = host.trim_matches(['[', ']']);
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    };
+    // The server's own routes start runs and answer what runs ask of people:
+    // beyond this machine they are reached with a token or not at all.
+    if !loopback
+        && token.is_none()
+        && endpoint::all(&program.file).is_empty()
+        && !std::env::var("SPINA_OPEN").is_ok_and(|v| matches!(v.as_str(), "yes" | "1" | "true"))
+    {
+        return Err(format!(
+            "{addr} is beyond this machine, and the server has no `SPINA_TOKEN`: anyone who can reach it could start runs and answer what they ask of people. Set `SPINA_TOKEN` (callers present it as a bearer token), or say it is meant with `--open yes`"
+        ));
+    }
+    let listener = TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
     // An endpoint's key is read once, here: a server that cannot check its
     // callers does not open the door.
     let mut keys = std::collections::HashMap::new();
@@ -115,6 +136,7 @@ pub fn serve_streaming(
         limiter: Mutex::new(endpoint::Limiter::default()),
         secret: secret(),
         stream,
+        loopback,
     });
     for (w, e) in endpoint::all(&server.program.file) {
         println!(
@@ -138,8 +160,22 @@ pub fn serve_streaming(
     // Time passes for the runs that wait: each is looked at again now and
     // then, so a question's `timeout` does what it says without a visitor.
     let sweeper = server.clone();
+    let mut sweeps = 0u32;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(30));
+        // What the policy says of how long journals live (`keep journals`,
+        // `redact`): carried out at the start and then every hour.
+        if sweeps % 120 == 0 {
+            let rules = crate::retention::Rules::of(&sweeper.program.file);
+            let done = crate::retention::sweep(std::path::Path::new(&sweeper.runs), &rules, false);
+            for p in &done.deleted {
+                eprintln!("spina: kept long enough: deleted {}", p.display());
+            }
+            for p in &done.redacted {
+                eprintln!("spina: personal data taken out of {}", p.display());
+            }
+        }
+        sweeps = sweeps.wrapping_add(1);
         let Ok(dir) = std::fs::read_dir(&sweeper.runs) else {
             continue;
         };
@@ -431,7 +467,8 @@ fn handle(server: &Arc<Server>, stream: TcpStream) -> std::io::Result<()> {
             .is_some_and(|x| endpoint::same_token(x, t)),
         // A server with a door to the outside and no token of its own keeps
         // its own routes to the machine it runs on.
-        None => endpoint::all(file).is_empty() || from_here(&req),
+        None if endpoint::all(file).is_empty() => open_route_ok(server, &req),
+        None => from_here(&req),
     };
     if !own {
         let why = if server.token.is_some() {
@@ -872,11 +909,7 @@ fn begin(
     // The journal exists from this moment: the run can be read at once.
     // Created, never emptied: if another call got there first, the run is
     // already begun and this call adds nothing.
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
+    match crate::private::create_new(&path) {
         Ok(_) => {}
         // Created by an earlier call. If it holds its first line, the run
         // is begun and is picked up; if it is still empty (the server died
@@ -1045,15 +1078,26 @@ fn allowed(server: &Server, e: &Expose, token: Option<&str>) -> bool {
             .is_some_and(|t| endpoint::same_token(token, t))
 }
 
-/// Whether a request was made on this machine, by a program of it: it comes
-/// from this machine's own address, was not passed on by a proxy, and was
-/// not sent by a page in a browser (which reaches `127.0.0.1` as easily as
-/// its owner does, and may have been told by another name that it is here).
-fn from_here(req: &Request) -> bool {
-    let passed_on = ["x-forwarded-for", "forwarded", "x-real-ip", "via", "origin"]
-        .iter()
-        .any(|h| req.headers.contains_key(*h));
-    let host_here = req.headers.get("host").is_none_or(|h| {
+/// Whether a request is one an application makes, and not a page in a
+/// browser doing it for someone else. A server with no token is open to
+/// whoever can reach it; a browser on this machine reaches `127.0.0.1` as
+/// easily as its owner does, so a page of any site could start runs and
+/// answer their questions (a form posted as plain text, or another name
+/// pointed at this address). A browser says where the page came from
+/// (`Origin`, `Sec-Fetch-Site`); the owner's routes serve no page, so what
+/// comes with one is refused. On this machine's own address, a name that is
+/// not this machine's is refused too.
+fn open_route_ok(server: &Server, req: &Request) -> bool {
+    let browser = req.headers.contains_key("origin")
+        || req
+            .headers
+            .get("sec-fetch-site")
+            .is_some_and(|v| v != "none" && v != "same-origin");
+    !browser && (!server.loopback || host_is_here(req))
+}
+
+fn host_is_here(req: &Request) -> bool {
+    req.headers.get("host").is_none_or(|h| {
         let name = match h.rsplit_once(':') {
             Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
             _ => h.as_str(),
@@ -1063,7 +1107,18 @@ fn from_here(req: &Request) -> bool {
                 .trim_matches(['[', ']'])
                 .parse::<std::net::IpAddr>()
                 .is_ok_and(|ip| ip.is_loopback())
-    });
+    })
+}
+
+/// Whether a request was made on this machine, by a program of it: it comes
+/// from this machine's own address, was not passed on by a proxy, and was
+/// not sent by a page in a browser (which reaches `127.0.0.1` as easily as
+/// its owner does, and may have been told by another name that it is here).
+fn from_here(req: &Request) -> bool {
+    let passed_on = ["x-forwarded-for", "forwarded", "x-real-ip", "via", "origin"]
+        .iter()
+        .any(|h| req.headers.contains_key(*h));
+    let host_here = host_is_here(req);
     req.peer.is_none_or(|ip| ip.is_loopback()) && !passed_on && host_here
 }
 

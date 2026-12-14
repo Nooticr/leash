@@ -33,6 +33,15 @@ jobs:
           python-version: "3.12"
       - run: cargo test --no-fail-fast
 
+  # What the engine is built from: no crate with a known vulnerability, none
+  # under a licence it cannot ship, none from outside crates.io (`deny.toml`).
+  supply-chain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
   servers:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[servers]')
     strategy:

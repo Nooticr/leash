@@ -255,11 +255,9 @@ impl Journal {
                 }
             }
             j.loaded = j.events.len();
-            let f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-                .map_err(|e| format!("{p}: {e}"))?;
+            // A file the engine makes is the owner's alone: a journal holds
+            // what customers wrote and what tools answered.
+            let f = crate::private::append(p).map_err(|e| format!("{p}: {e}"))?;
             j.out = Some(f);
         }
         Ok(j)
@@ -464,6 +462,10 @@ impl Journal {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        // A key is never written down, whoever said it: not the service that
+        // echoed it in an error, not a model that was shown it.
+        let mut data = data;
+        crate::redact::value(&mut data);
         let mut ev = json!({
             "ts": ts, "plan": self.plan,
             "addr": addr, "path": path, "kind": kind, "k": key, "data": data,

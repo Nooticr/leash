@@ -25,6 +25,10 @@ pub struct Nested {
     pub repo: &'static str,
     /// The commit the server's version takes it at.
     pub commit: &'static str,
+    /// The digest of its sources as an archive lays them out (`tree_digest`),
+    /// for a machine without git, which cannot check a commit's hash: the
+    /// archive is held to it. Empty while none has been taken.
+    pub tree: &'static str,
 }
 
 /// How one server is built.
@@ -37,6 +41,8 @@ pub struct Recipe {
     pub repo: &'static str,
     /// The version built: the commit this engine was run with.
     pub commit: &'static str,
+    /// The digest of its sources as an archive lays them out; see `Nested`.
+    pub tree: &'static str,
     /// What CMake is told beside the usual.
     pub flags: &'static [&'static str],
     /// The repositories inside its own that the build needs.
@@ -53,6 +59,7 @@ pub const RECIPES: [Recipe; 3] = [
         project: "llama.cpp",
         repo: "ggml-org/llama.cpp",
         commit: "a96a04da020c5ca9bc881d9752d67d409436295a",
+        tree: "",
         // A server for the engine alone, on this machine: no page to chat
         // on (the build would fetch one), no TLS, nothing but the server.
         flags: &[
@@ -72,6 +79,7 @@ pub const RECIPES: [Recipe; 3] = [
         project: "whisper.cpp",
         repo: "ggml-org/whisper.cpp",
         commit: "c331e9ca30b539cb5104150cabd654b6d6cd011c",
+        tree: "",
         flags: &["-DWHISPER_BUILD_TESTS=OFF"],
         nested: &[],
         cuda: &["-DGGML_CUDA=ON"],
@@ -83,6 +91,7 @@ pub const RECIPES: [Recipe; 3] = [
         project: "stable-diffusion.cpp",
         repo: "leejet/stable-diffusion.cpp",
         commit: "da52b0f2ccd6310d0466acc3add1402bdde4d3ed",
+        tree: "",
         // No page to draw on, no WebP or WebM beside PNG, no TLS: of the
         // repositories inside its own, only the one it computes with.
         flags: &[
@@ -95,6 +104,7 @@ pub const RECIPES: [Recipe; 3] = [
             path: "ggml",
             repo: "leejet/ggml",
             commit: "5db9ef67837ac4595b7d1470ef8070bf6c69b0f3",
+            tree: "",
         }],
         cuda: &["-DSD_CUDA=ON"],
         vulkan: &["-DSD_VULKAN=ON"],
@@ -669,12 +679,30 @@ fn checkout(
 
 /// One repository at one commit, as the archive its host makes of it: for
 /// a machine without git.
-fn archive(url: &str, commit: &str, into: &Path, log: &Path) -> Result<(), String> {
+fn archive(url: &str, commit: &str, tree: &str, into: &Path, log: &Path) -> Result<(), String> {
     let from = format!("{url}/archive/{commit}.tar.gz");
     note(log, &format!("\n$ fetch {from}"));
     let file = into.with_extension("tar.gz");
     let fetched = tools::download(&from, &file, "its sources");
     let laid = fetched.and_then(|_| {
+        // What a host's archive says it is: the commit it was made from.
+        // With no digest pinned for the sources, that is all there is to
+        // hold them to.
+        if tree.is_empty() {
+            match archive_commit(&file) {
+                Some(c) if c == commit => {}
+                Some(c) => {
+                    return Err(format!(
+                        "{from}: the archive is of commit {c}, not of {commit}: nothing of it was unpacked or built"
+                    ))
+                }
+                None => {
+                    return Err(format!(
+                        "{from}: the archive does not say which commit it is of, so it cannot be told from another: nothing of it was unpacked or built (build with git, which checks the commit itself)"
+                    ))
+                }
+            }
+        }
         let part = into.with_extension("part");
         let _ = std::fs::remove_dir_all(&part);
         let open = std::fs::File::open(&file).map_err(|e| e.to_string())?;
@@ -691,6 +719,15 @@ fn archive(url: &str, commit: &str, into: &Path, log: &Path) -> Result<(), Strin
         let [top] = top.as_slice() else {
             return Err(format!("{from}: not the archive of one repository"));
         };
+        if !tree.is_empty() {
+            let got = tree_digest(top)?;
+            if got != tree {
+                let _ = std::fs::remove_dir_all(&part);
+                return Err(format!(
+                    "{from}: the sources are not the ones the engine knows: their digest is {got}, not {tree}. Nothing of them was built"
+                ));
+            }
+        }
         let _ = std::fs::remove_dir_all(into);
         std::fs::rename(top, into).map_err(|e| format!("{}: {e}", into.display()))?;
         let _ = std::fs::remove_dir_all(&part);
@@ -698,6 +735,69 @@ fn archive(url: &str, commit: &str, into: &Path, log: &Path) -> Result<(), Strin
     });
     let _ = std::fs::remove_file(&file);
     laid.inspect_err(|why| note(log, why))
+}
+
+/// The commit a host's archive says it was made from: the `comment` of its
+/// pax global header, which `git archive` writes and GitHub's archives carry.
+fn archive_commit(file: &Path) -> Option<String> {
+    let open = std::fs::File::open(file).ok()?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(open));
+    let mut entries = archive.entries().ok()?;
+    let mut first = entries.next()?.ok()?;
+    if first.header().entry_type() != tar::EntryType::XGlobalHeader {
+        return None;
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut first, &mut text).ok()?;
+    // Records of the form `<length> <key>=<value>\n`.
+    text.lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, kv)| kv))
+        .find_map(|kv| kv.strip_prefix("comment="))
+        .map(|c| c.trim().to_string())
+        .filter(|c| c.len() >= 40 && c.chars().all(|x| x.is_ascii_hexdigit()))
+}
+
+/// What a folder of sources comes to, as one checksum: the SHA-256 of each
+/// file, with its path, in the order of the paths, and the SHA-256 of that
+/// list (Go's `h1:` for a module, without the prefix). The same files give
+/// the same digest wherever and however they were fetched.
+pub fn tree_digest(dir: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    fn walk(dir: &Path, rel: &str, out: &mut Vec<(String, String)>) -> Result<(), String> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .flatten()
+            .collect();
+        names.sort_by_key(|e| e.file_name());
+        for e in names {
+            let name = e.file_name().to_string_lossy().to_string();
+            let path = e.path();
+            let rel = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            let t = e.file_type().map_err(|e| e.to_string())?;
+            if t.is_dir() {
+                walk(&path, &rel, out)?;
+            } else if t.is_symlink() {
+                let to = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                let sum = Sha256::digest(format!("-> {}", to.display()).as_bytes());
+                out.push((rel, format!("{sum:x}")));
+            } else {
+                let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                out.push((rel, format!("{:x}", Sha256::digest(&bytes))));
+            }
+        }
+        Ok(())
+    }
+    let mut files = vec![];
+    walk(dir, "", &mut files)?;
+    let mut list = String::new();
+    for (path, sum) in files {
+        list.push_str(&format!("{sum}  {path}\n"));
+    }
+    Ok(format!("{:x}", Sha256::digest(list.as_bytes())))
 }
 
 /// The sources of a recipe laid out under `src`: the version written here,
@@ -720,10 +820,17 @@ fn fetch_sources(r: &Recipe, src: &Path, log: &Path, began: Instant) -> Result<S
                 "the sources of the day (`SPINA_BUILD=latest`) are fetched with git, which this machine lacks".into(),
             ));
         }
-        archive(&url, r.commit, src, log).map_err(failed)?;
+        archive(&url, r.commit, r.tree, src, log).map_err(failed)?;
         for n in r.nested {
             let at = src.join(n.path);
-            archive(&format!("{}/{}", sources(), n.repo), n.commit, &at, log).map_err(failed)?;
+            archive(
+                &format!("{}/{}", sources(), n.repo),
+                n.commit,
+                n.tree,
+                &at,
+                log,
+            )
+            .map_err(failed)?;
         }
         return Ok(r.commit.to_string());
     }
@@ -738,6 +845,14 @@ fn fetch_sources(r: &Recipe, src: &Path, log: &Path, began: Instant) -> Result<S
         (o.status.success() && !s.is_empty()).then_some(s)
     };
     let commit = rev("HEAD").unwrap_or_default();
+    // Fetched by its hash, a commit is the commit: git checks what came
+    // against it. Said again here, so that what is built is what was named.
+    if pinned.is_some_and(|c| c != commit) {
+        return Err(format!(
+            "`{}` could not be built: its sources are at commit {commit}, not at {}, which the engine names: nothing of them was built",
+            r.program, r.commit
+        ));
+    }
     for n in r.nested {
         // The commit the sources themselves name for it, when they do.
         let named = rev(&format!("HEAD:{}", n.path)).filter(|c| c.len() >= 40);
@@ -752,6 +867,20 @@ fn fetch_sources(r: &Recipe, src: &Path, log: &Path, began: Instant) -> Result<S
             log,
             began,
         )?;
+        if let Some(want) = at.as_deref() {
+            let got = git(&into)
+                .args(["rev-parse", "-q", "--verify", "HEAD"])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            if got != want {
+                return Err(format!(
+                    "`{}` could not be built: `{}` is at commit {got}, not at {want}: nothing of it was built",
+                    r.program, n.path
+                ));
+            }
+        }
     }
     Ok(commit)
 }
@@ -1021,4 +1150,141 @@ pub fn state(program: &str) -> String {
         "not on this machine: the engine fetches {} and builds it at the first run (minutes, once)",
         missing.join(" and ")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("spina-sb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A `.tar.gz` as GitHub makes one: a pax global header naming the
+    /// commit, then one folder holding the files.
+    fn archive_of(dir: &Path, comment: Option<&str>) -> PathBuf {
+        let file = dir.join("a.tar.gz");
+        let gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&file).unwrap(),
+            flate2::Compression::fast(),
+        );
+        let mut b = tar::Builder::new(gz);
+        if let Some(c) = comment {
+            let record = format!("comment={c}\n");
+            // The record's length counts its own digits.
+            let body = format!("{} {record}", record.len() + 3);
+            let mut h = tar::Header::new_ustar();
+            h.set_entry_type(tar::EntryType::XGlobalHeader);
+            h.set_path("pax_global_header").unwrap();
+            h.set_size(body.len() as u64);
+            h.set_cksum();
+            b.append(&h, body.as_bytes()).unwrap();
+        }
+        let mut h = tar::Header::new_gnu();
+        h.set_path("repo-1/a.txt").unwrap();
+        h.set_size(2);
+        h.set_mode(0o644);
+        h.set_cksum();
+        b.append(&h, &b"hi"[..]).unwrap();
+        b.into_inner().unwrap().finish().unwrap();
+        file
+    }
+
+    #[test]
+    fn an_archive_says_which_commit_it_is_of() {
+        let dir = scratch("pax");
+        let sha = "a96a04da020c5ca9bc881d9752d67d409436295a";
+        assert_eq!(
+            archive_commit(&archive_of(&dir, Some(sha))).as_deref(),
+            Some(sha)
+        );
+        assert_eq!(archive_commit(&archive_of(&dir, None)), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server of one file, whatever is asked: its address, and a place to
+    /// change the file it holds.
+    fn holds(file: &Path) -> (String, std::sync::Arc<std::sync::Mutex<PathBuf>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let current = std::sync::Arc::new(std::sync::Mutex::new(file.to_path_buf()));
+        let held = current.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(&stream);
+                loop {
+                    let mut l = String::new();
+                    if reader.read_line(&mut l).unwrap_or(0) == 0 || l.trim().is_empty() {
+                        break;
+                    }
+                }
+                let bytes = std::fs::read(&*held.lock().unwrap()).unwrap();
+                let mut out = &stream;
+                let _ = write!(
+                    out,
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = out.write_all(&bytes);
+            }
+        });
+        (url, current)
+    }
+
+    #[test]
+    fn an_archive_of_another_commit_is_not_unpacked() {
+        let dir = scratch("other");
+        let log = dir.join("log");
+        let want = "a96a04da020c5ca9bc881d9752d67d409436295a";
+        let other = "b96a04da020c5ca9bc881d9752d67d409436295b";
+        let wrong = dir.join("wrong.tar.gz");
+        std::fs::rename(archive_of(&dir, Some(other)), &wrong).unwrap();
+        let (url, current) = holds(&wrong);
+        let into = dir.join("src");
+        let why = archive(&url, want, "", &into, &log).unwrap_err();
+        assert!(why.contains("not of") && why.contains(other), "{why}");
+        assert!(!into.exists());
+        // One that says nothing is no better.
+        let bare = dir.join("bare.tar.gz");
+        std::fs::rename(archive_of(&dir, None), &bare).unwrap();
+        *current.lock().unwrap() = bare;
+        let why = archive(&url, want, "", &into, &log).unwrap_err();
+        assert!(why.contains("does not say"), "{why}");
+        // Of the commit it names: laid out.
+        let ok = dir.join("ok.tar.gz");
+        std::fs::rename(archive_of(&dir, Some(want)), &ok).unwrap();
+        *current.lock().unwrap() = ok;
+        archive(&url, want, "", &into, &log).unwrap();
+        assert_eq!(std::fs::read_to_string(into.join("a.txt")).unwrap(), "hi");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sources_are_held_to_their_digest_when_one_is_pinned() {
+        let dir = scratch("tree");
+        let want = "a96a04da020c5ca9bc881d9752d67d409436295a";
+        let ok = dir.join("ok.tar.gz");
+        std::fs::rename(archive_of(&dir, Some(want)), &ok).unwrap();
+        let (url, _) = holds(&ok);
+        let log = dir.join("log");
+        let wrong = "0".repeat(64);
+        let why = archive(&url, want, &wrong, &dir.join("one"), &log).unwrap_err();
+        assert!(why.contains("not the ones the engine knows"), "{why}");
+        assert!(!dir.join("one").exists());
+        // The digest of what is in it, whichever way it was fetched.
+        let probe = dir.join("probe");
+        std::fs::create_dir_all(&probe).unwrap();
+        std::fs::write(probe.join("a.txt"), "hi").unwrap();
+        let digest = tree_digest(&probe).unwrap();
+        archive(&url, want, &digest, &dir.join("two"), &log).unwrap();
+        assert_eq!(tree_digest(&dir.join("two")).unwrap(), digest);
+        // A file changed, a file added: another digest.
+        std::fs::write(probe.join("b.txt"), "").unwrap();
+        assert_ne!(tree_digest(&probe).unwrap(), digest);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -93,6 +93,7 @@ held to more: `{ ensure sorted.lines.len == figures.lines.len }`.
 - [A program over folders](#a-program-over-folders)
 - [Running for real](#running-for-real)
 - [In a container](#in-a-container)
+- [What the engine protects](#what-the-engine-protects)
 - [How far it has been pushed](#how-far-it-has-been-pushed)
 - [What it does not do yet](#what-it-does-not-do-yet)
 - [In this repository](#in-this-repository)
@@ -1027,6 +1028,30 @@ the questions people have yet to answer. Two things to know:
 - Set `SPINA_TOKEN`: the server listens beyond the container.
 
 One run and no server: `docker run --rm -e ANTHROPIC_API_KEY my-program run /app name=Ana`.
+
+## What the engine protects
+
+The engine runs where keys are, and its journals hold customers' words
+(SPEC §3, *What the engine fetches, sends and keeps*).
+
+- **What it downloads is what was named.** Build tools, model-server sources
+  and models are fetched at a pinned version and checked against a SHA-256 or
+  a commit hash; a model comes from the commit the hub listed it at and is
+  kept only if it is the file the hub holds. `spina models lock` writes a
+  `models.lock` beside the program, so that a repository that changes under
+  it changes nothing that runs.
+- **A key goes where the program addressed it.** To `https://` or to this
+  machine; never in the clear to another machine, never after a redirect, and
+  never into a journal or an error: its value is replaced by `[secret:NAME]`.
+- **Journals are private, and as short-lived as the policy says.** Created
+  `0600`; `policy { keep journals 90d  redact emails, cards after 7d }` and
+  `spina prune` delete finished runs and take personal data out of them.
+- **The server is not a page's to use.** Without a `SPINA_TOKEN` it answers
+  the programs of this machine and no browser page, and it will not listen
+  beyond this machine without one (`--open yes` says it is meant).
+
+`deny.toml` holds the crates the engine may be built from (`cargo deny
+check`, run in CI).
 
 ## How far it has been pushed
 
