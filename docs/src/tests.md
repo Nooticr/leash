@@ -171,6 +171,12 @@ judge answered"). `expect event` takes the journal's names: `task.done`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`.
 
+A task whose agent has skills ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)) can be scripted to load one:
+`task answer calls load_skill(name: "refund-policy") returns "..."` plays the
+call for real from the program's skills, and `expect loaded refunds` and
+`expect read refunds "references/windows.md"` hold if the run loaded that
+skill, or read that file of it.
+
 `leash test` plays them all. A test cannot pass by accident:
 
 - it is refused at compile time if it names a task, a tool, an input, a step or

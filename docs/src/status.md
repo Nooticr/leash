@@ -52,6 +52,16 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   other than a question or a `wait` (a task handed to a remote agent) is not
   at a waiting point: it is moved when it has come to one.
 
+- **Skills are read, not run, and not measured.** An agent loads a skill
+  when it decides to: whether a given model decides well (loads the right
+  skill, and reads the file its instructions point to) has not been
+  measured here, and `expect loaded` checks a scripted run, not a model.
+  Of the front matter only `name` and `description` are used (`allowed-tools`
+  and the other keys are read past, never honored: what an agent may call
+  is the task's `tools:`), a skill folder is not reread while a program
+  runs (edit it, and the program is another version), and a skill's script
+  is run only as a tool the program declares ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents), Skills).
+
 - **The short forms** shorten what is written, not what a model can be
   held to: a task written as a call is held to its type and to having
   something in it, and `leash test` reports it as such. Played for real on

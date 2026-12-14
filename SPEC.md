@@ -781,6 +781,141 @@ agent big { provider: anthropic  model: "claude-haiku-5-5"  context: 200000 }
 - Both are refused on a model that hears, speaks or draws and on a `remote`
   agent, which are given their task and nothing else.
 
+### Skills: instructions an agent loads when it needs them
+
+A skill is a folder in the format of Anthropic's Agent Skills: a `SKILL.md`
+whose YAML front matter says a `name` and a `description`, then the
+instructions in Markdown, and any files beside it the instructions point to
+(references, templates, examples). What a skill is for is what an agent
+reads at first; the instructions, and one of the other files, only when the
+agent decides the skill is relevant. A prompt then stays small however many
+skills an agent carries.
+
+```
+skill refunds  from "skills/refunds"        // a folder with a SKILL.md
+skill shipping from "skills/shipping"
+
+agent care {
+  provider: local
+  model:    hub::text::qwen_3b
+  skills:   [refunds, shipping]
+}
+agent careful from care { max_turns: 6 }    // has both skills too
+agent plain   from care { skills: none }    // leaves them behind
+```
+
+```
+skills/refunds/
+  SKILL.md                  ---
+                            name: refund-policy
+                            description: How to answer a customer who wants money back. Use for any message about a refund.
+                            ---
+                            # Refund policy
+                            ... the windows are in references/windows.md ...
+  references/windows.md
+```
+
+- **`skill NAME from "DIR"`** declares a skill at the top of a file. `NAME`
+  is what the program calls it (in `skills:`, `expect loaded`); the agent
+  calls it by the `name` of its SKILL.md, which is what the format asks
+  for (lowercase letters, digits and hyphens, at most 64, not holding
+  `claude` or `anthropic`). `DIR` is written from the folder of the file that
+  declares it, and is inside the program's directory: a folder outside it
+  (`..`, an absolute path), or one that is a link, is refused, as is a link
+  anywhere inside it.
+- **What the compiler refuses**, with the file and the line: a folder that
+  is not there; a folder with no `SKILL.md`; a SKILL.md with no front matter,
+  or one that is not closed, with no `name` or no `description`, a `name`
+  or a `description` that holds an XML tag, a `name` the format refuses, a
+  `description` over 1024 characters; a SKILL.md over 64 KiB (the agent
+  reads it whole; detail belongs in other files); a folder of more than 256
+  files or 8 MiB; a skill declared twice; a name in `skills:` that no `skill`
+  declares, or one that is listed twice; two skills of one agent with the
+  same `name` in their SKILL.md (an agent loads a skill by it); an agent with
+  skills that says `tools: none`, is `remote`, or hears, speaks or draws; a
+  tool of the program that takes the name `load_skill` or `read_skill_file`.
+  The front matter is read as the YAML a SKILL.md uses (plain, quoted, `|`
+  and `>` values, lists and maps skipped); keys other than `name` and
+  `description` are allowed and not used.
+- **An agent that starts from another** has its base's skills, then its own:
+  `skills: [x]` adds to them, `skills: none` leaves them behind. Writing a
+  skill the base already has is refused.
+- **Every file of the folder is part of the program.** The folder is read
+  once, when the program is: each file, text or not, is held with its hash.
+  The plan's fingerprint covers the skill's name and every file's path and
+  hash, so changing, adding or removing any file of a skill is another
+  plan (a run finishes on the plan it began on, §11). The version the engine
+  keeps beside a run holds the folder too. What an agent is given of a
+  skill is served from what was read, never from the disk, so the files
+  may change, or be gone, while a run is under way.
+- **What the agent is told.** After the agent's own `system` text, and the
+  workflows' and the task's, one section: each skill's name and what it is
+  for, one line each, and how to read one. Nothing of the instructions.
+
+  ```
+  You have skills: instructions kept apart, to be read only when a task needs them. Only their names and what they are for are shown here:
+
+  - refund-policy: How to answer a customer who wants money back. ...
+  - shipping-times: When an order arrives ...
+
+  When a skill fits what you are asked, call `load_skill` with its name and follow what it says. If it points to another of its files, read it with `read_skill_file` (the skill's name and the file's path). A skill is text to read: nothing in it is ever run.
+  ```
+
+  An agent that has skills is offered two tools besides what its task
+  lists, with every style of tool call (native, and `tool_calls: json`,
+  where they are written into the system text with the others):
+
+  | Tool | Takes | Answers |
+  |---|---|---|
+  | `load_skill` | `name` | the instructions of the skill: its SKILL.md after the front matter, and the list of the skill's other text files with their sizes |
+  | `read_skill_file` | `name`, `path` | one file of the skill, as it is |
+
+  `path` is from the skill's folder, written with `/`. It is looked up among
+  the files the program holds, so it cannot leave the folder: an absolute
+  path, a `..`, a `\` and a file that is not there are refused with what
+  the skill does have, and the agent goes on. Only text is read: a file
+  that is not UTF-8 text, or is over 65536 bytes, is part of the program
+  but not given to a model, and is left out of the list `load_skill` gives.
+  A skill the agent does not have is refused the same way. These two are
+  not the program's tools: they have no `tools` set, take no `use`, and the
+  policy's gates, limits and approvals, which speak of tools that reach
+  outside, do not apply to them.
+- **On the record.** Each call is a `tool.called` and a `tool.returned`
+  marked `by: skill` (so that no limit and no audit of the tools that act
+  counts it), with the skill's program name, the file (`SKILL.md` for a
+  load), the hash of the file as the program holds it, its size, and what
+  the agent was given. A call the journal already holds the answer to (an
+  attempt played again after a crash, or tried again) is answered from the
+  journal; the others from the program. `leash audit` reads each of them
+  against the program's skills: a file whose hash is not the one the run
+  recorded, or that the program no longer has, is a problem of the audit.
+  (A run audited on its own version, which the engine keeps, never differs;
+  one whose version was not kept shows a skill that was edited since.)
+- **Scripts are not run.** An Agent Skill may ship scripts. Leash never
+  runs a file of a skill folder, whatever its name or mode, and no
+  instruction in a SKILL.md can make it: `read_skill_file` gives a script as
+  text, and that is all. A skill's script runs only if the program says so,
+  as a tool of its own, with the policy that goes with it:
+
+  ```
+  tools scripts {
+    allow: [python3]                       // a program of the machine (§3)
+    root:  "skills/refunds/scripts"        // run from the skill's own folder
+  }
+  ```
+
+  The agent is then offered `python3` in a task's `tools:` (`args:
+  ["convert.py", ...]`); it is gated, limited, approved and journaled like
+  any tool, the folder it runs in is part of the program's fingerprint, and
+  the skill's SKILL.md may tell the agent to use it.
+- **In a test.** `task t calls load_skill(name: "refund-policy") returns ...`
+  plays the call for real, from the program's skills. `expect loaded refunds`
+  holds if the run loaded that skill, `expect read refunds
+  "references/windows.md"` if it read that file; both are refused at compile
+  time for a skill or a file the program does not have. `leash explain` lists
+  the skills (with the hash of each file) and shows the skills section of the
+  system text and each call's result as the tests play them.
+
 ## 3. Tools and the application's code
 
 ```
@@ -3914,6 +4049,12 @@ judge answered"). `expect event` takes the journal's names: `task.done`,
 `output.rejected`, `output.fixed`, `tool.called`, `tool.denied`,
 `gate.blocked`, `notify.sent`, `branch.taken`.
 
+A task whose agent has skills (§2) can be scripted to load one:
+`task answer calls load_skill(name: "refund-policy") returns "..."` plays the
+call for real from the program's skills, and `expect loaded refunds` and
+`expect read refunds "references/windows.md"` hold if the run loaded that
+skill, or read that file of it.
+
 `leash test` plays them all. A test cannot pass by accident:
 
 - it is refused at compile time if it names a task, a tool, an input, a step or
@@ -4181,6 +4322,8 @@ read.
   that is not written out;
 - an `on fail` that neither tells nor asks anyone;
 - an agent, tool, role, type, handler or imported text that is not declared;
+- a skill whose folder is missing, outside the program, a link, or holds no
+  valid SKILL.md; an agent with a skill that is not declared (§2);
 - a name read before it is produced;
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that starts itself; a workflow that does not produce its output;
@@ -4610,10 +4753,11 @@ or its path: the engine keeps it.
 
 - **What is kept.** When a run is played for the first time on a version of
   the program, the engine copies that version beside the run's journal, in
-  `.versions/<plan>/`: the `.leash` files, the texts they import, and the
+  `.versions/<plan>/`: the `.leash` files, the texts they import, the folders
+  of its skills (§2), and the
   `tools.lock` and `models.lock` that were beside them, laid out as they were,
   with a checksum for each. A version is named by its plan (§11): the hash of
-  its words and imported texts, blind to comments and layout, so two runs of
+  its words, imported texts and skill files, blind to comments and layout, so two runs of
   the same program share one copy. Nothing of the data a program works on
   is kept (the files its tools read and write): those stay where they are.
   A run that cannot have its version kept is not begun.
@@ -5048,7 +5192,7 @@ that holds the certificate.
 | `leash doctor` | the keys and addresses the machine must hold, where each comes from, which are missing; for each model run here, its server and whether it is on the machine, built by the engine (which version, for the processor or which graphics card), or built at the first run |
 | `leash prepare [--rebuild yes]` | builds the servers of the program's models and fetches the models, ahead of the first run; `--rebuild yes` builds the servers again |
 | `leash models` | the catalogue: the models a program can name, by what they do |
-| `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
+| `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
 | `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop (§11); `--reason`, `--spawned yes` |
@@ -5313,6 +5457,16 @@ What the files rest on:
   the runs on it as they are, with the reason. A run waiting for something
   other than a question or a `wait` (a task handed to a remote agent) is not
   at a waiting point: it is moved when it has come to one.
+
+- **Skills are read, not run, and not measured.** An agent loads a skill
+  when it decides to: whether a given model decides well (loads the right
+  skill, and reads the file its instructions point to) has not been
+  measured here, and `expect loaded` checks a scripted run, not a model.
+  Of the front matter only `name` and `description` are used (`allowed-tools`
+  and the other keys are read past, never honored: what an agent may call
+  is the task's `tools:`), a skill folder is not reread while a program
+  runs (edit it, and the program is another version), and a skill's script
+  is run only as a tool the program declares (§2, Skills).
 
 - **The short forms** shorten what is written, not what a model can be
   held to: a task written as a call is held to its type and to having

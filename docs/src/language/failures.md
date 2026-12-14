@@ -262,6 +262,8 @@ handler's error is an event (`handler.failed`).
   that is not written out;
 - an `on fail` that neither tells nor asks anyone;
 - an agent, tool, role, type, handler or imported text that is not declared;
+- a skill whose folder is missing, outside the program, a link, or holds no
+  valid SKILL.md; an agent with a skill that is not declared ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents));
 - a name read before it is produced;
 - an autonomy looser than the parent's, an access wider than the parent's;
 - a workflow that starts itself; a workflow that does not produce its output;

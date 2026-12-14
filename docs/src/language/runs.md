@@ -331,10 +331,11 @@ or its path: the engine keeps it.
 
 - **What is kept.** When a run is played for the first time on a version of
   the program, the engine copies that version beside the run's journal, in
-  `.versions/<plan>/`: the `.leash` files, the texts they import, and the
+  `.versions/<plan>/`: the `.leash` files, the texts they import, the folders
+  of its skills ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)), and the
   `tools.lock` and `models.lock` that were beside them, laid out as they were,
   with a checksum for each. A version is named by its plan ([§11](https://github.com/nooticr/leash/blob/main/SPEC.md#11-how-a-task-runs)): the hash of
-  its words and imported texts, blind to comments and layout, so two runs of
+  its words, imported texts and skill files, blind to comments and layout, so two runs of
   the same program share one copy. Nothing of the data a program works on
   is kept (the files its tools read and write): those stay where they are.
   A run that cannot have its version kept is not begun.
