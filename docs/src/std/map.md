@@ -1,4 +1,4 @@
-# Map
+# Keys and values
 
 Many languages have a map (a dictionary, a hash): values found by a key,
 with keys added and removed as the program runs. **Leash has no `Map`

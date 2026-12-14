@@ -1,4 +1,4 @@
-# Int and Float
+# Int
 
 `Int` is Leash's one kind of number: a whole number, signed, 64 bits wide,
 from −9,223,372,036,854,775,808 to 9,223,372,036,854,775,807. It counts
