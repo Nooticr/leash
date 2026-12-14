@@ -4020,6 +4020,129 @@ main(new_signups: Int = 40) {
 
 [SPEC §8, A team](https://github.com/nooticr/leash/blob/main/SPEC.md#a-team-several-workflows-one-goal)
 
+### workspace
+
+```text
+workspace <name> {
+  goal:    "<what the organization works towards>"
+  members: ["<folder>", ...]
+  outside: [<signal>, ...]
+}
+```
+
+**Meaning.** The file `workspace.leash` at the root of a folder makes it an
+organization: each folder of `members` holds a program (a `main.leash`), run
+alone as any program is. A member is named by the last folder of its path
+(`employees/care` is `care`). `outside` lists the signals that no member says
+and the outside world does (`leash emit`, `POST /signals`); every other signal
+a member hears must be emitted by a member. The file is Leash, read like the
+rest, and it is not a program: `leash check`, `test`, `org`, `serve` and
+`emit` take it, every other command takes a member.
+
+**Example.** (`examples/org/workspace.leash`; each member has a `main.leash`)
+
+```text
+workspace shop {
+  goal:    "Customers are answered, billed and shipped to"
+  members: ["shared/types", "employees/care", "employees/finance", "employees/shipping"]
+  outside: [order_placed, complaint_received]
+}
+```
+
+[SPEC §8, An organization](https://github.com/nooticr/leash/blob/main/SPEC.md#an-organization-several-programs-one-workspace)
+
+### public (a member's interface)
+
+```leash
+public type <Name> { ... }
+public signal <name>: <type>
+```
+
+**Meaning.** In a member of a workspace, `public` on a signal or a type is
+what the other members may name: it is the member's interface. What is not
+public is the member's own. A workflow is never part of an interface: members
+do not start each other's workflows, they hear each other's signals. A public
+signal or type made of one that is not public is refused. In a program that
+is in no workspace, `public` at the top says nothing more than it did.
+
+**Example.** The shipping member of `examples/org`, which declares what it
+says:
+
+```leash
+use roles { owner, warehouse }
+
+public type Customer { name: Text, email: Text }
+public type Shipment { order: Text, customer: Customer, tracking: Text }
+
+public signal order_shipped: Shipment
+
+workflow pack(order: Text, customer: Customer) -> Text {
+  access { run: [warehouse] }
+  emit order_shipped(Shipment { order: order, customer: customer, tracking: "TRK-42" })
+  return "TRK-42"
+}
+
+test "a parcel is packed and said to be shipped" {
+  run pack(order: "A-1", customer: Customer { name: "Ana", email: "ana@example.org" }) as warehouse
+  expect done
+  expect emitted order_shipped
+}
+```
+
+[SPEC §8, An organization](https://github.com/nooticr/leash/blob/main/SPEC.md#an-organization-several-programs-one-workspace)
+
+### use member
+
+```text
+use <member> { <public signal or type>, ... }
+```
+
+**Meaning.** Brings a public signal or type of another member of the workspace
+in, as that member declares it, with the types it is made of: the two sides of
+a signal hold the same declaration, so their types agree by construction. The
+names stay plain (`order_paid`, `Payment`). Taking a name that is not public,
+one that is not there, a member that is not one, or a name this program
+declares itself is refused. Two members may use each other. A type that takes
+types does not cross yet. What is taken is part of the member's plan.
+
+**Example.** (`examples/org/employees/shipping/main.leash`)
+
+```text
+use finance { order_paid }          // Payment comes with it
+
+workflow pack(payment: Payment) -> Text {
+  on signal order_paid as warehouse
+  ...
+}
+```
+
+[SPEC §8, An organization](https://github.com/nooticr/leash/blob/main/SPEC.md#an-organization-several-programs-one-workspace)
+
+### leash org
+
+```text
+leash org <workspace> [--format text|mermaid|json]
+```
+
+**Meaning.** How the whole organization works, on one page: each member with
+its agents and models, roles, public interface and what it `use`s; each
+workflow with its schedules, the signals it begins on, waits for and says, where
+it asks a person, what it exposes; the `approve` lines of each policy and the
+rules the owner may adjust; then each signal with its type, who declares it, who
+says it and who hears it. `mermaid` draws the graph, a box for each member and
+an arrow named by the signal from the workflow that says it to the one it
+begins; `json` gives the same as data.
+
+**Example.**
+
+```sh
+leash org examples/org
+leash org examples/org --format mermaid > org.mmd
+leash serve examples/org        # all members in one process: runs in runs/<member>/
+```
+
+[SPEC §8, An organization](https://github.com/nooticr/leash/blob/main/SPEC.md#an-organization-several-programs-one-workspace)
+
 ### schedule
 
 ```leash
@@ -4271,6 +4394,7 @@ never asked for.
 | `expect begun <workflow>` | a `spawn` or a signal began that workflow |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
+| `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |
 
 **Example.**
 
@@ -4856,11 +4980,13 @@ no program, `leash run` uses the current directory.
 | Command | What it does |
 |---|---|
 | `leash new <dir> [--agent anthropic\|local]` | a program to start from; with `--agent`, one that asks a model, with a test that needs none |
-| `leash check <program>` | what the compiler refuses |
+| `leash new --workspace <dir>` | an organization to start from: two members that talk by a signal, with their tests |
+| `leash check <program-or-workspace>` | what the compiler refuses; for a workspace, each member and how they fit (signals heard and never said, declared twice, rings between members) |
+| `leash org <workspace> [--format text\|mermaid\|json]` | how the whole organization works: members, agents, roles, signals between them, schedules, questions, adjustable rules |
 | `leash analyze <program> [--json yes] [--deny warnings]` | every error at once, and what is legal but probably not meant |
 | `leash fmt <file-or-dir> [--check yes]` | one layout for every program |
 | `leash lsp` | a language server, for an editor |
-| `leash test <program> [--holes fail\|off\|ask]` | plays the `test` blocks, then says which wrong results the checks would let through |
+| `leash test <program-or-workspace> [--holes fail\|off\|ask]` | plays the `test` blocks (every member's, for a workspace), then says which wrong results the checks would let through |
 | `leash eval <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B] [--out FILE]` | plays the `eval` blocks on real models; exits 1 when a score is under its `at least` |
 | `leash run [program] [workflow] [name=value ...]` | runs a workflow (`main` by default); flags below |
 | `leash plan <program> [--workflow NAME]` | the plan, before anything runs |
@@ -4878,10 +5004,10 @@ no program, `leash run` uses the current directory.
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
 | `leash migrate <program> <RUN.jsonl> [--as ROLE] [--dry-run yes]` | carries a waiting run to the program as it is now |
 | `leash versions [prune] <program> [--runs DIR]` | the versions runs are on; prune those no run needs |
-| `leash serve <program> [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]` | the HTTP server: runs, schedules, signals, exposed workflows |
+| `leash serve <program-or-workspace> [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]` | the HTTP server: runs, schedules, signals, exposed workflows; a workspace serves every member in one process, each at `/members/<name>/` with its own folder `<runs>/<name>/` |
 | `leash schedule <program>` | when each scheduled workflow begins next |
 | `leash team <program> [--runs DIR]` | the team's goal, figures, targets and runs |
-| `leash emit <program> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened |
+| `leash emit <program-or-workspace> <signal> --as ROLE [--value JSON] [--id ID]` | says from outside that something happened (to every member that hears it, for a workspace) |
 | `leash tick <program> [--runs DIR]` | begins the runs of gathered signals |
 | `leash notes <program> [workflow] [set NAME JSON \| clear [NAME]]` | what workflows keep between runs |
 | `leash carried <program> [queue [state]]` | work carried to later runs; `add`, `release`, `ready`, `drop`, `close` |
