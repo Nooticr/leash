@@ -80,10 +80,10 @@
 
 - [Standard library](std/index.md)
   - [Text](std/text.md)
-  - [Int and Float](std/numbers.md)
+  - [Int](std/numbers.md)
   - [Bool](std/bool.md)
   - [List](std/list.md)
-  - [Map](std/map.md)
+  - [Keys and values](std/map.md)
   - [Optional values](std/optional.md)
   - [Time and durations](std/time.md)
   - [Approval and other built-in types](std/builtin-types.md)
