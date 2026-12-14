@@ -77,7 +77,17 @@ fn members(program: &Program) -> Result<Vec<String>, String> {
         .root
         .canonicalize()
         .map_err(|e| format!("{}: {e}", program.root.display()))?;
-    files_of(&root, &program.files)
+    let mut all = files_of(&root, &program.files)?;
+    // The skills' folders: every file of each is part of the program.
+    for skill in &program.file.skills {
+        for f in &skill.files {
+            let rel = format!("{}/{}", skill.path, f.path);
+            if !all.contains(&rel) {
+                all.push(rel);
+            }
+        }
+    }
+    Ok(all)
 }
 
 /// The same for any program: the files it read (as they were shown) and
@@ -112,15 +122,6 @@ pub(crate) fn files_of(root: &Path, files: &[String]) -> Result<Vec<String>, Str
                         all.push(rel);
                     }
                 }
-            }
-        }
-    }
-    // The skills' folders: every file of each is part of the program.
-    for skill in &program.file.skills {
-        for f in &skill.files {
-            let rel = format!("{}/{}", skill.path, f.path);
-            if !all.contains(&rel) {
-                all.push(rel);
             }
         }
     }
