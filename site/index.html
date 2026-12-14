@@ -2114,168 +2114,188 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 </tr>
 <tr class="odd">
 <td><code>judge</code></td>
-<td>inside <code>ensure</code>: a model judges (<code>judge by &lt;agent&gt;</code>, <code>judge by [a, b] quorum N</code>)</td>
-<td><a href="#ref-ensure">ensure</a></td>
+<td>inside <code>ensure</code>: a model judges (<code>judge by &lt;agent&gt;</code>, <code>judge by [a, b] quorum N</code> or <code>cascade</code>, <code>sample</code>, <code>with</code>, <code>judge … rubric NAME</code>)</td>
+<td><a href="#ref-ensure">ensure</a>, <a href="#ref-rubric">rubric</a></td>
 </tr>
 <tr class="even">
+<td><code>best of</code></td>
+<td>a task setting: N candidates, another agent picks the best</td>
+<td><a href="#ref-best-of">best of</a></td>
+</tr>
+<tr class="odd">
 <td><code>let</code></td>
 <td>give a value a name; at the top, name a model</td>
 <td><a href="#ref-let">let</a>, <a href="#ref-models-by-name">Models by name</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>knowledge</code></td>
 <td>text the program holds, found before a task's model is asked</td>
 <td><a href="#ref-knowledge">knowledge</a></td>
 </tr>
+<tr class="odd">
+<td><code>learns</code></td>
+<td>a task setting: shown what was refused before, from a <code>lessons</code> store</td>
+<td><a href="#ref-task-settings">Task settings</a>, <a href="#ref-lessons">lessons</a></td>
+</tr>
 <tr class="even">
+<td><code>lessons</code></td>
+<td>what was refused, kept for the task that learns from it</td>
+<td><a href="#ref-lessons">lessons</a></td>
+</tr>
+<tr class="odd">
 <td><code>knows</code></td>
 <td>a task setting: the knowledge it is given</td>
 <td><a href="#ref-task-settings">Task settings</a>, <a href="#ref-knowledge">knowledge</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>limit</code></td>
 <td>in a policy: a ceiling on calls, turns, money, rounds</td>
 <td><a href="#ref-policy">policy</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>match</code></td>
 <td>choose by pattern, as a step or a value</td>
 <td><a href="#ref-match">match</a>, <a href="#ref-if-and-match-as-values">if and match as values</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>memory</code></td>
 <td>what the program remembers of each subject</td>
 <td><a href="#ref-memory">memory</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>metric</code></td>
 <td>a figure the team reads and moves</td>
 <td><a href="#ref-team">team</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>moderation</code></td>
 <td>where the engine's <code>moderate</code> tool asks</td>
 <td><a href="#ref-moderation-and-injection_scan">moderation and injection_scan</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>note</code></td>
 <td>write a value kept for the next run</td>
 <td><a href="#ref-note">note</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>notes</code></td>
 <td>declare the values a workflow keeps between runs</td>
 <td><a href="#ref-notes">notes</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>notify</code></td>
 <td>tell a role (an action of a hook or <code>on fail</code>)</td>
 <td><a href="#ref-hook-actions">Hook actions</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on fail</code></td>
 <td>what happens when a task fails</td>
 <td><a href="#ref-on-fail">on fail</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on error</code>, <code>on finalize</code>, <code>on cancel</code></td>
 <td>hooks at the end of a workflow</td>
 <td><a href="#ref-on-error-on-finalize-on-cancel">on error, on finalize, on cancel</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on event</code></td>
 <td>a hook on the run's events</td>
 <td><a href="#ref-on-event">on event</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>on ready</code></td>
 <td>begin a run when a queue has work ready</td>
 <td><a href="#ref-on-ready">on ready</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>on signal</code></td>
 <td>begin a run when a signal is emitted</td>
 <td><a href="#ref-on-signal">on signal</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>mask</code></td>
 <td>in a policy: the model reads placeholders for emails, phones and the like; the engine puts the values back</td>
 <td><a href="#ref-data-in-flight">Data in flight</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>never</code></td>
 <td>in a rule of the policy: the call is refused</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>may change</code></td>
 <td>in a rule of the policy: who may move it, and how far</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>parallel</code></td>
 <td>steps side by side; <code>for … parallel N</code></td>
 <td><a href="#ref-parallel">parallel</a>, <a href="#ref-for">for</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>persona</code></td>
 <td>role, voice and language of an agent, told to its model; the language is checked</td>
 <td><a href="#ref-house-rules">House rules</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>per</code></td>
 <td>a window or a key of a limit: <code>per hour</code>, <code>per customer(to)</code></td>
 <td><a href="#ref-limits-over-time-and-by-key">Limits over time and by key</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>pii</code></td>
 <td>after a type: it holds personal data (<code>pii(email)</code>); the compiler follows it</td>
 <td><a href="#ref-pii-secret-and-spotlight">pii, secret and spotlight</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>policy</code></td>
 <td>what holds for every run; <code>policy for &lt;agent&gt;</code> for one agent</td>
 <td><a href="#ref-policy">policy</a>, <a href="#ref-policy-for-one-agent">Policy for one agent</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>quarantined</code></td>
 <td>an agent that reads untrusted text and can only answer in the program's words</td>
 <td><a href="#ref-quarantined">quarantined</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>quorum</code></td>
 <td>in an <code>approve</code>: this many different people must say yes</td>
 <td><a href="#ref-separation-of-duties">Separation of duties</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>post</code></td>
 <td>set or add to a team metric</td>
 <td><a href="#ref-post">post</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>propose rule</code></td>
 <td>a step: the run proposes a change to a rule; a person decides</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>previous</code></td>
 <td>what a name was in the round or item before</td>
 <td><a href="#ref-previous-and-round">previous and round</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>private</code>, <code>public</code></td>
 <td>who may reach a declaration of a module</td>
 <td><a href="#ref-modules-public-and-private">Modules, public and private</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>queue</code></td>
 <td>work carried between runs</td>
 <td><a href="#ref-queue">queue</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>remembers</code></td>
 <td>a task setting: what it proposes to write to a memory</td>
 <td><a href="#ref-memory">memory</a></td>
+</tr>
+<tr class="odd">
+<td><code>teaches</code></td>
+<td>in an <code>ask</code>: what the person says is kept as an example for a task</td>
+<td><a href="#ref-lessons">lessons</a></td>
 </tr>
 <tr class="even">
 <td><code>repeat</code></td>
@@ -2298,131 +2318,136 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-return-and-yield">return and yield</a></td>
 </tr>
 <tr class="even">
+<td><code>rubric</code></td>
+<td>named criteria, each judged on its own: <code>ensure judge by expert rubric brand_voice</code></td>
+<td><a href="#ref-rubric">rubric</a></td>
+</tr>
+<tr class="odd">
 <td><code>rule</code></td>
 <td>a named condition; in a policy, how far an agent acts alone on a tool</td>
 <td><a href="#ref-rule">rule</a>, <a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>rules</code></td>
 <td>a named set of house rules; <code>rules: [a, b]</code> on an agent attaches them</td>
 <td><a href="#ref-house-rules">House rules</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>run</code></td>
 <td>play another workflow and wait for it; a test's run</td>
 <td><a href="#ref-run">run</a>, <a href="#ref-test">test</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>secret</code></td>
 <td>after a type: it holds a secret; the compiler follows it</td>
 <td><a href="#ref-pii-secret-and-spotlight">pii, secret and spotlight</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>say</code></td>
 <td>a line for whoever follows the run</td>
 <td><a href="#ref-say">say</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>schedule</code></td>
 <td>begin a workflow on a clock</td>
 <td><a href="#ref-schedule">schedule</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>session</code></td>
 <td>the last turns of each conversation</td>
 <td><a href="#ref-session">session</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>signal</code></td>
 <td>something that can happen, with a type</td>
 <td><a href="#ref-signal">signal</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>skill</code></td>
 <td>declare a skill: a folder with a SKILL.md, in the format of Agent Skills</td>
 <td><a href="#ref-skill">skill</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>skills</code></td>
 <td>an agent's setting: the skills it may load</td>
 <td><a href="#ref-skill">skill</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>spotlight</code></td>
 <td>after <code>untrusted</code> (or on an agent): mark the text from outside in what a model reads</td>
 <td><a href="#ref-pii-secret-and-spotlight">pii, secret and spotlight</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>spawn</code></td>
 <td>begin a separate run and go on</td>
 <td><a href="#ref-spawn">spawn</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>start</code></td>
 <td>begin a workflow beside what follows</td>
 <td><a href="#ref-start-and-await">start and await</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>task</code></td>
 <td>work done by an agent</td>
 <td><a href="#ref-task">task</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>team</code></td>
 <td>goal, metrics and targets shared by the workflows</td>
 <td><a href="#ref-team">team</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>test</code></td>
 <td>play a run with scripted agents and people</td>
 <td><a href="#ref-test">test</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>tool</code></td>
 <td>a tool contract inside <code>tools</code> or <code>api</code></td>
 <td><a href="#ref-tool-contracts">Tool contracts</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>tools</code></td>
 <td>a tool server, or programs of the machine; a task's allowlist</td>
 <td><a href="#ref-tools">tools</a>, <a href="#ref-programs-of-the-machine">Programs of the machine</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>trait</code></td>
 <td>what several types can do</td>
 <td><a href="#ref-trait">trait</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>type</code></td>
 <td>a record, or one of a few words</td>
 <td><a href="#ref-type">type</a>, <a href="#ref-choice-types">Choice types</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>untrusted</code></td>
 <td>text written by someone outside the program</td>
 <td><a href="#ref-untrusted-acts-and-reads">untrusted, acts and reads</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>use</code></td>
 <td>declare roles, context values, the engine's tools</td>
 <td><a href="#ref-use-roles-and-use-context">use roles and use context</a>, <a href="#ref-use-tools">use tools</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>wait</code></td>
 <td>do nothing for a while; wait for a signal</td>
 <td><a href="#ref-wait">wait</a>, <a href="#ref-wait-for-signal">wait for signal</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>watch</code></td>
 <td>look at a tool on a clock and emit what is new</td>
 <td><a href="#ref-watch">watch</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>workflow</code></td>
 <td>a container of steps with a typed result</td>
 <td><a href="#ref-workflow">workflow</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>yield</code></td>
 <td>the value a block hands out</td>
 <td><a href="#ref-return-and-yield">return and yield</a></td>
@@ -2474,7 +2499,7 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <h4 id="ref-names-and-reserved-words"><a class="anchor" href="#ref-names-and-reserved-words">Names and reserved words</a></h4>
 <p><strong>Meaning.</strong> A name is letters, digits and <code>_</code>, and starts with a letter or <code>_</code>. Any alphabet works (<code>rédacteur</code>). Types, enum shapes and traits start with a capital by convention, and an <code>fn</code> must start with a small letter.</p>
 <p>These words are the language's and are never names:</p>
-<p><code>workflow</code> <code>task</code> <code>agent</code> <code>type</code> <code>enum</code> <code>fn</code> <code>rule</code> <code>tools</code> <code>api</code> <code>handlers</code> <code>signal</code> <code>policy</code> <code>team</code> <code>test</code> <code>use</code> <code>import</code> <code>public</code> <code>private</code> <code>let</code> <code>run</code> <code>call</code> <code>ask</code> <code>say</code> <code>wait</code> <code>fail</code> <code>ensure</code> <code>return</code> <code>yield</code> <code>if</code> <code>else</code> <code>match</code> <code>for</code> <code>in</code> <code>parallel</code> <code>repeat</code> <code>until</code> <code>start</code> <code>await</code> <code>spawn</code> <code>emit</code> <code>post</code> <code>expose</code> <code>access</code> <code>on</code> <code>notify</code> <code>retry</code> <code>abort</code> <code>escalate</code> <code>goal</code> <code>by</code> <code>check</code> <code>judge</code> <code>quorum</code> <code>none</code> <code>true</code> <code>false</code> <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code> <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
+<p><code>workflow</code> <code>task</code> <code>agent</code> <code>type</code> <code>enum</code> <code>fn</code> <code>rule</code> <code>tools</code> <code>api</code> <code>handlers</code> <code>signal</code> <code>policy</code> <code>team</code> <code>test</code> <code>use</code> <code>import</code> <code>public</code> <code>private</code> <code>let</code> <code>run</code> <code>call</code> <code>ask</code> <code>say</code> <code>wait</code> <code>fail</code> <code>ensure</code> <code>return</code> <code>yield</code> <code>if</code> <code>else</code> <code>match</code> <code>for</code> <code>in</code> <code>parallel</code> <code>repeat</code> <code>until</code> <code>start</code> <code>await</code> <code>spawn</code> <code>emit</code> <code>post</code> <code>expose</code> <code>access</code> <code>on</code> <code>notify</code> <code>retry</code> <code>abort</code> <code>escalate</code> <code>goal</code> <code>by</code> <code>check</code> <code>judge</code> <code>quorum</code> <code>rubric</code> <code>none</code> <code>true</code> <code>false</code> <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code> <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
 <p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>, <code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>memory</code>, <code>remembers</code>, <code>knowledge</code>, <code>knows</code>, <code>session</code>, <code>limit</code>, <code>then</code>, <code>returns</code>, <code>label</code>, <code>system</code>, <code>skill</code>, <code>skills</code>, <code>loaded</code> …) and are plain names anywhere else.</p>
 <p>Some names are given by the engine: <code>today</code> and <code>started</code> (the day and the moment the run began), <code>round</code> inside a <code>repeat</code>, <code>case</code> and <code>result</code> in an eval, <code>worked_out</code> in a task's checks, and <code>failure</code>, <code>source</code>, <code>failed_tool</code>, <code>failure_status</code>, <code>failure_reason</code> in an <code>on fail</code> message.</p>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program">SPEC §1</a></p>
@@ -4619,36 +4644,44 @@ budget { credits: &lt;number&gt;  time: &lt;duration&gt; }
 <td>passages of a <a href="#ref-knowledge">knowledge</a> source, found by the engine before the model is asked</td>
 </tr>
 <tr class="odd">
+<td><code>learns: copy_lessons last 3</code></td>
+<td>the agent is shown what was refused before (and why), from a <a href="#ref-lessons">lessons</a> store; what this task refuses is kept for the next run</td>
+</tr>
+<tr class="even">
 <td><code>requires: [t]</code></td>
 <td>tools the agent must have called, and been answered by, before it hands in</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>answer: [calc]</code></td>
 <td>tools whose answer may be the result, if it passes every check</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>fix: &lt;expression&gt;</code></td>
 <td>applied by the engine to the result before it is checked (<code>fix: line.trim</code>); several in turn</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>example: &lt;value&gt;</code></td>
 <td>one result of the right form, shown as form, not as the answer</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>empty: ok</code></td>
 <td>an empty text is a result</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>unchecked: ok</code></td>
 <td>the result is free: taken as handed in, and not reported as unchecked</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>autonomy: &lt;auto | notify | ask&gt;</code></td>
 <td>for this task only</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>explore: N</code> and <code>pick: "…"</code></td>
 <td>see <a href="#ref-explore-and-pick">explore and pick</a></td>
+</tr>
+<tr class="even">
+<td><code>best of N by &lt;agent&gt; "…"</code></td>
+<td>see <a href="#ref-best-of">best of</a></td>
 </tr>
 <tr class="odd">
 <td><code>ensure …</code></td>
@@ -4748,18 +4781,46 @@ budget { credits: &lt;number&gt;  time: &lt;duration&gt; }
   <span class="t-k">return</span> text
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#open-tasks-several-candidates-one-kept">SPEC §4, Open tasks</a></p>
+<h4 id="ref-best-of"><a class="anchor" href="#ref-best-of">best of</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">task</span> &lt;name&gt; -&gt; &lt;result&gt;: &lt;<span class="t-k">type</span>&gt; {
+  <span class="t-k">goal</span>: <span class="t-s">"..."</span>
+  best of &lt;<span class="t-n">2</span> <span class="t-k">to</span> <span class="t-n">8</span>&gt; <span class="t-k">by</span> &lt;<span class="t-k">agent</span>&gt; <span class="t-s">"&lt;what makes one better&gt;"</span>
+  <span class="t-k">ensure</span> &lt;a <span class="t-k">check</span> the engine computes&gt;
+}</code></pre></div>
+<p><strong>Meaning.</strong> The task's agent makes N candidates inside one attempt, one after the other; each is held to the task's type, <code>fix</code> and every <code>ensure</code> that is not a <code>judge</code>, and a candidate that fails is dropped. Another agent reads those left and picks the best, saying why; the one picked is held to the task's <code>judge</code>s. Nothing left: the attempt fails and <code>on fail</code> (<code>retry</code>, <code>escalate to</code>) plays as for any refusal. One left: no picker is asked. The pick and its reason are journaled (<code>candidate.picked</code>), the pick is the picker's own paid turn, and a run played again reads it back and calls no model. A picker is a judge, so the task needs a computed <code>ensure</code>; it cannot <code>require</code> a tool, take an <code>answer</code> from one, or also <code>explore</code>.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> junior { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">1</span>  <span class="t-k">escalate</span> <span class="t-k">to</span> expert  <span class="t-k">notify</span> owner <span class="t-s">"no line passed"</span>  <span class="t-k">abort</span> } }
+<span class="t-k">agent</span> expert { <span class="t-k">provider</span>: anthropic  model: <span class="t-s">"claude-opus-5-5"</span> }
+
+<span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a ceramic mug"</span>) {
+  <span class="t-k">agent</span>: junior
+  <span class="t-k">task</span> hook -&gt; h: <span class="t-t">Text</span> {
+    <span class="t-k">goal</span>: <span class="t-s">"The first line of a TikTok about {product}"</span>
+    best of <span class="t-n">3</span> <span class="t-k">by</span> expert <span class="t-s">"the strongest first line for a TikTok about {product}"</span>
+    <span class="t-k">ensure</span> h.words &lt;= <span class="t-n">12</span>   <span class="t-k">else</span> <span class="t-s">"at most twelve words"</span>
+  }
+  <span class="t-k">return</span> h
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#best-of-n-candidates-picked-by-another-agent">SPEC §4, Best of N</a></p>
 <h4 id="ref-ensure"><a class="anchor" href="#ref-ensure">ensure</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">ensure</span> &lt;condition&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;plain words&gt;"</span>]
 <span class="t-k">ensure</span> <span class="t-k">check</span> &lt;<span class="t-k">tool</span>&gt;(&lt;input&gt;: &lt;value&gt;, ...)&lt;.method or comparison&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
 <span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-s">"&lt;a criterion, said plainly&gt;"</span> [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
 <span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> &lt;<span class="t-k">agent</span>&gt; <span class="t-s">"&lt;a criterion&gt;"</span> [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
-<span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> [&lt;<span class="t-k">agent</span>&gt;, &lt;<span class="t-k">agent</span>&gt;, ...] [quorum <span class="t-t">N</span>] <span class="t-s">"&lt;a criterion&gt;"</span> [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]</code></pre></div>
+<span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> [&lt;<span class="t-k">agent</span>&gt;, &lt;<span class="t-k">agent</span>&gt;, ...] [quorum <span class="t-t">N</span> | cascade] <span class="t-s">"&lt;a criterion&gt;"</span>
+       [<span class="t-k">with</span> [&lt;value&gt;, ...]] [sample &lt;<span class="t-t">N</span>&gt;% | sample <span class="t-k">every</span> &lt;<span class="t-t">N</span>&gt; [after <span class="t-t">N</span>] [back <span class="t-t">N</span>]] [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+<span class="t-k">ensure</span> <span class="t-k">judge</span> [<span class="t-k">by</span> &lt;<span class="t-k">agent</span>&gt; | <span class="t-k">by</span> [&lt;<span class="t-k">agent</span>&gt;, ...] [quorum <span class="t-t">N</span>]] rubric &lt;name&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]</code></pre></div>
 <p><strong>Meaning.</strong> What "ready" means. Inside a task it is checked on each result; in a workflow, as a step, on what its tasks made: a failed workflow <code>ensure</code> fails the workflow.</p>
 <ul>
 <li>A plain condition is a pure computation, true or false.</li>
 <li><code>check</code> calls a tool, through the gates, on record, and reads its answer. It is allowed only in an <code>ensure</code> (and in a rule named by <code>defer … until</code>).</li>
 <li><code>judge</code> asks a model. It is the weakest check: only inside a task, and a task cannot rest on judges alone. Without <code>by</code> the agent that did the task judges; with <code>by</code> another agent of the program (or a value that holds one) does, under its own policy, limits and price. The judge says why it says no, and the agent that wrote the result is told that reason, with the <code>else</code> words.</li>
 <li><code>by [a, b, c] quorum 2</code> asks several judges, one after the other, each unaware of the others; the check holds when <code>quorum</code> of them say yes (all of them when <code>quorum</code> is left out) and the asking stops once that is decided. The reasons of those who said no go back to the writer, and a <code>judge.voted</code> event records the vote.</li>
+<li><code>rubric NAME</code> puts each criterion of a <a href="#ref-rubric">rubric</a> to the judges as a question of its own (the quorum is read for each); the refusal names the criteria that failed.</li>
+<li><code>by [a, b] cascade</code> asks the cheap judge first and the next only when it said no or was not sure (<code>sure: false</code>, an optional word of the <code>verdict</code>); the judge asked last decides. Not with <code>quorum</code>.</li>
+<li><code>sample 10%</code> (or <code>sample every 10</code>): once ten judged runs in a row have passed (<code>after N</code>), only that share of runs is judged; a no puts the next twenty (<code>back N</code>) runs back under the judge. The record is kept on the team's board, the decision of each run on the journal (<code>judge.sampled</code>), and a run played again does not decide again.</li>
+<li><code>with [frame1, frame2]</code> shows the judge pictures (an <code>Image</code>, or a <code>Url</code> of a picture) and, in words, any other text (a transcript). For an agent of the <code>anthropic</code> or <code>openai</code> provider whose policy masks and denies nothing to its model; any other is refused.</li>
 <li><code>else "…"</code> says the check in plain words. The agent is told it, and it is the reason when the check fails. Small models follow these words best.</li>
 </ul>
 <p>Comparing a field that does not exist is an error, not "not equal".</p>
@@ -4871,9 +4932,10 @@ budget { credits: &lt;number&gt;  time: &lt;duration&gt; }
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">ask</span> &lt;role&gt; -&gt; &lt;name&gt;: &lt;<span class="t-k">type</span>&gt; {
   label: <span class="t-s">"&lt;the question, fixed text&gt;"</span>
   [show: &lt;value&gt;]
+  [teaches: &lt;<span class="t-k">task</span>&gt;]
   [<span class="t-k">timeout</span> &lt;duration&gt; <span class="t-k">then</span> &lt;<span class="t-k">notify</span> ... | <span class="t-k">abort</span>&gt;]
 }</code></pre></div>
-<p><strong>Meaning.</strong> A question to a person of that role. The run waits (and is parked; nothing is held in memory) until someone answers. With <code>Approval</code>, the answer is a yes or no; a no ends the step failed. With another type, the person provides a value of that type. <code>label</code> is fixed text; values go in <code>show</code>. After <code>timeout</code>, what follows <code>then</code> happens once and the question stays open, or the run stops with <code>abort</code>. <code>leash answer</code> and the server's <code>POST /runs/{id}/answers</code> answer it.</p>
+<p><strong>Meaning.</strong> A question to a person of that role. The run waits (and is parked; nothing is held in memory) until someone answers. With <code>Approval</code>, the answer is a yes or no; a no ends the step failed. With another type, the person provides a value of that type. <code>label</code> is fixed text; values go in <code>show</code>. After <code>timeout</code>, what follows <code>then</code> happens once and the question stays open, or the run stops with <code>abort</code>. <code>leash answer</code> and the server's <code>POST /runs/{id}/answers</code> answer it. <code>teaches: describe</code> keeps what the person says of <code>show</code> (a no, or a text of their own in its place) as an example for the task <code>describe</code>, which must <code>learn</code> from a <a href="#ref-lessons">lessons</a> store.</p>
 <p><strong>Example.</strong></p>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner, admin }
 
@@ -5470,7 +5532,7 @@ after &lt;<span class="t-k">task</span> | <span class="t-k">workflow</span>&gt; 
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks">SPEC §7</a></p>
 <h4 id="ref-on-event"><a class="anchor" href="#ref-on-event">on event</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">on</span> event &lt;event name&gt; { &lt;actions&gt; }</code></pre></div>
-<p><strong>Meaning.</strong> Listens to what happens inside the workflow, by the journal's event names: <code>task.done</code>, <code>task.attempt_failed</code>, <code>task.failed</code>, <code>ensure.failed</code>, <code>ensure.passed</code>, <code>judge.voted</code>, <code>output.rejected</code>, <code>output.fixed</code>, <code>tool.called</code>, <code>tool.denied</code>, <code>gate.blocked</code>, <code>notify.sent</code>, <code>branch.taken</code> and others. It does not see the run begin or end (use <code>before workflow</code>, <code>on finalize</code>, <code>on error</code>, <code>on cancel</code>). An event that does not exist is refused.</p>
+<p><strong>Meaning.</strong> Listens to what happens inside the workflow, by the journal's event names: <code>task.done</code>, <code>task.attempt_failed</code>, <code>task.failed</code>, <code>ensure.failed</code>, <code>ensure.passed</code>, <code>judge.voted</code>, <code>judge.sampled</code>, <code>candidate.dropped</code>, <code>candidate.picked</code>, <code>output.rejected</code>, <code>output.fixed</code>, <code>tool.called</code>, <code>tool.denied</code>, <code>gate.blocked</code>, <code>notify.sent</code>, <code>branch.taken</code> and others. It does not see the run begin or end (use <code>before workflow</code>, <code>on finalize</code>, <code>on error</code>, <code>on cancel</code>). An event that does not exist is refused.</p>
 <p><strong>Example.</strong></p>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
 
@@ -6438,6 +6500,70 @@ session chat <span class="t-k">by</span> ticket {
   <span class="t-k">expect</span> chat.first.len == <span class="t-n">2</span>
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-said-in-a-conversation-session">SPEC §8, What is said in a conversation</a></p>
+<h4 id="ref-rubric"><a class="anchor" href="#ref-rubric">rubric</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>rubric &lt;name&gt; {
+  <span class="t-s">"&lt;a criterion&gt;"</span>
+  must <span class="t-s">"&lt;a criterion&gt;"</span>
+  should <span class="t-s">"&lt;a criterion&gt;"</span>
+}</code></pre></div>
+<p><strong>Meaning.</strong> At the top of a file: criteria with a name, declared once, judged one by one by <code>ensure judge [by &lt;judges&gt;] rubric &lt;name&gt;</code>. Each criterion is a question put to the judge, so each is journaled and priced as any judge turn; with a list of judges and a <code>quorum</code>, the quorum is read for each criterion. A <code>must</code> (the default) that does not hold refuses the result; a <code>should</code> is judged, reported and told to the writer, and refuses nothing alone. A rubric has at least one <code>must</code>. The refusal names the criteria that failed, and the writer is shown the criteria before it writes. <code>public rubric</code> shares one with the other members of a workspace (<code>use member { name }</code>).</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+<span class="t-k">agent</span> expert { <span class="t-k">provider</span>: anthropic  model: <span class="t-s">"claude-opus-5-5"</span> }
+
+rubric brand_voice {
+  <span class="t-s">"speaks as 'we', never as 'I'"</span>
+  must <span class="t-s">"promises nothing the product cannot do"</span>
+  should <span class="t-s">"uses at most one emoji"</span>
+}
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(product: <span class="t-t">Text</span> = <span class="t-s">"a mug"</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"stopped"</span>  <span class="t-k">abort</span> }
+  copy: <span class="t-t">Text</span> = <span class="t-k">task</span> describe {
+    <span class="t-k">goal</span>: <span class="t-s">"Two sentences about {product}."</span>
+    <span class="t-k">ensure</span> copy.words &lt;= <span class="t-n">40</span>
+    <span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> expert rubric brand_voice
+  }
+  <span class="t-k">return</span> copy
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means">SPEC §5, A rubric</a></p>
+<h4 id="ref-lessons"><a class="anchor" href="#ref-lessons">lessons</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>lessons &lt;name&gt; {
+  window &lt;<span class="t-t">N</span>&gt;
+  <span class="t-k">keep</span> &lt;duration&gt;
+  <span class="t-k">redact</span> &lt;kinds&gt; after &lt;duration&gt;
+  erase <span class="t-k">on</span> request
+}</code></pre></div>
+<p><strong>Meaning.</strong> At the top of a file: what a task's checks, its judges and its owner refused, kept for the task so that it can be shown on the next run. A task says <code>learns: &lt;name&gt; [last N]</code>; a question says <code>teaches: &lt;task&gt;</code>. Each turn is <code>{ refused, reason, source, better }</code>, kept under the task's name, at most <code>window</code> (5 by default). It is read once as the task begins, on the journal (<code>memory.read</code>), written as results are refused (<code>memory.written</code> with <code>lesson: true</code>), masked by the agent's data policy like everything it reads, and untrusted. Nothing else changes: the checks, the criteria and the rules stay the owner's, and <code>leash learn</code> only proposes.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+<span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_1_5b }
+
+lessons copy_lessons { window <span class="t-n">5</span>  <span class="t-k">keep</span> <span class="t-n">90d</span>  erase <span class="t-k">on</span> request }
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>() -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">on</span> <span class="t-k">fail</span> { <span class="t-k">retry</span> <span class="t-n">2</span>  <span class="t-k">notify</span> owner <span class="t-s">"stopped"</span>  <span class="t-k">abort</span> }
+  copy: <span class="t-t">Text</span> = <span class="t-k">task</span> describe {
+    <span class="t-k">goal</span>:   <span class="t-s">"Two sentences about a mug."</span>
+    learns: copy_lessons last <span class="t-n">3</span>
+    <span class="t-k">ensure</span> copy.words &lt;= <span class="t-n">8</span>  <span class="t-k">else</span> <span class="t-s">"at most eight words"</span>
+  }
+  <span class="t-k">ask</span> owner -&gt; ok: <span class="t-t">Approval</span> { label: <span class="t-s">"Publish?"</span>  show: copy  teaches: describe }
+  <span class="t-k">return</span> copy
+}
+
+<span class="t-k">test</span> <span class="t-s">"a refusal is kept"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>() <span class="t-k">as</span> owner
+  <span class="t-k">task</span> describe <span class="t-k">returns</span> <span class="t-s">"Our mug is the best mug in the world, buy it now"</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"A mug, made by hand."</span>
+  <span class="t-k">answer</span> ok <span class="t-k">with</span> <span class="t-k">approve</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> copy_lessons.first.len == <span class="t-n">1</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-business-learns-from-what-is-refused-lessons">SPEC §8, What a business learns</a></p>
 <h4 id="ref-on-ready"><a class="anchor" href="#ref-on-ready">on ready</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">on</span> <span class="t-k">ready</span> &lt;<span class="t-k">queue</span>&gt; <span class="t-k">as</span> &lt;role&gt;</code></pre></div>
 <p><strong>Meaning.</strong> In a workflow whose inputs all have defaults: a run of it begins, as the role, when the queue has an item ready (added, deferred to a moment that came, or made ready from outside). <code>leash serve</code> looks every ten seconds and begins one unless a run it began that way is still going.</p>
@@ -6541,44 +6667,60 @@ session chat <span class="t-k">by</span> ticket {
 <td>what that judge says, when <code>ensure judge by</code> names several</td>
 </tr>
 <tr class="even">
+<td><code>judge t by critic returns true unsure</code></td>
+<td>a cascade's judge says yes and is not sure</td>
+</tr>
+<tr class="odd">
+<td><code>judge t by expert picks 2 ["why"]</code></td>
+<td>the candidate a <code>best of</code> picker names, among those that passed (from 1)</td>
+</tr>
+<tr class="even">
+<td><code>trusted t [since N]</code></td>
+<td>before the run: the sampled checks of task <code>t</code> have their record, and <code>N</code> runs have gone by without a judge</td>
+</tr>
+<tr class="odd">
 <td><code>answer q with approve | reject | retry | abort</code></td>
 <td>what a person answers to <code>q</code>; lines go in order to the open questions named <code>q</code>, in the order of the plan (item 1 of a <code>parallel</code> loop first)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>answer q with provide &lt;value&gt;</code></td>
 <td>a person provides the value</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>later &lt;duration&gt;</code></td>
 <td>time goes by: a timeout or a wait comes</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>signal s(&lt;value&gt;)</code></td>
 <td>a signal arrives while the run waits</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>cancel as role ["&lt;reason&gt;"]</code></td>
 <td>the run is told to stop where it waits</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect done | failed | waiting | cancelled | refused</code></td>
 <td>how the run ended</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expect &lt;condition&gt;</code></td>
 <td>over <code>result</code>, the metrics, notes and queues</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect event &lt;name&gt; [in &lt;step&gt;]</code></td>
 <td>the journal holds this event</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expect called &lt;handler&gt;</code></td>
 <td>a handler was called</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect begun &lt;workflow&gt;</code></td>
 <td>a <code>spawn</code> or a signal began that workflow</td>
+</tr>
+<tr class="odd">
+<td><code>expect told &lt;task&gt; "text"</code></td>
+<td>the agent of that task was sent this text in its first message (what it is shown of <code>lessons</code>, a rubric's criteria)</td>
 </tr>
 <tr class="even">
 <td><code>expect loaded &lt;skill&gt;</code></td>
@@ -7426,9 +7568,12 @@ What to notice:
 | `import` | bring in a file | [import](#import) |
 | `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
-| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N`) | [ensure](#ensure) |
+| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N` or `cascade`, `sample`, `with`, `judge … rubric NAME`) | [ensure](#ensure), [rubric](#rubric) |
+| `best of` | a task setting: N candidates, another agent picks the best | [best of](#best-of) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
+| `learns` | a task setting: shown what was refused before, from a `lessons` store | [Task settings](#task-settings), [lessons](#lessons) |
+| `lessons` | what was refused, kept for the task that learns from it | [lessons](#lessons) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
@@ -7459,10 +7604,12 @@ What to notice:
 | `private`, `public` | who may reach a declaration of a module | [Modules, public and private](#modules-public-and-private) |
 | `queue` | work carried between runs | [queue](#queue) |
 | `remembers` | a task setting: what it proposes to write to a memory | [memory](#memory) |
+| `teaches` | in an `ask`: what the person says is kept as an example for a task | [lessons](#lessons) |
 | `repeat` | a loop that ends on a condition | [repeat](#repeat) |
 | `require` | a condition on a tool call's arguments; inside a gate | [require](#require), [gate](#gate) |
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
+| `rubric` | named criteria, each judged on its own: `ensure judge by expert rubric brand_voice` | [rubric](#rubric) |
 | `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `rules` | a named set of house rules; `rules: [a, b]` on an agent attaches them | [House rules](#house-rules) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
@@ -7586,7 +7733,7 @@ These words are the language's and are never names:
 `private` `let` `run` `call` `ask` `say` `wait` `fail` `ensure` `return`
 `yield` `if` `else` `match` `for` `in` `parallel` `repeat` `until` `start`
 `await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
-`abort` `escalate` `goal` `by` `check` `judge` `quorum` `none` `true` `false`
+`abort` `escalate` `goal` `by` `check` `judge` `quorum` `rubric` `none` `true` `false`
 `Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
 `impl` `self` `Self` `result` `main` `not` `and`.
 
@@ -10066,6 +10213,7 @@ main(name: Text = "Ana") {
 | `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
+| `learns: copy_lessons last 3` | the agent is shown what was refused before (and why), from a [lessons](#lessons) store; what this task refuses is kept for the next run |
 | `requires: [t]` | tools the agent must have called, and been answered by, before it hands in |
 | `answer: [calc]` | tools whose answer may be the result, if it passes every check |
 | `fix: <expression>` | applied by the engine to the result before it is checked (`fix: line.trim`); several in turn |
@@ -10074,6 +10222,7 @@ main(name: Text = "Ana") {
 | `unchecked: ok` | the result is free: taken as handed in, and not reported as unchecked |
 | `autonomy: <auto \| notify \| ask>` | for this task only |
 | `explore: N` and `pick: "…"` | see [explore and pick](#explore-and-pick) |
+| `best of N by <agent> "…"` | see [best of](#best-of) |
 | `ensure …` | see [ensure](#ensure) |
 | `on fail { … }` | see [on fail](#on-fail) |
 
@@ -10206,6 +10355,47 @@ main(name: Text = "Louis Garnier", company: Text = "Nord") {
 
 [SPEC §4, Open tasks](https://github.com/nooticr/leash/blob/main/SPEC.md#open-tasks-several-candidates-one-kept)
 
+### best of
+
+```leash
+task <name> -> <result>: <type> {
+  goal: "..."
+  best of <2 to 8> by <agent> "<what makes one better>"
+  ensure <a check the engine computes>
+}
+```
+
+**Meaning.** The task's agent makes N candidates inside one attempt, one after
+the other; each is held to the task's type, `fix` and every `ensure` that is
+not a `judge`, and a candidate that fails is dropped. Another agent reads those
+left and picks the best, saying why; the one picked is held to the task's
+`judge`s. Nothing left: the attempt fails and `on fail` (`retry`,
+`escalate to`) plays as for any refusal. One left: no picker is asked. The pick
+and its reason are journaled (`candidate.picked`), the pick is the picker's
+own paid turn, and a run played again reads it back and calls no model. A
+picker is a judge, so the task needs a computed `ensure`; it cannot `require`
+a tool, take an `answer` from one, or also `explore`.
+
+**Example.**
+
+```leash
+agent junior { provider: local  model: hub::text::qwen_1_5b
+  on fail { retry 1  escalate to expert  notify owner "no line passed"  abort } }
+agent expert { provider: anthropic  model: "claude-opus-5-5" }
+
+main(product: Text = "a ceramic mug") {
+  agent: junior
+  task hook -> h: Text {
+    goal: "The first line of a TikTok about {product}"
+    best of 3 by expert "the strongest first line for a TikTok about {product}"
+    ensure h.words <= 12   else "at most twelve words"
+  }
+  return h
+}
+```
+
+[SPEC §4, Best of N](https://github.com/nooticr/leash/blob/main/SPEC.md#best-of-n-candidates-picked-by-another-agent)
+
 ### ensure
 
 ```leash
@@ -10213,7 +10403,9 @@ ensure <condition> [else "<plain words>"]
 ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>"]
 ensure judge "<a criterion, said plainly>" [else "<words>"]
 ensure judge by <agent> "<a criterion>" [else "<words>"]
-ensure judge by [<agent>, <agent>, ...] [quorum N] "<a criterion>" [else "<words>"]
+ensure judge by [<agent>, <agent>, ...] [quorum N | cascade] "<a criterion>"
+       [with [<value>, ...]] [sample <N>% | sample every <N> [after N] [back N]] [else "<words>"]
+ensure judge [by <agent> | by [<agent>, ...] [quorum N]] rubric <name> [else "<words>"]
 ```
 
 **Meaning.** What "ready" means. Inside a task it is checked on each result;
@@ -10234,6 +10426,21 @@ fails the workflow.
   of them when `quorum` is left out) and the asking stops once that is
   decided. The reasons of those who said no go back to the writer, and a
   `judge.voted` event records the vote.
+- `rubric NAME` puts each criterion of a [rubric](#rubric) to the judges as a
+  question of its own (the quorum is read for each); the refusal names the
+  criteria that failed.
+- `by [a, b] cascade` asks the cheap judge first and the next only when it
+  said no or was not sure (`sure: false`, an optional word of the `verdict`);
+  the judge asked last decides. Not with `quorum`.
+- `sample 10%` (or `sample every 10`): once ten judged runs in a row have
+  passed (`after N`), only that share of runs is judged; a no puts the next
+  twenty (`back N`) runs back under the judge. The record is kept on the
+  team's board, the decision of each run on the journal (`judge.sampled`), and
+  a run played again does not decide again.
+- `with [frame1, frame2]` shows the judge pictures (an `Image`, or a `Url` of
+  a picture) and, in words, any other text (a transcript). For an agent of the
+  `anthropic` or `openai` provider whose policy masks and denies nothing to
+  its model; any other is refused.
 - `else "…"` says the check in plain words. The agent is told it, and it is
   the reason when the check fails. Small models follow these words best.
 
@@ -10439,6 +10646,7 @@ main(note: Text = "done for today") {
 ask <role> -> <name>: <type> {
   label: "<the question, fixed text>"
   [show: <value>]
+  [teaches: <task>]
   [timeout <duration> then <notify ... | abort>]
 }
 ```
@@ -10449,7 +10657,9 @@ the answer is a yes or no; a no ends the step failed. With another type, the
 person provides a value of that type. `label` is fixed text; values go in
 `show`. After `timeout`, what follows `then` happens once and the question
 stays open, or the run stops with `abort`. `leash answer` and the server's
-`POST /runs/{id}/answers` answer it.
+`POST /runs/{id}/answers` answer it. `teaches: describe` keeps what the person
+says of `show` (a no, or a text of their own in its place) as an example for
+the task `describe`, which must `learn` from a [lessons](#lessons) store.
 
 **Example.**
 
@@ -11233,7 +11443,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `judge.voted`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `judge.voted`, `judge.sampled`, `candidate.dropped`, `candidate.picked`, `output.rejected`, `output.fixed`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
@@ -12512,6 +12722,106 @@ test "the turn is kept" {
 
 [SPEC §8, What is said in a conversation](https://github.com/nooticr/leash/blob/main/SPEC.md#what-is-said-in-a-conversation-session)
 
+### rubric
+
+```leash
+rubric <name> {
+  "<a criterion>"
+  must "<a criterion>"
+  should "<a criterion>"
+}
+```
+
+**Meaning.** At the top of a file: criteria with a name, declared once, judged
+one by one by `ensure judge [by <judges>] rubric <name>`. Each criterion is a
+question put to the judge, so each is journaled and priced as any judge turn;
+with a list of judges and a `quorum`, the quorum is read for each criterion.
+A `must` (the default) that does not hold refuses the result; a `should` is
+judged, reported and told to the writer, and refuses nothing alone. A rubric
+has at least one `must`. The refusal names the criteria that failed, and the
+writer is shown the criteria before it writes. `public rubric` shares one
+with the other members of a workspace (`use member { name }`).
+
+**Example.**
+
+```leash
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_1_5b }
+agent expert { provider: anthropic  model: "claude-opus-5-5" }
+
+rubric brand_voice {
+  "speaks as 'we', never as 'I'"
+  must "promises nothing the product cannot do"
+  should "uses at most one emoji"
+}
+
+workflow main(product: Text = "a mug") -> Text {
+  agent: writer
+  on fail { retry 2  notify owner "stopped"  abort }
+  copy: Text = task describe {
+    goal: "Two sentences about {product}."
+    ensure copy.words <= 40
+    ensure judge by expert rubric brand_voice
+  }
+  return copy
+}
+```
+
+[SPEC §5, A rubric](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means)
+
+### lessons
+
+```leash
+lessons <name> {
+  window <N>
+  keep <duration>
+  redact <kinds> after <duration>
+  erase on request
+}
+```
+
+**Meaning.** At the top of a file: what a task's checks, its judges and its
+owner refused, kept for the task so that it can be shown on the next run. A
+task says `learns: <name> [last N]`; a question says `teaches: <task>`. Each
+turn is `{ refused, reason, source, better }`, kept under the task's name, at
+most `window` (5 by default). It is read once as the task begins, on the
+journal (`memory.read`), written as results are refused (`memory.written` with
+`lesson: true`), masked by the agent's data policy like everything it reads, and
+untrusted. Nothing else changes: the checks, the criteria and the rules stay the
+owner's, and `leash learn` only proposes.
+
+**Example.**
+
+```leash
+use roles { owner }
+agent writer { provider: local  model: hub::text::qwen_1_5b }
+
+lessons copy_lessons { window 5  keep 90d  erase on request }
+
+workflow main() -> Text {
+  agent: writer
+  on fail { retry 2  notify owner "stopped"  abort }
+  copy: Text = task describe {
+    goal:   "Two sentences about a mug."
+    learns: copy_lessons last 3
+    ensure copy.words <= 8  else "at most eight words"
+  }
+  ask owner -> ok: Approval { label: "Publish?"  show: copy  teaches: describe }
+  return copy
+}
+
+test "a refusal is kept" {
+  run main() as owner
+  task describe returns "Our mug is the best mug in the world, buy it now"
+    then returns "A mug, made by hand."
+  answer ok with approve
+  expect done
+  expect copy_lessons.first.len == 1
+}
+```
+
+[SPEC §8, What a business learns](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-business-learns-from-what-is-refused-lessons)
+
 ### on ready
 
 ```leash
@@ -12622,6 +12932,9 @@ never asked for.
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
 | `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
 | `judge t by critic returns true \| false ["why"]` | what that judge says, when `ensure judge by` names several |
+| `judge t by critic returns true unsure` | a cascade's judge says yes and is not sure |
+| `judge t by expert picks 2 ["why"]` | the candidate a `best of` picker names, among those that passed (from 1) |
+| `trusted t [since N]` | before the run: the sampled checks of task `t` have their record, and `N` runs have gone by without a judge |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
 | `later <duration>` | time goes by: a timeout or a wait comes |
@@ -12632,6 +12945,7 @@ never asked for.
 | `expect event <name> [in <step>]` | the journal holds this event |
 | `expect called <handler>` | a handler was called |
 | `expect begun <workflow>` | a `spawn` or a signal began that workflow |
+| `expect told <task> "text"` | the agent of that task was sent this text in its first message (what it is shown of `lessons`, a rubric's criteria) |
 | `expect loaded <skill>` | the run loaded that skill (`load_skill`) |
 | `expect read <skill> "<path>"` | the run read that file of the skill (`read_skill_file`) |
 | `expect emitted <signal>` | the run said that signal, whoever listens (in a workspace, another member) |
