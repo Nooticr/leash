@@ -1983,64 +1983,74 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-queue-steps-add-defer-close">Queue steps</a></td>
 </tr>
 <tr class="odd">
+<td><code>disclose</code></td>
+<td>words the engine puts at the end of every text of an agent</td>
+<td><a href="#ref-house-rules">House rules</a></td>
+</tr>
+<tr class="even">
 <td><code>else</code></td>
 <td>the other branch; the words of an <code>ensure</code> or a <code>require</code></td>
 <td><a href="#ref-if">if</a>, <a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>emit</code></td>
 <td>say that a signal happened</td>
 <td><a href="#ref-emit">emit</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>ensure</code></td>
 <td>a condition the result must meet</td>
 <td><a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>enum</code></td>
 <td>a type that is one of several shapes</td>
 <td><a href="#ref-enum">enum</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>escalate to</code></td>
 <td>hand a failed task to another agent</td>
 <td><a href="#ref-escalate-to">escalate to</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>eval</code></td>
 <td>measure how often real models get it right</td>
 <td><a href="#ref-eval">eval</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expose</code></td>
 <td>put a workflow at a path of the server</td>
 <td><a href="#ref-expose">expose</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>fail</code></td>
 <td>stop the workflow, failed, with a reason</td>
 <td><a href="#ref-fail">fail</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>fails</code></td>
 <td>in a tool contract: how a failure is classed</td>
 <td><a href="#ref-fails">fails</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>fn</code></td>
 <td>a pure function</td>
 <td><a href="#ref-fn">fn</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>follow</code></td>
 <td>call a tool again and again until a condition holds</td>
 <td><a href="#ref-follow">follow</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>for</code></td>
 <td>a loop over a list</td>
 <td><a href="#ref-for">for</a></td>
+</tr>
+<tr class="even">
+<td><code>forbid</code></td>
+<td>a house rule: the condition must not hold of the result</td>
+<td><a href="#ref-house-rules">House rules</a></td>
 </tr>
 <tr class="odd">
 <td><code>from</code></td>
@@ -2078,34 +2088,44 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-import">import</a></td>
 </tr>
 <tr class="even">
+<td><code>injection_scan</code></td>
+<td>the engine's tool that scans a text for orders to a model, and where it asks</td>
+<td><a href="#ref-moderation-and-injection_scan">moderation and injection_scan</a></td>
+</tr>
+<tr class="odd">
 <td><code>isolated as</code></td>
 <td>a loop whose items fail alone</td>
 <td><a href="#ref-for">for</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>judge</code></td>
 <td>inside <code>ensure</code>: a model judges</td>
 <td><a href="#ref-ensure">ensure</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>let</code></td>
 <td>give a value a name; at the top, name a model</td>
 <td><a href="#ref-let">let</a>, <a href="#ref-models-by-name">Models by name</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>limit</code></td>
 <td>in a policy: a ceiling on calls, turns, money, rounds</td>
 <td><a href="#ref-policy">policy</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>match</code></td>
 <td>choose by pattern, as a step or a value</td>
 <td><a href="#ref-match">match</a>, <a href="#ref-if-and-match-as-values">if and match as values</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>metric</code></td>
 <td>a figure the team reads and moves</td>
 <td><a href="#ref-team">team</a></td>
+</tr>
+<tr class="odd">
+<td><code>moderation</code></td>
+<td>where the engine's <code>moderate</code> tool asks</td>
+<td><a href="#ref-moderation-and-injection_scan">moderation and injection_scan</a></td>
 </tr>
 <tr class="even">
 <td><code>note</code></td>
@@ -2163,59 +2183,69 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <td><a href="#ref-parallel">parallel</a>, <a href="#ref-for">for</a></td>
 </tr>
 <tr class="odd">
+<td><code>persona</code></td>
+<td>role, voice and language of an agent, told to its model; the language is checked</td>
+<td><a href="#ref-house-rules">House rules</a></td>
+</tr>
+<tr class="even">
 <td><code>policy</code></td>
 <td>what holds for every run</td>
 <td><a href="#ref-policy">policy</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>post</code></td>
 <td>set or add to a team metric</td>
 <td><a href="#ref-post">post</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>propose rule</code></td>
 <td>a step: the run proposes a change to a rule; a person decides</td>
 <td><a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>previous</code></td>
 <td>what a name was in the round or item before</td>
 <td><a href="#ref-previous-and-round">previous and round</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>private</code>, <code>public</code></td>
 <td>who may reach a declaration of a module</td>
 <td><a href="#ref-modules-public-and-private">Modules, public and private</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>queue</code></td>
 <td>work carried between runs</td>
 <td><a href="#ref-queue">queue</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>repeat</code></td>
 <td>a loop that ends on a condition</td>
 <td><a href="#ref-repeat">repeat</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>require</code></td>
 <td>a condition on a tool call's arguments; inside a gate</td>
 <td><a href="#ref-require">require</a>, <a href="#ref-gate">gate</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>retry</code></td>
 <td>try a failed task again</td>
 <td><a href="#ref-hook-actions">Hook actions</a></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>return</code></td>
 <td>what the workflow hands back</td>
 <td><a href="#ref-return-and-yield">return and yield</a></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>rule</code></td>
 <td>a named condition; in a policy, how far an agent acts alone on a tool</td>
 <td><a href="#ref-rule">rule</a>, <a href="#ref-rules-the-owner-can-adjust">Rules the owner can adjust</a></td>
+</tr>
+<tr class="odd">
+<td><code>rules</code></td>
+<td>a named set of house rules; <code>rules: [a, b]</code> on an agent attaches them</td>
+<td><a href="#ref-house-rules">House rules</a></td>
 </tr>
 <tr class="even">
 <td><code>run</code></td>
@@ -2790,66 +2820,78 @@ private <span class="t-k">rule</span> polite(t: <span class="t-t">Text</span>) =
 <td><code>Bool</code></td>
 </tr>
 <tr class="even">
+<td><code>.contains_any(list)</code></td>
+<td><code>Bool</code>: holds at least one text of the list, letter for letter</td>
+</tr>
+<tr class="odd">
+<td><code>.language</code></td>
+<td><code>Text</code>: <code>"de"</code>, <code>"en"</code>, <code>"fr"</code>…, or <code>"und"</code> when too short or too mixed to tell</td>
+</tr>
+<tr class="even">
+<td><code>.in_language(code)</code></td>
+<td><code>Bool</code>: it is in that language, or cannot be told (<code>"und"</code>)</td>
+</tr>
+<tr class="odd">
 <td><code>.split(sep)</code>, <code>.lines</code>, <code>.to_words</code>, <code>.to_chars</code></td>
 <td><code>List&lt;Text&gt;</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.replace(a, b)</code>, <code>.without(chars)</code>, <code>.repeat(n)</code>, <code>.digits</code></td>
 <td><code>Text</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.first_words(n)</code></td>
 <td><code>Text</code>: the first <code>n</code> words</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.strip_prefix(p)</code>, <code>.strip_suffix(s)</code>, <code>.labelled(label)</code></td>
 <td><code>Text?</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.find(t)</code>, <code>.count_of(t)</code></td>
 <td><code>Int?</code> (from 1), <code>Int</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.int</code>, <code>.to_int</code>, <code>.to_cents</code>, <code>.to_scaled(places)</code></td>
 <td><code>Int?</code>: the number it writes</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.numbers</code></td>
 <td><code>List&lt;Text&gt;</code>: the numbers it holds, as values (<code>"24,200.00"</code> holds <code>"24200"</code>)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.to_date</code></td>
 <td><code>Text?</code>: the first date it writes, as <code>YYYY-MM-DD</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.currencies</code></td>
 <td><code>List&lt;Text&gt;</code>: currency codes it mentions</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.host</code></td>
 <td><code>Text</code>: the host of an address</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.is_empty</code>, <code>.is_blank</code>, <code>.is_digits</code>, <code>.is_int</code>, <code>.is_number</code>, <code>.is_decimal(places)</code></td>
 <td><code>Bool</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.is_date</code>, <code>.is_email</code>, <code>.is_url</code>, <code>.is_upper</code>, <code>.is_lower</code>, <code>.is_iban</code></td>
 <td><code>Bool</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.to_iban</code>, <code>.iban_country</code>, <code>.iban_printed</code></td>
 <td>IBANs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.add_days(n)</code>, <code>.days_until(other)</code>, <code>.weekday</code></td>
 <td>on a date <code>YYYY-MM-DD</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>.to_upper</code>, <code>.to_lower</code></td>
 <td><code>Text</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>.paragraphs</code>, <code>.headings</code>, <code>.section(title)</code>, <code>.pieces(n)</code></td>
 <td>see <a href="#ref-large-texts">Large texts</a></td>
 </tr>
@@ -3467,6 +3509,26 @@ private <span class="t-k">rule</span> polite(t: <span class="t-t">Text</span>) =
 <td>the reply's limit; model turns in one attempt</td>
 </tr>
 <tr class="even">
+<td><code>temperature:</code>, <code>top_p:</code></td>
+<td><code>0.2</code>, <code>0.9</code> (three decimals at most)</td>
+<td>sent to the provider; <a href="#ref-model-settings">see Model settings</a></td>
+</tr>
+<tr class="odd">
+<td><code>stop:</code>, <code>seed:</code></td>
+<td><code>["END"]</code>, <code>7</code></td>
+<td>words that end the reply; a seed, for providers that take one</td>
+</tr>
+<tr class="even">
+<td><code>rules:</code></td>
+<td><code>[maison, rgpd]</code></td>
+<td>the <a href="#ref-house-rules">house rules</a> sets this agent holds its tasks to</td>
+</tr>
+<tr class="odd">
+<td><code>persona { … }</code>, <code>ensure</code>, <code>forbid</code>, <code>fix:</code>, <code>disclose:</code></td>
+<td></td>
+<td>house rules written on the agent itself</td>
+</tr>
+<tr class="even">
 <td><code>url:</code></td>
 <td><code>"https://…"</code>, or a VARIABLE</td>
 <td>an endpoint other than the default</td>
@@ -3620,6 +3682,74 @@ skill shipping <span class="t-k">from</span> <span class="t-s">"skills/shipping"
   <span class="t-k">expect</span> read refunds <span class="t-s">"references/windows.md"</span>
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#skills-instructions-an-agent-loads-when-it-needs-them">SPEC §2, Skills</a>, <a href="https://github.com/nooticr/leash/tree/main/examples/skills/"><code>examples/skills</code></a></p>
+<h4 id="ref-house-rules"><a class="anchor" href="#ref-house-rules">House rules</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>rules &lt;name&gt; {
+  persona { role: <span class="t-s">"&lt;text&gt;"</span>  voice: <span class="t-s">"&lt;text&gt;"</span>  language: &lt;code&gt; }
+  <span class="t-k">ensure</span> &lt;condition over out&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+  forbid &lt;condition over out&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+  <span class="t-k">fix</span>: &lt;expression over out&gt;
+  disclose: <span class="t-s">"&lt;words&gt;"</span>
+}
+<span class="t-k">agent</span> &lt;name&gt; { rules: [&lt;name&gt;, ...]  <span class="t-k">ensure</span> …  forbid …  persona { … }  … }</code></pre></div>
+<p><strong>Meaning.</strong> Rules the house holds for every task an agent does, written once. A rule reads the result as <code>out</code>. The compiler writes the rules of an agent into each task of that agent whose result is a <code>Text</code>, as that task's own checks and fixes: the same retries, the same <code>else</code> words told to the model, the same journal, the same holes in <code>leash test</code>. A rule's text begins with the set or the agent it comes from, so a refusal says which (<code>rules maison: forbid …</code>). An agent holds its own lines, those of the agent it starts from (<code>from</code>) and every set it attaches; they only add. <code>forbid c</code> is <code>ensure !(c)</code>. <code>disclose</code> is added at the end of the text when it is not there. A <code>persona</code> goes into the system text, and its <code>language</code> is also checked: the engine tells the language of a text from its script and its little words (<code>.language</code>, <code>.in_language</code>), the same on every machine. Two sources that say different things of a persona field are refused, both named. A rule on an agent none of whose tasks gives a <code>Text</code> is refused.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code>rules maison {
+  persona { role: <span class="t-s">"the care desk of Atelier Nord"</span>  voice: <span class="t-s">"warm, plain"</span>  language: de }
+  forbid out.lower.contains_any([<span class="t-s">"bis morgen"</span>, <span class="t-s">"garantiert"</span>])  <span class="t-k">else</span> <span class="t-s">"never promise a date"</span>
+  disclose: <span class="t-s">"Ich bin ein KI-Assistent."</span>
+}
+
+rules kurz {
+  <span class="t-k">ensure</span> out.words &lt;= <span class="t-n">60</span>   <span class="t-k">else</span> <span class="t-s">"at most sixty words"</span>
+  <span class="t-k">fix</span>: out.trim
+}
+
+<span class="t-k">agent</span> care {
+  <span class="t-k">provider</span>: local
+  model:    hub::text::qwen3_1_7b
+  rules:    [maison, kurz]
+  forbid out.contains(<span class="t-s">"IBAN"</span>)   <span class="t-k">else</span> <span class="t-s">"never write a bank account"</span>
+}
+
+<span class="t-k">agent</span> care_senior <span class="t-k">from</span> care { model: hub::text::qwen3_4b }     <span class="t-c">// carries every rule</span>
+
+<span class="t-k">main</span>(ticket: <span class="t-t">Text</span> = <span class="t-s">"Wo ist meine Bestellung?"</span>) {
+  <span class="t-k">agent</span>: care
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A short reply to this customer: {ticket}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"the disclosure is added, the promise refused"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">task</span> <span class="t-k">answer</span>
+    <span class="t-k">returns</span> <span class="t-s">"Ihre Bestellung kommt garantiert bis morgen bei Ihnen an."</span>
+    <span class="t-k">then</span> <span class="t-k">returns</span> <span class="t-s">"Guten Tag, Ihre Bestellung ist unterwegs und kommt in den nächsten Tagen bei Ihnen an."</span>
+  <span class="t-k">expect</span> done
+  <span class="t-k">expect</span> result.ends_with(<span class="t-s">"Ich bin ein KI-Assistent."</span>)
+  <span class="t-k">expect</span> event <span class="t-k">ensure</span>.failed <span class="t-k">in</span> <span class="t-k">answer</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#house-rules-what-every-task-of-an-agent-must-respect">SPEC §2, House rules</a></p>
+<h4 id="ref-model-settings"><a class="anchor" href="#ref-model-settings">Model settings</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> &lt;name&gt; {
+  temperature: &lt;<span class="t-n">0</span> <span class="t-k">to</span> <span class="t-n">2</span>&gt;      top_p: &lt;<span class="t-n">0</span> <span class="t-k">to</span> <span class="t-n">1</span>&gt;
+  stop: [<span class="t-s">"&lt;words&gt;"</span>, ...]     seed: &lt;whole number&gt;
+}</code></pre></div>
+<p><strong>Meaning.</strong> Sent with every turn to a provider that takes them; unsaid, the model's own default stands. <code>openai</code> and <code>local</code> take all four; <code>anthropic</code> takes all but <code>seed</code> (refused by the compiler); <code>http</code> receives them as a <code>settings</code> object in the turn; <code>remote</code> takes none. <code>from</code> carries them and <code>temperature: none</code> leaves one unsaid.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> steady {
+  <span class="t-k">provider</span>:    openai
+  url:         <span class="t-t">MODEL_URL</span>
+  model:       <span class="t-s">"my-small-model"</span>
+  temperature: <span class="t-n">0.2</span>
+  top_p:       <span class="t-n">0.9</span>
+  stop:        [<span class="t-s">"###"</span>]
+  seed:        <span class="t-n">7</span>
+}
+
+<span class="t-k">main</span>(text: <span class="t-t">Text</span> = <span class="t-s">"a long text"</span>) {
+  <span class="t-k">agent</span>: steady
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"One sentence that sums up: {text}"</span>
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-model-is-sent-besides-the-words-temperature-top_p-stop-seed">SPEC §2, What the model is sent besides the words</a></p>
 <h4 id="ref-models-by-name"><a class="anchor" href="#ref-models-by-name">Models by name</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">let</span> &lt;name&gt; = <span class="t-k">await</span> hub::&lt;kind&gt;::&lt;catalogue name&gt;
 <span class="t-k">let</span> &lt;name&gt; = <span class="t-k">await</span> hub::&lt;kind&gt;(<span class="t-s">"&lt;owner&gt;/&lt;repo&gt;"</span>, <span class="t-s">"&lt;file part&gt;"</span>[, <span class="t-s">"&lt;second file&gt;"</span>])
@@ -4004,6 +4134,45 @@ skill shipping <span class="t-k">from</span> <span class="t-s">"skills/shipping"
   <span class="t-k">return</span> <span class="t-s">"{total} {n}"</span>
 }</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-own-tools">SPEC §3, The engine's own tools</a></p>
+<h4 id="ref-moderation-and-injection_scan"><a class="anchor" href="#ref-moderation-and-injection_scan">moderation and injection_scan</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">tools</span> { moderate, injection_scan }
+
+moderation     { url: &lt;address | <span class="t-t">VARIABLE</span>&gt;  key: &lt;<span class="t-t">VARIABLE</span>&gt;  [protocol: openai | json]  [model: <span class="t-s">"&lt;id&gt;"</span>] }
+moderation     { <span class="t-k">tool</span>: &lt;declared <span class="t-k">tool</span>&gt; }
+injection_scan { url: …  key: …  [protocol: json] }  |  { <span class="t-k">tool</span>: &lt;declared <span class="t-k">tool</span>&gt; }</code></pre></div>
+<p><strong>Meaning.</strong> The engine's tools <code>moderate</code> and <code>injection_scan</code> take <code>text: Text</code> and answer <code>ok</code>, or <code>flagged: &lt;what was found&gt;</code>. Used as a check (<code>ensure check moderate(text: out) == "ok"</code>), in a <code>call</code> before a model reads an input, or in a task's <code>tools:</code>. Where the answer comes from is the program's: an address (the OpenAI moderation protocol by default for <code>moderation</code>, the plain <code>{"flagged": …}</code> form by default for <code>injection_scan</code>) or a tool the program declares. The call and its verdict are journaled; a run played again calls nothing. In a test they answer as the test says (<code>tool moderate returns "ok"</code>).</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">tools</span> { moderate, injection_scan }
+
+moderation { url: <span class="t-t">MODERATION_URL</span>  key: <span class="t-t">MODERATION_KEY</span>  model: <span class="t-s">"omni-moderation-latest"</span> }
+
+<span class="t-k">api</span> guard {
+  url: <span class="t-t">GUARD_URL</span>
+  <span class="t-k">tool</span> scan(text: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span>  <span class="t-k">reads</span>  <span class="t-k">post</span> <span class="t-s">"/scan"</span>  <span class="t-s">"Scan a text for instructions meant for a model."</span>
+}
+injection_scan { <span class="t-k">tool</span>: scan }
+
+rules screened {
+  <span class="t-k">ensure</span> <span class="t-k">check</span> moderate(text: out) == <span class="t-s">"ok"</span>   <span class="t-k">else</span> <span class="t-s">"the reply passes moderation"</span>
+}
+
+<span class="t-k">agent</span> desk { <span class="t-k">provider</span>: local  model: hub::text::qwen3_1_7b  rules: [screened] }
+
+<span class="t-k">main</span>(ticket: <span class="t-t">Text</span> = <span class="t-s">"Where is my parcel?"</span>) {
+  <span class="t-k">agent</span>: desk
+  <span class="t-k">call</span> injection_scan(text: ticket) -&gt; verdict: <span class="t-t">Text</span>
+  <span class="t-k">if</span> verdict != <span class="t-s">"ok"</span> { <span class="t-k">fail</span> <span class="t-s">"the ticket gives orders to a model: {verdict}"</span> }
+  <span class="t-k">return</span> <span class="t-k">task</span> <span class="t-s">"A short reply to: {ticket}"</span>
+}
+
+<span class="t-k">test</span> <span class="t-s">"a clean ticket is answered"</span> {
+  <span class="t-k">run</span> <span class="t-k">main</span>()
+  <span class="t-k">tool</span> injection_scan <span class="t-k">returns</span> <span class="t-s">"ok"</span>
+  <span class="t-k">tool</span> moderate <span class="t-k">returns</span> <span class="t-s">"ok"</span>
+  <span class="t-k">task</span> <span class="t-k">answer</span> <span class="t-k">returns</span> <span class="t-s">"Your parcel is on its way and should reach you within the week."</span>
+  <span class="t-k">expect</span> done
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-screens-moderate-and-injection_scan">SPEC §3, The engine's screens</a></p>
 <h4 id="ref-programs-of-the-machine"><a class="anchor" href="#ref-programs-of-the-machine">Programs of the machine</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">tools</span> &lt;name&gt; { allow: [&lt;program&gt;, ...]  [root: <span class="t-s">"&lt;folder&gt;"</span>]  [<span class="t-k">timeout</span>: &lt;duration&gt;] }</code></pre></div>
 <p><strong>Meaning.</strong> Each program listed is a tool that takes <code>args: List&lt;Text&gt;</code> and answers what it printed. It is started directly, never through a shell, in <code>root</code> (a folder inside the program's directory). Paths outside it, <code>..</code> and links are refused. Only <code>PATH</code>, <code>HOME</code>, <code>LANG</code>, <code>TERM</code> and <code>TMPDIR</code> of the environment are passed. A set with <code>allow</code> has no <code>url</code>, <code>use</code> or <code>tool</code>. This keeps mistakes inside the directory; it is not a sandbox.</p>
@@ -5224,6 +5393,7 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
   <span class="t-k">limit</span> tool_call &lt;pattern&gt; <span class="t-k">to</span> &lt;<span class="t-t">N</span>&gt;
   <span class="t-k">limit</span> total &lt;set&gt;.&lt;<span class="t-k">tool</span>&gt;.&lt;input&gt; <span class="t-k">to</span> &lt;<span class="t-t">N</span>&gt;
   <span class="t-k">limit</span> turns &lt;<span class="t-t">N</span>&gt;
+  <span class="t-k">limit</span> tokens [input | output] &lt;<span class="t-t">N</span>&gt;
   <span class="t-k">limit</span> money <span class="t-s">"&lt;amount&gt;"</span> &lt;<span class="t-t">CURRENCY</span>&gt; [<span class="t-k">per</span> day]
   <span class="t-k">limit</span> rounds &lt;<span class="t-t">N</span> | <span class="t-k">unlimited</span>&gt;
   <span class="t-k">limit</span> steps &lt;<span class="t-t">N</span> | <span class="t-k">unlimited</span>&gt;
@@ -5233,6 +5403,7 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
   <span class="t-k">keep</span> <span class="t-k">notes</span> &lt;duration&gt;
   <span class="t-k">keep</span> carried &lt;duration&gt;
   <span class="t-k">redact</span> &lt;emails | phones | cards | ibans | ssns&gt;, ... after &lt;duration&gt;
+  sign journals <span class="t-k">with</span> &lt;<span class="t-t">VARIABLE</span>&gt;
 }</code></pre></div>
 <p><strong>Meaning.</strong> What holds for every workflow and task of every run, whatever they say. A program has one policy; imported files add their lines to it.</p>
 <div class="tablewrap"><table>
@@ -5264,33 +5435,42 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
 <td>model turns per run</td>
 </tr>
 <tr class="even">
+<td><code>limit tokens input 200000</code>, <code>limit tokens output 20000</code>, <code>limit tokens 250000</code></td>
+<td>tokens the models of a run read, write, or both; counted from the journal, looked at before each turn</td>
+</tr>
+<tr class="odd">
 <td><code>limit money "2.00" USD</code></td>
 <td>money per run; <code>per day</code> for every run together. Every agent needs a <code>price</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>limit rounds</code>, <code>limit steps</code>, <code>limit depth</code></td>
 <td>rounds of a <code>repeat until</code>, expressions per evaluation, <code>fn</code> calls open at once</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>tools verified only</code></td>
 <td>every tool needs a contract with <code>describe</code> and <code>output</code>, a test that calls it, and a lock entry for MCP tools</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>keep journals 90d</code></td>
 <td>a finished run's journal is deleted this long after its last line</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>keep notes 180d</code>, <code>keep carried 30d</code></td>
 <td>the same for notes and closed queue items</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>redact emails, cards after 7d</code></td>
 <td>these kinds of data are scrubbed from finished runs once this old</td>
 </tr>
+<tr class="odd">
+<td><code>sign journals with JOURNAL_KEY</code></td>
+<td>every journal line is signed (Ed25519) with the key in that variable (64 hex characters: <code>openssl rand -hex 32</code>); a run is refused without it. Journals are always chained; <code>leash audit --verify</code> checks both</td>
+</tr>
 </tbody>
 </table></div>
-<p>Each line can also be written as a sentence, which means the same: <code>owner approves mail.* within 24h</code>, <code>at most 20 calls to mail.*</code>, <code>at most 50000 in total for shop.refund.cents</code>, <code>at most 300 turns</code>, <code>at most 2.00 USD</code>, <code>at most 20.00 USD per day</code>, <code>at most 5000 rounds</code>, <code>only verified tools</code>.</p>
+<p>Each line can also be written as a sentence, which means the same: <code>owner approves mail.* within 24h</code>, <code>at most 20 calls to mail.*</code>, <code>at most 50000 in total for shop.refund.cents</code>, <code>at most 300 turns</code>, <code>at most 200000 input tokens</code>, <code>at most 2.00 USD</code>, <code>at most 20.00 USD per day</code>, <code>at most 5000 rounds</code>, <code>only verified tools</code>.</p>
 <p>A line that could never apply (a tool or role that does not exist, a currency no agent is priced in) is refused.</p>
+<p>A changed policy can be put to the journals of runs that already happened before it is adopted: <code>leash policy check new/ --against runs/</code> says which of their calls it would now refuse, ask a person about, notify or let through, against what happened, calling no model and no tool (<code>--format json</code> for a pipeline). See <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check">SPEC §8, What a policy would have done</a>. <code>sign journals with KEY</code> signs every journal line, and <code>leash audit &lt;program&gt; &lt;journal&gt; --verify</code> shows the first line edited, removed or added (<a href="https://github.com/nooticr/leash/blob/main/SPEC.md#a-journal-that-shows-when-it-was-edited">SPEC §11, A journal that shows when it was edited</a>).</p>
 <p><strong>Example.</strong></p>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 
@@ -5311,6 +5491,8 @@ handlers app { url: <span class="t-s">"https://my-app.example/hooks"</span>  <sp
   <span class="t-k">limit</span> tool_call shop.* <span class="t-k">to</span> <span class="t-n">20</span>
   <span class="t-k">limit</span> total shop.refund.cents <span class="t-k">to</span> <span class="t-n">50000</span>
   <span class="t-k">limit</span> turns <span class="t-n">300</span>
+  <span class="t-k">limit</span> tokens input <span class="t-n">200000</span>
+  <span class="t-k">at</span> <span class="t-k">most</span> <span class="t-n">20000</span> output tokens
   <span class="t-k">limit</span> money <span class="t-s">"2.00"</span> USD
   <span class="t-k">at</span> <span class="t-k">most</span> <span class="t-n">20.00</span> USD <span class="t-k">per</span> day
   <span class="t-k">limit</span> rounds <span class="t-n">5000</span>
@@ -5922,6 +6104,35 @@ workflow pack(payment: Payment) -&gt; Text {
 <span class="t-k">eval</span> <span class="t-s">"on the small model"</span> = <span class="t-k">notes</span>(small)
 <span class="t-k">eval</span> <span class="t-s">"on the big model, five rounds"</span> = <span class="t-k">notes</span>(big, rounds: <span class="t-n">5</span>)</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#one-eval-played-with-different-values">SPEC §9, One eval, played with different values</a></p>
+<h4 id="ref-eval-live"><a class="anchor" href="#ref-eval-live">eval live</a></h4>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">eval</span> live <span class="t-s">"&lt;title&gt;"</span> sample &lt;<span class="t-t">N</span>&gt;% {
+  [<span class="t-k">workflow</span> &lt;name&gt;]
+  <span class="t-k">judge</span> &lt;<span class="t-k">agent</span>&gt;
+  <span class="t-k">score</span> <span class="t-s">"&lt;name&gt;"</span>: <span class="t-s">"&lt;what the judge says yes to&gt;"</span> [<span class="t-k">at</span> <span class="t-k">least</span> &lt;<span class="t-t">N</span>&gt;%]
+  ...
+}</code></pre></div>
+<p><strong>Meaning.</strong> Scores what the program really did. A run is in the share when a hash of the eval's name and the run's id falls under <code>N%</code>, so the same runs are always chosen. For each finished run in the share (ended <code>done</code>; only the runs of <code>workflow</code> when it is given), the judge is shown the inputs, the calls and the result, read from the journal, and answers each <code>score</code> yes or no. The judge is the only model call; it is written in a journal of its own under <code>runs/scores/</code>. <code>leash score &lt;program&gt;</code> does it for the runs not yet scored (<code>leash serve</code> does it by itself); <code>leash scores &lt;program&gt;</code> says how often each score held, the latest misses and what the judge cost, and exits 1 when a score is under its <code>at least</code>.</p>
+<p><strong>Example.</strong></p>
+<div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
+
+<span class="t-k">agent</span> writer  { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+<span class="t-k">agent</span> referee { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
+
+<span class="t-k">workflow</span> <span class="t-k">main</span>(name: <span class="t-t">Text</span>) -&gt; <span class="t-t">Text</span> {
+  <span class="t-k">agent</span>: writer
+  <span class="t-k">note</span>: <span class="t-t">Text</span> = <span class="t-k">task</span> draft {
+    <span class="t-k">goal</span>: <span class="t-s">"One welcome sentence to {name}"</span>
+    <span class="t-k">ensure</span> <span class="t-k">note</span>.contains(name)
+  }
+  <span class="t-k">return</span> <span class="t-k">note</span>
+}
+
+<span class="t-k">eval</span> live <span class="t-s">"tone"</span> sample <span class="t-n">10</span>% {
+  <span class="t-k">workflow</span> <span class="t-k">main</span>
+  <span class="t-k">judge</span> referee
+  <span class="t-k">score</span> <span class="t-s">"polite"</span>: <span class="t-s">"The sentence is polite and warm"</span> <span class="t-k">at</span> <span class="t-k">least</span> <span class="t-n">90</span>%
+}</code></pre></div>
+<p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#live-scoring-eval-live">SPEC §9, Live scoring</a></p>
 <h3 id="ref-common-mistakes-the-compiler-refuses"><a class="anchor" href="#ref-common-mistakes-the-compiler-refuses">Common mistakes the compiler refuses</a></h3>
 <p>Each program below is refused by <code>leash check</code>. The compiler names the line and, for a misspelt name, the closest one. The full list is in <a href="https://github.com/nooticr/leash/blob/main/SPEC.md#10-what-the-compiler-refuses">SPEC §10</a>.</p>
 <h4 id="ref-a-task-with-no-ensure"><a class="anchor" href="#ref-a-task-with-no-ensure">A task with no ensure</a></h4>
@@ -6219,90 +6430,102 @@ workflow pack(payment: Payment) -&gt; Text {
 <td>tells a run to stop</td>
 </tr>
 <tr class="even">
-<td><code>leash audit &lt;program&gt; &lt;RUN.jsonl&gt;</code></td>
-<td>was the whole plan played?</td>
+<td><code>leash audit &lt;program&gt; &lt;RUN.jsonl&gt; [--verify] [--pubkey HEX] [--format json]</code></td>
+<td>was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); <code>--verify</code> exits 1 on the first line edited, removed or added</td>
 </tr>
 <tr class="odd">
+<td><code>leash policy check &lt;program&gt; --against RUNS [--format json] [--settings code|board]</code></td>
+<td>what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called</td>
+</tr>
+<tr class="even">
+<td><code>leash score &lt;program&gt; [--runs DIR] [--eval NAME]</code></td>
+<td>scores the share of finished runs an <code>eval live</code> names, with its judge</td>
+</tr>
+<tr class="odd">
+<td><code>leash scores &lt;program&gt; [--runs DIR] [--format json]</code></td>
+<td>what the live scoring found; exits 1 when a score is under its <code>at least</code></td>
+</tr>
+<tr class="even">
 <td><code>leash history &lt;RUN.jsonl&gt;</code></td>
 <td>the points of a run one can go back to</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash fork &lt;program&gt; &lt;RUN.jsonl&gt; --to NEW.jsonl (--at EVENT | --set STEP=JSON)</code></td>
 <td>a new run from a point of an old one</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash trace &lt;RUN.jsonl&gt; [--to URL] [--out FILE] [--service NAME]</code></td>
 <td>the run as OpenTelemetry spans</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash migrate &lt;program&gt; &lt;RUN.jsonl&gt; [--as ROLE] [--dry-run yes]</code></td>
 <td>carries a waiting run to the program as it is now</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash versions [prune] &lt;program&gt; [--runs DIR]</code></td>
 <td>the versions runs are on; prune those no run needs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash serve &lt;program-or-workspace&gt; [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]</code></td>
 <td>the HTTP server: runs, schedules, signals, exposed workflows; a workspace serves every member in one process, each at <code>/members/&lt;name&gt;/</code> with its own folder <code>&lt;runs&gt;/&lt;name&gt;/</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash schedule &lt;program&gt;</code></td>
 <td>when each scheduled workflow begins next</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash team &lt;program&gt; [--runs DIR]</code></td>
 <td>the team's goal, figures, targets and runs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash emit &lt;program-or-workspace&gt; &lt;signal&gt; --as ROLE [--value JSON] [--id ID]</code></td>
 <td>says from outside that something happened (to every member that hears it, for a workspace)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash tick &lt;program&gt; [--runs DIR]</code></td>
 <td>begins the runs of gathered signals</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash notes &lt;program&gt; [workflow] [set NAME JSON | clear [NAME]]</code></td>
 <td>what workflows keep between runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash carried &lt;program&gt; [queue [state]]</code></td>
 <td>work carried to later runs; <code>add</code>, <code>release</code>, <code>ready</code>, <code>drop</code>, <code>close</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash doctor &lt;program&gt;</code></td>
 <td>the keys and addresses this machine must hold, and the model servers</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash models</code></td>
 <td>the catalogue of models a program can name</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash models lock|check &lt;program&gt;</code></td>
 <td>writes <code>models.lock</code>; says whether a locked model changed</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash tools lock|check &lt;program&gt;</code></td>
 <td>writes <code>tools.lock</code>; says whether a locked tool changed</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash prepare &lt;program&gt; [--rebuild yes]</code></td>
 <td>fetches models and builds their servers now</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash clean [--keep &lt;program&gt;] [--servers yes] [--dry-run yes]</code></td>
 <td>removes the downloaded models (all, or all but those <code>--keep</code>'s program names), half-done downloads, and with <code>--servers yes</code> the built model servers; prints what it frees</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash prune &lt;program&gt; [--runs DIR] [--dry-run yes]</code></td>
 <td>carries out <code>keep</code> and <code>redact</code> on finished runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash docker &lt;program&gt; [--name NAME] [--port 7700]</code></td>
 <td>writes a Dockerfile, a .dockerignore and a compose.yaml</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash --version</code>, <code>leash help</code></td>
 <td>the version; every command</td>
 </tr>
@@ -6482,6 +6705,7 @@ What to notice:
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
 | `close` | end an item of a queue, `done` or `blocked` | [Queue steps](#queue-steps-add-defer-close) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
+| `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
 | `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
 | `emit` | say that a signal happened | [emit](#emit) |
 | `ensure` | a condition the result must meet | [ensure](#ensure) |
@@ -6494,6 +6718,7 @@ What to notice:
 | `fn` | a pure function | [fn](#fn) |
 | `follow` | call a tool again and again until a condition holds | [follow](#follow) |
 | `for` | a loop over a list | [for](#for) |
+| `forbid` | a house rule: the condition must not hold of the result | [House rules](#house-rules) |
 | `from` | an agent that starts from another | [from](#from) |
 | `gate` | a condition every matching tool call must meet | [gate](#gate) |
 | `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
@@ -6501,12 +6726,14 @@ What to notice:
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
 | `import` | bring in a file | [import](#import) |
+| `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
 | `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
 | `metric` | a figure the team reads and moves | [team](#team) |
+| `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
 | `notes` | declare the values a workflow keeps between runs | [notes](#notes) |
 | `notify` | tell a role (an action of a hook or `on fail`) | [Hook actions](#hook-actions) |
@@ -6518,6 +6745,7 @@ What to notice:
 | `never` | in a rule of the policy: the call is refused | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
+| `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
 | `policy` | what holds for every run | [policy](#policy) |
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
@@ -6529,6 +6757,7 @@ What to notice:
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
 | `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
+| `rules` | a named set of house rules; `rules: [a, b]` on an agent attaches them | [House rules](#house-rules) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
@@ -7109,6 +7338,9 @@ A method with nothing to give may be written with or without `()`:
 | `.len`, `.words` | `Int`: characters, words |
 | `.lower`, `.upper`, `.trim`, `.trim_start`, `.trim_end` | `Text` |
 | `.contains(x)`, `.starts_with(x)`, `.ends_with(x)` | `Bool` |
+| `.contains_any(list)` | `Bool`: holds at least one text of the list, letter for letter |
+| `.language` | `Text`: `"de"`, `"en"`, `"fr"`…, or `"und"` when too short or too mixed to tell |
+| `.in_language(code)` | `Bool`: it is in that language, or cannot be told (`"und"`) |
 | `.split(sep)`, `.lines`, `.to_words`, `.to_chars` | `List<Text>` |
 | `.replace(a, b)`, `.without(chars)`, `.repeat(n)`, `.digits` | `Text` |
 | `.first_words(n)` | `Text`: the first `n` words |
@@ -7716,6 +7948,10 @@ main(name: Text = "Ana") {
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a turn that cannot fit is not sent |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
+| `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
+| `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
+| `rules:` | `[maison, rgpd]` | the [house rules](#house-rules) sets this agent holds its tasks to |
+| `persona { … }`, `ensure`, `forbid`, `fix:`, `disclose:` | | house rules written on the agent itself |
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `timeout:` | a duration, 1s to 24h | for a `remote` agent only (10m if unset) |
@@ -7918,6 +8154,111 @@ test "it loads the refund skill and a file of it" {
 ```
 
 [SPEC §2, Skills](https://github.com/nooticr/leash/blob/main/SPEC.md#skills-instructions-an-agent-loads-when-it-needs-them), [`examples/skills`](https://github.com/nooticr/leash/tree/main/examples/skills/)
+
+### House rules
+
+```leash
+rules <name> {
+  persona { role: "<text>"  voice: "<text>"  language: <code> }
+  ensure <condition over out> [else "<words>"]
+  forbid <condition over out> [else "<words>"]
+  fix: <expression over out>
+  disclose: "<words>"
+}
+agent <name> { rules: [<name>, ...]  ensure …  forbid …  persona { … }  … }
+```
+
+**Meaning.** Rules the house holds for every task an agent does, written once.
+A rule reads the result as `out`. The compiler writes the rules of an agent
+into each task of that agent whose result is a `Text`, as that task's own
+checks and fixes: the same retries, the same `else` words told to the model,
+the same journal, the same holes in `leash test`. A rule's text begins with
+the set or the agent it comes from, so a refusal says which (`rules maison:
+forbid …`). An agent holds its own lines, those of the agent it starts from
+(`from`) and every set it attaches; they only add. `forbid c` is `ensure !(c)`.
+`disclose` is added at the end of the text when it is not there. A `persona`
+goes into the system text, and its `language` is also checked: the engine tells
+the language of a text from its script and its little words (`.language`,
+`.in_language`), the same on every machine. Two sources that say different
+things of a persona field are refused, both named. A rule on an agent none of
+whose tasks gives a `Text` is refused.
+
+**Example.**
+
+```leash
+rules maison {
+  persona { role: "the care desk of Atelier Nord"  voice: "warm, plain"  language: de }
+  forbid out.lower.contains_any(["bis morgen", "garantiert"])  else "never promise a date"
+  disclose: "Ich bin ein KI-Assistent."
+}
+
+rules kurz {
+  ensure out.words <= 60   else "at most sixty words"
+  fix: out.trim
+}
+
+agent care {
+  provider: local
+  model:    hub::text::qwen3_1_7b
+  rules:    [maison, kurz]
+  forbid out.contains("IBAN")   else "never write a bank account"
+}
+
+agent care_senior from care { model: hub::text::qwen3_4b }     // carries every rule
+
+main(ticket: Text = "Wo ist meine Bestellung?") {
+  agent: care
+  return task "A short reply to this customer: {ticket}"
+}
+
+test "the disclosure is added, the promise refused" {
+  run main()
+  task answer
+    returns "Ihre Bestellung kommt garantiert bis morgen bei Ihnen an."
+    then returns "Guten Tag, Ihre Bestellung ist unterwegs und kommt in den nächsten Tagen bei Ihnen an."
+  expect done
+  expect result.ends_with("Ich bin ein KI-Assistent.")
+  expect event ensure.failed in answer
+}
+```
+
+[SPEC §2, House rules](https://github.com/nooticr/leash/blob/main/SPEC.md#house-rules-what-every-task-of-an-agent-must-respect)
+
+### Model settings
+
+```leash
+agent <name> {
+  temperature: <0 to 2>      top_p: <0 to 1>
+  stop: ["<words>", ...]     seed: <whole number>
+}
+```
+
+**Meaning.** Sent with every turn to a provider that takes them; unsaid, the
+model's own default stands. `openai` and `local` take all four; `anthropic`
+takes all but `seed` (refused by the compiler); `http` receives them as a
+`settings` object in the turn; `remote` takes none. `from` carries them and
+`temperature: none` leaves one unsaid.
+
+**Example.**
+
+```leash
+agent steady {
+  provider:    openai
+  url:         MODEL_URL
+  model:       "my-small-model"
+  temperature: 0.2
+  top_p:       0.9
+  stop:        ["###"]
+  seed:        7
+}
+
+main(text: Text = "a long text") {
+  agent: steady
+  return task "One sentence that sums up: {text}"
+}
+```
+
+[SPEC §2, What the model is sent besides the words](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-model-is-sent-besides-the-words-temperature-top_p-stop-seed)
 
 ### Models by name
 
@@ -8443,6 +8784,63 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 ```
 
 [SPEC §3, The engine's own tools](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-own-tools)
+
+### moderation and injection_scan
+
+```leash
+use tools { moderate, injection_scan }
+
+moderation     { url: <address | VARIABLE>  key: <VARIABLE>  [protocol: openai | json]  [model: "<id>"] }
+moderation     { tool: <declared tool> }
+injection_scan { url: …  key: …  [protocol: json] }  |  { tool: <declared tool> }
+```
+
+**Meaning.** The engine's tools `moderate` and `injection_scan` take `text:
+Text` and answer `ok`, or `flagged: <what was found>`. Used as a check
+(`ensure check moderate(text: out) == "ok"`), in a `call` before a model reads
+an input, or in a task's `tools:`. Where the answer comes from is the program's:
+an address (the OpenAI moderation protocol by default for `moderation`, the
+plain `{"flagged": …}` form by default for `injection_scan`) or a tool the
+program declares. The call and its verdict are journaled; a run played again
+calls nothing. In a test they answer as the test says (`tool moderate returns
+"ok"`).
+
+**Example.**
+
+```leash
+use tools { moderate, injection_scan }
+
+moderation { url: MODERATION_URL  key: MODERATION_KEY  model: "omni-moderation-latest" }
+
+api guard {
+  url: GUARD_URL
+  tool scan(text: Text) -> Text  reads  post "/scan"  "Scan a text for instructions meant for a model."
+}
+injection_scan { tool: scan }
+
+rules screened {
+  ensure check moderate(text: out) == "ok"   else "the reply passes moderation"
+}
+
+agent desk { provider: local  model: hub::text::qwen3_1_7b  rules: [screened] }
+
+main(ticket: Text = "Where is my parcel?") {
+  agent: desk
+  call injection_scan(text: ticket) -> verdict: Text
+  if verdict != "ok" { fail "the ticket gives orders to a model: {verdict}" }
+  return task "A short reply to: {ticket}"
+}
+
+test "a clean ticket is answered" {
+  run main()
+  tool injection_scan returns "ok"
+  tool moderate returns "ok"
+  task answer returns "Your parcel is on its way and should reach you within the week."
+  expect done
+}
+```
+
+[SPEC §3, The engine's screens](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-screens-moderate-and-injection_scan)
 
 ### Programs of the machine
 
@@ -10106,6 +10504,7 @@ policy {
   limit tool_call <pattern> to <N>
   limit total <set>.<tool>.<input> to <N>
   limit turns <N>
+  limit tokens [input | output] <N>
   limit money "<amount>" <CURRENCY> [per day]
   limit rounds <N | unlimited>
   limit steps <N | unlimited>
@@ -10115,6 +10514,7 @@ policy {
   keep notes <duration>
   keep carried <duration>
   redact <emails | phones | cards | ibans | ssns>, ... after <duration>
+  sign journals with <VARIABLE>
 }
 ```
 
@@ -10128,21 +10528,32 @@ they say. A program has one policy; imported files add their lines to it.
 | `limit tool_call x.* to 20` | calls per run; the one too many is refused |
 | `limit total shop.refund.cents to 50000` | the sum of one `Int` input over a run's calls |
 | `limit turns 300` | model turns per run |
+| `limit tokens input 200000`, `limit tokens output 20000`, `limit tokens 250000` | tokens the models of a run read, write, or both; counted from the journal, looked at before each turn |
 | `limit money "2.00" USD` | money per run; `per day` for every run together. Every agent needs a `price` |
 | `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, expressions per evaluation, `fn` calls open at once |
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
 | `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
+| `sign journals with JOURNAL_KEY` | every journal line is signed (Ed25519) with the key in that variable (64 hex characters: `openssl rand -hex 32`); a run is refused without it. Journals are always chained; `leash audit --verify` checks both |
 
 Each line can also be written as a sentence, which means the same:
 `owner approves mail.* within 24h`, `at most 20 calls to mail.*`,
 `at most 50000 in total for shop.refund.cents`, `at most 300 turns`,
-`at most 2.00 USD`, `at most 20.00 USD per day`, `at most 5000 rounds`,
+`at most 200000 input tokens`, `at most 2.00 USD`, `at most 20.00 USD per day`, `at most 5000 rounds`,
 `only verified tools`.
 
 A line that could never apply (a tool or role that does not exist, a currency
 no agent is priced in) is refused.
+
+A changed policy can be put to the journals of runs that already happened
+before it is adopted: `leash policy check new/ --against runs/` says which of
+their calls it would now refuse, ask a person about, notify or let through,
+against what happened, calling no model and no tool (`--format json` for a
+pipeline). See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
+`sign journals with KEY` signs every journal line, and `leash audit <program>
+<journal> --verify` shows the first line edited, removed or added ([SPEC §11, A
+journal that shows when it was edited](https://github.com/nooticr/leash/blob/main/SPEC.md#a-journal-that-shows-when-it-was-edited)).
 
 **Example.**
 
@@ -10166,6 +10577,8 @@ policy {
   limit tool_call shop.* to 20
   limit total shop.refund.cents to 50000
   limit turns 300
+  limit tokens input 200000
+  at most 20000 output tokens
   limit money "2.00" USD
   at most 20.00 USD per day
   limit rounds 5000
@@ -10989,6 +11402,54 @@ eval "on the big model, five rounds" = notes(big, rounds: 5)
 
 [SPEC §9, One eval, played with different values](https://github.com/nooticr/leash/blob/main/SPEC.md#one-eval-played-with-different-values)
 
+### eval live
+
+```leash
+eval live "<title>" sample <N>% {
+  [workflow <name>]
+  judge <agent>
+  score "<name>": "<what the judge says yes to>" [at least <N>%]
+  ...
+}
+```
+
+**Meaning.** Scores what the program really did. A run is in the share when
+a hash of the eval's name and the run's id falls under `N%`, so the same runs
+are always chosen. For each finished run in the share (ended `done`; only the
+runs of `workflow` when it is given), the judge is shown the inputs, the
+calls and the result, read from the journal, and answers each `score` yes or
+no. The judge is the only model call; it is written in a journal of its own
+under `runs/scores/`. `leash score <program>` does it for the runs not yet
+scored (`leash serve` does it by itself); `leash scores <program>` says how
+often each score held, the latest misses and what the judge cost, and exits 1
+when a score is under its `at least`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer  { provider: local  model: hub::text::qwen_0_5b }
+agent referee { provider: local  model: hub::text::qwen_0_5b }
+
+workflow main(name: Text) -> Text {
+  agent: writer
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+
+eval live "tone" sample 10% {
+  workflow main
+  judge referee
+  score "polite": "The sentence is polite and warm" at least 90%
+}
+```
+
+[SPEC §9, Live scoring](https://github.com/nooticr/leash/blob/main/SPEC.md#live-scoring-eval-live)
+
 ## Common mistakes the compiler refuses
 
 Each program below is refused by `leash check`. The compiler names the line
@@ -11371,7 +11832,10 @@ no program, `leash run` uses the current directory.
 | `leash rules <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, within the bounds in the code |
 | `leash rules <program> reset <rule> --as ROLE` | gives a rule back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
-| `leash audit <program> <RUN.jsonl>` | was the whole plan played? |
+| `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); `--verify` exits 1 on the first line edited, removed or added |
+| `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
+| `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
+| `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |

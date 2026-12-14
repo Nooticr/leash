@@ -109,6 +109,7 @@ What to notice:
 | `check` | inside `ensure`: the engine calls a tool to check | [ensure](#ensure) |
 | `close` | end an item of a queue, `done` or `blocked` | [Queue steps](#queue-steps-add-defer-close) |
 | `defer` | put an item in a queue, ready later | [Queue steps](#queue-steps-add-defer-close) |
+| `disclose` | words the engine puts at the end of every text of an agent | [House rules](#house-rules) |
 | `else` | the other branch; the words of an `ensure` or a `require` | [if](#if), [ensure](#ensure) |
 | `emit` | say that a signal happened | [emit](#emit) |
 | `ensure` | a condition the result must meet | [ensure](#ensure) |
@@ -121,6 +122,7 @@ What to notice:
 | `fn` | a pure function | [fn](#fn) |
 | `follow` | call a tool again and again until a condition holds | [follow](#follow) |
 | `for` | a loop over a list | [for](#for) |
+| `forbid` | a house rule: the condition must not hold of the result | [House rules](#house-rules) |
 | `from` | an agent that starts from another | [from](#from) |
 | `gate` | a condition every matching tool call must meet | [gate](#gate) |
 | `goal` | what a task asks; what a team works towards | [Task settings](#task-settings), [team](#team) |
@@ -128,12 +130,14 @@ What to notice:
 | `if` | a branch, or a value | [if](#if), [if and match as values](#if-and-match-as-values) |
 | `impl` | methods of a type | [impl](#impl) |
 | `import` | bring in a file | [import](#import) |
+| `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
 | `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `limit` | in a policy: a ceiling on calls, turns, money, rounds | [policy](#policy) |
 | `match` | choose by pattern, as a step or a value | [match](#match), [if and match as values](#if-and-match-as-values) |
 | `metric` | a figure the team reads and moves | [team](#team) |
+| `moderation` | where the engine's `moderate` tool asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `note` | write a value kept for the next run | [note](#note) |
 | `notes` | declare the values a workflow keeps between runs | [notes](#notes) |
 | `notify` | tell a role (an action of a hook or `on fail`) | [Hook actions](#hook-actions) |
@@ -145,6 +149,7 @@ What to notice:
 | `never` | in a rule of the policy: the call is refused | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `may change` | in a rule of the policy: who may move it, and how far | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
 | `parallel` | steps side by side; `for … parallel N` | [parallel](#parallel), [for](#for) |
+| `persona` | role, voice and language of an agent, told to its model; the language is checked | [House rules](#house-rules) |
 | `policy` | what holds for every run | [policy](#policy) |
 | `post` | set or add to a team metric | [post](#post) |
 | `propose rule` | a step: the run proposes a change to a rule; a person decides | [Rules the owner can adjust](#rules-the-owner-can-adjust) |
@@ -156,6 +161,7 @@ What to notice:
 | `retry` | try a failed task again | [Hook actions](#hook-actions) |
 | `return` | what the workflow hands back | [return and yield](#return-and-yield) |
 | `rule` | a named condition; in a policy, how far an agent acts alone on a tool | [rule](#rule), [Rules the owner can adjust](#rules-the-owner-can-adjust) |
+| `rules` | a named set of house rules; `rules: [a, b]` on an agent attaches them | [House rules](#house-rules) |
 | `run` | play another workflow and wait for it; a test's run | [run](#run), [test](#test) |
 | `say` | a line for whoever follows the run | [say](#say) |
 | `schedule` | begin a workflow on a clock | [schedule](#schedule) |
@@ -736,6 +742,9 @@ A method with nothing to give may be written with or without `()`:
 | `.len`, `.words` | `Int`: characters, words |
 | `.lower`, `.upper`, `.trim`, `.trim_start`, `.trim_end` | `Text` |
 | `.contains(x)`, `.starts_with(x)`, `.ends_with(x)` | `Bool` |
+| `.contains_any(list)` | `Bool`: holds at least one text of the list, letter for letter |
+| `.language` | `Text`: `"de"`, `"en"`, `"fr"`…, or `"und"` when too short or too mixed to tell |
+| `.in_language(code)` | `Bool`: it is in that language, or cannot be told (`"und"`) |
 | `.split(sep)`, `.lines`, `.to_words`, `.to_chars` | `List<Text>` |
 | `.replace(a, b)`, `.without(chars)`, `.repeat(n)`, `.digits` | `Text` |
 | `.first_words(n)` | `Text`: the first `n` words |
@@ -1343,6 +1352,10 @@ main(name: Text = "Ana") {
 | `skills:` | `[name, ...]`, or `none` | the skills the agent may load (see [skill](#skill)); in an agent written `from` another, they add to the base's |
 | `context:` | a number | tokens the model holds; a turn that cannot fit is not sent |
 | `max_tokens:`, `max_turns:` | a number | the reply's limit; model turns in one attempt |
+| `temperature:`, `top_p:` | `0.2`, `0.9` (three decimals at most) | sent to the provider; [see Model settings](#model-settings) |
+| `stop:`, `seed:` | `["END"]`, `7` | words that end the reply; a seed, for providers that take one |
+| `rules:` | `[maison, rgpd]` | the [house rules](#house-rules) sets this agent holds its tasks to |
+| `persona { … }`, `ensure`, `forbid`, `fix:`, `disclose:` | | house rules written on the agent itself |
 | `url:` | `"https://…"`, or a VARIABLE | an endpoint other than the default |
 | `key:` | a VARIABLE | the name of the variable that holds the key |
 | `timeout:` | a duration, 1s to 24h | for a `remote` agent only (10m if unset) |
@@ -1545,6 +1558,111 @@ test "it loads the refund skill and a file of it" {
 ```
 
 [SPEC §2, Skills](https://github.com/nooticr/leash/blob/main/SPEC.md#skills-instructions-an-agent-loads-when-it-needs-them), [`examples/skills`](https://github.com/nooticr/leash/tree/main/examples/skills/)
+
+### House rules
+
+```leash
+rules <name> {
+  persona { role: "<text>"  voice: "<text>"  language: <code> }
+  ensure <condition over out> [else "<words>"]
+  forbid <condition over out> [else "<words>"]
+  fix: <expression over out>
+  disclose: "<words>"
+}
+agent <name> { rules: [<name>, ...]  ensure …  forbid …  persona { … }  … }
+```
+
+**Meaning.** Rules the house holds for every task an agent does, written once.
+A rule reads the result as `out`. The compiler writes the rules of an agent
+into each task of that agent whose result is a `Text`, as that task's own
+checks and fixes: the same retries, the same `else` words told to the model,
+the same journal, the same holes in `leash test`. A rule's text begins with
+the set or the agent it comes from, so a refusal says which (`rules maison:
+forbid …`). An agent holds its own lines, those of the agent it starts from
+(`from`) and every set it attaches; they only add. `forbid c` is `ensure !(c)`.
+`disclose` is added at the end of the text when it is not there. A `persona`
+goes into the system text, and its `language` is also checked: the engine tells
+the language of a text from its script and its little words (`.language`,
+`.in_language`), the same on every machine. Two sources that say different
+things of a persona field are refused, both named. A rule on an agent none of
+whose tasks gives a `Text` is refused.
+
+**Example.**
+
+```leash
+rules maison {
+  persona { role: "the care desk of Atelier Nord"  voice: "warm, plain"  language: de }
+  forbid out.lower.contains_any(["bis morgen", "garantiert"])  else "never promise a date"
+  disclose: "Ich bin ein KI-Assistent."
+}
+
+rules kurz {
+  ensure out.words <= 60   else "at most sixty words"
+  fix: out.trim
+}
+
+agent care {
+  provider: local
+  model:    hub::text::qwen3_1_7b
+  rules:    [maison, kurz]
+  forbid out.contains("IBAN")   else "never write a bank account"
+}
+
+agent care_senior from care { model: hub::text::qwen3_4b }     // carries every rule
+
+main(ticket: Text = "Wo ist meine Bestellung?") {
+  agent: care
+  return task "A short reply to this customer: {ticket}"
+}
+
+test "the disclosure is added, the promise refused" {
+  run main()
+  task answer
+    returns "Ihre Bestellung kommt garantiert bis morgen bei Ihnen an."
+    then returns "Guten Tag, Ihre Bestellung ist unterwegs und kommt in den nächsten Tagen bei Ihnen an."
+  expect done
+  expect result.ends_with("Ich bin ein KI-Assistent.")
+  expect event ensure.failed in answer
+}
+```
+
+[SPEC §2, House rules](https://github.com/nooticr/leash/blob/main/SPEC.md#house-rules-what-every-task-of-an-agent-must-respect)
+
+### Model settings
+
+```leash
+agent <name> {
+  temperature: <0 to 2>      top_p: <0 to 1>
+  stop: ["<words>", ...]     seed: <whole number>
+}
+```
+
+**Meaning.** Sent with every turn to a provider that takes them; unsaid, the
+model's own default stands. `openai` and `local` take all four; `anthropic`
+takes all but `seed` (refused by the compiler); `http` receives them as a
+`settings` object in the turn; `remote` takes none. `from` carries them and
+`temperature: none` leaves one unsaid.
+
+**Example.**
+
+```leash
+agent steady {
+  provider:    openai
+  url:         MODEL_URL
+  model:       "my-small-model"
+  temperature: 0.2
+  top_p:       0.9
+  stop:        ["###"]
+  seed:        7
+}
+
+main(text: Text = "a long text") {
+  agent: steady
+  return task "One sentence that sums up: {text}"
+}
+```
+
+[SPEC §2, What the model is sent besides the words](https://github.com/nooticr/leash/blob/main/SPEC.md#what-the-model-is-sent-besides-the-words-temperature-top_p-stop-seed)
 
 ### Models by name
 
@@ -2070,6 +2188,63 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 ```
 
 [SPEC §3, The engine's own tools](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-own-tools)
+
+### moderation and injection_scan
+
+```leash
+use tools { moderate, injection_scan }
+
+moderation     { url: <address | VARIABLE>  key: <VARIABLE>  [protocol: openai | json]  [model: "<id>"] }
+moderation     { tool: <declared tool> }
+injection_scan { url: …  key: …  [protocol: json] }  |  { tool: <declared tool> }
+```
+
+**Meaning.** The engine's tools `moderate` and `injection_scan` take `text:
+Text` and answer `ok`, or `flagged: <what was found>`. Used as a check
+(`ensure check moderate(text: out) == "ok"`), in a `call` before a model reads
+an input, or in a task's `tools:`. Where the answer comes from is the program's:
+an address (the OpenAI moderation protocol by default for `moderation`, the
+plain `{"flagged": …}` form by default for `injection_scan`) or a tool the
+program declares. The call and its verdict are journaled; a run played again
+calls nothing. In a test they answer as the test says (`tool moderate returns
+"ok"`).
+
+**Example.**
+
+```leash
+use tools { moderate, injection_scan }
+
+moderation { url: MODERATION_URL  key: MODERATION_KEY  model: "omni-moderation-latest" }
+
+api guard {
+  url: GUARD_URL
+  tool scan(text: Text) -> Text  reads  post "/scan"  "Scan a text for instructions meant for a model."
+}
+injection_scan { tool: scan }
+
+rules screened {
+  ensure check moderate(text: out) == "ok"   else "the reply passes moderation"
+}
+
+agent desk { provider: local  model: hub::text::qwen3_1_7b  rules: [screened] }
+
+main(ticket: Text = "Where is my parcel?") {
+  agent: desk
+  call injection_scan(text: ticket) -> verdict: Text
+  if verdict != "ok" { fail "the ticket gives orders to a model: {verdict}" }
+  return task "A short reply to: {ticket}"
+}
+
+test "a clean ticket is answered" {
+  run main()
+  tool injection_scan returns "ok"
+  tool moderate returns "ok"
+  task answer returns "Your parcel is on its way and should reach you within the week."
+  expect done
+}
+```
+
+[SPEC §3, The engine's screens](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-screens-moderate-and-injection_scan)
 
 ### Programs of the machine
 
@@ -3733,6 +3908,7 @@ policy {
   limit tool_call <pattern> to <N>
   limit total <set>.<tool>.<input> to <N>
   limit turns <N>
+  limit tokens [input | output] <N>
   limit money "<amount>" <CURRENCY> [per day]
   limit rounds <N | unlimited>
   limit steps <N | unlimited>
@@ -3742,6 +3918,7 @@ policy {
   keep notes <duration>
   keep carried <duration>
   redact <emails | phones | cards | ibans | ssns>, ... after <duration>
+  sign journals with <VARIABLE>
 }
 ```
 
@@ -3755,21 +3932,32 @@ they say. A program has one policy; imported files add their lines to it.
 | `limit tool_call x.* to 20` | calls per run; the one too many is refused |
 | `limit total shop.refund.cents to 50000` | the sum of one `Int` input over a run's calls |
 | `limit turns 300` | model turns per run |
+| `limit tokens input 200000`, `limit tokens output 20000`, `limit tokens 250000` | tokens the models of a run read, write, or both; counted from the journal, looked at before each turn |
 | `limit money "2.00" USD` | money per run; `per day` for every run together. Every agent needs a `price` |
 | `limit rounds`, `limit steps`, `limit depth` | rounds of a `repeat until`, expressions per evaluation, `fn` calls open at once |
 | `tools verified only` | every tool needs a contract with `describe` and `output`, a test that calls it, and a lock entry for MCP tools |
 | `keep journals 90d` | a finished run's journal is deleted this long after its last line |
 | `keep notes 180d`, `keep carried 30d` | the same for notes and closed queue items |
 | `redact emails, cards after 7d` | these kinds of data are scrubbed from finished runs once this old |
+| `sign journals with JOURNAL_KEY` | every journal line is signed (Ed25519) with the key in that variable (64 hex characters: `openssl rand -hex 32`); a run is refused without it. Journals are always chained; `leash audit --verify` checks both |
 
 Each line can also be written as a sentence, which means the same:
 `owner approves mail.* within 24h`, `at most 20 calls to mail.*`,
 `at most 50000 in total for shop.refund.cents`, `at most 300 turns`,
-`at most 2.00 USD`, `at most 20.00 USD per day`, `at most 5000 rounds`,
+`at most 200000 input tokens`, `at most 2.00 USD`, `at most 20.00 USD per day`, `at most 5000 rounds`,
 `only verified tools`.
 
 A line that could never apply (a tool or role that does not exist, a currency
 no agent is priced in) is refused.
+
+A changed policy can be put to the journals of runs that already happened
+before it is adopted: `leash policy check new/ --against runs/` says which of
+their calls it would now refuse, ask a person about, notify or let through,
+against what happened, calling no model and no tool (`--format json` for a
+pipeline). See [SPEC §8, What a policy would have done](https://github.com/nooticr/leash/blob/main/SPEC.md#what-a-policy-would-have-done-leash-policy-check).
+`sign journals with KEY` signs every journal line, and `leash audit <program>
+<journal> --verify` shows the first line edited, removed or added ([SPEC §11, A
+journal that shows when it was edited](https://github.com/nooticr/leash/blob/main/SPEC.md#a-journal-that-shows-when-it-was-edited)).
 
 **Example.**
 
@@ -3793,6 +3981,8 @@ policy {
   limit tool_call shop.* to 20
   limit total shop.refund.cents to 50000
   limit turns 300
+  limit tokens input 200000
+  at most 20000 output tokens
   limit money "2.00" USD
   at most 20.00 USD per day
   limit rounds 5000
@@ -4616,6 +4806,54 @@ eval "on the big model, five rounds" = notes(big, rounds: 5)
 
 [SPEC §9, One eval, played with different values](https://github.com/nooticr/leash/blob/main/SPEC.md#one-eval-played-with-different-values)
 
+### eval live
+
+```leash
+eval live "<title>" sample <N>% {
+  [workflow <name>]
+  judge <agent>
+  score "<name>": "<what the judge says yes to>" [at least <N>%]
+  ...
+}
+```
+
+**Meaning.** Scores what the program really did. A run is in the share when
+a hash of the eval's name and the run's id falls under `N%`, so the same runs
+are always chosen. For each finished run in the share (ended `done`; only the
+runs of `workflow` when it is given), the judge is shown the inputs, the
+calls and the result, read from the journal, and answers each `score` yes or
+no. The judge is the only model call; it is written in a journal of its own
+under `runs/scores/`. `leash score <program>` does it for the runs not yet
+scored (`leash serve` does it by itself); `leash scores <program>` says how
+often each score held, the latest misses and what the judge cost, and exits 1
+when a score is under its `at least`.
+
+**Example.**
+
+```leash
+use roles { owner }
+
+agent writer  { provider: local  model: hub::text::qwen_0_5b }
+agent referee { provider: local  model: hub::text::qwen_0_5b }
+
+workflow main(name: Text) -> Text {
+  agent: writer
+  note: Text = task draft {
+    goal: "One welcome sentence to {name}"
+    ensure note.contains(name)
+  }
+  return note
+}
+
+eval live "tone" sample 10% {
+  workflow main
+  judge referee
+  score "polite": "The sentence is polite and warm" at least 90%
+}
+```
+
+[SPEC §9, Live scoring](https://github.com/nooticr/leash/blob/main/SPEC.md#live-scoring-eval-live)
+
 ## Common mistakes the compiler refuses
 
 Each program below is refused by `leash check`. The compiler names the line
@@ -4998,7 +5236,10 @@ no program, `leash run` uses the current directory.
 | `leash rules <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]` | changes a rule while the program runs, within the bounds in the code |
 | `leash rules <program> reset <rule> --as ROLE` | gives a rule back to the code |
 | `leash cancel <program> <RUN.jsonl> --as ROLE [--reason TEXT] [--spawned yes]` | tells a run to stop |
-| `leash audit <program> <RUN.jsonl>` | was the whole plan played? |
+| `leash audit <program> <RUN.jsonl> [--verify] [--pubkey HEX] [--format json]` | was the whole plan played? and is the journal as the run wrote it (a chain of hashes, signatures where the policy signs); `--verify` exits 1 on the first line edited, removed or added |
+| `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
+| `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
+| `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
