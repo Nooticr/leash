@@ -2114,7 +2114,7 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 </tr>
 <tr class="odd">
 <td><code>judge</code></td>
-<td>inside <code>ensure</code>: a model judges</td>
+<td>inside <code>ensure</code>: a model judges (<code>judge by &lt;agent&gt;</code>, <code>judge by [a, b] quorum N</code>)</td>
 <td><a href="#ref-ensure">ensure</a></td>
 </tr>
 <tr class="even">
@@ -2474,7 +2474,7 @@ Every command of `leash help`. A program is a `.leash` file, or a directory hold
 <h4 id="ref-names-and-reserved-words"><a class="anchor" href="#ref-names-and-reserved-words">Names and reserved words</a></h4>
 <p><strong>Meaning.</strong> A name is letters, digits and <code>_</code>, and starts with a letter or <code>_</code>. Any alphabet works (<code>rédacteur</code>). Types, enum shapes and traits start with a capital by convention, and an <code>fn</code> must start with a small letter.</p>
 <p>These words are the language's and are never names:</p>
-<p><code>workflow</code> <code>task</code> <code>agent</code> <code>type</code> <code>enum</code> <code>fn</code> <code>rule</code> <code>tools</code> <code>api</code> <code>handlers</code> <code>signal</code> <code>policy</code> <code>team</code> <code>test</code> <code>use</code> <code>import</code> <code>public</code> <code>private</code> <code>let</code> <code>run</code> <code>call</code> <code>ask</code> <code>say</code> <code>wait</code> <code>fail</code> <code>ensure</code> <code>return</code> <code>yield</code> <code>if</code> <code>else</code> <code>match</code> <code>for</code> <code>in</code> <code>parallel</code> <code>repeat</code> <code>until</code> <code>start</code> <code>await</code> <code>spawn</code> <code>emit</code> <code>post</code> <code>expose</code> <code>access</code> <code>on</code> <code>notify</code> <code>retry</code> <code>abort</code> <code>escalate</code> <code>goal</code> <code>by</code> <code>check</code> <code>judge</code> <code>none</code> <code>true</code> <code>false</code> <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code> <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
+<p><code>workflow</code> <code>task</code> <code>agent</code> <code>type</code> <code>enum</code> <code>fn</code> <code>rule</code> <code>tools</code> <code>api</code> <code>handlers</code> <code>signal</code> <code>policy</code> <code>team</code> <code>test</code> <code>use</code> <code>import</code> <code>public</code> <code>private</code> <code>let</code> <code>run</code> <code>call</code> <code>ask</code> <code>say</code> <code>wait</code> <code>fail</code> <code>ensure</code> <code>return</code> <code>yield</code> <code>if</code> <code>else</code> <code>match</code> <code>for</code> <code>in</code> <code>parallel</code> <code>repeat</code> <code>until</code> <code>start</code> <code>await</code> <code>spawn</code> <code>emit</code> <code>post</code> <code>expose</code> <code>access</code> <code>on</code> <code>notify</code> <code>retry</code> <code>abort</code> <code>escalate</code> <code>goal</code> <code>by</code> <code>check</code> <code>judge</code> <code>quorum</code> <code>none</code> <code>true</code> <code>false</code> <code>Text</code> <code>Int</code> <code>Bool</code> <code>Url</code> <code>Audio</code> <code>Image</code> <code>List</code> <code>Approval</code> <code>trait</code> <code>impl</code> <code>self</code> <code>Self</code> <code>result</code> <code>main</code> <code>not</code> <code>and</code>.</p>
 <p>Other words mean something in one place only (<code>to</code>, <code>note</code>, <code>notes</code>, <code>queue</code>, <code>add</code>, <code>defer</code>, <code>close</code>, <code>ready</code>, <code>anyway</code>, <code>memory</code>, <code>remembers</code>, <code>knowledge</code>, <code>knows</code>, <code>session</code>, <code>limit</code>, <code>then</code>, <code>returns</code>, <code>label</code>, <code>system</code>, <code>skill</code>, <code>skills</code>, <code>loaded</code> …) and are plain names anywhere else.</p>
 <p>Some names are given by the engine: <code>today</code> and <code>started</code> (the day and the moment the run began), <code>round</code> inside a <code>repeat</code>, <code>case</code> and <code>result</code> in an eval, <code>worked_out</code> in a task's checks, and <code>failure</code>, <code>source</code>, <code>failed_tool</code>, <code>failure_status</code>, <code>failure_reason</code> in an <code>on fail</code> message.</p>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#1-a-program">SPEC §1</a></p>
@@ -4751,12 +4751,15 @@ budget { credits: &lt;number&gt;  time: &lt;duration&gt; }
 <h4 id="ref-ensure"><a class="anchor" href="#ref-ensure">ensure</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">ensure</span> &lt;condition&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;plain words&gt;"</span>]
 <span class="t-k">ensure</span> <span class="t-k">check</span> &lt;<span class="t-k">tool</span>&gt;(&lt;input&gt;: &lt;value&gt;, ...)&lt;.method or comparison&gt; [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
-<span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-s">"&lt;a criterion, said plainly&gt;"</span></code></pre></div>
+<span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-s">"&lt;a criterion, said plainly&gt;"</span> [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+<span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> &lt;<span class="t-k">agent</span>&gt; <span class="t-s">"&lt;a criterion&gt;"</span> [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]
+<span class="t-k">ensure</span> <span class="t-k">judge</span> <span class="t-k">by</span> [&lt;<span class="t-k">agent</span>&gt;, &lt;<span class="t-k">agent</span>&gt;, ...] [quorum <span class="t-t">N</span>] <span class="t-s">"&lt;a criterion&gt;"</span> [<span class="t-k">else</span> <span class="t-s">"&lt;words&gt;"</span>]</code></pre></div>
 <p><strong>Meaning.</strong> What "ready" means. Inside a task it is checked on each result; in a workflow, as a step, on what its tasks made: a failed workflow <code>ensure</code> fails the workflow.</p>
 <ul>
 <li>A plain condition is a pure computation, true or false.</li>
 <li><code>check</code> calls a tool, through the gates, on record, and reads its answer. It is allowed only in an <code>ensure</code> (and in a rule named by <code>defer … until</code>).</li>
-<li><code>judge</code> asks a model. It is the weakest check: only inside a task, and a task cannot rest on judges alone.</li>
+<li><code>judge</code> asks a model. It is the weakest check: only inside a task, and a task cannot rest on judges alone. Without <code>by</code> the agent that did the task judges; with <code>by</code> another agent of the program (or a value that holds one) does, under its own policy, limits and price. The judge says why it says no, and the agent that wrote the result is told that reason, with the <code>else</code> words.</li>
+<li><code>by [a, b, c] quorum 2</code> asks several judges, one after the other, each unaware of the others; the check holds when <code>quorum</code> of them say yes (all of them when <code>quorum</code> is left out) and the asking stops once that is decided. The reasons of those who said no go back to the writer, and a <code>judge.voted</code> event records the vote.</li>
 <li><code>else "…"</code> says the check in plain words. The agent is told it, and it is the reason when the check fails. Small models follow these words best.</li>
 </ul>
 <p>Comparing a field that does not exist is an error, not "not equal".</p>
@@ -5084,7 +5087,7 @@ round</code></pre></div>
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#following-follow">SPEC §6, Following</a></p>
 <h4 id="ref-emit"><a class="anchor" href="#ref-emit">emit</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">emit</span> &lt;<span class="t-k">signal</span>&gt;(&lt;value&gt;)</code></pre></div>
-<p><strong>Meaning.</strong> Says that something happened. Every workflow with <code>on signal &lt;signal&gt; as &lt;role&gt;</code> begins a run of its own with the value as its first input, and every run waiting for that signal whose <code>where</code> fits takes it. The one that emits does not know who listens and does not wait. The value is checked against the signal's type. A ring of signals that would emit itself again is refused.</p>
+<p><strong>Meaning.</strong> Says that something happened. Every workflow with <code>on signal &lt;signal&gt; as &lt;role&gt;</code> begins a run of its own with the value as its first input, and every run waiting for that signal whose <code>where</code> fits takes it. The one that emits does not know who listens and does not wait. The value is checked against the signal's type. A ring of signals that would emit itself again is refused. Between the members of a workspace that run on different machines the signal goes through a transport chosen at deployment (<code>leash serve &lt;member&gt; --transport nats://host:4222</code>); the program does not change.</p>
 <p><strong>Example.</strong></p>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">use</span> <span class="t-k">roles</span> { owner }
 
@@ -5467,7 +5470,7 @@ after &lt;<span class="t-k">task</span> | <span class="t-k">workflow</span>&gt; 
 <p><a href="https://github.com/nooticr/leash/blob/main/SPEC.md#7-hooks">SPEC §7</a></p>
 <h4 id="ref-on-event"><a class="anchor" href="#ref-on-event">on event</a></h4>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">on</span> event &lt;event name&gt; { &lt;actions&gt; }</code></pre></div>
-<p><strong>Meaning.</strong> Listens to what happens inside the workflow, by the journal's event names: <code>task.done</code>, <code>task.attempt_failed</code>, <code>task.failed</code>, <code>ensure.failed</code>, <code>ensure.passed</code>, <code>output.rejected</code>, <code>output.fixed</code>, <code>tool.called</code>, <code>tool.denied</code>, <code>gate.blocked</code>, <code>notify.sent</code>, <code>branch.taken</code> and others. It does not see the run begin or end (use <code>before workflow</code>, <code>on finalize</code>, <code>on error</code>, <code>on cancel</code>). An event that does not exist is refused.</p>
+<p><strong>Meaning.</strong> Listens to what happens inside the workflow, by the journal's event names: <code>task.done</code>, <code>task.attempt_failed</code>, <code>task.failed</code>, <code>ensure.failed</code>, <code>ensure.passed</code>, <code>judge.voted</code>, <code>output.rejected</code>, <code>output.fixed</code>, <code>tool.called</code>, <code>tool.denied</code>, <code>gate.blocked</code>, <code>notify.sent</code>, <code>branch.taken</code> and others. It does not see the run begin or end (use <code>before workflow</code>, <code>on finalize</code>, <code>on error</code>, <code>on cancel</code>). An event that does not exist is refused.</p>
 <p><strong>Example.</strong></p>
 <div class="code"><div class="code-bar"><span class="lbl">leash</span><button type="button" class="copy" data-copy="prev" aria-label="Copy code: leash"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M13 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/></svg><span class="t">Copy</span></button></div><pre tabindex="0"><code><span class="t-k">agent</span> writer { <span class="t-k">provider</span>: local  model: hub::text::qwen_0_5b }
 
@@ -6530,58 +6533,62 @@ session chat <span class="t-k">by</span> ticket {
 <td>what a tool answers (the condition reads its arguments)</td>
 </tr>
 <tr class="even">
-<td><code>judge t returns true | false</code></td>
-<td>what the <code>judge</code> of task <code>t</code> says</td>
+<td><code>judge t returns true | false ["why"]</code></td>
+<td>what the <code>judge</code> of task <code>t</code> says, with the reason for a no; several lines are its answers in turn</td>
 </tr>
 <tr class="odd">
+<td><code>judge t by critic returns true | false ["why"]</code></td>
+<td>what that judge says, when <code>ensure judge by</code> names several</td>
+</tr>
+<tr class="even">
 <td><code>answer q with approve | reject | retry | abort</code></td>
 <td>what a person answers to <code>q</code>; lines go in order to the open questions named <code>q</code>, in the order of the plan (item 1 of a <code>parallel</code> loop first)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>answer q with provide &lt;value&gt;</code></td>
 <td>a person provides the value</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>later &lt;duration&gt;</code></td>
 <td>time goes by: a timeout or a wait comes</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>signal s(&lt;value&gt;)</code></td>
 <td>a signal arrives while the run waits</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>cancel as role ["&lt;reason&gt;"]</code></td>
 <td>the run is told to stop where it waits</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expect done | failed | waiting | cancelled | refused</code></td>
 <td>how the run ended</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect &lt;condition&gt;</code></td>
 <td>over <code>result</code>, the metrics, notes and queues</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expect event &lt;name&gt; [in &lt;step&gt;]</code></td>
 <td>the journal holds this event</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect called &lt;handler&gt;</code></td>
 <td>a handler was called</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expect begun &lt;workflow&gt;</code></td>
 <td>a <code>spawn</code> or a signal began that workflow</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect loaded &lt;skill&gt;</code></td>
 <td>the run loaded that skill (<code>load_skill</code>)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>expect read &lt;skill&gt; "&lt;path&gt;"</code></td>
 <td>the run read that file of the skill (<code>read_skill_file</code>)</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>expect emitted &lt;signal&gt;</code></td>
 <td>the run said that signal, whoever listens (in a workspace, another member)</td>
 </tr>
@@ -7130,86 +7137,90 @@ session chat <span class="t-k">by</span> ticket {
 <td>what the live scoring found; exits 1 when a score is under its <code>at least</code></td>
 </tr>
 <tr class="odd">
+<td><code>leash steps &lt;program&gt; [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]</code></td>
+<td>per task across finished runs: attempts, first-try pass rate, refusing <code>ensure</code>s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds <code>--holds-first-try</code>, <code>--holds-escalation</code>, <code>--hand-over-escalation</code>, <code>--hand-over-first-try</code>, <code>--min-runs</code>)</td>
+</tr>
+<tr class="even">
 <td><code>leash history &lt;RUN.jsonl&gt;</code></td>
 <td>the points of a run one can go back to</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash fork &lt;program&gt; &lt;RUN.jsonl&gt; --to NEW.jsonl (--at EVENT | --set STEP=JSON)</code></td>
 <td>a new run from a point of an old one</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash trace &lt;RUN.jsonl&gt; [--to URL] [--out FILE] [--service NAME]</code></td>
 <td>the run as OpenTelemetry spans</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash migrate &lt;program&gt; &lt;RUN.jsonl&gt; [--as ROLE] [--dry-run yes]</code></td>
 <td>carries a waiting run to the program as it is now</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash versions [prune] &lt;program&gt; [--runs DIR]</code></td>
 <td>the versions runs are on; prune those no run needs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash serve &lt;program-or-workspace&gt; [--port 7700] [--host H] [--runs DIR] [--stream yes] [--open yes]</code></td>
 <td>the HTTP server: runs, schedules, signals, exposed workflows; a workspace serves every member in one process, each at <code>/members/&lt;name&gt;/</code> with its own folder <code>&lt;runs&gt;/&lt;name&gt;/</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash schedule &lt;program&gt;</code></td>
 <td>when each scheduled workflow begins next</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash team &lt;program&gt; [--runs DIR]</code></td>
 <td>the team's goal, figures, targets and runs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash emit &lt;program-or-workspace&gt; &lt;signal&gt; --as ROLE [--value JSON] [--id ID]</code></td>
 <td>says from outside that something happened (to every member that hears it, for a workspace)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash tick &lt;program&gt; [--runs DIR]</code></td>
 <td>begins the runs of gathered signals</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash notes &lt;program&gt; [workflow] [set NAME JSON | clear [NAME]]</code></td>
 <td>what workflows keep between runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash carried &lt;program&gt; [queue [state]]</code></td>
 <td>work carried to later runs; <code>add</code>, <code>release</code>, <code>ready</code>, <code>drop</code>, <code>close</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash doctor &lt;program&gt;</code></td>
 <td>the keys and addresses this machine must hold, and the model servers</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash models</code></td>
 <td>the catalogue of models a program can name</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash models lock|check &lt;program&gt;</code></td>
 <td>writes <code>models.lock</code>; says whether a locked model changed</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash tools lock|check &lt;program&gt;</code></td>
 <td>writes <code>tools.lock</code>; says whether a locked tool changed</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash prepare &lt;program&gt; [--rebuild yes]</code></td>
 <td>fetches models and builds their servers now</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash clean [--keep &lt;program&gt;] [--servers yes] [--dry-run yes]</code></td>
 <td>removes the downloaded models (all, or all but those <code>--keep</code>'s program names), half-done downloads, and with <code>--servers yes</code> the built model servers; prints what it frees</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash prune &lt;program&gt; [--runs DIR] [--dry-run yes]</code></td>
 <td>carries out <code>keep</code> and <code>redact</code> on finished runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>leash docker &lt;program&gt; [--name NAME] [--port 7700]</code></td>
 <td>writes a Dockerfile, a .dockerignore and a compose.yaml</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>leash --version</code>, <code>leash help</code></td>
 <td>the version; every command</td>
 </tr>
@@ -7415,7 +7426,7 @@ What to notice:
 | `import` | bring in a file | [import](#import) |
 | `injection_scan` | the engine's tool that scans a text for orders to a model, and where it asks | [moderation and injection_scan](#moderation-and-injection_scan) |
 | `isolated as` | a loop whose items fail alone | [for](#for) |
-| `judge` | inside `ensure`: a model judges | [ensure](#ensure) |
+| `judge` | inside `ensure`: a model judges (`judge by <agent>`, `judge by [a, b] quorum N`) | [ensure](#ensure) |
 | `let` | give a value a name; at the top, name a model | [let](#let), [Models by name](#models-by-name) |
 | `knowledge` | text the program holds, found before a task's model is asked | [knowledge](#knowledge) |
 | `knows` | a task setting: the knowledge it is given | [Task settings](#task-settings), [knowledge](#knowledge) |
@@ -7575,7 +7586,7 @@ These words are the language's and are never names:
 `private` `let` `run` `call` `ask` `say` `wait` `fail` `ensure` `return`
 `yield` `if` `else` `match` `for` `in` `parallel` `repeat` `until` `start`
 `await` `spawn` `emit` `post` `expose` `access` `on` `notify` `retry`
-`abort` `escalate` `goal` `by` `check` `judge` `none` `true` `false`
+`abort` `escalate` `goal` `by` `check` `judge` `quorum` `none` `true` `false`
 `Text` `Int` `Bool` `Url` `Audio` `Image` `List` `Approval` `trait`
 `impl` `self` `Self` `result` `main` `not` `and`.
 
@@ -10200,7 +10211,9 @@ main(name: Text = "Louis Garnier", company: Text = "Nord") {
 ```leash
 ensure <condition> [else "<plain words>"]
 ensure check <tool>(<input>: <value>, ...)<.method or comparison> [else "<words>"]
-ensure judge "<a criterion, said plainly>"
+ensure judge "<a criterion, said plainly>" [else "<words>"]
+ensure judge by <agent> "<a criterion>" [else "<words>"]
+ensure judge by [<agent>, <agent>, ...] [quorum N] "<a criterion>" [else "<words>"]
 ```
 
 **Meaning.** What "ready" means. Inside a task it is checked on each result;
@@ -10211,7 +10224,16 @@ fails the workflow.
 - `check` calls a tool, through the gates, on record, and reads its answer.
   It is allowed only in an `ensure` (and in a rule named by `defer … until`).
 - `judge` asks a model. It is the weakest check: only inside a task, and a
-  task cannot rest on judges alone.
+  task cannot rest on judges alone. Without `by` the agent that did the task
+  judges; with `by` another agent of the program (or a value that holds one)
+  does, under its own policy, limits and price. The judge says why it says
+  no, and the agent that wrote the result is told that reason, with the
+  `else` words.
+- `by [a, b, c] quorum 2` asks several judges, one after the other, each
+  unaware of the others; the check holds when `quorum` of them say yes (all
+  of them when `quorum` is left out) and the asking stops once that is
+  decided. The reasons of those who said no go back to the writer, and a
+  `judge.voted` event records the vote.
 - `else "…"` says the check in plain words. The agent is told it, and it is
   the reason when the check fails. Small models follow these words best.
 
@@ -10786,7 +10808,10 @@ emit <signal>(<value>)
 first input, and every run waiting for that signal whose `where` fits takes
 it. The one that emits does not know who listens and does not wait. The
 value is checked against the signal's type. A ring of signals that would
-emit itself again is refused.
+emit itself again is refused. Between the members of a workspace that run on
+different machines the signal goes through a transport chosen at deployment
+(`leash serve <member> --transport nats://host:4222`); the program does not
+change.
 
 **Example.**
 
@@ -11208,7 +11233,7 @@ on event <event name> { <actions> }
 
 **Meaning.** Listens to what happens inside the workflow, by the journal's
 event names: `task.done`, `task.attempt_failed`, `task.failed`,
-`ensure.failed`, `ensure.passed`, `output.rejected`, `output.fixed`,
+`ensure.failed`, `ensure.passed`, `judge.voted`, `output.rejected`, `output.fixed`,
 `tool.called`, `tool.denied`, `gate.blocked`, `notify.sent`, `branch.taken`
 and others. It does not see the run begin or end (use `before workflow`,
 `on finalize`, `on error`, `on cancel`). An event that does not exist is
@@ -12595,7 +12620,8 @@ never asked for.
 | `task t calls tool(a: v) returns v` | the agent calls a tool, then hands in |
 | `task t when <condition> returns v` | answers only when the condition holds (the loop's item, `round` …) |
 | `tool x [when <condition>] returns v` | what a tool answers (the condition reads its arguments) |
-| `judge t returns true \| false` | what the `judge` of task `t` says |
+| `judge t returns true \| false ["why"]` | what the `judge` of task `t` says, with the reason for a no; several lines are its answers in turn |
+| `judge t by critic returns true \| false ["why"]` | what that judge says, when `ensure judge by` names several |
 | `answer q with approve \| reject \| retry \| abort` | what a person answers to `q`; lines go in order to the open questions named `q`, in the order of the plan (item 1 of a `parallel` loop first) |
 | `answer q with provide <value>` | a person provides the value |
 | `later <duration>` | time goes by: a timeout or a wait comes |
@@ -13302,6 +13328,7 @@ no program, `leash run` uses the current directory.
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs (refused, asked, notified, let through) against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |
+| `leash steps <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]` | per task across finished runs: attempts, first-try pass rate, refusing `ensure`s, judge refusals, escalations, tokens and money per agent, and whether the small model holds it (read-only; thresholds `--holds-first-try`, `--holds-escalation`, `--hand-over-escalation`, `--hand-over-first-try`, `--min-runs`) |
 | `leash history <RUN.jsonl>` | the points of a run one can go back to |
 | `leash fork <program> <RUN.jsonl> --to NEW.jsonl (--at EVENT \| --set STEP=JSON)` | a new run from a point of an old one |
 | `leash trace <RUN.jsonl> [--to URL] [--out FILE] [--service NAME]` | the run as OpenTelemetry spans |
