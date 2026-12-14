@@ -320,6 +320,9 @@ fn places(file: &File, steps: &[Step], addr: &str, idx: &str, out: &mut Places) 
                     (format!("emit {}", e.signal), e.def),
                 );
             }
+            Step::Keep(k) => {
+                out.insert(format!("{addr}.{}{idx}", k.num), (k.label(), k.def));
+            }
             Step::Post(po) => {
                 out.insert(
                     format!("{addr}.{}{idx}", po.num),

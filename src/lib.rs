@@ -9,6 +9,8 @@ pub mod analyze;
 pub mod ast;
 pub mod audit;
 pub mod board;
+pub mod keep;
+pub mod keep_admin;
 pub mod builtin;
 pub mod catalogue;
 pub mod check;
@@ -697,6 +699,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
         merged.fns.extend(f.fns);
         merged.policy.extend(f.policy);
         merged.signals.extend(f.signals);
+        merged.queues.extend(f.queues);
         if f.team.is_some() {
             if merged.team.is_some() {
                 return Err(vec![
@@ -721,6 +724,7 @@ pub(crate) fn merge(path: &str, locking: bool) -> Result<Merged, Vec<String>> {
             .tools
             .push(builtin::endpoint(&asked, own[0].line).map_err(|e| vec![e])?);
     }
+    keep::item_types(&mut merged);
     merged.roles.sort();
     merged.roles.dedup();
     merged.context.sort();
@@ -1261,6 +1265,13 @@ impl<'a> Engine<'a> {
     /// Moves the clock forward by this many milliseconds, as time spent
     /// while a run was parked. For tests.
     pub fn skewed(mut self, ms: u64) -> Self {
+        self.skew_ms = ms;
+        self
+    }
+
+    /// The clock the run reads, moved on by this many milliseconds: for
+    /// what a day does to deferred work, without waiting a day.
+    pub fn clock_skew(mut self, ms: u64) -> Self {
         self.skew_ms = ms;
         self
     }

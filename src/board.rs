@@ -28,6 +28,23 @@ pub trait Board: Send + Sync {
         value: &Value,
         from: &Value,
     ) -> Result<Value, String>;
+    /// What workflows keep between runs (`keep::Op`): one transaction on the
+    /// section of the board that holds notes and carried work. A board that
+    /// keeps nothing says so, and a program that keeps something cannot be
+    /// played on it.
+    fn keep(&self, _f: &mut dyn FnMut(&mut Value) -> Result<Value, String>) -> Result<Value, String> {
+        Err("this board keeps nothing between runs".into())
+    }
+}
+
+/// Carries a kept operation out on a board.
+pub fn kept(
+    board: &dyn Board,
+    key: &str,
+    op: &crate::keep::Op,
+    now: u64,
+) -> Result<Value, String> {
+    board.keep(&mut |doc| crate::keep::apply(doc, key, op, now))
 }
 
 fn moved(now: Option<&Value>, add: bool, value: &Value, from: &Value) -> Result<Value, String> {
@@ -50,7 +67,10 @@ fn moved(now: Option<&Value>, add: bool, value: &Value, from: &Value) -> Result<
 
 /// A board that lives as long as the engine that holds it.
 #[derive(Default)]
-pub struct MemoryBoard(Mutex<(Map<String, Value>, HashSet<String>)>);
+pub struct MemoryBoard(
+    Mutex<(Map<String, Value>, HashSet<String>)>,
+    Mutex<Value>,
+);
 
 impl Board for MemoryBoard {
     fn read(&self) -> Result<Map<String, Value>, String> {
@@ -71,6 +91,9 @@ impl Board for MemoryBoard {
         let now = moved(b.0.get(metric), add, value, from)?;
         b.0.insert(metric.to_string(), now.clone());
         Ok(now)
+    }
+    fn keep(&self, f: &mut dyn FnMut(&mut Value) -> Result<Value, String>) -> Result<Value, String> {
+        f(&mut self.1.lock().unwrap())
     }
 }
 
@@ -116,6 +139,56 @@ impl Board for FileBoard {
         value: &Value,
         from: &Value,
     ) -> Result<Value, String> {
+        self.locked(|| {
+            let mut doc = self.load()?;
+            let applied = doc["applied"].as_array().cloned().unwrap_or_default();
+            if applied.iter().any(|k| k == key) {
+                return Ok(doc["values"]
+                    .get(metric)
+                    .cloned()
+                    .unwrap_or_else(|| from.clone()));
+            }
+            let now = moved(doc["values"].get(metric), add, value, from)?;
+            doc["values"][metric] = now.clone();
+            let mut applied = applied;
+            applied.push(json!(key));
+            // The keys only guard a step played again soon after. Kept for
+            // ever, the file would grow with every post ever made.
+            if applied.len() > KEPT {
+                let extra = applied.len() - KEPT;
+                applied.drain(..extra);
+            }
+            doc["applied"] = Value::Array(applied);
+            self.store(&doc)?;
+            Ok(now)
+        })
+    }
+    fn keep(&self, f: &mut dyn FnMut(&mut Value) -> Result<Value, String>) -> Result<Value, String> {
+        self.locked(|| {
+            let mut doc = self.load()?;
+            let before = doc["kept"].clone();
+            let mut held = before.clone();
+            let out = f(&mut held)?;
+            // What only asks writes nothing.
+            if held != before {
+                doc["kept"] = held;
+                self.store(&doc)?;
+            }
+            Ok(out)
+        })
+    }
+}
+
+impl FileBoard {
+    /// Written whole, then moved into place: a reader never sees half.
+    fn store(&self, doc: &Value) -> Result<(), String> {
+        let tmp = self.0.with_extension("tmp");
+        std::fs::write(&tmp, doc.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &self.0).map_err(|e| format!("{}: {e}", self.0.display()))
+    }
+
+    /// One writer at a time, by a lock file beside the board.
+    fn locked<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let lock = self.0.with_extension("lock");
         let began = Instant::now();
         loop {
@@ -142,32 +215,7 @@ impl Board for FileBoard {
                 }
             }
         }
-        let out = (|| {
-            let mut doc = self.load()?;
-            let applied = doc["applied"].as_array().cloned().unwrap_or_default();
-            if applied.iter().any(|k| k == key) {
-                return Ok(doc["values"]
-                    .get(metric)
-                    .cloned()
-                    .unwrap_or_else(|| from.clone()));
-            }
-            let now = moved(doc["values"].get(metric), add, value, from)?;
-            doc["values"][metric] = now.clone();
-            let mut applied = applied;
-            applied.push(json!(key));
-            // The keys only guard a step played again soon after. Kept for
-            // ever, the file would grow with every post ever made.
-            if applied.len() > KEPT {
-                let extra = applied.len() - KEPT;
-                applied.drain(..extra);
-            }
-            doc["applied"] = Value::Array(applied);
-            // Written whole, then moved into place: a reader never sees half.
-            let tmp = self.0.with_extension("tmp");
-            std::fs::write(&tmp, doc.to_string()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-            std::fs::rename(&tmp, &self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
-            Ok(now)
-        })();
+        let out = f();
         let _ = std::fs::remove_file(&lock);
         out
     }

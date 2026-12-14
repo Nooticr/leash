@@ -186,6 +186,14 @@ fn steps(f: &File, list: &[Step], addr: &str, depth: usize, idx: &str, out: &mut
                     },
                 )
             }
+            Step::Keep(k) => line(
+                out,
+                &format!("{addr}.{}{idx}", k.num),
+                depth,
+                &k.label(),
+                "keep    ",
+                k.says(),
+            ),
             Step::Post(po) => line(
                 out,
                 &format!("{addr}.{}{idx}", po.num),

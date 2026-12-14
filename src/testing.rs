@@ -312,9 +312,39 @@ impl Host for TestHost<'_> {
 }
 
 /// What an expectation can read: the run's result and the team's figures.
-fn scope_after(file: &File, result: &Value, board: &dyn crate::board::Board) -> Value {
+fn scope_after(file: &File, wf: &str, result: &Value, board: &dyn crate::board::Board) -> Value {
+    use crate::keep::Op;
     let mut scope = Map::new();
     scope.insert("result".into(), result.clone());
+    // What the workflow kept, as the run left it; and each queue's items,
+    // each as its fields with `id`, `state`, `attempts` and `reason`.
+    if let Some(w) = file.workflow(wf) {
+        let kept = crate::board::kept(board, "", &Op::Notes { workflow: wf.to_string() }, 0)
+            .unwrap_or_default();
+        for n in &w.body.notes {
+            if let Some(h) = kept.get(&n.name) {
+                scope.insert(n.name.clone(), h["value"].clone());
+            }
+        }
+    }
+    for q in &file.queues {
+        let items = crate::board::kept(board, "", &Op::Items { queue: q.name.clone() }, 0)
+            .unwrap_or_default();
+        let list: Vec<Value> = items
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|i| {
+                let mut v = crate::keep::view(i);
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("id".into(), i["id"].clone());
+                    o.insert("state".into(), i["state"].clone());
+                }
+                v
+            })
+            .collect();
+        scope.insert(q.name.clone(), Value::Array(list));
+    }
     let posted = board.read().unwrap_or_default();
     for m in file.team.iter().flat_map(|t| &t.metrics) {
         scope.insert(
@@ -370,7 +400,24 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                     let _ = board.post(&format!("given:{name}"), name, false, &v, &metric.start);
                 }
                 (Ok(v), None) => {
-                    context.insert(name.clone(), v);
+                    // A note of the workflow, as an earlier run left it.
+                    if let Some(n) = wf.body.notes.iter().find(|n| &n.name == name) {
+                        if let Err(m) = crate::expr::conform(&v, &n.ty, file) {
+                            fail(&mut report, format!("given `{name}`: {m}"));
+                        }
+                        let _ = crate::board::kept(
+                            &*board,
+                            "",
+                            &crate::keep::Op::NoteSet {
+                                workflow: wf.name.clone(),
+                                name: name.clone(),
+                                value: v,
+                            },
+                            0,
+                        );
+                    } else {
+                        context.insert(name.clone(), v);
+                    }
                 }
                 (Err(m), _) => fail(&mut report, format!("given `{name}`: {m}")),
             }
@@ -573,7 +620,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 begun.lock().unwrap().join(", ")
             )),
             Expectation::Expr(x, src) => {
-                match eval_in(file, x, &scope_after(file, &result, &*board)) {
+                match eval_in(file, x, &scope_after(file, &test.workflow, &result, &*board)) {
                     Ok(Value::Bool(true)) => None,
                     Ok(v) => Some(format!("expected {src}, it is {v}")),
                     Err(m) => Some(format!("expected {src}: {m}")),

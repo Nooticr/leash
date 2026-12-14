@@ -193,6 +193,12 @@ impl Walker<'_> {
                         after = pos;
                     }
                 }
+                Step::Keep(k) => {
+                    let a = format!("{addr}.{}{idx}", k.num);
+                    if let Some(pos) = self.step(&a, &k.label(), k.event(), after) {
+                        after = pos;
+                    }
+                }
                 Step::Post(po) => {
                     let a = format!("{addr}.{}{idx}", po.num);
                     if let Some(pos) = self.step(&a, &po.metric, "metric.posted", after) {

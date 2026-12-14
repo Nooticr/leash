@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 46] = [
+pub const EVENT_KINDS: [&str; 50] = [
     "output.fixed",
     "run.migrated",
     "run.spawned",
@@ -89,6 +89,10 @@ pub const EVENT_KINDS: [&str; 46] = [
     "call.done",
     "signal.emitted",
     "metric.posted",
+    "note.written",
+    "queue.put",
+    "queue.taken",
+    "queue.closed",
     "branch.taken",
     "repeat.round",
     "ask.timeout",
@@ -185,6 +189,9 @@ pub fn check(f: &File) -> Vec<String> {
     c.schedules();
     c.exposes();
     c.program_policy();
+    for (line, m) in crate::keep::check(f) {
+        c.err(line, m);
+    }
     for t in &f.types {
         // A type that is one of a few texts: each said once, none of them empty.
         let mut said = HashSet::new();
@@ -235,6 +242,7 @@ pub fn check(f: &File) -> Vec<String> {
             )
             // The day and the moment the run began, the same however often it is played.
             .chain(["today".to_string(), "started".to_string()])
+            .chain(w.body.notes.iter().map(|n| n.name.clone()))
             .collect()];
         scopes.push(w.params.iter().map(|p| p.name.clone()).collect());
         let mut params = HashSet::new();
@@ -507,7 +515,7 @@ impl<'a> Checker<'a> {
         }
         for rule in &self.f.policy {
             match rule {
-                Policy::VerifiedOnly(_) | Policy::KeepJournals(..) => {}
+                Policy::VerifiedOnly(_) | Policy::KeepJournals(..) | Policy::KeepState(..) => {}
                 Policy::Redact(kinds, _, line) => {
                     for k in kinds {
                         if crate::redact::Kind::of(k).is_none() {
@@ -616,6 +624,7 @@ impl<'a> Checker<'a> {
     /// A rule is a plain condition on what it is given: no tool, no model,
     /// nothing read from around it, and never itself.
     fn rules(&mut self) {
+        let until = crate::keep::until_rules(self.f);
         let mut seen = HashSet::new();
         for r in &self.f.rules {
             if !seen.insert(&r.name) {
@@ -634,7 +643,11 @@ impl<'a> Checker<'a> {
                 self.ty(&p.ty, r.line);
             }
             let scopes: Scopes = vec![r.params.iter().map(|p| p.name.clone()).collect()];
+            // A rule that says when carried work is ready may read the
+            // application through a tool: it is asked of items, not of runs.
+            self.in_ensure = until.contains(&r.name);
             self.names(&r.body, &scopes, &mut vec![], r.line);
+            self.in_ensure = false;
         }
         self.fns_and_enums();
         fn asks<'b>(e: &'b Expr, out: &mut Vec<&'b str>) {
@@ -1817,6 +1830,11 @@ impl<'a> Checker<'a> {
                 Step::Call(c) => {
                     out.insert(c.out_name.clone());
                 }
+                Step::Keep(k) => {
+                    if let crate::ast::KeepOp::Take { bind, .. } = &k.op {
+                        out.insert(bind.clone());
+                    }
+                }
                 Step::Let(name, ..) => {
                     out.insert(name.clone());
                 }
@@ -2311,13 +2329,23 @@ impl<'a> Checker<'a> {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
                     TestStep::Given(n, _)
-                        if !self.f.context.contains(n) && self.f.metric(n).is_none() =>
+                        if !self.f.context.contains(n)
+                            && self.f.metric(n).is_none()
+                            && !self
+                                .f
+                                .workflow(&t.workflow)
+                                .is_some_and(|w| w.body.notes.iter().any(|x| &x.name == n)) =>
                     {
                         self.err(
                             t.line,
                             format!(
-                                "test \"{}\": `{n}` is neither in `use context` nor one of the team's metrics",
-                                t.name
+                                "test \"{}\": `{n}` is neither in `use context` nor one of the team's metrics{}",
+                                t.name,
+                                if self.f.workflow(&t.workflow).is_some_and(|w| !w.body.notes.is_empty()) {
+                                    format!(" (nor a note of `{}`)", t.workflow)
+                                } else {
+                                    String::new()
+                                }
                             ),
                         )
                     }
@@ -2368,6 +2396,9 @@ impl<'a> Checker<'a> {
                                 // as the run left them.
                                 let mut known = HashSet::from(["result".to_string()]);
                                 known.extend(self.f.team.iter().flat_map(|t| t.metrics.iter().map(|m| m.name.clone())));
+                                // What the workflow kept, and the work carried.
+                                known.extend(self.f.workflow(&t.workflow).into_iter().flat_map(|w| w.body.notes.iter().map(|n| n.name.clone())));
+                                known.extend(self.f.queues.iter().map(|q| q.name.clone()));
                                 let scopes = vec![known];
                                 self.names(x, &scopes, &mut vec![], *line);
                                 // `expect result == "zzz"` where the result is
@@ -3076,6 +3107,39 @@ impl<'a> Checker<'a> {
                         );
                     }
                     self.names(&e.value, scopes, &mut vec![], e.line);
+                }
+                Step::Keep(k) => {
+                    use crate::ast::{KeepOp, Until};
+                    match &k.op {
+                        KeepOp::Note { value, .. } => self.names(value, scopes, &mut vec![], k.line),
+                        KeepOp::Put {
+                            item,
+                            until,
+                            reason,
+                            ..
+                        } => {
+                            self.names(item, scopes, &mut vec![], k.line);
+                            match until {
+                                Some(Until::At(e)) => self.names(e, scopes, &mut vec![], k.line),
+                                Some(Until::Rule(_, args)) => {
+                                    for a in args {
+                                        self.names(a, scopes, &mut vec![], k.line);
+                                    }
+                                }
+                                _ => {}
+                            }
+                            if let Some(r) = reason {
+                                self.names(r, scopes, &mut vec![], k.line);
+                            }
+                        }
+                        KeepOp::Close { item, reason, .. } => {
+                            self.names(item, scopes, &mut vec![], k.line);
+                            if let Some(r) = reason {
+                                self.names(r, scopes, &mut vec![], k.line);
+                            }
+                        }
+                        KeepOp::Take { bind, .. } => self.bind(scopes, bind, k.line),
+                    }
                 }
                 Step::Post(po) => {
                     match self.f.metric(&po.metric) {

@@ -1004,6 +1004,37 @@ pub fn fmt_event(ev: &Value) -> String {
             short(&d["value"], 40),
             short(&d["now"], 40)
         ),
+        "note.written" => format!(
+            "{} {} {} -> now {} (version {})",
+            s(&d["note"]),
+            if d["add"] == true { "+=" } else { "=" },
+            short(&d["value"], 40),
+            short(&d["now"], 40),
+            d["version"]
+        ),
+        "queue.put" => format!(
+            "{} {}: {}{}",
+            s(&d["queue"]),
+            s(&d["id"]),
+            s(&d["state"]),
+            if d["created"] == true { "" } else { " (found again)" }
+        ),
+        "queue.taken" => format!(
+            "{}: took {}, {} waiting",
+            s(&d["queue"]),
+            d["items"].as_array().map(|i| i.len()).unwrap_or(0),
+            d["waiting"]
+        ),
+        "queue.closed" => format!(
+            "{} {}: {}{}",
+            s(&d["queue"]),
+            s(&d["id"]),
+            s(&d["state"]),
+            match d["reason"].as_str() {
+                Some(r) if !r.is_empty() => format!(" ({})", short(&d["reason"], 60)),
+                _ => String::new(),
+            }
+        ),
         "said" => s(&d["text"]),
         "wait.started" => format!("for {}", s(&d["for"])),
         "run.spawned" => format!(

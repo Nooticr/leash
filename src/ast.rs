@@ -497,6 +497,28 @@ impl Step {
             Step::Fail(parts, _) => parts_mut(parts, &mut out),
             Step::Emit(e) => out.push(&mut e.value),
             Step::Post(p) => out.push(&mut p.value),
+            Step::Keep(k) => match &mut k.op {
+                KeepOp::Note { value, .. } => out.push(value),
+                KeepOp::Put {
+                    item,
+                    until,
+                    reason,
+                    ..
+                } => {
+                    out.push(item);
+                    match until {
+                        Some(Until::At(e)) => out.push(e),
+                        Some(Until::Rule(_, args)) => out.extend(args.iter_mut()),
+                        _ => {}
+                    }
+                    out.extend(reason.iter_mut());
+                }
+                KeepOp::Close { item, reason, .. } => {
+                    out.push(item);
+                    out.extend(reason.iter_mut());
+                }
+                KeepOp::Take { .. } => {}
+            },
             Step::Wait(_) | Step::Parallel(..) | Step::Seq(_) => {}
         }
         out
@@ -707,6 +729,12 @@ pub struct Body {
     pub listens: Vec<Listen>,
     /// Where it is reached from outside: `expose "/sdr" as visitor { ... }`.
     pub exposes: Vec<Expose>,
+    /// `notes { last_run: Text = "" }`: what the workflow keeps from one run
+    /// to the next.
+    pub notes: Vec<NoteDecl>,
+    /// `on ready fixes as ops`: a run begins when work carried in that queue
+    /// is ready.
+    pub ready_listens: Vec<ReadyListen>,
     pub steps: Vec<Step>,
     /// A fingerprint of everything in the body that is not a step: its
     /// settings and its hooks.
@@ -838,6 +866,132 @@ pub struct Post {
     pub def: u32,
 }
 
+/// One note a workflow keeps between runs: `last_run: Text = ""`, in its
+/// `notes { ... }`.
+#[derive(Debug, Clone)]
+pub struct NoteDecl {
+    pub name: String,
+    pub ty: Type,
+    /// What it is before any run has written it.
+    pub default: Expr,
+    /// `Text untrusted`: what is kept was written by someone outside.
+    pub untrusted: bool,
+    pub line: usize,
+}
+
+/// `queue fixes: Fix by store`: work that outlives a run. Each item is a
+/// `Fix`; `store` names it, so that the same work is one item, not two.
+#[derive(Debug, Clone)]
+pub struct QueueDecl {
+    pub name: String,
+    pub ty: Type,
+    pub by: String,
+    pub line: usize,
+}
+
+impl QueueDecl {
+    /// The type of an item taken from the queue: the fields of the type,
+    /// and what the queue knows of the item.
+    pub fn item_type(&self) -> String {
+        format!("{}.item", self.name)
+    }
+}
+
+/// `on ready fixes as ops`, in a workflow.
+#[derive(Debug, Clone)]
+pub struct ReadyListen {
+    pub queue: String,
+    pub role: String,
+    pub line: usize,
+}
+
+/// When a deferred item is ready again.
+#[derive(Debug, Clone)]
+pub enum Until {
+    /// `until 2027-01-04`, `until "2027-01-04T09:00:00Z"`, `until due`: a
+    /// date or a moment, as a text.
+    At(Expr),
+    /// `for 1d`: this long after the step.
+    After(String),
+    /// `until connected(store)`: when the rule holds, asked of the item each
+    /// time a run looks for what is ready.
+    Rule(String, Vec<Expr>),
+}
+
+/// What a step does with what is kept.
+#[derive(Debug, Clone)]
+pub enum KeepOp {
+    /// `note last_run = today`, `note themes += "x"`.
+    Note {
+        name: String,
+        add: bool,
+        /// `anyway`: the write does not mind that another run wrote first.
+        anyway: bool,
+        value: Expr,
+    },
+    /// `add fixes fix`, `defer fixes fix until ...`, `defer fixes f for 1d`.
+    Put {
+        queue: String,
+        item: Expr,
+        until: Option<Until>,
+        reason: Option<Expr>,
+    },
+    /// `close fixes f done`, `close fixes f blocked "why"`.
+    Close {
+        queue: String,
+        item: Expr,
+        done: bool,
+        reason: Option<Expr>,
+    },
+    /// `for f in fixes.ready`: takes what is ready and binds the list.
+    Take {
+        queue: String,
+        bind: String,
+        limit: Option<i64>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Keep {
+    pub op: KeepOp,
+    pub line: usize,
+    pub num: usize,
+    pub def: u32,
+}
+
+impl Keep {
+    /// The event the journal holds when the step has been played.
+    pub fn event(&self) -> &'static str {
+        match self.op {
+            KeepOp::Note { .. } => "note.written",
+            KeepOp::Put { .. } => "queue.put",
+            KeepOp::Close { .. } => "queue.closed",
+            KeepOp::Take { .. } => "queue.taken",
+        }
+    }
+    /// What the step is called in a plan and in the journal's addresses.
+    pub fn label(&self) -> String {
+        match &self.op {
+            KeepOp::Note { name, .. } => format!("note {name}"),
+            KeepOp::Put { queue, until, .. } => match until {
+                Some(_) => format!("defer {queue}"),
+                None => format!("add {queue}"),
+            },
+            KeepOp::Close { queue, .. } => format!("close {queue}"),
+            KeepOp::Take { queue, .. } => format!("take {queue}"),
+        }
+    }
+    pub fn says(&self) -> &'static str {
+        match self.op {
+            KeepOp::Note { .. } => "writes a note kept for the next run",
+            KeepOp::Put { until: Some(_), .. } => "carries an item to a later run",
+            KeepOp::Put { .. } => "carries an item, ready now",
+            KeepOp::Close { .. } => "closes an item, done or blocked",
+            KeepOp::Take { .. } => "takes the items that are ready",
+        }
+    }
+}
+
 /// One line of the program's `policy`: what holds for every run, in every
 /// workflow, whatever the tasks say.
 #[derive(Debug, Clone)]
@@ -865,6 +1019,10 @@ pub enum Policy {
     /// `keep journals 90d`: a finished run's journal is deleted this long
     /// after the run last wrote to it (`spina prune`, and the server).
     KeepJournals(String, usize),
+    /// `keep notes 180d`, `keep carried 30d`: how long what workflows keep
+    /// between runs is kept (`notes`: since last written; `carried`: closed
+    /// items, since they were closed).
+    KeepState(String, String, usize),
     /// `redact emails, cards after 7d`: a finished run's journal no longer
     /// holds these kinds of personal data once it is this old.
     Redact(Vec<String>, String, usize),
@@ -1177,6 +1335,8 @@ pub enum Step {
     Emit(Emit),
     /// `post metric = value`: moves one of the team's figures.
     Post(Post),
+    /// A note written, an item carried, deferred, closed or taken.
+    Keep(Keep),
     /// Steps in order, in the scope around them: what runs between a `start`
     /// and its `await`, as one branch of a `Parallel`.
     Seq(Vec<Step>),
@@ -1699,6 +1859,8 @@ pub struct File {
     pub fns: Vec<FnDecl>,
     pub policy: Vec<Policy>,
     pub signals: Vec<SignalDecl>,
+    /// `queue fixes: Fix by store`: work carried from one run to a later one.
+    pub queues: Vec<QueueDecl>,
     pub team: Option<Team>,
     /// The `gate` lines of the policy: gates every workflow is under.
     pub policy_gates: Vec<Hook>,
@@ -1734,6 +1896,14 @@ impl File {
 
     pub fn workflow(&self, name: &str) -> Option<&Workflow> {
         self.workflows.iter().find(|w| w.name == name)
+    }
+    pub fn queue(&self, name: &str) -> Option<&QueueDecl> {
+        self.queues.iter().find(|q| q.name == name)
+    }
+    /// Whether any workflow keeps notes or the program carries work: the
+    /// run needs the board's store.
+    pub fn keeps(&self) -> bool {
+        !self.queues.is_empty() || self.workflows.iter().any(|w| !w.body.notes.is_empty())
     }
     pub fn signal(&self, name: &str) -> Option<&SignalDecl> {
         self.signals.iter().find(|s| s.name == name)
