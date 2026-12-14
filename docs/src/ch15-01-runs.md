@@ -69,7 +69,9 @@ leash run . order=A-17 cents=4500 --as support --journal run.jsonl
 - `--as support` is the role the run is begun as, held to the workflow's
   `access { run: ... }`.
 - `--journal run.jsonl` is where the run is kept. Without it, `leash run`
-  keeps the run under `.leash/runs/` and says where.
+  keeps the run under `.leash/runs/`, named for the workflow and the second
+  it began (`main-20261214-101500.jsonl`, with `-2`, `-3` after it for runs
+  begun in the same second), and says where.
 
 Each line printed is one event of the journal: its number, the step's
 address and name, the kind of event, and what it says. The run reached the
@@ -347,7 +349,10 @@ chain: intact, 9 line(s) chained; head 67673deffae4a6b6447ca78209a151379105e0b0b
 The audit says three things:
 
 1. **How much of the plan was played**, and for a run in progress what is
-   left. The audit exits with 1 while steps are missing.
+   left. The audit exits with 0 when the whole plan was played, with 2 for a
+   run that has not ended (its steps are not missing, only not reached yet),
+   and with 1 when something is wrong: a run that ended with steps missing,
+   a step that is not in the plan, or a broken chain.
 2. **Every call to a tool that acts** (one that changes the world: a
    refund, an email), in order, with its arguments and, when a person was
    asked, who said yes. A call that was refused did nothing and is not
@@ -377,9 +382,12 @@ chain: BROKEN at line 9 (event 9, run.done 1): its hash does not match what it s
   the 8 event(s) before it hold; nothing from it on can be trusted
 ```
 
-`--verify` exits with 1 on the first line that does not hold: one that was
+The audit exits with 1 on the first line that does not hold: one that was
 edited, one that does not follow the line before it (a line removed,
-inserted or moved), one with no hash among lines that have. `--format json`
+inserted or moved), one with no hash among lines that have. `--verify`
+holds the journal to more: a journal with no chain at all (one written
+before chaining) fails it too, and so does a signed one whose signatures
+cannot be checked. `--format json`
 gives the same as data. Write the head down elsewhere (a ticket, a
 timestamping service): it is what shows a journal cut short at its end,
 which a chain alone cannot show.
@@ -458,7 +466,7 @@ leash history run.jsonl
 
 ```text
     4  1.2            ask.waiting     main/ok                      asks 1.2
-    5  1.2            ask.answered    main/ok                      approve by owner: none
+    5  1.2            ask.answered    main/ok                      approve by owner
     8  1              workflow.done   main                         
     9  1              run.done        main                         
 

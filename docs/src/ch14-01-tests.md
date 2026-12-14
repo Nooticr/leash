@@ -452,7 +452,8 @@ The four new tests of Listing 14-3 each end one way:
   failure we saw earlier; `expect waiting` makes that the point of a test.
 
 `clock "2026-03-02T10:00:00Z"` sets the run's clock where it begins, for a
-workflow that reads the time.
+workflow that reads the time: `started` is that moment, and `today` its
+day, in the run and in the test's `expect` lines alike.
 
 ## What an `expect` can say
 

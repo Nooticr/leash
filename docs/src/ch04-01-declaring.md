@@ -40,7 +40,7 @@ leash run desk --view lines name=Ana
 ```
 
 ```text
-#1    1             main             run.started         main by   plan c308b7fffe15…
+#1    1             main             run.started         main  plan c308b7fffe15…
 #2    1             main             workflow.started    
 #3    1.1           say              said                Hello, Ana!
 #4    1             main             workflow.done       
@@ -125,7 +125,7 @@ leash run desk --view lines 'lines=[{"item": "mug", "cents": 1800}, {"item": "te
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 16ca578d3c81…
+#1    1             main             run.started         main  plan 16ca578d3c81…
 #2    1             main             workflow.started    
 #3    1.1           say              said                2 line(s), 6000 cents
 #4    1             main             ensure.passed       sum >= discount
@@ -144,7 +144,7 @@ leash run desk --view lines lines=@order.json discount=5000
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 16ca578d3c81…
+#1    1             main             run.started         main  plan 16ca578d3c81…
 #2    1             main             workflow.started    
 #3    1.1           say              said                1 line(s), 1800 cents
 #4    1             main             ensure.failed       sum >= discount
@@ -313,7 +313,7 @@ leash run desk --view lines lines='[{"item": "mug", "cents": 1800}, {"item": "te
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 73732a99ac4c…
+#1    1             main             run.started         main  plan 73732a99ac4c…
 #2    1             main             workflow.started    
 #3    1             main             ensure.passed       sum >= discount
 #4    1             main             loop.expanded       2 x l

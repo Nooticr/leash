@@ -194,7 +194,9 @@ fn relative(root: &Path, p: &Path) -> String {
 }
 
 /// Every file under a folder, in order, without the folders tools keep for
-/// themselves.
+/// themselves: git's, a build's, and the engine's own (`.leash`, where runs
+/// and evals are kept, and `.versions`, the copies of the program each
+/// version of it was, beside the journals).
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
@@ -206,7 +208,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             return;
         }
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if matches!(name, ".git" | "target" | "node_modules") {
+        if matches!(name, ".git" | "target" | "node_modules" | ".leash" | ".versions") {
             continue;
         }
         // A link is not followed: it could lead anywhere.

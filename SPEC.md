@@ -70,7 +70,10 @@ to, and how to hold it to more, is §4.
 `leash run [program] [workflow] [name=value …]` runs a program as any language
 does: with no program, the one in this directory; with no workflow, the one
 named `main` (or the first); inputs written `name=value`; as the first role
-that may run it, unless `--as` says who. `--quiet yes` prints only what the
+that may run it (the first of its `access { run: [...] }`, else the first of
+`use roles { ... }` as written: not the role a signal or ready work begins
+it as), unless `--as` says who; a program with no roles is run by nobody in
+particular. `--quiet yes` prints only what the
 program says and its result; `--journal file` keeps the run, to follow it,
 answer it or play it again.
 
@@ -1591,8 +1594,9 @@ use tools { read_file, write_file, list_files, find_files, grep, file_exists }
 
 Every path is given from the program's directory, and stays inside it: an
 absolute path, a `..`, or any link on the way is refused before anything
-is read or written. A search does not go into `.git`, `target` or
-`node_modules`, follows no link, and skips files over 10 MB, which
+is read or written. A search (`find_files`, `grep`, and `files(...)`) does
+not go into `.git`, `target`, `node_modules` or the engine's own folders
+(`.leash`, and the `.versions` kept beside the journals), follows no link, and skips files over 10 MB, which
 `read_file` refuses. An agent never writes the program itself (`*.leash`),
 `tools.lock`, `.env`, a journal (`*.jsonl`) or anything under `.git`, and
 never a folder; names are compared without case and without trailing dots
@@ -1992,8 +1996,8 @@ the disk: the plan's fingerprint covers each file's path and hash, so a
 changed policy is a changed plan; a kept version (§11) copies the files; and
 a run goes on with the files it began with. `lock` adds `knowledge.lock`,
 beside the program and committed with it: for each file of the source, its
-path and the hash of its bytes. `leash knowledge <program> lock` writes it
-(a person's yes to what is now in the files); a program whose files are not
+path and the hash of its bytes. `leash knowledge <program> lock` (or
+`leash knowledge lock <program>`) writes it (a person's yes to what is now in the files); a program whose files are not
 what the lock says (changed, added, taken away, or no lock) is not loaded,
 and says which file. `leash knowledge <program> check` lists each source with
 its files and passages, and `search SOURCE WORDS` shows what a task would be
@@ -3920,6 +3924,10 @@ on fail {
 
 `on fail` is written in a workflow, in a task, or in an agent (§2). A task
 plays the nearest: its own, else its agent's, else the workflow's around it.
+It is played by tasks only: a `call` step that fails (once the engine's own
+retries of a passing failure are spent, §3) fails its workflow, whose
+`on error` plays, and whoever began the run is told. A tool to be tried
+again under a policy is given to a task (`tools:`).
 
 **`escalate to agent`.** Once the task's agent is out of attempts, the task
 goes to the named agent, and is given everything that was refused so far.
@@ -4332,7 +4340,10 @@ policy {
   code writes it, what is set now, and its history; `leash rules <program>
   set <rule> <level> [when <condition>] --as ROLE [--reason TEXT]` sets it,
   for the calls the condition holds for (all, without one), and `leash rules
-  <program> reset <rule> --as ROLE` gives it back to the code. The server has
+  <program> reset <rule> --as ROLE` gives it back to the code. They read the
+  board of `--runs DIR` (`runs/board.json`; where there is none, the
+  `board.json` of the current directory, which runs kept there with
+  `--journal` use), or the file `--board FILE` names. The server has
   `GET /rules` and `POST /rules/{name}` `{"level", "when"?, "as", "reason"?}`
   (or `{"reset": true, "as"}`), with the same checks. A change looser than
   the role may set is refused, and the message names the ceiling.
@@ -4570,7 +4581,8 @@ policy {
   board cannot be read or written, the call is refused rather than let through
   uncounted.
 - *Tests* play windows on the clock a `clock "2026-03-02T10:00:00Z"` line sets
-  (§9), the same for every run of the test.
+  (§9), the same for every run of the test; it is also the moment the run
+  began, `started`, and its day, `today`.
 
 ### Separation of duties: who may say yes
 
@@ -5609,7 +5621,9 @@ workflow main(order: Text, cents: Int) -> Text {
   runs are not among the default's: they are in a folder of their own).
   `leash run --tenant ID` keeps the run in `<runs>/tenants/ID/` (`.leash/runs`
   if `--runs` is not given; a `--journal` named with no folder goes there, one
-  named elsewhere is refused). `leash tenants <program> [list | show ID |
+  named elsewhere is refused; with none, the journal is named for the
+  workflow and the second it began, `main-20261214-101500.jsonl`, and
+  `-2`, `-3`… after it for a run begun in the same second, each its own). `leash tenants <program> [list | show ID |
   check] [--runs DIR] [--format json]` lists the tenants (folders and profile
   files), shows one (its folder, profile or why it has none, runs by state,
   quota used) or checks every profile file. `leash serve` takes no `--tenant`:
@@ -5620,7 +5634,7 @@ workflow main(order: Text, cents: Int) -> Text {
   the header `X-Leash-Tenant: id` says the same (a call that says two tenants
   is a `400`). The routes without either are the default tenant's, and show none
   of another's. `GET /tenants` lists the tenants; `GET /tenants/{id}` shows one
-  (as `leash tenants show`). A tenant that has no folder is made when a call
+  (as `leash tenants show --format json`). A tenant that has no folder is made when a call
   begins something in it (a program that keeps profiles in files makes none
   for an id with no valid profile: `422`); a look at one that does not exist is
   a `404` that makes nothing. The server starts, for each folder and profile
@@ -5684,7 +5698,8 @@ test "a note that is too long goes up to the owner" {
 
 A team is tested the same way. `given` also sets one of the team's figures as
 it stands when the run begins; an expectation reads the figures as the run
-left them; `expect begun name` says a workflow was begun by a `spawn` or a
+left them, and `today` and `started` as the run read them (the moment a
+`clock` line sets, else when the test began it); `expect begun name` says a workflow was begun by a `spawn` or a
 signal (it is put on record, not played: it is a run of its own, with tests of
 its own); `expect emitted name` says the run said that signal, whoever listens
 (a member of a workspace tests what it tells the others this way, §8).
@@ -5801,7 +5816,9 @@ models took and how fast they wrote; then each run that
 missed, with why and the journal it left (under `.leash/evals/`, to read
 with `leash status` or `leash explain`). It exits with 1 when a score is
 under its `at least`. `--model MODEL` plays every agent reached over an API
-on that model, to compare two on the same cases; `--out FILE` writes the
+on that model, to compare two on the same cases (its money at the `price` of
+an agent of the program already on that model, and not counted where none
+is); `--out FILE` writes the
 report as JSON. Played on Claude Haiku 5.5, the eval above held both scores
 on its 24 runs and cost 0.0034 dollar.
 
@@ -6745,7 +6762,11 @@ requires in the journal, for each step, the record of its end: `task.done`,
 also refuses a step that finished before the one ahead of it, or a finished
 step that is not in the plan. If anything is missing the run ends `failed` with
 the list. `leash audit <program> <journal>` runs the same check at any time
-and, for a run in progress, lists what is left to play.
+and, for a run in progress, lists what is left to play. It exits 0 when the
+whole plan was played and the journal holds, 1 when something is wrong (a
+step that is not in the plan, a run that ended with steps missing, a broken
+chain), and 2 for a run that has not ended yet and has nothing wrong so far:
+what is left is not yet owed.
 
 `leash audit` also lists every call the run made to a tool that acts (§3),
 in order, with its arguments and, when the policy asked a person, who said
@@ -6867,7 +6888,9 @@ policy {
   yes] [--check yes]` says, for each run not ended that is on an earlier
   version, whether it would move and, if not, why, and what the policy would
   do with it. Nothing is written. With `--check yes` it exits `1` if any run
-  would be left on an earlier version, for a deployment pipeline.
+  would be left on an earlier version, for a deployment pipeline: one that
+  cannot move, or one that could and that `migrate waiting runs never` keeps
+  where it is (a run `ask` puts to the owner is not counted).
 - **`version_deployed`.** A deployment is the first start on a plan other
   than the one the last start saw, or, in a folder with no record yet, than
   a version kept there (the first start of a program in a folder is none, and
@@ -6921,12 +6944,13 @@ chain: BROKEN at line 6 (event 6, said 1.3): its hash does not match what it say
   the 5 event(s) before it hold; nothing from it on can be trusted
 ```
 
-`leash audit` always says how the chain stands, in one line; with `--verify` it
-is held to it: exit 1 on the first line that does not hold (the file's line
+`leash audit` always says how the chain stands, in one line, and exits 1 on a
+chain that is broken: on the first line that does not hold (the file's line
 number, its event, and what was wrong: a line that was edited; one that does
 not follow the line before it, because a line was removed, inserted or moved
-there; one with no hash among lines that have), and on a journal with no chain
-at all. `--format json` gives the same as data. The head, the hash of the last
+there; one with no hash among lines that have). With `--verify` it is held
+to it more strictly: a journal with no chain at all fails too, and so does a
+signed one whose signatures cannot be checked. `--format json` gives the same as data. The head, the hash of the last
 line, is printed on an intact journal: written down elsewhere (a ticket, a
 timestamping service), it is what shows a journal cut short at its end, which a
 chain cannot show alone.
@@ -7121,7 +7145,8 @@ program, so that one client, or one `remote` agent (§2), speaks to all of
 them. That contract is named `leash.endpoint/1`:
 
 ```
-GET  /.well-known/leash.json     the endpoints this server has, each shown to who it would let in
+GET  /.well-known/leash.json     the endpoints this server has, each shown to who it would let in:
+                                 without a token, the `open: yes` ones; with a key, those it opens
 GET  /sdr                        the card: what it takes, what it answers, how to call it
 GET  /sdr/openapi.json           the same, as an OpenAPI 3.1 document
 POST /sdr                        {"inputs": {…}}  -> 201 and the run        ?wait=20
@@ -7271,7 +7296,7 @@ that holds the certificate.
 | `leash explain [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine (who does a task, what holds its result, what happens when it fails, what a loop tells), the skills the program declares (each with the hash of its files), then what each agent is sent, word for word, as the tests play it: its task as the engine words it, the shape it hands in, what it is told after a refusal (§11) |
 | `leash trace <journal> [--to URL] [--out FILE] [--service NAME]` | a run as OpenTelemetry spans (§11, "A run as a trace"): printed as OTLP/JSON, written to a file, or sent to a collector |
 | `leash plan`, `status`, `audit` | the plan, the state of a run, the proof everything was played |
-| `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11) |
+| `leash audit <program> <journal> --verify [--pubkey HEX] [--format json]` | also checks the journal's chain of hashes and its signatures: the first line edited, removed or added; exit 1 when it does not hold (§11), and on a journal that is not chained or not checked; 2 for a run not ended |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | the policy put to the journals of real runs: which calls it would now refuse, ask about, notify or let through, against what happened; nothing is called (§8) |
 | `leash score <program> [--runs DIR] [--eval NAME]`, `leash scores <program> [--runs DIR] [--format json]` | score the share of finished runs an `eval live` names, with its judge; what the scoring found (§9) |
 | `leash learn <program> [list\|show ID\|approve ID\|reject ID\|apply ID] [--runs DIR] [--since 30d] [--min 3] [--judge AGENT]` | what keeps being refused, and one proposed change for each group: a computed `ensure`, or a criterion; nothing applies until approved (§9) |

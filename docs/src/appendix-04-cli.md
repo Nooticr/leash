@@ -6,12 +6,12 @@
 ```
 leash: a workflow language for agents
 
-  leash check  <program>                 what the compiler refuses
+  leash check  [program]                 what the compiler refuses
   leash analyze <program> [--json yes] [--deny warnings]
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
   leash lsp                              a language server on stdin and stdout, for an editor
-  leash test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
+  leash test   [program] [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
   leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
@@ -65,9 +65,11 @@ leash: a workflow language for agents
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
                                          signature where the policy says `sign journals with KEY`.
-                                         --verify: say the first line that was edited, removed or
-                                         added, and exit 1 when the chain or a signature does not hold
-                                         (a journal from before chaining is said to be unchained)
+                                         Exit 0: all played, the chain holds; 2: the run has not
+                                         ended; 1: a step missing or out of the plan, or the chain
+                                         broken at the line it names. --verify: also 1 for a journal
+                                         not chained (from before chaining), or a signature that
+                                         does not hold or cannot be checked
   leash policy check <program> --against RUNS-DIR|RUN.jsonl[,...] [--format json] [--settings code]
                                          what the program's policy (approve, gate, limits, rules) would
                                          have done to the calls of real past runs, read from their
@@ -103,11 +105,15 @@ leash: a workflow language for agents
                [--holds-first-try 80] [--holds-escalation 10] [--hand-over-escalation 50]
                [--hand-over-first-try 30] [--min-runs 5]
                                          per task, across the finished runs under DIR (journals are
-                                         only read, no model is called): runs, attempts, first-try
-                                         pass rate, the `ensure` that refused most, judge refusals,
-                                         escalations, tokens and money per agent and role, and a
-                                         verdict: `small model holds`, `needs the judge` or
-                                         `hand to the big model`
+                                         only read, no model is called): runs, attempts (mean, p50,
+                                         p90), first-try pass rate, the `ensure` that refused most,
+                                         judge turns and refusals, `escalate to` rate and who
+                                         produced the kept result, tokens, money and time per agent
+                                         and role, and a verdict: `small model holds` (first try
+                                         passes >= 80% and escalations <= 10%), `needs the judge`,
+                                         or `hand to the big model` (escalations >= 50% or first try
+                                         < 30%); `too few runs` under --min-runs. Only runs of this
+                                         version of the program count unless --all-versions yes
   leash serve  <program> [--port 7700] [--host 127.0.0.1] [--runs DIR] [--stream yes] [--open yes]
                [--transport nats://host:4222] [--max-runs N]
                                          --max-runs: runs played at once, shared by the tenants in a
@@ -155,23 +161,25 @@ leash: a workflow language for agents
   leash models lock  <program>           write models.lock: each model of the hub as it is today (file, commit, sha256)
   leash models check <program>           has a locked model changed on the hub?
   leash clean  [--keep <program>] [--servers yes] [--dry-run yes]
-                                         remove the downloaded models (all, or all but a program's),
-                                         and with --servers the built model servers
+                                         remove the downloaded models (all, or all but a program's), and the built model servers
   leash prune  <program> [--runs DIR] [--dry-run yes]
                                          carry out the policy's `keep journals` and `redact` on finished runs,
                                          and remove the versions no journal is on
   leash prepare <program> [--rebuild yes]  fetches its models and builds their servers now, not at the first run
-  leash docker <program> [--name NAME] [--port 7700] [--force yes]
-                                         write a Dockerfile, a .dockerignore and a compose.yaml
-                                         beside the program: its image, served in a container
   leash deploy <dir> --target compose|kubernetes [--file deploy.toml] [--out DIR] [--image REG/NAME:TAG]
                [--check yes] [--runs-snapshot DIR] [--apply yes]
                                          a Dockerfile, and a compose.yaml or Kubernetes manifests (a
                                          StatefulSet and Service per member, NATS, Ingress, probes), from
                                          the `deploy.toml` beside a workspace: names of secrets, never
                                          values. --check yes writes nothing: compiles, runs the tests,
-                                         holds the file to the programs, refuses clear-text NATS beyond
-                                         this machine, and shows what would change in --out
+                                         holds the file to the program, refuses clear-text NATS beyond
+                                         this machine, and shows what would change in --out; with
+                                         --runs-snapshot DIR (a copy of the runs, a folder for each
+                                         member) it also runs `versions plan` against it. --apply yes
+                                         runs `kubectl apply -k` / `docker compose up -d` if there
+  leash docker <program> [--name NAME] [--port 7700] [--force yes]
+                                         write a Dockerfile, a .dockerignore and a compose.yaml
+                                         beside the program: its image, served in a container
   leash tools lock  <program>            write tools.lock: each MCP tool as its server describes it today
   leash tools check <program>            has a locked tool changed on its server?
   leash schedule <program>               when each scheduled workflow begins next
@@ -193,10 +201,12 @@ leash: a workflow language for agents
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
                                          what the program remembers of each subject: show it, or erase one
                                          (a tombstone, and the subject taken out of finished runs' journals)
-  leash knowledge <program> lock | check | search SOURCE WORDS
+  leash knowledge <program> lock | check | search SOURCE WORDS   (also: leash knowledge lock <program>)
                                          the files each knowledge source holds, pinned in knowledge.lock;
                                          and what a source finds for some words
-  leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
+  leash rules  <program> [--runs DIR | --board FILE]
+                                         the rules the owner can adjust: the code, what is set now, what changed
+                                         (the board in DIR, `runs` by default, or else the board.json here)
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
@@ -207,22 +217,24 @@ Keys and addresses kept in variables come from the environment, from a `.env`
 beside the program (lines of NAME=value), or from --env-file FILE, which wins
 over both.
 
-<program> is a .leash file, or a directory holding a main.leash. `check`, `test`, `org`,
+<program> is a .leash file, or a directory holding a main.leash; `run`, `check` and `test`
+with none take the one in this directory. `check`, `test`, `org`,
 `serve` and `emit` also take a workspace: a directory holding a workspace.leash, whose
 members are programs; `serve` runs them all in one process, each with its own folder of runs.
+Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
+```
+
 `serve <member> --transport nats://host:4222` runs one member alone, its signals going through NATS.
 
 The NATS transport speaks TLS with `tls://host:4222`, and the server's certificate is always verified: `LEASH_NATS_CA` names a PEM file with the CA to trust (otherwise the machine's roots), `LEASH_NATS_CERT` and `LEASH_NATS_KEY` a client certificate for mutual TLS. Credentials: `user:pass@` or a token in the address, an NKey (`LEASH_NATS_NKEY`, a file with the seed) or a `.creds` file (`LEASH_NATS_CREDS`); a password or token is refused over a connection without TLS to a host other than this machine (`LEASH_NATS_ALLOW_CLEARTEXT_AUTH=yes` for a network you trust). The files are named, never the secrets, and `leash doctor <program>` says how it will go. See SPEC.md, "Across machines: NATS".
-Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
-```
 
 ## The same, as a table
 
 | Command | What it does |
 |---|---|
 | `leash new <name>` | a program to start from |
-| `leash check <program>` | what the compiler refuses, with the reason |
-| `leash test <program> [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
+| `leash check [program]` | what the compiler refuses, with the reason (with no program, the one in this directory) |
+| `leash test [program] [--holes fail\|off\|ask]` | plays the tests written in Leash, then says which wrong results each task's checks would let through; `ask` puts them to the program's judges, for real |
 | `leash explain <program> [--test NAME] [--task NAME] [--unsaid yes]` | what the program leaves to the engine, then what each agent is sent, word for word, as the tests play it: the task as the engine words it, the shape it hands in, what it is told after a refusal |
 | `leash plan <program>` | the plan, its addresses and its fingerprint |
 | `leash run [program] [workflow] [name=value…]` | plays a workflow; `name=@file` gives the text of a file; `--journal` keeps the run so it can resume, `--background yes` returns at once, `--view tree\|lines` the live tree (the default in a terminal) or one line an event, `--stream yes` the models' answers as they come (`thinking`: their thinking too; one line an event then) |
@@ -230,7 +242,7 @@ Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.
 | `leash policy show <program>` | what each agent may do with each tool, and the lines of each `policy for` |
 | `leash cancel <program> <journal> --as <role>` | tells a run to stop; `--reason`, and `--spawned yes` for the runs it began |
 | `leash status <journal>` | where a run stands, who is awaited, what it cost |
-| `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; `--verify` exits 1 on the first line edited, removed or added, or on a signature that does not verify |
+| `leash audit <program> <journal> [--verify] [--pubkey HEX] [--format json]` | whether the whole plan was played, and how the journal's chain of hashes stands; exits 1 on the first line edited, removed or added, 2 for a run not ended; `--verify` also exits 1 on a journal not chained, or a signature that does not verify |
 | `leash policy check <program> --against RUNS [--format json] [--settings code\|board]` | what the policy would have done to the calls of real past runs: refused, asked, notified or let through, against what happened; nothing is called |
 | `leash score <program> [--runs DIR] [--eval NAME]` | scores the share of finished runs an `eval live` names, with its judge |
 | `leash scores <program> [--runs DIR] [--format json]` | what the live scoring found; exits 1 when a score is under its `at least` |

@@ -211,7 +211,7 @@ $ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' 
 began celebrate as marketing: runs/sig-signup_spike-c33d37200517df83-celebrate.jsonl
 $ leash emit . signup_spike --as owner --value '{"day":"Friday","signups":300}' --id order-hook-42 --runs runs
 signal signup_spike (order-hook-42): already received
-began celebrate as marketing: runs/sig-signup_spike-c33d37200517df83-celebrate.jsonl
+celebrate began with it already: runs/sig-signup_spike-c33d37200517df83-celebrate.jsonl
 ```
 
 Both lines name the same run: the second delivery found it there and began

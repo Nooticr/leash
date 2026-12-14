@@ -153,7 +153,7 @@ main(message: Text = "My teapot arrived cracked. Can I have my money back?") {
 With the agent switched to `provider: http` and a script that plays it:
 
 ```text
-#1    1             main             run.started         main by   plan da4511ece039…
+#1    1             main             run.started         main  plan da4511ece039…
 #2    1             main             workflow.started    
 #3    1.1           reply            task.started        attempt 1  agent desk
 #4    1.1           reply            agent.turn          turn 0 -> submit

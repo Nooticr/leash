@@ -711,3 +711,28 @@ workflow learn(d: VersionDeployed) -> Text {
     assert_eq!(log.messages("leash.pair.signal.version_deployed").len(), 1);
     assert_eq!(journals(&rb).len(), 1);
 }
+
+#[test]
+fn the_plan_for_ci_fails_on_runs_the_policy_never_leaves_behind() {
+    // `never`: the runs could move, and the deployment leaves them on the
+    // earlier version all the same; `ask`: they are put to the owner.
+    for (word, code_wanted) in [("never", 1), ("ask", 0)] {
+        let at = place(&format!("plan-{word}"));
+        let policy = format!("policy {{ migrate waiting runs {word} }}");
+        at.write(&v1(&policy));
+        let p1 = at.load();
+        parked(&p1, &at, "r1");
+        at.write(&src(&policy, "first?", "second?", "TWO", ""));
+        let prog = at.prog.to_string_lossy().to_string();
+        let runs = at.runs.to_string_lossy().to_string();
+        let (code, said) = leash_cmd(&["versions", "plan", &prog, "--runs", &runs, "--check", "yes"]);
+        assert_eq!(code, code_wanted, "{word}: {said}");
+        if word == "never" {
+            assert!(said.contains("1 run(s) would finish on an earlier version"), "{said}");
+        }
+        let (code, said) = leash_cmd(&["versions", "plan", &prog, "--runs", &runs, "--check", "yes", "--json", "yes"]);
+        assert_eq!(code, code_wanted, "{word}: {said}");
+        let v: Value = serde_json::from_str(said.trim()).unwrap();
+        assert_eq!(v["left_behind"], if word == "never" { 1 } else { 0 });
+    }
+}

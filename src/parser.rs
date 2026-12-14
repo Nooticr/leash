@@ -3117,7 +3117,7 @@ impl<'s> Parser<'s> {
                 t.steps.push(TestStep::Expect(e, l));
             } else {
                 return self.err(
-                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `signal`, `cancel as`, `rule` and `expect`",
+                    "a test takes `run`, `given`, `tool`, `task`, `judge`, `trusted`, `answer`, `later`, `clock`, `tenant`, `signal`, `cancel as`, `rule` and `expect`",
                 );
             }
         }

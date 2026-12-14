@@ -206,14 +206,16 @@ rule refunds for shop.refund
 ```
 
 ```leash,fragment
-leash rules <program> [--runs DIR]
+leash rules <program> [--runs DIR | --board FILE]
 leash rules <program> set <rule> <level> [when <condition>] --as <ROLE> [--reason <TEXT>]
 leash rules <program> reset <rule> --as <ROLE> [--reason <TEXT>]
 ```
 
 `set` changes the rule for the calls the condition holds for (all, without
 one); `reset` gives it back to the code. `--runs` names the folder of runs,
-`runs` by default; the server has `GET /rules` and `POST /rules/{name}` with
+`runs` by default (with no `runs/board.json`, the `board.json` of this
+directory, where runs kept with `--journal run.jsonl` keep it), and
+`--board` the file itself; the server has `GET /rules` and `POST /rules/{name}` with
 the same checks. Each change is held to the `may change` lines:
 
 ```bash

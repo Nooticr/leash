@@ -60,7 +60,7 @@ leash run desk message="Please refund order 7." --view lines
 ```
 
 ```text
-#1    1             main             run.started         main by   plan cdf2ff537132…
+#1    1             main             run.started         main  plan cdf2ff537132…
 #2    1             main             workflow.started    
 #3    1.1           say              said                New message: Please refund order 7.
 #4    1             main             workflow.done       
@@ -823,8 +823,7 @@ chain: BROKEN at line 8 (event 8, ask.answered 1.2): its hash does not match wha
   the 7 event(s) before it hold; nothing from it on can be trusted
 ```
 
-The edited line is found and named, and `leash audit --verify` exits with
-status 1.
+The edited line is found and named, and `leash audit` exits with status 1.
 
 ## Summary
 

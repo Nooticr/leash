@@ -107,6 +107,13 @@ pub fn take_turn(journal: &str) -> Result<Turn, String> {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }
+            // The folder is not there: neither is the run.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && !std::path::Path::new(journal).exists() =>
+            {
+                return Err(format!("{journal}: no such run"))
+            }
             Err(e) => return Err(format!("{}: {e}", turn.display())),
         }
     }
@@ -1253,10 +1260,14 @@ pub fn fmt_event(ev: &Value) -> String {
     let s = |v: &Value| v.as_str().unwrap_or("").to_string();
     let kind = s(&ev["kind"]);
     let detail = match kind.as_str() {
+        // A program with no roles is run by nobody in particular.
         "run.started" => format!(
-            "{} by {}  plan {}",
+            "{}{}  plan {}",
             s(&d["workflow"]),
-            s(&d["by"]),
+            match s(&d["by"]) {
+                by if by.is_empty() => String::new(),
+                by => format!(" by {by}"),
+            },
             short(&ev["plan"], 12)
         ),
         "run.done" => short(&d["output"], 70),

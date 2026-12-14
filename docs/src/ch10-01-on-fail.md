@@ -286,7 +286,7 @@ $ leash status run.jsonl .
 ```text
 plan 36ccdb212dde   run: waiting   7 event(s)
 version: the newest
-cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 2 attempt(s) refused, 0.0s busy
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 2 attempt(s) refused (2 unavailable), 0.0s busy
 1              ● main  running
 1.1              ⏸ draft  waiting
    1.1  owner: The note for Ana is not getting there  [retry | provide | abort]
@@ -417,6 +417,11 @@ end the task at once: another agent would not get past them either.
 
 A task plays the nearest: its own `on fail`, else its agent's, else that of
 the workflow around it, then the workflow around that one.
+
+`on fail` is for tasks. A `call` step that fails is not played by it: once
+the engine's own patience with a passing failure is spent, the workflow
+fails, its `on error` plays, and whoever began the run is told. A tool that
+must be tried again under a policy is given to a task, in its `tools:`.
 
 *Listing 10-10: an agent's policy and a task's own (main.leash)*
 

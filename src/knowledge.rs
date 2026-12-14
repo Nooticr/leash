@@ -545,7 +545,7 @@ pub fn lock_text(f: &File) -> String {
             lines.insert(format!("{}\t{}", k.name, file.path), file.sha.clone());
         }
     }
-    let mut out = String::from("# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge lock <program>` writes it.\n");
+    let mut out = String::from("# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge <program> lock` writes it.\n");
     for (k, sha) in lines {
         out.push_str(&format!("{k}\t{sha}\n"));
     }
@@ -572,7 +572,7 @@ pub fn lock_problems(f: &File, root: &Path) -> Vec<String> {
     }
     let Some(lock) = read_lock(root) else {
         return vec![format!(
-            "knowledge `{}` says `lock`, and there is no {LOCK}: `leash knowledge lock <program>` writes it",
+            "knowledge `{}` says `lock`, and there is no {LOCK}: `leash knowledge <program> lock` writes it",
             locked[0].name
         )];
     };
@@ -603,7 +603,7 @@ pub fn lock_problems(f: &File, root: &Path) -> Vec<String> {
         }
     }
     if !out.is_empty() {
-        out.push("if the change is meant, `leash knowledge lock <program>` pins the files as they are now".into());
+        out.push("if the change is meant, `leash knowledge <program> lock` pins the files as they are now".into());
     }
     out
 }

@@ -520,6 +520,8 @@ fn nothing_of_a_tenant_is_reached_from_another_by_any_route() {
     let base = serve(Program::load(&s(&p)).unwrap(), &runs);
     let a = begin(&base, "acme", "ana");
     let b = begin(&base, "bolt", "ben");
+    // Two tenants' runs never share an id, even begun in one millisecond.
+    assert_ne!(a, b);
     waits(&base, "acme", &a);
     waits(&base, "bolt", &b);
     // Something of acme's, kept: a note and a carried item.
@@ -821,7 +823,7 @@ fn the_command_line_keeps_tenants_apart() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("not a run of tenant `bolt`"), "{out}");
     let (code, out) = leash(&["audit", &p, &j, "--tenant", "acme"]);
-    assert!(code == 0 || code == 1, "{out}");
+    assert!(code == 0 || code == 2, "{out}");
     assert!(!out.contains("tenant `default`"), "{out}");
     let (code, out) = leash(&["cancel", &p, &j, "--as", "owner", "--tenant", "bolt"]);
     assert_eq!(code, 1, "{out}");
@@ -843,9 +845,12 @@ fn the_command_line_keeps_tenants_apart() {
     let v: Value = serde_json::from_str(&out).unwrap();
     let ids: Vec<&str> = v["tenants"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect();
     assert!(ids.contains(&"acme") && ids.contains(&"bolt"), "{ids:?}");
-    let (code, out) = leash(&["tenants", &p, "show", "acme", "--runs", &r]);
+    let (code, out) = leash(&["tenants", &p, "show", "acme", "--runs", &r, "--format", "json"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("\"Acme\"") && out.contains("\"total\": 1"), "{out}");
+    let (code, out) = leash(&["tenants", &p, "show", "acme", "--runs", &r]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("tenant acme\n") && out.contains("runs     1: 1 done"), "{out}");
     let (code, out) = leash(&["tenants", &p, "show", "ghost", "--runs", &r]);
     assert_eq!(code, 1, "{out}");
     // `leash steps --tenant` reads one tenant's folder (and the default's

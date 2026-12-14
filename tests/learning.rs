@@ -878,3 +878,26 @@ workflow main() -> Text {{
     let e = refused(&src.replace("ensure judge rubric voice", "ensure judge by expert rubric voice"));
     assert!(e.contains("leave out `by`"), "{e}");
 }
+
+#[test]
+fn a_program_named_by_a_relative_path_gets_its_proposal() {
+    // `leash learn prog --runs runs`, from the folder that holds both:
+    // the program's files are named relative to where the command is run.
+    let (p, _, runs) = desk("learn-relative");
+    for i in 0..3 {
+        let mut j = J::new(&p.plan, &format!("rel{i}"));
+        j.refused(1, "too long", &words(60, "word"));
+        j.accepted(2, &words(20, "word"));
+        j.end();
+        j.save(&runs, &format!("rel{i}"));
+    }
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_leash"))
+        .args(["learn", "prog", "--runs", "runs", "--min", "3"])
+        .current_dir(runs.parent().unwrap())
+        .output()
+        .unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("ensure copy.words <= 20"), "{said}");
+    assert!(said.contains("1 proposal(s) written"), "{said}");
+}

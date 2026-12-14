@@ -260,7 +260,7 @@ $ leash run studio/employees/writer write title="Spring menu"
 ```
 
 ```text
-#1    1             write            run.started         write by   plan 2ccc95e217cd…
+#1    1             write            run.started         write  plan 2ccc95e217cd…
 #2    1             write            workflow.started    
 #3    1.1           say              said                draft ready: Spring menu
 #4    1.2           draft_ready      signal.emitted      {"title":"Spring menu","words":120}  -> nobody listens

@@ -448,7 +448,7 @@ main(a: Int = 7, b: Int = 2) {
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 54017a13e8ff…
+#1    1             main             run.started         main  plan 54017a13e8ff…
 #2    1             main             workflow.started    
 #3    1             main             workflow.failed     this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero
 #4    1             main             run.failed          this `say` holds a value that cannot be worked out: 7 / 0: nothing can be divided by zero

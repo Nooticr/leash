@@ -49,7 +49,8 @@ access {
 ```
 
 - `run`: who may start the workflow. `leash run` starts as the first role
-  that may run it, unless `--as ROLE` says who.
+  that may run it, unless `--as ROLE` says who. With no `access`, that is
+  the first role of `use roles { ... }`, as written.
 - `watch`: who may follow it (its status, its feed on the server).
 - `decide`: who answers its questions, and who is told when something is
   notified.

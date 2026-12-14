@@ -181,7 +181,7 @@ main(name: Text = "Ana") {
 Start it with a journal and press Ctrl-C during the wait:
 
 ```text
-#1    1             main             run.started         main by   plan d4b884c068d6…
+#1    1             main             run.started         main  plan d4b884c068d6…
 #2    1             main             workflow.started    
 #3    1.1           say              said                preparing the order of Ana
 #4    1.2           wait             wait.started        for 5s
@@ -235,7 +235,7 @@ no call to a tool that acts
 chain: intact, 9 line(s) chained; head c2cc2b451e454f9b227f1ff2f8fde6eed6c49286d19a3269cd3f08d724c2b1f4
 ```
 
-`--verify` makes a broken chain an error. Change the result in the last line
+A broken chain is an error: the audit exits with 1. Change the result in the last line
 of the journal by hand, and the audit finds the line:
 
 ```bash

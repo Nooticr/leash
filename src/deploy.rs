@@ -185,6 +185,20 @@ fn journal_of(runs: &Path, id: &str) -> PathBuf {
     runs.join(format!("{id}.jsonl"))
 }
 
+/// How many of these runs a deployment leaves on an earlier version: those
+/// that cannot move, and those that could but the policy (`never`) keeps
+/// where they are. A run the policy puts to the owner (`ask`) is asked
+/// about, not left.
+pub fn left_behind(verdicts: &[Verdict]) -> usize {
+    verdicts
+        .iter()
+        .filter(|v| match v.state {
+            State::Movable(_) => matches!(v.mode, Mode::Never),
+            _ => true,
+        })
+        .count()
+}
+
 /// Every run not ended that is on a version other than the newest, with
 /// whether the compiler can show that it can go on there. Nothing is written.
 pub fn survey(program: &Program, runs: &Path) -> Vec<Verdict> {

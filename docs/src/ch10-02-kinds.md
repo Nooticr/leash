@@ -221,10 +221,13 @@ $ leash status run.jsonl .
 ```text
 plan a43740db290c   run: waiting   5 event(s)
 version: the newest
-cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused, 0.0s busy
+cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 1 attempt(s) refused (1 quota), 0.0s busy
 1              ● main  running
-1.1              ↻ draft  retrying
+1.1              ↻ draft  retrying  [quota] agent `clerk`: HTTP 429 from http://127.0.0.1:7812/v1/chat/completions: {"error": {"message": "rate ...
 ```
+
+The refused attempts are counted by kind on the `cost` line, and a step
+that failed or is being tried again says why, with its kind.
 
 One difference in the engine's own patience, for a program with an
 `on fail quota`: a service that asks for more than 20 seconds in its

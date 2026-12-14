@@ -526,10 +526,14 @@ fn a_command_line_no_command_takes_says_what_to_type_instead() {
         said.contains("no command `chek` (did you mean `check`?)"),
         "{said}"
     );
-    let (_, said) = leash(&dir, &["check"]);
+    // `leash check` alone is the program of this directory, as `leash run`.
+    let (code, said) = leash(&dir, &["check"]);
+    assert_eq!(code, 1);
+    assert!(said.contains("./main.leash: No such file"), "{said}");
+    let (_, said) = leash(&dir, &["check", "a", "b"]);
     assert!(
         said.contains("leash check: not the arguments it takes")
-            && said.contains("leash check  <program>"),
+            && said.contains("leash check  [program]"),
         "{said}"
     );
     // A flag nothing reads is said, with the nearest, and not played silently.

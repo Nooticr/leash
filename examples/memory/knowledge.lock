@@ -1,3 +1,3 @@
-# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge lock <program>` writes it.
+# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge <program> lock` writes it.
 policies	kb/policies/returns.md	92072548e50430a866df1febd88a54a63f2685aaf755fe214d6ab91fc0ef4ff0
 policies	kb/policies/shipping.md	1246e1ef234bd2215ffd210727e092ea47f756ef490e85b959870a446af31fb6

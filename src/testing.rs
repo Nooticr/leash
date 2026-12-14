@@ -22,6 +22,18 @@ pub struct TestReport {
     /// Each turn of an agent the test played: what the engine sent it, and
     /// what the test had it answer.
     pub said: Vec<Exchange>,
+    /// Each call the engine refused on its own (a policy, `egress`, a
+    /// gate): where (`main/read`), the attempt, the tool, and why.
+    pub denied: Vec<Denied>,
+}
+
+/// A call the engine refused, as the journal says it.
+#[derive(Debug, Clone)]
+pub struct Denied {
+    pub path: String,
+    pub attempt: u32,
+    pub tool: String,
+    pub reason: String,
 }
 
 /// One turn of an agent, as the engine made it: what `leash explain`
@@ -591,6 +603,7 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
         events: 0,
         holes: vec![],
         said: vec![],
+        denied: vec![],
     };
     let holes: Arc<Mutex<Vec<crate::runtime::Hole>>> = Arc::default();
     let fail = |report: &mut TestReport, m: String| report.failures.push(m);
@@ -964,6 +977,25 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
     report.events = journal.events.len();
     report.holes = holes.lock().unwrap().clone();
     report.said = said.lock().unwrap().clone();
+    report.denied = journal
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "tool.denied" && e["data"]["why"].is_string())
+        .map(|e| Denied {
+            path: e["path"].as_str().unwrap_or("").to_string(),
+            // The attempt is the number in its key: `addr|kind|n|ord`.
+            attempt: e["k"]
+                .as_str()
+                .and_then(|k| k.split('|').nth(2))
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
+            tool: e["data"]["tool"].as_str().unwrap_or("").to_string(),
+            reason: match e["data"]["reason"].as_str() {
+                Some(r) if !r.is_empty() => format!("{r}: {}", e["data"]["why"].as_str().unwrap_or("")),
+                _ => e["data"]["why"].as_str().unwrap_or("").to_string(),
+            },
+        })
+        .collect();
 
     let (state, result, reason) = match (&refusal, &outcome) {
         (Some(m), _) => ("refused", Value::Null, m.clone()),
@@ -1072,7 +1104,18 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
             }
             Expectation::Emitted(sig) => Some(format!("`{sig}` was never emitted")),
             Expectation::Expr(x, src) => {
-                match eval_in(file, x, &scope_after(file, &test.workflow, &result, &*board)) {
+                let mut scope = scope_after(file, &test.workflow, &result, &*board);
+                // The day and the moment the run began, as its steps read
+                // them (a test's `clock` sets them).
+                let began = match frozen {
+                    Some(at) => Some(at as i64),
+                    None => journal.events.first().and_then(|e| e["ts"].as_i64()),
+                };
+                if let Some(t) = began.and_then(chrono::DateTime::from_timestamp_millis) {
+                    scope["today"] = json!(t.format("%Y-%m-%d").to_string());
+                    scope["started"] = json!(t.format("%Y-%m-%dT%H:%M:%SZ").to_string());
+                }
+                match eval_in(file, x, &scope) {
                     Ok(Value::Bool(true)) => None,
                     Ok(v) => Some(format!("expected {src}, it is {v}")),
                     Err(m) => Some(format!("expected {src}: {m}")),

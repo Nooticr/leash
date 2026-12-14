@@ -206,7 +206,7 @@ as it is played. When its output goes to a file or a pipe, as here, it
 prints one line an event instead, which is easier to show in a book:
 
 ```text
-#1    1             main             run.started         main by   plan 9ec1a8d2c617…
+#1    1             main             run.started         main  plan 9ec1a8d2c617…
 #2    1             main             workflow.started    
 #3    1.1           say              said                Hello, world!
 #4    1             main             workflow.done       
@@ -236,7 +236,7 @@ leash run . name=Ana
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 9ec1a8d2c617…
+#1    1             main             run.started         main  plan 9ec1a8d2c617…
 #2    1             main             workflow.started    
 #3    1.1           say              said                Hello, Ana!
 #4    1             main             workflow.done       
@@ -378,9 +378,9 @@ chain: BROKEN at line 5 (event 5, run.done 1): its hash does not match what it s
   the 4 event(s) before it hold; nothing from it on can be trusted
 ```
 
-The edit is found, and its line named. With `--verify`, `leash audit` also
-exits with status 1 when the chain is broken, so a script can refuse a
-journal that was tampered with. For a program this small that is a curiosity;
+The edit is found, and its line named, and `leash audit` exits with status
+1, so a script can refuse a journal that was tampered with (`--verify` also
+refuses a journal with no chain at all). For a program this small that is a curiosity;
 for a program in which a person approved a refund, it is the proof of who
 approved it. [Runs and journals](ch15-01-runs.md) covers journals in full.
 

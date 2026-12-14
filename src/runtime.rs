@@ -1284,10 +1284,14 @@ impl<'a, 'h> Runtime<'a, 'h> {
         }
         // The day and the moment the run began, read from its first line:
         // the same in whichever process, on whichever day, it is played on.
-        if let Some(ts) = self
-            .journal
-            .with(|j| j.events.first().and_then(|e| e["ts"].as_i64()))
-        {
+        // A test's `clock` says when the run began.
+        let began = match self.frozen {
+            Some(at) => Some(at as i64),
+            None => self
+                .journal
+                .with(|j| j.events.first().and_then(|e| e["ts"].as_i64())),
+        };
+        if let Some(ts) = began {
             use chrono::TimeZone;
             if let Some(t) = chrono::Utc.timestamp_millis_opt(ts).single() {
                 self.globals

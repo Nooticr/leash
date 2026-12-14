@@ -849,6 +849,12 @@ pub(crate) fn merge_with(
     }
     keep::item_types(&mut merged);
     deploy::declare(&mut merged, &sources);
+    merged.roles_written = vec![];
+    for r in &merged.roles {
+        if !merged.roles_written.contains(r) {
+            merged.roles_written.push(r.clone());
+        }
+    }
     merged.roles.sort();
     merged.roles.dedup();
     merged.context.sort();
@@ -2056,6 +2062,7 @@ pub fn status(journal: &str) -> Result<Value, String> {
     let plan = j.plan_now();
     let mut order: Vec<String> = vec![];
     let mut state: std::collections::HashMap<String, (&str, String)> = Default::default();
+    let mut failed_with: std::collections::HashMap<String, Value> = Default::default();
     let (mut run, mut output, mut reason) = ("running", Value::Null, Value::Null);
     // Held back by the host (a locked tool that changed) and not picked up
     // since: anything the run does afterwards means it is no longer held.
@@ -2101,6 +2108,14 @@ pub fn status(journal: &str) -> Result<Value, String> {
         // By address: two steps can share a name (the same workflow run
         // twice), never an address.
         let addr = ev["addr"].as_str().unwrap_or("").to_string();
+        // The last failure of a step, with its kind (SPEC section 7).
+        if matches!(s, "retrying" | "failed") {
+            failed_with.insert(
+                addr.clone(),
+                json!({"kind": ev["data"]["kind"].as_str().unwrap_or("other"),
+                       "reason": ev["data"]["reason"]}),
+            );
+        }
         if !state.contains_key(&addr) {
             order.push(addr.clone());
         }
@@ -2173,7 +2188,13 @@ pub fn status(journal: &str) -> Result<Value, String> {
     };
     let steps: Vec<Value> = order
         .iter()
-        .map(|a| json!({"addr": a, "path": state[a].1, "state": rests(state[a].0)}))
+        .map(|a| {
+            let mut step = json!({"addr": a, "path": state[a].1, "state": rests(state[a].0)});
+            if let (Some(f), "retrying" | "failed") = (failed_with.get(a), state[a].0) {
+                step["failure"] = f.clone();
+            }
+            step
+        })
         .collect();
     // What the run has cost so far, counted from its own record.
     let sum = |kind: &str, field: &str| -> u64 {

@@ -2056,10 +2056,10 @@ fn start(server: &Arc<Server>, stream: &TcpStream, req: &Request) -> std::io::Re
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let id = format!(
-        "r{now:x}{:03x}",
-        server.counter.fetch_add(1, Ordering::SeqCst) % 4096
-    );
+    // One counter for the process, not one per tenant's server: the first
+    // runs of two tenants begun in the same millisecond had the same id.
+    static NEXT_RUN: AtomicU64 = AtomicU64::new(0);
+    let id = format!("r{now:x}{:03x}", NEXT_RUN.fetch_add(1, Ordering::SeqCst) % 4096);
     if let Some(who) = b["who"].as_str().filter(|w| !w.is_empty()) {
         server
             .starters

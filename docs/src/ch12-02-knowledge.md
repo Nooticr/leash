@@ -253,13 +253,13 @@ With no lock file yet, the program is not loaded:
 
 ```bash
 $ leash check .
-knowledge `policies` says `lock`, and there is no knowledge.lock: `leash knowledge lock <program>` writes it
+knowledge `policies` says `lock`, and there is no knowledge.lock: `leash knowledge <program> lock` writes it
 1 error(s): nothing was run
 $ leash knowledge . lock
 policies: 2 file(s) locked
 written to /…/knowledge.lock
 $ cat knowledge.lock
-# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge lock <program>` writes it.
+# knowledge.lock: the files each knowledge source holds, by hash. `leash knowledge <program> lock` writes it.
 policies	kb/policies/returns.md	92072548e50430a866df1febd88a54a63f2685aaf755fe214d6ab91fc0ef4ff0
 policies	kb/policies/shipping.md	1246e1ef234bd2215ffd210727e092ea47f756ef490e85b959870a446af31fb6
 $ leash check .
@@ -268,8 +268,8 @@ $ leash knowledge . check
 policies: 2 file(s), 5 passage(s), locked
 ```
 
-(The messages write the command `leash knowledge lock <program>`; the
-command line takes it as `leash knowledge <program> lock`, as shown.)
+(`leash knowledge lock .`, in the order `leash models lock` and `leash tools
+lock` are written, does the same.)
 
 `knowledge.lock` is committed with the program. Someone edits a policy
 without locking it again:
@@ -278,7 +278,7 @@ without locking it again:
 $ echo "Ask for a photo of the damage first, always." >> kb/policies/returns.md
 $ leash check .
 knowledge `policies`: `kb/policies/returns.md` is not the file knowledge.lock pinned (its hash changed)
-if the change is meant, `leash knowledge lock <program>` pins the files as they are now
+if the change is meant, `leash knowledge <program> lock` pins the files as they are now
 2 error(s): nothing was run
 ```
 

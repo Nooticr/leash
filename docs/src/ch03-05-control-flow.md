@@ -38,7 +38,7 @@ leash run shipping --view lines
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 27bb8e2c3657…
+#1    1             main             run.started         main  plan 27bb8e2c3657…
 #2    1             main             workflow.started    
 #3    1             main             branch.taken        total_cents >= 5000  (else branch)
 #4    1             main             branch.taken        total_cents >= 2000  (then branch)
@@ -390,7 +390,7 @@ leash run lines --view lines
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 029eafd9f368…
+#1    1             main             run.started         main  plan 029eafd9f368…
 #2    1             main             workflow.started    
 #3    1             main             loop.expanded       2 x line
 #4    1.1[0]        say[0]           said                3 x blue mug
@@ -581,7 +581,7 @@ leash run double start_cents=100 --view lines
 
 ```text
 160.00
-#1    1             main             run.started         main by   plan 4955190c9f1a…
+#1    1             main             run.started         main  plan 4955190c9f1a…
 #2    1             main             workflow.started    
 #3    1             main             repeat.round        round 1 of 5: not yet
 #4    1             main             repeat.round        round 2 of 5: not yet

@@ -189,7 +189,7 @@ eval "each message is sorted right": 4 case(s), 8 run(s) of `sort_one`
   ended done                8/8
   the right kind            2/8  25.0%  (at least 90%: NOT MET)
   a refund is never missed  4/8  50.0%
-  cost: 0.001200 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
+  cost: 0.000120 USD in all; 8 model turns, 800 tokens in (0 read back, 0 written to the cache), 80 out
   time: 0.1 s a run, the models 0.1 a run of it (0.5 s (177 tokens/s written) in all)
 missed:
   case 1 run 1: "the right kind", "a refund is never missed"  [.leash/evals/each-message-is-sorted-right/case1-run1.jsonl]
@@ -204,9 +204,11 @@ missed:
 
 Three things are new. The bar is `NOT MET`. A list of **missed** runs
 follows, each with the scores it missed and the journal it left. And the
-command exits with 1, which fails a CI step. Note also that the money did
-not change: `--model` changes the model, not the agent's `price`, so the
-cost is still counted at `big`'s prices.
+command exits with 1, which fails a CI step. Note also that the money fell
+tenfold: the price goes with the model, so an agent put on `small-one` is
+counted at the price of `small`, the agent of the program that is on
+`small-one` already. Where no agent of the program is on that model with a
+`price`, its money is not counted, and the command says so.
 
 Every run of an eval is a real run with a real journal, kept under
 `.leash/evals/<eval>/`. When a score misses, read the run:
@@ -281,6 +283,7 @@ missed by `small`:
   case 3 run 1: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run1.jsonl]
   case 3 run 2: "the right kind", "a refund is never missed"  [.leash/evals/which-model-sorts/small/case3-run2.jsonl]
   case 4 run 1: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run1.jsonl]
+  case 4 run 2: "the right kind"  [.leash/evals/which-model-sorts/small/case4-run2.jsonl]
 ```
 
 (The sixteen lines of runs before the table are left out.)
@@ -534,7 +537,7 @@ runs are only read. The details are in the
 | `--eval "title"` | one eval |
 | `--times N` | each case N times, in place of what each eval says |
 | `--parallel N` | N runs side by side |
-| `--model MODEL` | every agent reached over an API, on that model |
+| `--model MODEL` | every agent reached over an API, on that model, at the `price` of an agent already on it (none: not counted) |
 | `--against A,B` | the evals with an `against`, on these agents |
 | `--out FILE` | the report as JSON |
 

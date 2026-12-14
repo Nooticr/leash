@@ -69,11 +69,14 @@ pub fn history(journal: &str) -> Result<Vec<Point>, String> {
             let what = match e["kind"].as_str().unwrap_or("") {
                 "task.done" | "call.done" => short(&d["output"], 80),
                 "ask.waiting" => format!("asks {}", d["id"].as_str().unwrap_or("")),
+                // Who answered (the role, and the person where named),
+                // and the value only where one was given.
                 "ask.answered" => format!(
-                    "{} by {}: {}",
+                    "{} by {}{}{}",
                     d["answer"].as_str().unwrap_or(""),
                     d["by"].as_str().unwrap_or(""),
-                    short(&d["value"], 60)
+                    d["who"].as_str().map(|w| format!(" ({w})")).unwrap_or_default(),
+                    if d["value"].is_null() { String::new() } else { format!(": {}", short(&d["value"], 60)) }
                 ),
                 "branch.taken" => short(d, 60),
                 "repeat.round" => short(d, 60),

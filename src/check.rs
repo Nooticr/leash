@@ -2767,7 +2767,12 @@ impl<'a> Checker<'a> {
                             Expectation::Expr(x, _) => {
                                 // The run's result, and the team's figures
                                 // as the run left them.
-                                let mut known = HashSet::from(["result".to_string()]);
+                                // The day and the moment the run began.
+                                let mut known = HashSet::from([
+                                    "result".to_string(),
+                                    "today".to_string(),
+                                    "started".to_string(),
+                                ]);
                                 known.extend(self.f.team.iter().flat_map(|t| t.metrics.iter().map(|m| m.name.clone())));
                                 // What the workflow kept, and the work carried.
                                 known.extend(self.f.workflow(&t.workflow).into_iter().flat_map(|w| w.body.notes.iter().map(|n| n.name.clone())));

@@ -1078,7 +1078,13 @@ fn patched(program: &Program, p: &Proposal) -> Result<(String, String, String), 
             let _ = std::fs::remove_dir_all(&probe);
             let ok = (|| -> Result<(), String> {
                 copy_tree(&program.root, &probe)?;
-                let rel = Path::new(f).strip_prefix(&program.root).map_err(|e| e.to_string())?;
+                // The file and the root are each as the command named them,
+                // one relative and the other absolute at times: compared as
+                // the paths they are on disk.
+                let whole = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                let file = whole(Path::new(f));
+                let root = whole(&program.root);
+                let rel = file.strip_prefix(&root).map_err(|e| format!("{f}: {e}"))?;
                 std::fs::write(probe.join(rel), &new).map_err(|e| e.to_string())?;
                 Program::load(&probe.to_string_lossy()).map(|_| ()).map_err(|e| e.join("; "))
             })();

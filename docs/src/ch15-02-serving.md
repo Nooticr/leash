@@ -443,7 +443,10 @@ answered or another caller's run. The same `Idempotency-Key` asked again
 answers `200` with the run it began, and with other inputs `409`; a call
 with no token is a `401`. `GET /refunds` is the endpoint's card (its inputs
 and output as JSON Schemas), `GET /refunds/openapi.json` the same as OpenAPI
-3.1, and `/refunds/socket` carries it all on one WebSocket. Every exposed
+3.1, and `/refunds/socket` carries it all on one WebSocket.
+`GET /.well-known/leash.json` lists the endpoints of the server, each to
+whoever it would let in: without a token, only the `open: yes` ones (here,
+none: `"endpoints":[]`); with `REFUNDS_KEY`'s token, `/refunds` too. Every exposed
 workflow of every Leash program is called the same way: the contract is
 named `leash.endpoint/1`, and the [reference](appendix-01-reference.md#expose)
 has its every route and field.

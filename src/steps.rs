@@ -141,9 +141,50 @@ pub(crate) fn step_name(path: &str) -> String {
 pub(crate) fn else_words(reason: &str, src: &str) -> Option<String> {
     let rest = reason.split(&format!("ensure failed: {src}")).nth(1)?;
     let rest = rest.split("; ensure failed:").next().unwrap_or(rest);
-    // After any parenthesised measure, the words follow a colon.
-    let words = rest.split_once(": ")?.1.trim();
+    // After any parenthesised measure (which may itself hold colons and
+    // brackets: what a judge said, a value), the words follow a colon.
+    let rest = match rest.strip_prefix(" (") {
+        Some(inner) => {
+            let mut depth = 1usize;
+            let mut end = None;
+            for (i, c) in inner.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(i + 1);
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            match end {
+                Some(e) => &inner[e..],
+                // An unbalanced measure: the words are after its last `): `.
+                None => {
+                    let w = inner.rsplit_once("): ")?.1.trim();
+                    return (!w.is_empty()).then(|| w.to_string());
+                }
+            }
+        }
+        None => rest,
+    };
+    let words = rest.strip_prefix(": ")?.trim();
     (!words.is_empty()).then(|| words.to_string())
+}
+
+#[cfg(test)]
+#[test]
+fn else_words_after_a_measure_with_colons_and_brackets() {
+    let r = "ensure failed: judge by critic \"no promise\" (avoid the word (best): we cannot prove it)";
+    assert_eq!(else_words(r, "judge by critic \"no promise\""), None);
+    let r = "ensure failed: note.words >= 3 (note.words is 2): at least three words (a sentence)";
+    assert_eq!(else_words(r, "note.words >= 3").as_deref(), Some("at least three words (a sentence)"));
+    let r = "ensure failed: note.contains(name) (note is \"Hi: x\"): it names them; ensure failed: x";
+    assert_eq!(else_words(r, "note.contains(name)").as_deref(), Some("it names them"));
+    assert_eq!(else_words("ensure failed: a.b: words", "a.b").as_deref(), Some("words"));
 }
 
 pub(crate) fn cut(s: &str, n: usize) -> String {

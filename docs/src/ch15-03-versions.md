@@ -177,15 +177,19 @@ version 272daf639261 (policy: migrate waiting runs never)
 For each run: whether it can move and, if not, the compiler's reason; then
 what the policy would do with it. `--json yes` gives the same as data.
 `--check yes` makes it a gate for a deployment pipeline: it exits with 1 if
-a run would be left on an earlier version because the proof fails.
+a run would be left on an earlier version, because the proof fails or
+because the policy (`never`) keeps it there. Here both runs would be:
 
 ```bash
 leash versions plan . --runs runs --check yes
 ```
 
 ```text
-1 run(s) would finish on an earlier version
+2 run(s) would finish on an earlier version
 ```
+
+A run the policy puts to the owner (`ask`) is not counted: it is asked
+about, not left.
 
 ## Moving by themselves: `migrate waiting runs`
 

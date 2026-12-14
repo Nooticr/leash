@@ -489,9 +489,11 @@ test "read what is there" {
 ### `files(pattern: Text) -> List<Text>`
 
 The paths of the program's files that match a pattern, where `*` stands for
-any characters, `/` included: `files("data/*.csv")`. Note that `*` reaches
-into folders, so `files("*.leash")` also finds the copies the engine keeps
-under `runs/`; name the folder in the pattern.
+any characters, `/` included: `files("data/*.csv")`. `*` reaches into
+folders, so `files("*.leash")` finds the program's files in every folder
+under it; the engine's own folders (`.leash`, and the `.versions` it keeps
+beside the journals) are not looked in, nor are `.git`, `target` and
+`node_modules`.
 
 ```leash
 main {

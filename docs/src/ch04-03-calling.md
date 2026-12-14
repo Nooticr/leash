@@ -66,7 +66,7 @@ leash run desk --view lines lines=@order.json discount=500
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 2cc978ef8f24…
+#1    1             main             run.started         main  plan 2cc978ef8f24…
 #2    1             main             workflow.started    
 #3    1.1           total            workflow.started    
 #4    1.1           total            ensure.passed       sum >= discount
@@ -88,7 +88,7 @@ step fails, and so does the workflow that ran it unless its `on fail` says
 otherwise. With a discount of 9000 cents:
 
 ```text
-#1    1             main             run.started         main by   plan 2cc978ef8f24…
+#1    1             main             run.started         main  plan 2cc978ef8f24…
 #2    1             main             workflow.started    
 #3    1.1           total            workflow.started    
 #4    1.1           total            ensure.failed       sum >= discount
@@ -149,7 +149,7 @@ workflow { notify ... }`, and may narrow its parent's `access` and
 that a `run` gives the same inputs.
 
 ```text
-#1    1             main             run.started         main by   plan d9b470d98b0a…
+#1    1             main             run.started         main  plan d9b470d98b0a…
 #2    1             main             workflow.started    
 #3    1.1           invoice          workflow.started    
 #4    1.1           invoice          ensure.passed       due >= 0
@@ -259,7 +259,7 @@ leash run desk --view lines --journal order-run.jsonl lines=@order.json
 ```
 
 ```text
-#1    1             main             run.started         main by   plan 787c268c0401…
+#1    1             main             run.started         main  plan 787c268c0401…
 #2    1             main             workflow.started    
 #3    1.1           shipping         workflow.started    
 #4    1.2           total            workflow.started    
@@ -277,7 +277,7 @@ leash run desk --view lines --journal order-run.jsonl lines=@order.json
 this one, `1a27627dc52-33ae-0-1_4.jsonl`, and its log beside that:
 
 ```text
-#1    1             archive          run.started         archive by   plan 787c268c0401…
+#1    1             archive          run.started         archive  plan 787c268c0401…
 #2    1             archive          workflow.started    
 #3    1.1           say              said                archived: order of 6000 cents
 #4    1             archive          workflow.done       

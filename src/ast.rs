@@ -2846,6 +2846,9 @@ pub struct File {
     /// Every handler name a `call` may reach, from all `handlers` blocks.
     pub handlers: Vec<String>,
     pub roles: Vec<String>,
+    /// The same roles in the order the program writes them (`roles` is
+    /// sorted): the first is who a run started with no `--as` is.
+    pub roles_written: Vec<String>,
     pub context: Vec<String>,
     pub types: Vec<TypeDecl>,
     /// The types made from a type that takes types, as they are written.

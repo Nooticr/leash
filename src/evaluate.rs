@@ -528,13 +528,18 @@ fn choose(ev: &EvalDecl, agents: &[Value]) -> Value {
     })
 }
 
-/// The runs that missed, as lines for a person.
+/// The runs that missed, as lines for a person: the first `limit`, and a
+/// line that says how many more there are, never cut silently.
 fn missed_lines(r: &Value, limit: usize) -> Vec<String> {
-    r["played"]
+    let all: Vec<&Value> = r["played"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|p| p["state"] != "done" || !p["missed"].as_array().is_none_or(|m| m.is_empty()))
+        .collect();
+    let more = all.len().saturating_sub(limit);
+    let mut lines: Vec<String> = all
+        .into_iter()
         .take(limit)
         .map(|p| {
             let what = if p["state"] != "done" {
@@ -567,7 +572,13 @@ fn missed_lines(r: &Value, limit: usize) -> Vec<String> {
                 p["journal"].as_str().unwrap_or("")
             )
         })
-        .collect()
+        .collect();
+    if more > 0 {
+        lines.push(format!(
+            "  ... and {more} more run(s) that missed (all of them in the report `--out FILE` writes)"
+        ));
+    }
+    lines
 }
 
 /// What the runs cost, in a line.
@@ -831,7 +842,7 @@ fn compared(r: &Value) -> String {
         )),
     }
     for a in &agents {
-        let missed = missed_lines(a, 5);
+        let missed = missed_lines(a, 20);
         if !missed.is_empty() {
             out.push_str(&format!(
                 "missed by `{}`:\n",

@@ -243,6 +243,18 @@ cost: 0 model turn(s), 0 tokens in, 0 out, 0 tool call(s), 0 attempt(s) refused,
 `leash tenants . show bolt --runs runs` shows one tenant: its folder, its
 profile as read, its runs by state and the quota it has used:
 
+```text
+tenant bolt
+  folder   runs/tenants/bolt
+  profile  ok
+    name: "Bolt Cycles"
+    refund_limit_cents: 5000
+  runs     1: 1 waiting
+  quota    1 of 120 run(s) this hour
+```
+
+`--format json` gives the same as data:
+
 ```json
 {
   "id": "bolt",
@@ -345,7 +357,7 @@ The server refuses what would mix tenants up or make one by accident:
 | a path and a header naming two tenants | `400 {"error":"the path is for tenant `acme` and the header X-Leash-Tenant for `bolt`: one call, one tenant"}` |
 
 `GET /tenants` lists the tenants and `GET /tenants/{id}` shows one, as
-`leash tenants show` does:
+`leash tenants show --format json` does:
 
 ```text
 {"id":"acme","folder":"runs/tenants/acme","exists":true,"serving":true,"profile":{"ok":true,"values":{"name":"Atelier Acme","refund_limit_cents":8000}},"runs":{"total":2,"done":2},"quota":[{"runs_per":"hour","used":2,"most":120}]}

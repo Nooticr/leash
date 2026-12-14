@@ -24,25 +24,42 @@ pub fn unsaid(file: &File) -> Vec<String> {
             .to_string(),
     ];
     for w in &file.workflows {
-        workflow(file, w, None, 0, &mut out);
+        workflow(file, w, &[], None, 0, &mut out);
     }
     out
 }
 
-fn workflow(
-    file: &File,
-    w: &Workflow,
-    around: Option<&[Action]>,
+/// The `on fail` of the workflows around a step, the nearest first, each
+/// with the workflow's name and whether it is the step's own workflow.
+type Level<'a> = (&'a str, &'a [Action], bool);
+
+fn workflow<'a>(
+    file: &'a File,
+    w: &'a Workflow,
+    around: &[Level<'a>],
+    outer_agent: Option<&str>,
     depth: usize,
     out: &mut Vec<String>,
 ) {
     let pad = "  ".repeat(depth);
-    let own = w.body.hooks.iter().find_map(|h| match h {
-        Hook::OnFail(acts, _) => Some(acts.as_slice()),
-        _ => None,
-    });
-    let policy = own.or(around);
-    let agent = w.body.agents.first().map(|a| a.name.clone());
+    let mut levels: Vec<Level<'a>> = w
+        .body
+        .hooks
+        .iter()
+        .rev()
+        .filter_map(|h| match h {
+            Hook::OnFail(acts, _) => Some((w.name.as_str(), acts.as_slice(), true)),
+            _ => None,
+        })
+        .collect();
+    levels.extend(around.iter().map(|(n, a, _)| (*n, *a, false)));
+    // A workflow that names no agent goes on with the one around it.
+    let agent = w
+        .body
+        .agents
+        .first()
+        .map(|a| a.name.clone())
+        .or_else(|| outer_agent.map(String::from));
     out.push(String::new());
     out.push(match (&agent, w.body.agent_unsaid) {
         (Some(a), true) => format!(
@@ -56,7 +73,7 @@ fn workflow(
         file,
         &w.body.steps,
         agent.as_deref(),
-        policy,
+        &levels,
         depth + 1,
         &mut notes,
         out,
@@ -76,11 +93,11 @@ fn flush(depth: usize, notes: &mut Vec<(Vec<String>, Vec<String>)>, out: &mut Ve
     }
 }
 
-fn steps(
-    file: &File,
-    list: &[Step],
+fn steps<'a>(
+    file: &'a File,
+    list: &'a [Step],
     agent: Option<&str>,
-    policy: Option<&[Action]>,
+    policy: &[Level<'a>],
     depth: usize,
     notes: &mut Vec<(Vec<String>, Vec<String>)>,
     out: &mut Vec<String>,
@@ -97,7 +114,7 @@ fn steps(
             }
             Step::Workflow(w) => {
                 flush(depth, notes, out);
-                workflow(file, w, policy, depth, out);
+                workflow(file, w, policy, agent, depth, out);
             }
             Step::For(f) => {
                 flush(depth, notes, out);
@@ -260,7 +277,7 @@ fn tasks_of<'a>(list: &'a [Step], out: &mut Vec<&'a Task>) {
     }
 }
 
-fn task(file: &File, t: &Task, agent: Option<&str>, around: Option<&[Action]>) -> Vec<String> {
+fn task(file: &File, t: &Task, agent: Option<&str>, around: &[Level]) -> Vec<String> {
     let mut lines = vec![];
     let by = t.by.as_ref().map(|r| r.name.as_str()).or(agent);
     // The check a short task is given when it writes none.
@@ -298,27 +315,68 @@ fn task(file: &File, t: &Task, agent: Option<&str>, around: Option<&[Action]>) -
         }
     }
     if t.on_fail.is_none() {
-        let theirs = by.and_then(|a| file.agent_policy(a).map(|p| (a, p)));
-        lines.push(match (theirs, around) {
-            (Some((a, acts)), _) => format!("when it fails, agent `{a}`'s `on fail`: {}", said(acts)),
-            (None, Some(acts)) => format!("when it fails, its workflow's `on fail`: {}", said(acts)),
-            (None, None) => "no `on fail` written: 3 attempts in all, then the run fails with the last reason and whoever began it is told".to_string(),
-        });
+        lines.push(when_it_fails(file, by, around));
     }
     lines
 }
 
-/// A failure policy in words.
-fn said(all: &[Action]) -> String {
-    let acts = crate::failure::plain(all);
-    let mut text = if acts.is_empty() && !all.is_empty() {
-        "no plain `on fail`: 3 attempts in all, then the run fails".to_string()
-    } else {
-        said_plain(acts)
+/// What plays when a task that writes no `on fail` fails, read as the
+/// engine reads it: the plain policy is the first level that has one (its
+/// agent's, then the workflows around it, the nearest first); a failure of
+/// a kind plays the nearest section for that kind, unless a nearer level
+/// has a plain `on fail`, which then takes it.
+fn when_it_fails(file: &File, by: Option<&str>, around: &[Level]) -> String {
+    // Each level, nearest first, with how it is named.
+    let mut levels: Vec<(String, &[Action])> = vec![];
+    if let Some((a, acts)) = by.and_then(|a| file.agent_policy(a).map(|p| (a, p))) {
+        levels.push((format!("agent `{a}`'s `on fail`"), acts));
+    }
+    for (w, acts, own) in around {
+        let name = if *own {
+            "its workflow's `on fail`".to_string()
+        } else {
+            format!("the `on fail` of workflow `{w}` around it")
+        };
+        levels.push((name, acts));
+    }
+    let has_plain = |acts: &[Action]| {
+        !crate::failure::plain(acts).is_empty()
+            || !acts.iter().any(|a| matches!(a, Action::Kind(..)))
     };
-    for (kinds, _, sect) in crate::failure::sections(all) {
-        let names: Vec<&str> = kinds.iter().map(|k| k.name()).collect();
-        text.push_str(&format!("; a {} failure: {}", names.join(" or "), said_kind(sect)));
+    let plain = levels.iter().position(|(_, acts)| has_plain(acts));
+    let mut text = match plain {
+        Some(i) => format!("when it fails, {}: {}", levels[i].0, said_plain(crate::failure::plain(levels[i].1))),
+        None if levels.is_empty() => "no `on fail` written: 3 attempts in all, then the run fails with the last reason and whoever began it is told".to_string(),
+        None => format!("when it fails, {}: no plain `on fail`: 3 attempts in all, then the run fails", levels[0].0),
+    };
+    // The sections that play, each said once, in the order of the levels
+    // and as written; where it comes from when that is not the level the
+    // plain policy is read from.
+    let shown = plain.unwrap_or(0);
+    for (i, (name, acts)) in levels.iter().enumerate() {
+        if plain.is_some_and(|p| i > p) {
+            break;
+        }
+        for (kinds, _, sect) in crate::failure::sections(acts) {
+            // Only the kinds no nearer level has a section for.
+            let names: Vec<&str> = kinds
+                .iter()
+                .filter(|k| {
+                    !levels[..i]
+                        .iter()
+                        .any(|(_, l)| crate::failure::section(l, **k).is_some())
+                })
+                .map(|k| k.name())
+                .collect();
+            if names.is_empty() {
+                continue;
+            }
+            let an = if names[0].starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+            text.push_str(&format!("; {an} {} failure: {}", names.join(" or "), said_kind(sect)));
+            if i != shown {
+                text.push_str(&format!(" ({name})"));
+            }
+        }
     }
     text
 }

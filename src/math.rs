@@ -533,6 +533,11 @@ pub fn date_in(text: &str) -> Option<String> {
     };
     let year = |w: &str| num(w).filter(|y| (1000..=9999).contains(y));
     for (i, w) in words.iter().enumerate() {
+        // A moment, `2027-03-08T14:05:00Z` (what `started` holds): its day.
+        let w = match w.split_once('T') {
+            Some((day, time)) if day.len() == 10 && time.starts_with(|c: char| c.is_ascii_digit()) => day,
+            _ => w.as_str(),
+        };
         // 2027-03-08, 20.3.2027, 03/30/2027, 2027/03/08
         for sep in ['-', '.', '/'] {
             let parts: Vec<&str> = w.split(sep).collect();

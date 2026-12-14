@@ -442,7 +442,7 @@ fn a_journal_from_before_chaining_is_read_audited_and_said_to_be_unchained() {
     assert!(v.broken.is_none());
     // It audits as ever, and says so.
     let (code, out) = leash(&["audit", &at.prog(), &j]);
-    assert_eq!(code, 1, "the run still waits: {out}");
+    assert_eq!(code, 2, "the run still waits: {out}");
     assert!(out.contains("chain: unchained"), "{out}");
     assert!(out.contains("not played yet"), "{out}");
     // Under --verify there is nothing to hold it to.

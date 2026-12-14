@@ -638,7 +638,7 @@ version 692d67557cfb (this version), 7 run(s)
 
   main/describe
     7 run(s), 7 execution(s): 3 first try, 0 failed, 0 still open; 0 escalated
-    ensure refused 4x: we cannot prove it)  [judge by critic "the copy promises nothing the product cannot do"]
+    ensure refused 4x: judge by critic "the copy promises nothing the product cannot do"
     judge: 11 turn(s), 4 refused
       4x avoid the word ‘best’: we cannot prove it
     accepted from: writer 7
@@ -672,9 +672,9 @@ result was kept, and tokens and time for each agent in each role. A step with
 are in a role of their own, `picker`. Runs of another version of the program
 are left out unless you pass `--all-versions yes`.
 
-The line `ensure refused 4x: we cannot prove it)` is garbled: the reason
-should read "avoid the word ‘best’: we cannot prove it". The line below it,
-under `judge:`, has it right.
+An `ensure` with `else` words is named by them; a judge's, which has none,
+by what it asks. What the judge said each time is in the lines under
+`judge:`.
 
 ## Can the judge be trusted: `leash judges`
 
@@ -722,7 +722,7 @@ and proposes one concrete change to the program for each group. It calls no
 model and changes nothing until the owner approves.
 
 ```bash
-leash learn /tmp/desk --runs runs
+leash learn desk --runs runs
 ```
 
 ```text
@@ -731,16 +731,7 @@ describe: "avoid the word ‘best’: we cannot prove it"  4x in 4 run(s) (4 by 
       goes into task `describe`
       because describe ("avoid the word ‘best’: we cannot prove it", 4x in 4 run(s)); it is refused for saying "best"
 
-1 proposal(s) written to runs/learn/proposals.jsonl. Nothing is changed: `leash learn /tmp/desk show ID`, then `approve ID`, then `apply ID`.
-```
-
-The program here is in `/tmp/desk`. Give `leash learn` the program's
-**full path**. With a relative one (`leash learn desk`, `leash learn .`),
-this version finds the same group but proposes nothing:
-
-```text
-describe: "avoid the word ‘best’: we cannot prove it"  4x in 4 run(s) (4 by judge)
-    no change to propose (already checked by the program, already a criterion, or not concrete)
+1 proposal(s) written to runs/learn/proposals.jsonl. Nothing is changed: `leash learn desk show ID`, then `approve ID`, then `apply ID`.
 ```
 
 The groups are made by fixed rules, in this order:
@@ -775,7 +766,7 @@ same proposal is made once, and a rejected one is not made again.
 ### Approving and applying
 
 ```bash
-leash learn /tmp/desk list --runs runs
+leash learn desk list --runs runs
 ```
 
 ```text
@@ -785,7 +776,7 @@ e4df0e17  proposed  describe: ensure !copy.lower.contains("best")
 `show` gives the reason and the change as a diff:
 
 ```bash
-leash learn /tmp/desk show e4df0e17 --runs runs
+leash learn desk show e4df0e17 --runs runs
 ```
 
 ```text
@@ -803,7 +794,7 @@ describe ("avoid the word ‘best’: we cannot prove it", 4x in 4 run(s)); it i
 Nothing is applied until someone approves it:
 
 ```bash
-leash learn /tmp/desk apply e4df0e17 --runs runs
+leash learn desk apply e4df0e17 --runs runs
 ```
 
 ```text
@@ -813,13 +804,13 @@ proposal e4df0e17 is proposed: only an approved one is applied (leash learn <pro
 The command exits with 1. Approve it, then apply it:
 
 ```bash
-leash learn /tmp/desk approve e4df0e17 --who owner --runs runs
-leash learn /tmp/desk apply e4df0e17 --runs runs
+leash learn desk approve e4df0e17 --who owner --runs runs
+leash learn desk apply e4df0e17 --runs runs
 ```
 
 ```text
 proposal e4df0e17 approved by owner
-proposal e4df0e17 applied to /tmp/desk/main.leash
+proposal e4df0e17 applied to desk/main.leash
 version 692d67557cfb -> 4a88246f7095
 the new version is kept beside the journals; runs begun now are on it, runs under way finish on the one they began on
 ```

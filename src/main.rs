@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 const USAGE: &str = "leash: a workflow language for agents
 
-  leash check  <program>                 what the compiler refuses
+  leash check  [program]                 what the compiler refuses
   leash analyze <program> [--json yes] [--deny warnings]
                                          every error at once, and what is legal but
                                          probably not meant: each with a code and a place
   leash lsp                              a language server on stdin and stdout, for an editor
-  leash test   <program> [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
+  leash test   [program] [--holes fail|off|ask]  play the program's `test` blocks, and say which wrong results its checks would let through (`ask`: put to its judges, for real)
   leash eval   <program> [--eval NAME] [--times N] [--parallel N] [--model MODEL] [--against A,B,C] [--out REPORT.json]
                                          play the program's `eval` blocks on the real models: each case,
                                          as many times as asked, scored; how often each score held, what
@@ -63,9 +63,11 @@ const USAGE: &str = "leash: a workflow language for agents
                                          was the whole plan played? And is the journal as the run wrote
                                          it: each line carries the hash of the line before it, and a
                                          signature where the policy says `sign journals with KEY`.
-                                         --verify: say the first line that was edited, removed or
-                                         added, and exit 1 when the chain or a signature does not hold
-                                         (a journal from before chaining is said to be unchained)
+                                         Exit 0: all played, the chain holds; 2: the run has not
+                                         ended; 1: a step missing or out of the plan, or the chain
+                                         broken at the line it names. --verify: also 1 for a journal
+                                         not chained (from before chaining), or a signature that
+                                         does not hold or cannot be checked
   leash policy check <program> --against RUNS-DIR|RUN.jsonl[,...] [--format json] [--settings code]
                                          what the program's policy (approve, gate, limits, rules) would
                                          have done to the calls of real past runs, read from their
@@ -80,6 +82,23 @@ const USAGE: &str = "leash: a workflow language for agents
                                          what the live scoring found: for each `eval live`, how many
                                          runs were scored and how often each criterion held. Exits 1
                                          when one is under its `at least`
+  leash learn  <program> [list | show ID | approve ID | reject ID | apply ID]
+               [--runs DIR] [--since 30d] [--min 3] [--workflow NAME] [--all-versions yes]
+               [--judge AGENT] [--json yes]
+                                         what keeps being refused (journals are read, no model is
+                                         called unless --judge words a criterion) and, for each
+                                         group of reasons, one proposed change: a computed `ensure`,
+                                         or a criterion for a rubric. Written to
+                                         <runs>/learn/proposals.jsonl; nothing is applied until the
+                                         owner runs `approve ID`, then `apply ID`, which edits the
+                                         program and keeps the result as a new version
+  leash judges <program> [--runs DIR] [--since 30d] [--workflow NAME] [--all-versions yes]
+               [--max-false-yes 10] [--min 5] [--check yes] [--json yes]
+                                         each judge, and each criterion of a rubric, against what
+                                         the owner decided of the same results (`ask owner`
+                                         approved, rejected or changed): agreement, false yes, false
+                                         no. A judge above --max-false-yes is flagged; with
+                                         --check yes the command then exits 1
   leash steps  <program> [--runs DIR] [--since 7d] [--workflow NAME] [--all-versions yes] [--json yes]
                [--holds-first-try 80] [--holds-escalation 10] [--hand-over-escalation 50]
                [--hand-over-first-try 30] [--min-runs 5]
@@ -180,10 +199,12 @@ const USAGE: &str = "leash: a workflow language for agents
   leash memory <program> [list MEMORY | show MEMORY KEY | erase MEMORY KEY] [--runs DIR]
                                          what the program remembers of each subject: show it, or erase one
                                          (a tombstone, and the subject taken out of finished runs' journals)
-  leash knowledge <program> lock | check | search SOURCE WORDS
+  leash knowledge <program> lock | check | search SOURCE WORDS   (also: leash knowledge lock <program>)
                                          the files each knowledge source holds, pinned in knowledge.lock;
                                          and what a source finds for some words
-  leash rules  <program> [--runs DIR]    the rules the owner can adjust: the code, what is set now, what changed
+  leash rules  <program> [--runs DIR | --board FILE]
+                                         the rules the owner can adjust: the code, what is set now, what changed
+                                         (the board in DIR, `runs` by default, or else the board.json here)
   leash rules  <program> set <rule> <level> [when <cond>] --as ROLE [--reason TEXT]
   leash rules  <program> reset <rule> --as ROLE [--reason TEXT]
                                          change one while the program runs, within the bounds in the code
@@ -194,7 +215,8 @@ Keys and addresses kept in variables come from the environment, from a `.env`
 beside the program (lines of NAME=value), or from --env-file FILE, which wins
 over both.
 
-<program> is a .leash file, or a directory holding a main.leash. `check`, `test`, `org`,
+<program> is a .leash file, or a directory holding a main.leash; `run`, `check` and `test`
+with none take the one in this directory. `check`, `test`, `org`,
 `serve` and `emit` also take a workspace: a directory holding a workspace.leash, whose
 members are programs; `serve` runs them all in one process, each with its own folder of runs.
 Exit code: 0 done, 2 waiting for a human, 3 cancelled, 1 failed or refused.";
@@ -346,6 +368,22 @@ fn real_main() -> i32 {
             .is_some_and(|p| !p.contains('=') && std::path::Path::new(p).exists())
     {
         pos.insert(1, ".".to_string());
+    }
+    // `leash check` and `leash test` alone: the program in this directory,
+    // as for `leash run`.
+    if pos.len() == 1 && matches!(pos[0].as_str(), "check" | "test") {
+        pos.push(".".to_string());
+    }
+    // `leash knowledge lock <program>`, as `leash models lock <program>` and
+    // `leash tools lock <program>` are written, is `leash knowledge
+    // <program> lock`.
+    if pos.len() >= 3
+        && pos[0] == "knowledge"
+        && matches!(pos[1].as_str(), "lock" | "check" | "search")
+        && !std::path::Path::new(&pos[1]).exists()
+        && (pos[1] != "search" || std::path::Path::new(&pos[2]).exists())
+    {
+        pos.swap(1, 2);
     }
     // Keys, in this order of authority: a file named on the command line,
     // then what the machine already has, then the `.env` beside the program.
@@ -564,12 +602,26 @@ fn real_main() -> i32 {
         }),
         Some("knowledge") if pos.len() >= 2 => cmd_knowledge(&pos[1], &pos[2..]),
         Some("rules") if pos.len() >= 2 => load(&pos[1]).and_then(|program| {
-            let dir = flags.get("runs").map(String::as_str).unwrap_or("runs");
+            // The board the runs read: `--board FILE`, or the one in
+            // `--runs DIR`. With neither, `runs/board.json`, or else the
+            // one in this directory, where runs kept beside it (`--journal
+            // run.jsonl`) read and write it.
+            let file = match (flags.get("board"), flags.get("runs")) {
+                (Some(b), _) => std::path::PathBuf::from(b),
+                (None, Some(d)) => std::path::Path::new(d).join("board.json"),
+                (None, None) => {
+                    let runs = std::path::Path::new("runs").join("board.json");
+                    let here = std::path::PathBuf::from("board.json");
+                    if !runs.exists() && here.exists() { here } else { runs }
+                }
+            };
             if pos.len() > 2 {
                 // The first change made makes the folder the runs read it from.
-                std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+                if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                }
             }
-            let board = leash::board::FileBoard(std::path::Path::new(dir).join("board.json"));
+            let board = leash::board::FileBoard(file);
             leash::autonomy::command(
                 &program.file,
                 &board,
@@ -1317,6 +1369,7 @@ fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32,
         .filter(|v| matches!(v.state, leash::deploy::State::Movable(_)))
         .count();
     let stranded = verdicts.len() - movable;
+    let left = leash::deploy::left_behind(&verdicts);
     if flag_on(flags, "json") {
         println!(
             "{}",
@@ -1324,10 +1377,10 @@ fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32,
                 "plan": program.plan,
                 "policy": leash::deploy::general(&program.file).word(),
                 "runs": verdicts.iter().map(|v| v.json()).collect::<Vec<_>>(),
-                "can_move": movable, "would_stay": stranded,
+                "can_move": movable, "would_stay": stranded, "left_behind": left,
             })
         );
-        return Ok(if flag_on(flags, "check") && stranded > 0 { 1 } else { 0 });
+        return Ok(if flag_on(flags, "check") && left > 0 { 1 } else { 0 });
     }
     println!(
         "version {} (policy: migrate waiting runs {})",
@@ -1372,8 +1425,8 @@ fn cmd_versions_plan(path: &str, flags: &HashMap<String, String>) -> Result<i32,
             }
         }
     }
-    if flag_on(flags, "check") && stranded > 0 {
-        eprintln!("{stranded} run(s) would finish on an earlier version");
+    if flag_on(flags, "check") && left > 0 {
+        eprintln!("{left} run(s) would finish on an earlier version");
         return Ok(1);
     }
     Ok(0)
@@ -1483,6 +1536,24 @@ fn origin_line(o: &serde_json::Map<String, Value>) -> String {
     }
     if text("from") == "outside" {
         format!("{what}, from outside (said by {})", text("by"))
+    } else if text("from") == "gather" {
+        // A batch: the signals gathered over a window, said by whoever
+        // said each.
+        let when = |k: &str| {
+            o.get(k)
+                .and_then(|v| v.as_u64())
+                .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
+                .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        };
+        let span = match (when("first"), when("last")) {
+            (Some(a), Some(b)) if a != b => format!(", from {a} to {b}"),
+            (Some(a), _) => format!(", at {a}"),
+            _ => String::new(),
+        };
+        format!(
+            "{what}, gathered: {} signal(s){span}",
+            o.get("gathered").and_then(|v| v.as_u64()).unwrap_or(0)
+        )
     } else {
         format!("{what}, from run {} at step {}", text("run"), text("step"))
     }
@@ -1499,6 +1570,20 @@ fn begin_process(
 ) -> Result<(), String> {
     let journal = runs.join(format!("{}.jsonl", req.id));
     if std::fs::metadata(&journal).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
+    // The journal is made here, before the process that plays it starts:
+    // a second look a moment later (the same signal said again) finds it,
+    // and begins nothing more. An empty one left by a process that died
+    // before its first line is begun again.
+    let fresh = std::fs::OpenOptions::new().write(true).create_new(true).open(&journal).is_ok();
+    let stale = !fresh
+        && std::fs::metadata(&journal)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(60));
+    if !fresh && !stale {
         return Ok(());
     }
     let mut args = vec![
@@ -1647,11 +1732,61 @@ fn cmd_tenants(words: &[String], flags: &HashMap<String, String>) -> Result<i32,
                 return Err(format!("no tenant `{id}` (no folder {}, no profile file)", dir.display()));
             }
             let sum = leash::tenant::summary(&program.file, id, &dir, now, false);
-            println!("{}", serde_json::to_string_pretty(&sum).map_err(|e| e.to_string())?);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&sum).map_err(|e| e.to_string())?);
+                return Ok(0);
+            }
+            print!("{}", tenant_text(&sum));
             Ok(0)
         }
         _ => Err("usage: leash tenants <program> [list | show ID | check] [--runs DIR] [--format json]".into()),
     }
+}
+
+/// One tenant, for a person: what `leash tenants show` prints without
+/// `--format json`.
+fn tenant_text(sum: &Value) -> String {
+    let mut out = format!(
+        "tenant {}\n  folder   {}{}\n",
+        sum["id"].as_str().unwrap_or(""),
+        sum["folder"].as_str().unwrap_or(""),
+        if sum["exists"] == true { "" } else { " (not made yet)" }
+    );
+    match &sum["profile"] {
+        Value::Null => {}
+        p if p["ok"] == true => {
+            out.push_str("  profile  ok\n");
+            if let Some(m) = p["values"].as_object() {
+                for (k, v) in m {
+                    out.push_str(&format!("    {k}: {v}\n"));
+                }
+            }
+        }
+        p if p["ok"] == false => out.push_str(&format!(
+            "  profile  WRONG: {}\n",
+            p["error"].as_str().unwrap_or("")
+        )),
+        p => out.push_str(&format!("  profile  from {}\n", p["from"].as_str().unwrap_or(""))),
+    }
+    let by_state: Vec<String> = sum["runs"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| *k != "total")
+        .map(|(k, v)| format!("{v} {k}"))
+        .collect();
+    out.push_str(&format!(
+        "  runs     {}{}\n",
+        sum["runs"]["total"],
+        if by_state.is_empty() { String::new() } else { format!(": {}", by_state.join(", ")) }
+    ));
+    for q in sum["quota"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "  quota    {} of {} run(s) this {}\n",
+            q["used"], q["most"], q["runs_per"].as_str().unwrap_or("")
+        ));
+    }
+    out
 }
 
 fn cmd_emit(path: &str, signal: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
@@ -1787,6 +1922,14 @@ fn emit_into(
         println!("signal {signal}: nobody listens and no run waits for it now; it is kept for 7 days for a run that begins to wait for it");
     }
     for req in &got.begun {
+        // A signal received before began its runs then: said once, and not
+        // begun again. Only a run whose journal was never made (the process
+        // that received it stopped before it began it) is begun now.
+        let journal = dir.join(format!("{}.jsonl", req.id));
+        if got.duplicate && journal.exists() {
+            println!("{} began with it already: {}", req.workflow, journal.display());
+            continue;
+        }
         begin_process(path, dir, env_file, req)?;
     }
     // A gathering listener whose window is already over begins now.
@@ -2197,10 +2340,7 @@ fn cmd_deploy(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
                 }
                 let runs = if snap.join(name).is_dir() { snap.join(name) } else { snap.to_path_buf() };
                 let verdicts = leash::deploy::survey(program, &runs);
-                let stranded = verdicts
-                    .iter()
-                    .filter(|v| !matches!(v.state, leash::deploy::State::Movable(_)))
-                    .count();
+                let stranded = leash::deploy::left_behind(&verdicts);
                 println!(
                     "member `{name}`: {} run(s) wait on an earlier version, {} can move, {stranded} would stay (policy: migrate waiting runs {})",
                     verdicts.len(),
@@ -2333,10 +2473,39 @@ fn cmd_eval(path: &str, flags: &HashMap<String, String>) -> Result<i32, String> 
         return Ok(0);
     }
     if let Some(m) = flags.get("model") {
+        // The price goes with the model: an agent put on another model is
+        // priced as an agent of the program that is on that model already,
+        // and is not priced at all where none is (its old price would count
+        // the new model's tokens at the old model's rates).
+        let priced = program
+            .file
+            .agents
+            .iter()
+            .find(|a| &a.model == m && a.price.is_some())
+            .map(|a| (a.price.clone(), a.cached_price));
+        let mut unpriced = vec![];
         for a in &mut program.file.agents {
-            if matches!(a.provider.as_str(), "anthropic" | "openai") {
+            if matches!(a.provider.as_str(), "anthropic" | "openai") && &a.model != m {
                 a.model = m.clone();
+                match &priced {
+                    Some((p, c)) => {
+                        a.price = p.clone();
+                        a.cached_price = *c;
+                    }
+                    None => {
+                        if a.price.take().is_some() {
+                            unpriced.push(format!("`{}`", a.name));
+                        }
+                        a.cached_price = None;
+                    }
+                }
             }
+        }
+        if !unpriced.is_empty() {
+            eprintln!(
+                "--model {m}: no agent of the program is on it with a `price`, so the money of {} is not counted",
+                unpriced.join(", ")
+            );
         }
     }
     if let Some(m) = program.missing_keys() {
@@ -2741,7 +2910,7 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
         // The first message of the attempt before, for each task: an
         // attempt that follows a refusal is shown by what it adds.
         let mut before: HashMap<&str, &str> = HashMap::new();
-        for x in turns {
+        for x in turns.iter().copied() {
             shown += 1;
             println!();
             println!(
@@ -2787,6 +2956,16 @@ fn cmd_explain(path: &str, flags: &HashMap<String, String>) -> Result<i32, Strin
                 }
             }
             lines("the test has the agent answer", &x.answer);
+            // A call the engine refused ends the attempt there: said, with
+            // the rule that refused it, after the turn that made it.
+            let last_turn = !turns
+                .iter()
+                .any(|y| y.path == x.path && y.attempt == x.attempt && y.turn > x.turn);
+            if last_turn {
+                for d in r.denied.iter().filter(|d| d.path == x.path && d.attempt == x.attempt) {
+                    println!("  the engine refused `{}`: {}", d.tool, d.reason);
+                }
+            }
         }
         println!();
     }
@@ -3167,7 +3346,8 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         };
     }
     // Who runs it: said with --as, or else the first role allowed to, or
-    // the program's first role. A program with no roles needs none.
+    // the program's first role in the order it writes them (not the role a
+    // signal or ready work begins it as). A program with no roles needs none.
     let role = match (
         flags.get("as"),
         begun.as_ref().and_then(|d| d["by"].as_str()),
@@ -3179,7 +3359,7 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
             .access
             .as_ref()
             .and_then(|a| a.run.first().cloned())
-            .or_else(|| program.file.roles.first().cloned())
+            .or_else(|| program.file.roles_written.first().cloned())
             .unwrap_or_default(),
     };
     let role = &role;
@@ -3216,22 +3396,12 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
         None if tenant_dir.is_some() => {
             let dir = tenant_dir.clone().unwrap();
             leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-            Some(
-                dir.join(format!("{}-{stamp}.jsonl", wf.name))
-                    .to_string_lossy()
-                    .to_string(),
-            )
+            Some(fresh_journal(&dir, &wf.name)?)
         }
         None if tree => {
             let dir = std::path::Path::new(".leash").join("runs");
             leash::private::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-            Some(
-                dir.join(format!("{}-{stamp}.jsonl", wf.name))
-                    .to_string_lossy()
-                    .to_string(),
-            )
+            Some(fresh_journal(&dir, &wf.name)?)
         }
         None => None,
     };
@@ -3240,11 +3410,20 @@ fn cmd_run(path: &str, flags: &HashMap<String, String>, words: &[String]) -> Res
     if let (Some(t), Some(d), true) = (&tenant, &tenant_dir, begun.is_none()) {
         // The profile, where a file holds it: a tenant with none (or a wrong
         // one) is refused before a folder or a journal is made for it.
-        if program.file.tenant.as_ref().is_some_and(|x| x.tool.is_none()) {
-            leash::tenant::from_file(&program.file, t)?;
+        let admitted = (|| {
+            if program.file.tenant.as_ref().is_some_and(|x| x.tool.is_none()) {
+                leash::tenant::from_file(&program.file, t)?;
+            }
+            leash::private::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            leash::tenant::admit(&program.file, t, d, leash::inbox::now_ms(), 0)
+        })();
+        if let Err(e) = admitted {
+            // The empty journal made for it goes with the refusal.
+            if let (None, Some(j)) = (flags.get("journal"), &journal) {
+                let _ = std::fs::remove_file(j);
+            }
+            return Err(e);
         }
-        leash::private::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
-        leash::tenant::admit(&program.file, t, d, leash::inbox::now_ms(), 0)?;
     }
     // A `spawn` step begins a process of its own, on a journal beside this
     // run's, and this run goes on without it.
@@ -3873,6 +4052,27 @@ fn detached(args: &[String], log: &str) -> Result<(), String> {
 }
 
 /// `leash run ... --background yes`: the run is begun and the command returns.
+/// A journal of its own for a new run in `dir`: named for the workflow and
+/// the second it began, with `-2`, `-3`... after it when another run began
+/// in the same second. The file is made here (empty), so two runs started
+/// at once cannot both take the same name.
+fn fresh_journal(dir: &std::path::Path, workflow: &str) -> Result<String, String> {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    for n in 1.. {
+        let name = match n {
+            1 => format!("{workflow}-{stamp}.jsonl"),
+            n => format!("{workflow}-{stamp}-{n}.jsonl"),
+        };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok(path.to_string_lossy().to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    unreachable!()
+}
+
 fn run_in_background(program: &str, flags: &HashMap<String, String>) -> Result<i32, String> {
     let journal = flags.get("journal").ok_or(
         "--background needs --journal FILE: the journal is how the run is followed and answered",
@@ -4098,15 +4298,23 @@ fn cmd_status(
     }
     let c = &s["cost"];
     if c.is_object() {
+        // The refused attempts by kind (SPEC section 7): `2 auth, 1 output`.
+        let kinds: Vec<String> = c["failures"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, n)| format!("{n} {k}"))
+            .collect();
         println!(
-        "cost: {} model turn(s), {} tokens in, {} out, {} tool call(s), {} attempt(s) refused, {:.1}s busy",
-        c["model_turns"],
-        c["input_tokens"],
-        c["output_tokens"],
-        c["tool_calls"],
-        c["attempts_refused"],
-        c["busy_ms"].as_u64().unwrap_or(0) as f64 / 1000.0
-    );
+            "cost: {} model turn(s), {} tokens in, {} out, {} tool call(s), {} attempt(s) refused{}, {:.1}s busy",
+            c["model_turns"],
+            c["input_tokens"],
+            c["output_tokens"],
+            c["tool_calls"],
+            c["attempts_refused"],
+            if kinds.is_empty() { String::new() } else { format!(" ({})", kinds.join(", ")) },
+            c["busy_ms"].as_u64().unwrap_or(0) as f64 / 1000.0
+        );
         for (currency, amount) in c["money"].as_object().into_iter().flatten() {
             println!("      {} {currency}", amount.as_str().unwrap_or(""));
         }
@@ -4127,8 +4335,26 @@ fn cmd_status(
             "cancelled" => "■",
             _ => "●",
         };
+        // A step that failed, or is being tried again, says why, with the
+        // kind of the failure as the tree does: `[auth] ...`.
+        let why = match &step["failure"] {
+            f if f.is_object() => {
+                let reason = leash::expr::one_line(f["reason"].as_str().unwrap_or(""));
+                let reason = if reason.chars().count() > 100 {
+                    format!("{}...", reason.chars().take(100).collect::<String>())
+                } else {
+                    reason
+                };
+                match f["kind"].as_str() {
+                    Some(k) if k != "other" => format!("  [{k}] {reason}"),
+                    _ if reason.is_empty() => String::new(),
+                    _ => format!("  {reason}"),
+                }
+            }
+            _ => String::new(),
+        };
         println!(
-            "{:<14} {}{mark} {}  {state}",
+            "{:<14} {}{mark} {}  {state}{why}",
             step["addr"].as_str().unwrap_or(""),
             "  ".repeat(path.matches('/').count()),
             path.rsplit('/').next().unwrap_or("")
@@ -4321,20 +4547,31 @@ fn cmd_audit(
             println!("{line}");
         }
     }
-    // Under --verify the journal itself is held to the chain: broken, or
-    // never chained, or signed and not checked, is a failure.
-    let unproven = strict
-        && (chain.broken.is_some()
-            || chain.unchained_whole()
-            || chain.chained == 0
-            || (chain.signed_journal() && !chain.signatures_checked()));
-    Ok(
-        if a.problems.is_empty() && a.remaining.is_empty() && !unproven {
-            0
-        } else {
-            1
-        },
-    )
+    // A broken chain is a failure always. Under --verify the journal is
+    // held to it more strictly: never chained, or signed and not checked,
+    // fails too.
+    let unproven = chain.broken.is_some()
+        || (strict
+            && (chain.unchained_whole()
+                || chain.chained == 0
+                || (chain.signed_journal() && !chain.signatures_checked())));
+    // A run that has not ended owes the steps it has not reached yet:
+    // that is 2, "not yet", and not a failure. One that ended with steps
+    // missing, or anything wrong, is 1.
+    let ended = text.lines().any(|l| {
+        serde_json::from_str::<serde_json::Value>(l).is_ok_and(|e| {
+            matches!(e["kind"].as_str(), Some("run.done" | "run.failed" | "run.cancelled"))
+        })
+    });
+    Ok(if !a.problems.is_empty() || unproven {
+        1
+    } else if a.remaining.is_empty() {
+        0
+    } else if ended {
+        1
+    } else {
+        2
+    })
 }
 
 /// The public key signatures are held to: the one given, or the one of the
