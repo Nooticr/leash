@@ -333,7 +333,7 @@ Expressions are pure and small. Anything heavier is a tool.
 |---|---|
 | anything | `==  !=`, `&& || !`, `.exists` |
 | numbers | `+ - * / %` (whole numbers: `7 / 2` is 3), `< <= > >=` |
-| text | `.len`, `.words`, `.lower`, `.upper`, `.trim`, `.host`, `.contains(x)`, `.starts_with(x)`, `.ends_with(x)`, `"… {value} …"` |
+| text | `.len`, `.words`, `.lower`, `.upper`, `.trim`, `.host`, `.contains(x)`, `.contains_any(list)`, `.starts_with(x)`, `.ends_with(x)`, `.language` (`"de"`, or `"und"` when it cannot be told), `.in_language(code)`, `"… {value} …"` |
 | lists | `.len`, `.first`, `.last`, `.at(n)` (from 1), `.sum`, `.contains(x)`, `.all(x => …)`, `.any(x => …)`, `.filter(x => …)`, `.map(x => …)`, `.join(", ")` |
 | types | `Type { ...source, field: v }` |
 

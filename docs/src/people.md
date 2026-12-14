@@ -87,6 +87,9 @@ policy {
   limit tool_call mail.* to 20                           // calls per run
   limit total shop.refund.cents to 50000                 // what one input adds up to, per run
   limit turns 300                                        // model turns per run
+  limit tokens input 200000                              // tokens the models read, per run
+  limit tokens output 20000                              // tokens they write, per run
+  limit tokens 250000                                    // both together
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
   limit rounds 5000                                      // a `repeat until` with no `up to`
@@ -105,6 +108,8 @@ policy {
   at most 20 calls to mail.*
   at most 50000 in total for shop.refund.cents
   at most 300 turns
+  at most 200000 input tokens
+  at most 20000 output tokens
   at most 2.00 USD
   at most 20.00 USD per day
   at most 5000 rounds
@@ -157,6 +162,16 @@ imported add their lines to it.
   that names that input, of type `Int`, or the compiler refuses the line. A
   `require` ([§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)) holds one call, this holds the run: together they say a
   refund is at most 200.00, and 500.00 in all.
+- **`limit tokens`** counts what the models of one run have read and written,
+  as the providers report it, on the same record as turns and money: `input` is
+  every token a turn was sent (fresh, read back from the provider's cache, and
+  written to it), `output` every token it wrote, a bare number both together.
+  It is looked at before each model turn, a judge's included, as the limit on
+  turns is: a turn begun is not cut and can take a run past the limit, the
+  next is not taken, and the run fails saying which limit and how much was
+  spent. The count is of the journal, so it holds across resumes; a turn
+  played again from the journal adds nothing. Several lines may be given
+  (one per side, one for both); the first reached stops the run.
 - **`limit turns`** and **`limit money`** are looked at before each model
   turn, a judge's included: a turn begun is not cut, the next is not taken.
   The count of turns is exact, even with tasks side by side. Money is only

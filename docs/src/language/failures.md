@@ -298,6 +298,16 @@ handler's error is an event (`handler.failed`).
   one of the language's own;
 - a task that `requires` a tool it does not list; an `example` of another
   type than the result's;
+- house rules ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)): an agent that attaches a `rules` set that does not exist,
+  or names one twice; a persona field two sets or an agent say differently
+  of, or a persona language the engine cannot check; a rule that does not
+  read as a check of a `Text` over `out`, or reads anything else of the
+  program; rules on an agent none of whose tasks gives a `Text`; a persona on
+  a `remote` agent; a `seed` on an Anthropic agent, any model setting on a
+  `remote` agent or `temperature` or `top_p` out of range; a `moderation` or
+  `injection_scan` block with both or neither of `url` and `tool`, a protocol
+  the engine does not speak, or a tool that does not take `text: Text` and
+  answer a `Text`;
 - `escalate to` an agent that is not declared, or out of its place;
 - a `fix` that calls a tool or gives another type than the result's;
 - a set of tools named `leash`, a test that says what one of the engine's own

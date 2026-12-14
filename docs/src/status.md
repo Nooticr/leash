@@ -106,6 +106,19 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
   tokens. What it could not say then (a `repeat` inside a `repeat`, a round
   that reads what the round before was answered, a test that answers each
   item of a loop its own way) it says since ([§6](https://github.com/nooticr/leash/blob/main/SPEC.md#6-order-loops-and-branches), [§9](https://github.com/nooticr/leash/blob/main/SPEC.md#9-tests-checking-the-whole-loop-inside-the-language)).
+- **House rules** ([§2](https://github.com/nooticr/leash/blob/main/SPEC.md#2-agents)) hold text results. A task whose result is a record or
+  a list is held by its own checks alone; a rule for the text fields of one is
+  a `rule` or an `fn` the task's `ensure` calls. Where the agent of a task is a
+  value that only the run knows, the rules are written into the task when it
+  runs: held and on record as any, but `leash check` and the holes `leash
+  test` finds read them only where an agent is named. The language of a text is
+  told from its script and its function words: nine Latin-script languages and
+  nine scripts, no more, and a text of fewer than two such words is not told
+  (`und`), which `in_language` lets through. `moderate` and `injection_scan`
+  are only as good as the service behind them: a verdict is a service's word,
+  and `ensure` on it holds a reply to that word, not to what the reply means.
+  `seed` is the provider's best effort; `limit tokens` counts what providers
+  report and does not stop a turn already begun.
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
   room. `examples/report` was played once for real, on 1,700 words of
   notes and a 3B model: three pieces read side by side, a report with its

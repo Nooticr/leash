@@ -358,6 +358,140 @@ agent backed from small {               // its own `on fail`: the base's is not 
   as usual); what it is not is a template with holes: it has to be a whole
   agent, with a `provider`.
 
+#### House rules: what every task of an agent must respect
+
+Some rules are the house's, not a task's: "German only", "never promise a
+date", "say that you are an AI", "nothing the moderation service flags". Written
+on every task they drift. Written once on the agent, or once in a named `rules`
+set that agents attach, they hold for every task the agent does.
+
+```
+rules maison {                            // a set: declared once, in any file
+  persona { role: "the care desk of {company}"  voice: "warm, plain"  language: de }
+  ensure  out.words <= 120                          else "short: at most 120 words"
+  forbid  out.lower.contains_any(["bis morgen", "garantiert"])  else "never promise a date"
+  ensure  check moderate(text: out) == "ok"         else "the reply passes moderation"
+  fix:      out.trim
+  disclose: "Ich bin ein KI-Assistent."
+}
+
+agent care(company: Text) {
+  provider: anthropic  model: "claude-sonnet-5-5"
+  forbid out.contains("IBAN")  else "never write a bank account"   // its own lines
+  rules: [maison, rgpd]                                            // and the sets
+}
+
+agent care_senior from care { model: "claude-opus-5-5" }          // carries all of it
+```
+
+A rule reads the result as **`out`**, and nothing else of the program but its
+`fn`s, `rule`s and types (a rule that names a value no agent could give it
+is refused where it is written). The lines:
+
+| Line | Meaning |
+|---|---|
+| `ensure <condition>` | as a task's `ensure`: a computation, a `check` of a tool, or a `judge`; `else "…"` is what the model is told |
+| `forbid <condition>` | `ensure !(<condition>)`, which reads as the rule it is: `forbid out.contains("IBAN") else "…"` |
+| `fix: <expression>` | as a task's `fix`: an expression over `out` that gives a `Text` |
+| `disclose: "<words>"` | the words are at the end of every text: added when they are not there, once (below) |
+| `persona { role: "…"  voice: "…"  language: de }` | told to the model with its system text; the language is also checked (below) |
+
+**Where they go.** The compiler writes an agent's rules into each task the
+agent does whose result is a `Text`, as that task's own checks and fixes,
+before anything is checked. So a rule has everything a task's check has: the
+same retries, the words of its `else` told to the model, the entry in the
+journal (`ensure.failed`, with the rule's text), the holes `leash test` looks
+for, the type check of [§5](https://github.com/nooticr/leash/blob/main/SPEC.md#5-ensure-what-ready-means). A rule's text begins with where it comes from, in
+the journal, in the reason a run fails with, and in `leash explain`:
+`rules maison: forbid out.lower.contains_any(["bis morgen", "garantiert"])`. A task's own `ensure`
+lines are held beside them, never instead; a task with none of its own and an
+agent with rules is held, and the compiler does not ask for an `ensure` it
+already has. A house `fix` comes after the task's own `fix`; `disclose` last of
+all, so that nothing changes the words after it.
+
+- **Which tasks.** Those whose result is a `Text`, and nothing else: a rule
+  over `out.words` has no meaning for a record or a number, and a rule that
+  would silently skip such a task would be a rule that lies. An agent that
+  has rules and does tasks, none of which gives a `Text`, is refused, with the
+  rules named. A task whose result is not a `Text` is held only by what it
+  says itself (its `persona` still goes into its system text).
+- **Which agent.** The one the task is given: its `by:`, or the `agent:` of
+  the workflow around it, as the compiler reads them. A task done by an agent
+  that is only known when the run begins (an `Agent` held as a value, an input
+  of the workflow, the first of a `run` task written on its own) is held to
+  the rules of the agent that does it, when it does it; the rules are then in
+  the journal as they are for any task, but `leash check` and the holes
+  analysis only read them in tasks whose agent is named. An `escalate to`
+  agent does the task under the checks the task has (those of the agent it was
+  given), and with its own system text.
+- **Sets and inheritance.** An agent holds its own lines, those of every agent
+  it starts from (`from`), and every `rules` set it attaches, the base's first.
+  Rules only add: every one applies, and a derived agent cannot take one
+  away. A set attached twice (in a list, or by both an agent and its base) is
+  held once. An attached set that does not exist, or one named twice in one
+  list, is refused with the nearest name. A `rules` block takes the same lines
+  an agent does and lives in any file of the program, as an `fn` does.
+- **A persona** is part of what the model is told: "You are the care desk of
+  Atelier Nord. Write in this voice: warm, plain. Always answer in German." It
+  reads the agent's inputs as `system` does (`{company}`). Its `language` is
+  also a check, `out.in_language("de")` (below). Each field is said once: two
+  sets, or a set and the agent, that say different things of one field are
+  refused, both named; saying the same thing twice is fine. The engine
+  checks the languages it can tell (`en de fr es it pt nl sv fi ru el ja zh ko
+  ar he hi th`).
+- **`disclose`** is added, not asked for: a model told to write a sentence
+  forgets it, and a rule whose point is that the words are there is not kept by
+  asking. The engine adds `\n\n` and the words after the result's own, unless
+  the result already holds them letter for letter, and tells the model it will
+  (so it does not write them). A check or a limit of the task that reads the
+  result sees it with the words: `ensure out.words <= 40` counts them. Several
+  disclosures are added in the order they are attached. What was handed in and
+  what it became are both on record (`output.fixed`).
+- **The language of a text** is worked out by the engine, the same on every
+  machine, from the script of its letters and from its little words:
+  `out.language` is `"de"`, `"en"`…, or `"und"` for a text too short or too
+  mixed to tell, and `out.in_language("de")` holds for a text that is German or
+  that cannot be told. It is a net for a reply in the wrong language, not a
+  classifier: it does not tell Norwegian from Danish, and a one-word reply
+  passes. For more, a `judge`, or a tool behind a `check`.
+- **Other agents.** A `persona` or a `disclose` on an agent that is `remote`
+  (the whole task goes to another program) or that hears, speaks or draws is
+  refused: it has no system text to carry them. The `forbid` and `ensure`
+  of a remote agent's tasks hold as they do for any other, on what comes back.
+
+`text.contains_any(["a", "b"])` (letter for letter; `out.lower.contains_any(…)`
+for capitals aside) is the text method rules of this kind are made of.
+
+#### What the model is sent besides the words: `temperature`, `top_p`, `stop`, `seed`
+
+```
+agent care {
+  provider: openai  model: "care-small"
+  temperature: 0.2          // 0 to 2, at most three decimals
+  top_p:       0.9          // 0 to 1
+  stop:        ["###"]      // words that end the reply
+  seed:        7            // a whole number
+}
+```
+
+Said on the agent (and carried by `from`, with `none` to leave one unsaid), a
+setting is sent with every turn to a provider that takes it; unsaid, the
+model's own default stands. What each door takes:
+
+| `provider` | `temperature` | `top_p` | `stop` | `seed` |
+|---|---|---|---|---|
+| `anthropic` | yes | yes | yes (`stop_sequences`) | refused: the Messages API has none |
+| `openai`, `local` | yes | yes | yes | yes (best effort: the server decides if it can honour it) |
+| `http` | sent to the agent as `"settings": {…}` in the turn it receives; what it does with them is its own | | | |
+| `remote` | refused: the model is the other program's | | | |
+
+A model that thinks may refuse some (an extended-thinking Claude model takes
+the default temperature only, a reasoning model of another provider takes none):
+the provider's refusal is the failure of the turn, with what it said, and a
+stuck attempt's retry still raises `temperature` by itself on a local model
+as it does without the setting. A setting is the agent's, never a run's: it
+is not given by an input.
+
 #### Several agents
 
 A workflow names as many agents as it needs, once, each with what it is

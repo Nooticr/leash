@@ -414,6 +414,140 @@ agent backed from small {               // its own `on fail`: the base's is not 
   as usual); what it is not is a template with holes: it has to be a whole
   agent, with a `provider`.
 
+### House rules: what every task of an agent must respect
+
+Some rules are the house's, not a task's: "German only", "never promise a
+date", "say that you are an AI", "nothing the moderation service flags". Written
+on every task they drift. Written once on the agent, or once in a named `rules`
+set that agents attach, they hold for every task the agent does.
+
+```
+rules maison {                            // a set: declared once, in any file
+  persona { role: "the care desk of {company}"  voice: "warm, plain"  language: de }
+  ensure  out.words <= 120                          else "short: at most 120 words"
+  forbid  out.lower.contains_any(["bis morgen", "garantiert"])  else "never promise a date"
+  ensure  check moderate(text: out) == "ok"         else "the reply passes moderation"
+  fix:      out.trim
+  disclose: "Ich bin ein KI-Assistent."
+}
+
+agent care(company: Text) {
+  provider: anthropic  model: "claude-sonnet-5-5"
+  forbid out.contains("IBAN")  else "never write a bank account"   // its own lines
+  rules: [maison, rgpd]                                            // and the sets
+}
+
+agent care_senior from care { model: "claude-opus-5-5" }          // carries all of it
+```
+
+A rule reads the result as **`out`**, and nothing else of the program but its
+`fn`s, `rule`s and types (a rule that names a value no agent could give it
+is refused where it is written). The lines:
+
+| Line | Meaning |
+|---|---|
+| `ensure <condition>` | as a task's `ensure`: a computation, a `check` of a tool, or a `judge`; `else "…"` is what the model is told |
+| `forbid <condition>` | `ensure !(<condition>)`, which reads as the rule it is: `forbid out.contains("IBAN") else "…"` |
+| `fix: <expression>` | as a task's `fix`: an expression over `out` that gives a `Text` |
+| `disclose: "<words>"` | the words are at the end of every text: added when they are not there, once (below) |
+| `persona { role: "…"  voice: "…"  language: de }` | told to the model with its system text; the language is also checked (below) |
+
+**Where they go.** The compiler writes an agent's rules into each task the
+agent does whose result is a `Text`, as that task's own checks and fixes,
+before anything is checked. So a rule has everything a task's check has: the
+same retries, the words of its `else` told to the model, the entry in the
+journal (`ensure.failed`, with the rule's text), the holes `leash test` looks
+for, the type check of §5. A rule's text begins with where it comes from, in
+the journal, in the reason a run fails with, and in `leash explain`:
+`rules maison: forbid out.lower.contains_any(["bis morgen", "garantiert"])`. A task's own `ensure`
+lines are held beside them, never instead; a task with none of its own and an
+agent with rules is held, and the compiler does not ask for an `ensure` it
+already has. A house `fix` comes after the task's own `fix`; `disclose` last of
+all, so that nothing changes the words after it.
+
+- **Which tasks.** Those whose result is a `Text`, and nothing else: a rule
+  over `out.words` has no meaning for a record or a number, and a rule that
+  would silently skip such a task would be a rule that lies. An agent that
+  has rules and does tasks, none of which gives a `Text`, is refused, with the
+  rules named. A task whose result is not a `Text` is held only by what it
+  says itself (its `persona` still goes into its system text).
+- **Which agent.** The one the task is given: its `by:`, or the `agent:` of
+  the workflow around it, as the compiler reads them. A task done by an agent
+  that is only known when the run begins (an `Agent` held as a value, an input
+  of the workflow, the first of a `run` task written on its own) is held to
+  the rules of the agent that does it, when it does it; the rules are then in
+  the journal as they are for any task, but `leash check` and the holes
+  analysis only read them in tasks whose agent is named. An `escalate to`
+  agent does the task under the checks the task has (those of the agent it was
+  given), and with its own system text.
+- **Sets and inheritance.** An agent holds its own lines, those of every agent
+  it starts from (`from`), and every `rules` set it attaches, the base's first.
+  Rules only add: every one applies, and a derived agent cannot take one
+  away. A set attached twice (in a list, or by both an agent and its base) is
+  held once. An attached set that does not exist, or one named twice in one
+  list, is refused with the nearest name. A `rules` block takes the same lines
+  an agent does and lives in any file of the program, as an `fn` does.
+- **A persona** is part of what the model is told: "You are the care desk of
+  Atelier Nord. Write in this voice: warm, plain. Always answer in German." It
+  reads the agent's inputs as `system` does (`{company}`). Its `language` is
+  also a check, `out.in_language("de")` (below). Each field is said once: two
+  sets, or a set and the agent, that say different things of one field are
+  refused, both named; saying the same thing twice is fine. The engine
+  checks the languages it can tell (`en de fr es it pt nl sv fi ru el ja zh ko
+  ar he hi th`).
+- **`disclose`** is added, not asked for: a model told to write a sentence
+  forgets it, and a rule whose point is that the words are there is not kept by
+  asking. The engine adds `\n\n` and the words after the result's own, unless
+  the result already holds them letter for letter, and tells the model it will
+  (so it does not write them). A check or a limit of the task that reads the
+  result sees it with the words: `ensure out.words <= 40` counts them. Several
+  disclosures are added in the order they are attached. What was handed in and
+  what it became are both on record (`output.fixed`).
+- **The language of a text** is worked out by the engine, the same on every
+  machine, from the script of its letters and from its little words:
+  `out.language` is `"de"`, `"en"`…, or `"und"` for a text too short or too
+  mixed to tell, and `out.in_language("de")` holds for a text that is German or
+  that cannot be told. It is a net for a reply in the wrong language, not a
+  classifier: it does not tell Norwegian from Danish, and a one-word reply
+  passes. For more, a `judge`, or a tool behind a `check`.
+- **Other agents.** A `persona` or a `disclose` on an agent that is `remote`
+  (the whole task goes to another program) or that hears, speaks or draws is
+  refused: it has no system text to carry them. The `forbid` and `ensure`
+  of a remote agent's tasks hold as they do for any other, on what comes back.
+
+`text.contains_any(["a", "b"])` (letter for letter; `out.lower.contains_any(…)`
+for capitals aside) is the text method rules of this kind are made of.
+
+### What the model is sent besides the words: `temperature`, `top_p`, `stop`, `seed`
+
+```
+agent care {
+  provider: openai  model: "care-small"
+  temperature: 0.2          // 0 to 2, at most three decimals
+  top_p:       0.9          // 0 to 1
+  stop:        ["###"]      // words that end the reply
+  seed:        7            // a whole number
+}
+```
+
+Said on the agent (and carried by `from`, with `none` to leave one unsaid), a
+setting is sent with every turn to a provider that takes it; unsaid, the
+model's own default stands. What each door takes:
+
+| `provider` | `temperature` | `top_p` | `stop` | `seed` |
+|---|---|---|---|---|
+| `anthropic` | yes | yes | yes (`stop_sequences`) | refused: the Messages API has none |
+| `openai`, `local` | yes | yes | yes | yes (best effort: the server decides if it can honour it) |
+| `http` | sent to the agent as `"settings": {…}` in the turn it receives; what it does with them is its own | | | |
+| `remote` | refused: the model is the other program's | | | |
+
+A model that thinks may refuse some (an extended-thinking Claude model takes
+the default temperature only, a reasoning model of another provider takes none):
+the provider's refusal is the failure of the turn, with what it said, and a
+stuck attempt's retry still raises `temperature` by itself on a local model
+as it does without the setting. A setting is the agent's, never a run's: it
+is not given by an input.
+
 ### Several agents
 
 A workflow names as many agents as it needs, once, each with what it is
@@ -1245,6 +1379,51 @@ Where the answer must be exact, a `call` is better than a task with a tool:
 `call calc(expression: "{order.quantity} * {order.unit_cents}") -> total: Text`
 asks no model anything.
 
+### The engine's screens: `moderate` and `injection_scan`
+
+A moderation service, or a detector of text that gives orders to a model, is
+one more tool a check calls. The engine brings two, with no vendor in the
+language:
+
+```
+use tools { moderate, injection_scan }
+
+moderation { url: MODERATION_URL  key: MODERATION_KEY  model: "omni-moderation-latest" }
+injection_scan { tool: scan }                // or a tool of the program's own
+```
+
+They are used where any engine tool is: in an `ensure` (`ensure check
+moderate(text: out) == "ok"`, usually a house rule), in a `call` before a
+model reads an input (`call injection_scan(text: ticket) -> verdict: Text`), or
+in a task's `tools:`. Each takes `text: Text` and answers a `Text`: `ok`, or
+`flagged: <what it found>`. The call is a tool call like any other: the
+policy speaks of it as `leash.moderate`, it is on the record with its arguments
+and its answer (the verdict), and the run played again from its journal calls
+nothing.
+
+Where the answer comes from is the program's, in one block each, and is
+only ever one of two things:
+
+| Backend | Written | The engine |
+|---|---|---|
+| a service by address | `url: "https://…"` or the NAME of a variable (`url: MODERATION_URL`), `key: NAME`, `protocol: openai` or `json`, `model: "…"` | POSTs `{"input": text}` (with `"model"` under `openai`), the key as `Authorization: Bearer`, https only, no redirect followed, the key never on record, as for an `api` |
+| a tool of the program | `tool: set.tool` | calls a tool declared with `tool scan(text: Text) -> Text`, as it is declared (an `api` or an MCP tool, gated and locked as such), and passes its answer on |
+
+`protocol: openai` (the default for `moderation`) reads the shape the OpenAI
+moderation endpoint answers, which many gateways and local servers speak:
+`{"results": [{"flagged": true, "categories": {"hate": true}}]}`. `protocol:
+json` (the default for `injection_scan`) reads the plain form
+`{"flagged": true, "categories": ["…"], "reason": "…"}` (categories as a list
+or as an object of flags). A declared tool answers the verdict itself: `ok`, or
+other words. Nothing else is read as a verdict: an answer that is neither is a
+failure of the call, not an `ok`. A program with no block for a tool it uses
+fails at the first call, saying which block to write.
+
+**In a test** these tools answer as the test says, as every tool a service
+stands behind does: `tool moderate returns "ok"`, or `tool moderate when
+text.contains("Idiot") returns "flagged: harassment"`; a test that does not say
+fails with that. Nothing is sent anywhere, the same on every machine.
+
 ### Code the model writes: `run_python`
 
 ```
@@ -2071,7 +2250,7 @@ Expressions are pure and small. Anything heavier is a tool.
 |---|---|
 | anything | `==  !=`, `&& || !`, `.exists` |
 | numbers | `+ - * / %` (whole numbers: `7 / 2` is 3), `< <= > >=` |
-| text | `.len`, `.words`, `.lower`, `.upper`, `.trim`, `.host`, `.contains(x)`, `.starts_with(x)`, `.ends_with(x)`, `"… {value} …"` |
+| text | `.len`, `.words`, `.lower`, `.upper`, `.trim`, `.host`, `.contains(x)`, `.contains_any(list)`, `.starts_with(x)`, `.ends_with(x)`, `.language` (`"de"`, or `"und"` when it cannot be told), `.in_language(code)`, `"… {value} …"` |
 | lists | `.len`, `.first`, `.last`, `.at(n)` (from 1), `.sum`, `.contains(x)`, `.all(x => …)`, `.any(x => …)`, `.filter(x => …)`, `.map(x => …)`, `.join(", ")` |
 | types | `Type { ...source, field: v }` |
 
@@ -3512,6 +3691,9 @@ policy {
   limit tool_call mail.* to 20                           // calls per run
   limit total shop.refund.cents to 50000                 // what one input adds up to, per run
   limit turns 300                                        // model turns per run
+  limit tokens input 200000                              // tokens the models read, per run
+  limit tokens output 20000                              // tokens they write, per run
+  limit tokens 250000                                    // both together
   limit money "2.00" USD                                 // per run
   limit money "20.00" USD per day                        // every run together
   limit rounds 5000                                      // a `repeat until` with no `up to`
@@ -3530,6 +3712,8 @@ policy {
   at most 20 calls to mail.*
   at most 50000 in total for shop.refund.cents
   at most 300 turns
+  at most 200000 input tokens
+  at most 20000 output tokens
   at most 2.00 USD
   at most 20.00 USD per day
   at most 5000 rounds
@@ -3582,6 +3766,16 @@ imported add their lines to it.
   that names that input, of type `Int`, or the compiler refuses the line. A
   `require` (§3) holds one call, this holds the run: together they say a
   refund is at most 200.00, and 500.00 in all.
+- **`limit tokens`** counts what the models of one run have read and written,
+  as the providers report it, on the same record as turns and money: `input` is
+  every token a turn was sent (fresh, read back from the provider's cache, and
+  written to it), `output` every token it wrote, a bare number both together.
+  It is looked at before each model turn, a judge's included, as the limit on
+  turns is: a turn begun is not cut and can take a run past the limit, the
+  next is not taken, and the run fails saying which limit and how much was
+  spent. The count is of the journal, so it holds across resumes; a turn
+  played again from the journal adds nothing. Several lines may be given
+  (one per side, one for both); the first reached stops the run.
 - **`limit turns`** and **`limit money`** are looked at before each model
   turn, a judge's included: a turn begun is not cut, the next is not taken.
   The count of turns is exact, even with tasks side by side. Money is only
@@ -4503,6 +4697,16 @@ read.
   one of the language's own;
 - a task that `requires` a tool it does not list; an `example` of another
   type than the result's;
+- house rules (§2): an agent that attaches a `rules` set that does not exist,
+  or names one twice; a persona field two sets or an agent say differently
+  of, or a persona language the engine cannot check; a rule that does not
+  read as a check of a `Text` over `out`, or reads anything else of the
+  program; rules on an agent none of whose tasks gives a `Text`; a persona on
+  a `remote` agent; a `seed` on an Anthropic agent, any model setting on a
+  `remote` agent or `temperature` or `top_p` out of range; a `moderation` or
+  `injection_scan` block with both or neither of `url` and `tool`, a protocol
+  the engine does not speak, or a tool that does not take `text: Text` and
+  answer a `Text`;
 - `escalate to` an agent that is not declared, or out of its place;
 - a `fix` that calls a tool or gives another type than the result's;
 - a set of tools named `leash`, a test that says what one of the engine's own
@@ -5663,6 +5867,19 @@ What the files rest on:
   tokens. What it could not say then (a `repeat` inside a `repeat`, a round
   that reads what the round before was answered, a test that answers each
   item of a loop its own way) it says since (§6, §9).
+- **House rules** (§2) hold text results. A task whose result is a record or
+  a list is held by its own checks alone; a rule for the text fields of one is
+  a `rule` or an `fn` the task's `ensure` calls. Where the agent of a task is a
+  value that only the run knows, the rules are written into the task when it
+  runs: held and on record as any, but `leash check` and the holes `leash
+  test` finds read them only where an agent is named. The language of a text is
+  told from its script and its function words: nine Latin-script languages and
+  nine scripts, no more, and a text of fewer than two such words is not told
+  (`und`), which `in_language` lets through. `moderate` and `injection_scan`
+  are only as good as the service behind them: a verdict is a service's word,
+  and `ensure` on it holds a reply to that word, not to what the reply means.
+  `seed` is the provider's best effort; `limit tokens` counts what providers
+  report and does not stop a turn already begun.
 - **Large texts.** `.pieces` counts words, not the model's tokens: leave
   room. `examples/report` was played once for real, on 1,700 words of
   notes and a 3B model: three pieces read side by side, a report with its
