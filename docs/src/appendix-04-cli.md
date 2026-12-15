@@ -319,7 +319,7 @@ program is read again under the new name, and one the compiler would refuse
 is not offered. What is offered while typing fits the place: after
 `lead.`, the fields and methods of a `Lead`; after `agent:`, the agents;
 at the beginning of a line of a test, the words a test begins with.
-The VS Code extension, *Leash* by `nooticr` on the Marketplace and on Open
+The VS Code extension, *Leashlang* by `nooticr` on the Marketplace and on Open
 VSX ([`editors/vscode`](https://github.com/nooticr/leash/tree/main/editors/vscode/)),
 colours `.leash` files, gives them their icon and starts the server; its
 README says how to do the same in Neovim and Helix.

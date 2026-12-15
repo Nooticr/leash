@@ -3,6 +3,7 @@
 ## 1.0.1
 
 - The new Leash logo for the extension and for `.leash` files.
+- Shown as "Leashlang" in the stores; its id is still `nooticr.leash`.
 
 ## 1.0.0
 

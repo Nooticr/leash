@@ -1,6 +1,6 @@
 {
   "name": "leash",
-  "displayName": "Leash",
+  "displayName": "Leashlang",
   "description": "Leash, the workflow language for agents: colours, snippets, and the analyzer as you type (errors, hover, go to definition, rename, completion, formatting).",
   "version": "1.0.1",
   "publisher": "nooticr",

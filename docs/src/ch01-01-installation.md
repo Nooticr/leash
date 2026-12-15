@@ -175,8 +175,8 @@ The same list, with every flag explained, is
 
 ### An editor
 
-**Visual Studio Code.** Install the extension *Leash* (publisher
-`nooticr`): search for "Leash" in the Extensions view, or run
+**Visual Studio Code.** Install the extension *Leashlang* (publisher
+`nooticr`): search for "Leashlang" in the Extensions view, or run
 
 ```bash
 code --install-extension nooticr.leash
