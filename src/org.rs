@@ -15,6 +15,8 @@ fn member_json(m: &Member) -> Value {
         .iter()
         .map(|a| json!({"name": a.name, "provider": a.provider, "model": a.model}))
         .collect();
+    // Which agent can start which workflow, as a tool of its task.
+    let starts = crate::offered::starts(f);
     let workflows: Vec<Value> = f
         .workflows
         .iter()
@@ -46,6 +48,9 @@ fn member_json(m: &Member) -> Value {
                 "shares": w.body.shared,
                 "urgent": w.body.listens.iter().filter_map(|l| l.urgent.as_ref().map(|(_, _, src)| json!({"signal": l.signal, "when": src}))).collect::<Vec<_>>(),
                 "runs": m.facts.runs.get(&w.name).cloned().unwrap_or_default(),
+                "starts": starts.iter().filter(|(wf, _, _)| *wf == w.name).map(|(_, agent, target)| json!({
+                    "agent": agent, "workflow": target,
+                })).collect::<Vec<_>>(),
             })
         })
         .collect();
@@ -281,6 +286,13 @@ pub fn text(ws: &Workspace) -> String {
                     }
                 ));
             }
+            for st in w["starts"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "    starts:   agent {} can start workflow {}\n",
+                    st["agent"].as_str().filter(|a| !a.is_empty()).unwrap_or("(the task's)"),
+                    st["workflow"].as_str().unwrap_or("")
+                ));
+            }
             for e in w["exposes"].as_array().into_iter().flatten() {
                 out.push_str(&format!(
                     "    exposed:  {} as {}\n",
@@ -417,6 +429,21 @@ pub fn mermaid(ws: &Workspace) -> String {
             out.push_str(&format!("    {}[(\"{text}\")]\n", id(name, &format!("queue_{qn}"))));
         }
         out.push_str("  end\n");
+    }
+    // An agent that can start another workflow as a tool: a dotted arrow,
+    // named by the agent.
+    for m in o["members"].as_array().into_iter().flatten() {
+        let name = m["name"].as_str().unwrap_or("");
+        for w in m["workflows"].as_array().into_iter().flatten() {
+            let from = id(name, w["name"].as_str().unwrap_or(""));
+            for st in w["starts"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "  {from} -. \"{} can start\" .-> {}\n",
+                    label(st["agent"].as_str().unwrap_or("")),
+                    id(name, st["workflow"].as_str().unwrap_or(""))
+                ));
+            }
+        }
     }
     for s in ws.signals() {
         for h in &s.heard_by {

@@ -2247,6 +2247,10 @@ fn cmd_doctor(path: &str, flags: &HashMap<String, String>) -> Result<i32, String
             println!("{:<24} the engine's own: {}", e.name, e.names.join(", "));
             continue;
         }
+        if e.workflows {
+            println!("{:<24} the program's workflows, offered as tools: {}", e.name, e.names.join(", "));
+            continue;
+        }
         if e.hub {
             println!("{:<24} the hub of models: {}", e.name, leash::hub::base());
             continue;

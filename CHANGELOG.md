@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### A workflow an agent starts itself
+
+- **A workflow offered as a tool:** a task's `tools:` may name a workflow of
+  the program by its path (`tools: [read_products,
+  workflows::design::make_banner]`). Its agent is offered a tool named after
+  the workflow, described by the `///` lines above it, whose arguments are its
+  inputs (a JSON schema of their types; an input with a default may be left
+  out) and whose answer is its result. A call plays the workflow inside the
+  run, as `run` does, as the run's role, and hands its result back; its
+  failure is a tool error the agent reads.
+- **The same guardrails as any tool:** the policy names it
+  `workflow.<name>` (`approve tool_call workflow.publish_visual by owner`,
+  `limit tool_call workflow.* to 6`, gates, rules); what its tasks spend
+  counts toward the run's limits; it acts unless the compiler finds it acts on
+  nothing (every tool it reaches only reads, no `spawn`, no signal), so a task
+  that reads untrusted text is refused one that acts, and what the agent
+  writes as its arguments is untrusted input of the workflow. Its `access` is
+  held. A workflow offered to a task it starts itself is refused, and no run
+  holds more than 8 inside one another.
+- **Journaled and resumed:** `workflow.called`, `workflow.returned` and
+  `workflow.waiting` under the task; a call that ended is read back, never
+  begun twice, after a crash or in a later attempt; a person asked inside the
+  workflow parks the task, which goes on as the same attempt.
+- **In tests, the editor and `leash org`:** `task t calls
+  workflows::design::make_banner(...)` scripts the call and the workflow's own
+  tasks are scripted as usual; `expect begun` says it was started. Hover and
+  go to definition work on the name in `tools:`, an unknown path is told the
+  workflows it could be, `leash doctor` lists the set and `leash org` says
+  which agent can start which workflow. `examples/toolbox` is a creative
+  producer with a toolbox of design workflows.
+
 ## 2.2.0 (2026-12-15)
 
 Teams of agents that keep their own day: a program's work in queues with an

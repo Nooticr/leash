@@ -1165,6 +1165,11 @@ program addressed it (see *What the engine fetches, sends and keeps*, §3): to
 `https://`, or to this machine; and a redirect is not followed, so the service
 that answered does not choose where the key goes next.
 
+A workflow of the program can be a tool too: named by its path in a task's
+`tools:`, it is offered to the agent under its own name, with its inputs for
+arguments and its result for an answer, and the policy speaks of it as
+`workflow.<name>` (§4, *A workflow offered as a tool*).
+
 ### A tool's own name, under a name of the program
 
 A tool is named in the program by a name of the program, and that name is
@@ -2707,6 +2712,92 @@ judge gives:
   script gives a task's candidates one line of `task` for each, over all of its
   attempts, and the picker one line `judge hook by expert picks 2 "why"`.
   It costs N times the task, plus a turn when more than one candidate is left.
+
+### A workflow offered as a tool
+
+A task's agent can be given small workflows of the program to start itself,
+when its work calls for one, the way it calls a tool. A workflow of the
+program, named by its path, stands in the task's `tools:` beside the tools:
+
+```
+/// Draws one banner for a campaign, at the size given ("1200x628").
+public workflow make_banner(theme: Text, size: Text = "1200x628") -> Image { … }
+
+plan: Plan = task produce {
+  goal:  "Prepare the launch of the {collection} collection"
+  tools: [read_products, workflows::design::make_banner, workflows::design::resize_visuals]
+  ensure plan.banner.ends_with(".png")
+}
+```
+
+- *What the agent sees.* A tool named after the workflow (`make_banner`,
+  the last part of its path), described by the `///` lines just above its
+  declaration (or its `label:`; a workflow offered with neither is
+  refused), whose arguments are the workflow's inputs, as a JSON schema of
+  their types (an input with a default may be left out), and whose answer is
+  the workflow's result, as JSON. An input that holds an `Agent` is not an
+  argument: it keeps its default, and a workflow whose such input has none
+  cannot be offered (who works is the program's to say). Two workflows
+  offered under one name, or one named as a tool of the program is, are
+  refused. A task of its own (`task name(...)` at the top of a file) is not
+  offered: offer a workflow that runs it.
+- *What a call does.* The arguments are held to the inputs before anything
+  else, as a contract holds a tool's. Then the workflow is played inside the
+  run, as `run` plays one, as the role the run was started as, under a place
+  of its own below the task (`workflow.called` in the journal says which,
+  with the call's key and its arguments; `workflow.returned` says how it
+  ended). Its result is the answer; a failure (its `fail`, a refused check,
+  a person's no, its `access`) is a tool error whose words the agent reads,
+  and the attempt goes on. It runs with its own agents, hooks and `on fail`,
+  as `run` would: its tasks are scripted, checked and journaled as any.
+- *The same guardrails.* It is a tool from end to end: `tool.called` and
+  `tool.returned`, and the policy speaks of it as **`workflow.<name>`**
+  (`approve tool_call workflow.publish_visual by owner`, `limit tool_call
+  workflow.* to 6`, a `gate`, a `rule ... for workflow.make_banner`, a
+  `policy for` an agent's `allow tools [...]`). The money and the turns its
+  tasks spend are the run's, and count toward the run's limits and the
+  budget of every workflow around the task.
+- *What it acts on.* A workflow offered as a tool acts unless it acts on
+  nothing, which the compiler works out: every tool its tasks are offered or
+  its `call`s make only reads, and so does every workflow it runs or offers
+  in turn, and it begins no run (`spawn`) and says no signal. So a task that
+  reads untrusted text may be offered `make_banner`, which only draws, and is
+  refused one that posts what it drew, as for any tool that acts (§3, *Text
+  from outside*). What the agent writes as arguments is what it wrote having
+  read what its task read: when that is untrusted, the inputs of the
+  workflow are untrusted, and the rules on untrusted text hold inside it
+  as for an input marked so. What the workflow returns is untrusted where
+  its result can hold untrusted text.
+- *Done once.* A call that ended with an answer, with the same arguments, in
+  this attempt of the task or an earlier one, is not begun again: its result
+  is read back from the journal (a crash after the workflow finished does
+  not start it twice). One that had begun and not ended goes on where it
+  stands when the run is played again, as any step does. One that failed is
+  begun afresh if the agent asks again.
+- *A person asked inside it.* An `ask` of the workflow, or an approval one
+  of its calls needs, parks the task that started it, and the run waits
+  (`workflow.waiting`). Once answered, the task goes on as the same attempt:
+  its turns are read back, the workflow takes up where it stood, and its
+  answer is handed to the agent.
+- *Who may run it, and how deep.* A workflow whose `access` names who may
+  run it may be offered only in a workflow whose own `access` stays within
+  that list, as for `run`; and the run's role is checked again when it is
+  called. A workflow offered, directly or through what it runs or offers, to
+  a task it starts itself is refused by the compiler; a run never holds more
+  than 8 such workflows inside one another.
+- *In a test* the agent's call is scripted like any (`task produce calls
+  workflows::design::make_banner(theme: "autumn") returns …`, the path or
+  the tool's name), the workflow's own tasks are scripted as usual, and
+  `expect begun workflows::design::make_banner` says it was started. It is
+  played, not stood in for: `tool make_banner returns …` is refused.
+- *Elsewhere.* `leash check`, the analyzer and the editor know the name in
+  `tools:` as the workflow's (hover, go to definition, a name that is none
+  is told the workflows it could be); `leash doctor` lists the set
+  `workflow`; `leash org` says which agent can start which workflow.
+
+[`examples/toolbox`](examples/toolbox/main.leash) is a creative producer
+with three small design workflows: two that act on nothing and one that
+posts a picture, which the owner approves.
 
 ## 5. `ensure`: what "ready" means
 
@@ -4575,6 +4666,11 @@ has reached the limit. As with the limit per run, a turn under way is not cut.
 
 The compiler refuses a line that could never apply: a tool that does not
 exist, a role that is not declared, a currency no agent is priced in.
+
+A workflow an agent is offered as a tool is a tool to the policy, named
+`workflow.<name>`: `approve tool_call workflow.publish_visual by owner` asks
+before each start, `limit tool_call workflow.* to 6` counts the starts, and
+what its tasks spend is the run's (§4, *A workflow offered as a tool*).
 
 ### Rules the owner can adjust
 

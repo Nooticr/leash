@@ -1,0 +1,10 @@
+// Puts a picture where customers see it: this one acts, so the policy has
+// the owner say yes to each call of `workflow.publish_visual`.
+
+/// Posts one picture on the shop's front page, with its caption, and
+/// answers what the shop said.
+public workflow publish_visual(picture: Image, caption: Text) -> Text {
+  access { run: [owner] }
+  call post_picture(path: picture, caption: caption) -> posted: Text
+  return posted
+}

@@ -809,12 +809,18 @@ impl Journal {
         else {
             return false;
         };
+        // A workflow it started as a tool that waits on a person waits for
+        // it: what that workflow writes is under its own place.
         let asked = mine()
-            .filter(|(i, e)| *i > began && e["kind"] == "ask.waiting")
+            .filter(|(i, e)| *i > began && (e["kind"] == "ask.waiting" || e["kind"] == "workflow.waiting"))
             .map(|(i, _)| i)
             .last();
         let worked = mine()
-            .filter(|(i, e)| *i > began && !e["kind"].as_str().unwrap_or("").starts_with("ask."))
+            .filter(|(i, e)| {
+                *i > began
+                    && e["kind"] != "workflow.waiting"
+                    && !e["kind"].as_str().unwrap_or("").starts_with("ask.")
+            })
             .map(|(i, _)| i)
             .last();
         match (asked, worked) {

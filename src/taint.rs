@@ -614,6 +614,25 @@ impl<'f> Taint<'f> {
             self.f.full_tool(name).unwrap_or_else(|| name.to_string())
         };
         match self.f.contract(&full) {
+            // A workflow offered as a tool answers what it returns: what
+            // this pass found its result can hold.
+            Some(c) if self.f.offered_workflow(&full).is_some() => {
+                let ret = self
+                    .f
+                    .offered_workflow(&full)
+                    .and_then(|w| self.rets.get(&w.name))
+                    .cloned()
+                    .unwrap_or_default();
+                Info {
+                    acts: acts(c),
+                    untrusted: !ret.is_clean(),
+                    kinds: if self.private { ret.all_kinds() } else { 0 },
+                    spot: None,
+                    typed: 0,
+                    said: true,
+                    full,
+                }
+            }
             Some(c) => {
                 // What its answer holds, by what it says and by the type it
                 // answers.
@@ -1611,6 +1630,23 @@ impl<'f> Taint<'f> {
                         first.full,
                     ),
                 );
+            }
+        }
+        // What the agent writes as the arguments of a workflow it is offered
+        // as a tool is what it wrote having read all this: the inputs of
+        // that workflow hold it, under the rules for any input.
+        if let Some(why) = &seen {
+            for name in &t.tools {
+                if let Some(child) = self.f.offered_workflow(name) {
+                    let given = T::of(format!(
+                        "what the agent of task `{}` wrote, having read {why}",
+                        t.name
+                    ))
+                    .with(if self.private { kinds } else { 0 }, None);
+                    for p in &child.params {
+                        self.give(&child.name, &p.name, &given);
+                    }
+                }
             }
         }
         if origin.is_none() {

@@ -1361,6 +1361,15 @@ pub fn run_test(file: &File, plan: &str, test: &TestDecl) -> TestReport {
                 Some(m)
             }
             Expectation::Begun(w) if begun.lock().unwrap().contains(w) => None,
+            // Started by an agent, as a tool: played in this run.
+            Expectation::Begun(w)
+                if journal
+                    .events
+                    .iter()
+                    .any(|ev| ev["kind"] == "workflow.called" && ev["data"]["workflow"] == w.as_str()) =>
+            {
+                None
+            }
             Expectation::Begun(w) => Some(format!(
                 "`{w}` was never begun (begun: {})",
                 begun.lock().unwrap().join(", ")

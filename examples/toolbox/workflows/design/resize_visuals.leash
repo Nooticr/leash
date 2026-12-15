@@ -1,0 +1,9 @@
+// The same picture in several sizes: plain computing, no model.
+
+/// Gives the paths of one picture in each of the sizes asked for
+/// ("1080x1080", "1200x628"), one path a size.
+public workflow resize_visuals(picture: Image, sizes: List<Text>) -> List<Text> {
+  let out = sizes.map(s => picture.replace(".png", "-{s}.png"))
+  ensure out.len == sizes.len
+  return out
+}

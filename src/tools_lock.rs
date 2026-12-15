@@ -125,7 +125,7 @@ pub fn look(file: &File, host: &mut LiveHost) -> Result<Vec<Seen>, String> {
     for e in file
         .tools
         .iter()
-        .filter(|e| e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.cli && !e.hub)
+        .filter(|e| e.apis.is_empty() && e.header.is_none() && !e.builtin && !e.workflows && !e.cli && !e.hub)
     {
         if e.names.is_empty() {
             continue;

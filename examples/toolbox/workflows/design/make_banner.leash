@@ -1,0 +1,20 @@
+// One picture, drawn to a size: a banner the producer can use as it is,
+// or have resized.
+
+agent brush {
+  provider: local
+  model:    hub::text_to_image::sdxs
+  size:     "512x512"
+  on fail { retry 1  then notify owner "A banner could not be drawn"  then abort }
+}
+
+/// Draws one banner for a campaign, at the size given ("1200x628"), and
+/// answers the path of the picture.
+public workflow make_banner(theme: Text, size: Text = "1200x628") -> Image {
+  agent: brush
+  task draw -> banner: Image {
+    goal: "A clean banner for a shop campaign: {theme}. Size {size}."
+    ensure banner.ends_with(".png") else "a png file"
+  }
+  return banner
+}

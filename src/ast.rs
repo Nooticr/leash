@@ -1946,6 +1946,9 @@ pub struct Workflow {
     /// Written as a `task` of its own (`task welcome(name: Text) -> note:
     /// Text { ... }`): its agent and failure policy come from where it is run.
     pub from_task: bool,
+    /// What `///` lines just above its declaration say it does: the words an
+    /// agent is told of it when it is offered as a tool.
+    pub doc: Option<String>,
     /// For such a task: the agent it names with `by:` has an `on fail` of
     /// its own. Set once the whole program is read.
     pub by_has_policy: bool,
@@ -2799,6 +2802,11 @@ pub struct Endpoint {
     /// a contract, that do a thing once (as `once` says in a contract), each
     /// with the input that names the thing, when `by` gives one.
     pub once: Vec<(String, Option<String>)>,
+    /// The set the compiler makes of the workflows offered to agents as
+    /// tools (`tools: [workflows::design::make_banner]`), named `workflow`:
+    /// one contract for each, built from its inputs and its result. `remote`
+    /// holds, for each, the tool's name and the workflow's full path.
+    pub workflows: bool,
     pub line: usize,
 }
 
@@ -2896,6 +2904,9 @@ pub struct ApiTool {
     pub acts: bool,
     /// `reads`: the tool changes nothing, though its request is a `post`.
     pub reads: bool,
+    /// Inputs a call may leave out: those of a workflow offered as a tool
+    /// that have a default. Every other input is required.
+    pub optional: Vec<String>,
     /// `require amount <= 500 else "a refund is at most 500"`: what the
     /// arguments of a call must satisfy, whoever makes it.
     pub guards: Vec<Guard>,
@@ -3433,6 +3444,18 @@ impl File {
             .filter(|e| set.is_none_or(|s| s == e.name))
             .find_map(|e| e.once.iter().find(|(n, _)| n == short))
             .map(|(_, by)| by.as_deref())
+    }
+    /// The workflow a tool of the compiler's `workflow` set starts, by the
+    /// tool's full name (`workflow.make_banner`) or its own.
+    pub fn offered_workflow(&self, name: &str) -> Option<&Workflow> {
+        let short = match name.split_once('.') {
+            Some((set, short)) if set == crate::offered::SET => short,
+            Some(_) => return None,
+            None => name,
+        };
+        let e = self.tools.iter().find(|e| e.workflows)?;
+        let (_, full) = e.remote.iter().find(|(n, _)| n == short)?;
+        self.workflow(full)
     }
     pub fn is_once(&self, name: &str) -> bool {
         self.once_of(name).is_some()

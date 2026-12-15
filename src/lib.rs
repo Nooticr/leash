@@ -52,6 +52,7 @@ pub mod deployment;
 pub mod migrate;
 pub mod names;
 pub mod net;
+pub mod offered;
 pub mod offers;
 pub mod once;
 pub mod parser;

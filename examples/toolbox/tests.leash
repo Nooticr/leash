@@ -1,0 +1,38 @@
+test "the producer draws a banner and has it resized, by its own choice" {
+  run main(collection: "autumn") as designer
+  tool read_products returns "Wool scarf\nLeather boots"
+  task produce
+    calls read_products(collection: "autumn")
+    calls workflows::design::make_banner(theme: "autumn scarves and boots", size: "1200x628")
+    calls workflows::design::resize_visuals(picture: "out/banner.png", sizes: ["1080x1080", "300x250"])
+    returns Plan { headline: "Autumn, wrapped warm", banner: "out/banner.png", sizes: ["out/banner-1080x1080.png", "out/banner-300x250.png"] }
+  task draw returns "out/banner.png"
+  expect done
+  expect begun workflows::design::make_banner
+  expect begun workflows::design::resize_visuals
+  expect event workflow.called in produce
+  expect result.sizes.len == 2
+}
+
+test "a banner that cannot be drawn is a failure the producer reads" {
+  run main(collection: "autumn") as designer
+  task produce
+    calls workflows::design::make_banner(theme: "autumn", size: "1200x628")
+    returns Plan { headline: "Autumn is here", banner: "out/old.png", sizes: ["out/old.png"] }
+  task draw returns "not a picture"
+  expect done
+  expect event workflow.returned in produce
+}
+
+test "the owner says yes before a picture goes on the front page" {
+  run launch(collection: "autumn") as owner
+  task announce
+    calls workflows::design::make_banner(theme: "autumn")
+    calls workflows::design::publish_visual(picture: "out/banner.png", caption: "Autumn is here")
+    returns "The autumn banner is on the front page."
+  task draw returns "out/banner.png"
+  tool post_picture returns "posted"
+  answer announce with approve
+  expect done
+  expect event approval.requested in announce
+}

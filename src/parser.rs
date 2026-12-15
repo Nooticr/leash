@@ -5030,6 +5030,18 @@ impl<'s> Parser<'s> {
     fn workflow(&mut self, top: bool) -> PResult<Workflow> {
         let line = self.line();
         let start = self.pos;
+        // What `///` lines above it say: above `public` when it is written.
+        let marked = self.pos > 0
+            && matches!(self.toks.get(self.pos - 1).map(|t| &t.tok), Some(Tok::Ident(w)) if w == "public" || w == "private");
+        let doc = if marked {
+            self.pos -= 1;
+            let d = self.docs_before();
+            self.pos += 1;
+            d
+        } else {
+            self.docs_before()
+        };
+        let doc = (!doc.is_empty()).then(|| doc.join(" "));
         self.expect_kw("workflow")?;
         let name = self.binder("a workflow")?;
         let mut params = vec![];
@@ -5106,6 +5118,7 @@ impl<'s> Parser<'s> {
             def,
             frame: crate::journal::key_of(&[&header.to_string(), &body_frame.to_string()]),
             from_task: false,
+            doc,
             by_has_policy: false,
             leans: vec![],
             rests: vec![],
@@ -5259,6 +5272,7 @@ impl<'s> Parser<'s> {
             def,
             frame: def,
             from_task: true,
+            doc: None,
             by_has_policy: false,
             leans: vec![],
             rests: vec![],
@@ -5485,6 +5499,7 @@ impl<'s> Parser<'s> {
             def,
             frame: def,
             from_task: false,
+            doc: None,
             by_has_policy: false,
             leans: vec![],
             rests: vec![],

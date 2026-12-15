@@ -642,7 +642,7 @@ fn workflows(f: &ast::File, out: &mut Out) {
 
 fn tools(f: &ast::File, sets: bool, out: &mut Out) {
     for e in &f.tools {
-        if sets && !e.builtin {
+        if sets && !e.builtin && !e.workflows {
             out.add(&e.name, MODULE, "tools");
         }
         for t in &e.names {

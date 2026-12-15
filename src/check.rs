@@ -79,7 +79,7 @@ pub fn near<'c>(name: &str, known: impl Iterator<Item = &'c str>) -> String {
 
 /// Every kind of event a run can write. A hook or a test that names another
 /// would wait for something that never happens.
-pub const EVENT_KINDS: [&str; 84] = [
+pub const EVENT_KINDS: [&str; 87] = [
     "once.claimed",
     "once.found",
     "memory.read",
@@ -132,6 +132,9 @@ pub const EVENT_KINDS: [&str; 84] = [
     "workflow.done",
     "workflow.failed",
     "workflow.cancelled",
+    "workflow.called",
+    "workflow.returned",
+    "workflow.waiting",
     "task.started",
     "task.attempt_failed",
     "task.attempt_interrupted",
@@ -366,6 +369,7 @@ pub fn check(f: &File) -> Vec<String> {
         c.workflow(w, &mut scopes, inh);
     }
     c.cycles();
+    c.errs.extend(crate::offered::cycles(f));
     c.errs
 }
 
@@ -963,7 +967,7 @@ impl<'a> Checker<'a> {
         let mut missing = vec![];
         // The engine's own tools are verified by being the engine's: nothing
         // is served, and they are tested with it.
-        for e in self.f.tools.iter().filter(|e| !e.builtin) {
+        for e in self.f.tools.iter().filter(|e| !e.builtin && !e.workflows) {
             let api = !e.apis.is_empty();
             for name in &e.names {
                 let full = format!("{}.{name}", e.name);
@@ -2677,6 +2681,12 @@ impl<'a> Checker<'a> {
                             format!("`tool {n} returns`: `{n}` is the engine's own tool and answers for itself, in a test too"),
                         );
                     }
+                    TestStep::Tool(n, _, _) if self.f.offered_workflow(n).is_some() => {
+                        self.err(
+                            t.line,
+                            format!("test \"{}\": `tool {n} returns`: `{n}` is a workflow offered as a tool, and is played, not stood in for: script its tasks as any others", t.name),
+                        );
+                    }
                     TestStep::Tool(n, _, _) if !self.tools.contains(n.as_str()) => {
                         self.err(t.line, format!("test \"{}\": no tool `{n}`", t.name))
                     }
@@ -3557,6 +3567,12 @@ impl<'a> Checker<'a> {
                 }
                 Step::Fail(text, line) => self.parts(text, scopes, *line),
                 Step::Call(c) => {
+                    if let Some(w) = self.f.offered_workflow(&c.tool) {
+                        self.err(
+                            c.line,
+                            format!("`call {}`: `{}` is a workflow, offered to agents as a tool; the program starts it with `run {}(...)`", c.tool, w.name, w.name),
+                        );
+                    }
                     // A `call` step needs its answer: a call the policy lets
                     // go unanswered (`timeout ... skip`) is for agents.
                     if let Some(full) = self.f.full_tool(&c.tool) {
@@ -4082,13 +4098,41 @@ impl<'a> Checker<'a> {
         }
         for tool in &t.tools {
             if !self.tools.contains(tool.as_str()) {
+                // A workflow is offered by its path: a name that looks like
+                // one is told the workflows it could be.
+                let hint = if tool.contains("::") {
+                    near(tool, self.f.workflows.iter().map(|w| w.name.as_str()))
+                } else {
+                    near(tool, self.tools.iter().copied())
+                };
                 self.err(
                     t.line,
-                    format!(
-                        "tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`){}",
-                        near(tool, self.tools.iter().copied())
-                    ),
+                    if tool.contains("::") {
+                        format!("`{tool}` is no workflow of the program, nor a tool{hint}")
+                    } else {
+                        format!("tool `{tool}` is not declared (`tools name {{ use: [{tool}] }}`){hint}")
+                    },
                 );
+            }
+            // A workflow offered as a tool runs as whoever started this run:
+            // its own limit on who may run it still holds.
+            if let Some(child) = self.f.offered_workflow(tool) {
+                if let Some(limit) = child.body.access.as_ref().filter(|a| !a.run.is_empty()) {
+                    let mine = inh.access.map(|a| a.run.as_slice()).unwrap_or(&[]);
+                    let outside = mine.iter().find(|role| !limit.run.contains(role));
+                    if mine.is_empty() || outside.is_some() {
+                        self.err(
+                            t.line,
+                            format!(
+                                "task `{}` is offered `{}` as a tool: only {} may run it, but this workflow can be started by {}",
+                                t.name,
+                                child.name,
+                                limit.run.join(", "),
+                                outside.map(String::as_str).unwrap_or("anyone")
+                            ),
+                        );
+                    }
+                }
             }
         }
         // What a failed task does: what it says itself, else what its agent

@@ -487,6 +487,7 @@ fn probe(file: &File) -> Vec<String> {
                 def: 0,
                 frame: 0,
                 from_task: false,
+                doc: None,
                 by_has_policy: false,
                 leans: vec![],
                 rests: vec![],

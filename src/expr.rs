@@ -1405,7 +1405,12 @@ pub fn contract_schema(t: &crate::ast::ApiTool, f: &File) -> Value {
     for (name, ty) in &t.inputs {
         props.insert(name.clone(), schema(ty, f));
     }
-    let names: Vec<&String> = t.inputs.iter().map(|(n, _)| n).collect();
+    let names: Vec<&String> = t
+        .inputs
+        .iter()
+        .map(|(n, _)| n)
+        .filter(|n| !t.optional.contains(n))
+        .collect();
     serde_json::json!({"type": "object", "properties": props, "required": names, "additionalProperties": false})
 }
 
@@ -1433,6 +1438,7 @@ pub fn conform_args(args: &Value, t: &crate::ast::ApiTool, f: &File) -> Result<(
     for (name, ty) in &t.inputs {
         match given.get(name) {
             Some(v) => conform(v, ty, f).map_err(|m| format!("`{name}`: {m} ({})", takes()))?,
+            None if t.optional.contains(name) => {}
             None => return Err(format!("`{name}` is missing ({})", takes())),
         }
     }

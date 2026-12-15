@@ -1,0 +1,66 @@
+// A Creative Producer with a toolbox. The small design workflows under
+// `workflows/design/` are offered to its agent as tools: it decides, during
+// its task, which to start and with what. Each call plays the workflow
+// inside the run, as `run` would, and hands its result back to the agent.
+//
+//   leash check examples/toolbox
+//   leash test  examples/toolbox
+//
+// What a workflow offered as a tool is, to the agent: its own name, the
+// words of its `///` lines, its inputs for arguments, its result for an
+// answer. To the policy: a tool named `workflow.<name>`, held like any
+// other. `publish_visual` posts a picture where customers see it, so it
+// acts, and the owner says yes to each call; the other two act on nothing.
+
+use roles { owner, designer }
+
+agent producer {
+  provider: local
+  model:    hub::text::qwen_1_5b
+  system:   "You are the studio's creative producer. Use the design tools you are given; do not describe pictures you could make."
+  on fail { retry 1  then notify owner "The campaign brief was not finished"  then abort }
+}
+
+tools shop {
+  url: SHOP_MCP_URL
+  tool read_products(collection: Text) -> Text reads "The products of one collection, one a line."
+  tool post_picture(path: Text, caption: Text) -> Text once "Post a picture on the shop's front page."
+}
+
+policy {
+  approve tool_call workflow.publish_visual by owner timeout 24h
+  limit tool_call workflow.* to 6
+}
+
+type Plan {
+  headline: Text
+  banner:   Text
+  sizes:    List<Text>
+}
+
+main(collection: Text = "autumn") -> Plan {
+  agent: producer
+  access { run: [owner, designer]  decide: [owner] }
+
+  plan: Plan = task produce {
+    goal:  "Prepare the launch of the {collection} collection: a headline, a banner, and the banner in the sizes the ads need."
+    tools: [read_products, workflows::design::make_banner, workflows::design::resize_visuals]
+    ensure plan.headline.words <= 8         else "a headline of at most eight words"
+    ensure plan.banner.ends_with(".png")    else "the banner is a picture the studio made"
+    ensure plan.sizes.len >= 1              else "at least one size for the ads"
+  }
+  return plan
+}
+
+workflow launch(collection: Text = "autumn") -> Text {
+  agent: producer
+  access { run: [owner]  decide: [owner] }
+
+  note: Text = task announce {
+    goal:  "Put the {collection} banner on the front page, with a caption of a few words."
+    tools: [workflows::design::make_banner, workflows::design::publish_visual]
+    requires: [publish_visual]
+    ensure note.words <= 30 else "a short note of what was done"
+  }
+  return note
+}

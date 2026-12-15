@@ -372,6 +372,11 @@ fn sole_agent(file: &mut File) {
 /// as the compiler says it.
 pub fn link(file: &mut File) -> Vec<String> {
     sole_agent(file);
+    // The workflows tasks are offered as tools: tools from here on.
+    let offered = crate::offered::link(file);
+    if !offered.is_empty() {
+        return offered;
+    }
     let with_policy: Vec<String> = file
         .agents
         .iter()

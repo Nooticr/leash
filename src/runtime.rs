@@ -7135,9 +7135,18 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         self.host.writes_files(),
                     )
                 };
-                let answered = match own {
-                    Some(own) => own,
-                    None => self.host.tool_keyed(&full, &call.args, &key),
+                let answered = match (own, self.file.offered_workflow(&full)) {
+                    (Some(own), _) => own,
+                    // A workflow offered as a tool is played here, not sent.
+                    (None, Some(wf)) => {
+                        match self.workflow_tool(wf, &full, &call.args, a, p, &key, attempt) {
+                            Ok(v) => Ok(v),
+                            Err(Stop::Failed(m)) => Err(m),
+                            Err(Stop::Waiting) => return Err(Fault::Waiting),
+                            Err(Stop::Cancelled) => return Err(Fault::Cancelled),
+                        }
+                    }
+                    (None, None) => self.host.tool_keyed(&full, &call.args, &key),
                 };
                 // What the tool's own declaration says of its failures:
                 // `fails 409 as ok` makes what the service said the answer.
@@ -7187,6 +7196,12 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         format!("`{}` could not do that: {m}. Change the call; the same one would fail the same way.", call.name),
                         true,
                     ),
+                    // A workflow of the program failed: why is the
+                    // program's own words, and the agent may read them.
+                    (Err(m), Some(_)) if self.file.offered_workflow(&full).is_some() => (
+                        format!("`{}` failed: {m}", call.name),
+                        true,
+                    ),
                     (Err(m), Some(_)) => {
                         unfit = Some(m);
                         (
@@ -7224,7 +7239,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 self.charge(0, ms);
                 let failure: Option<Failure> = raw_err
                     .as_ref()
-                    .filter(|_| !full.starts_with("leash."))
+                    .filter(|_| !full.starts_with("leash.") && !full.starts_with("workflow."))
                     .map(|m| Failure::of_tool(&full, m, &rules));
                 let mut returned = match &unfit {
                         Some(why) => json!({"tool": full, "ok": false, "result": expr::short(&Value::from(content.clone()), 400), "contract": why, "ms": ms,
@@ -7425,6 +7440,168 @@ impl<'a, 'h> Runtime<'a, 'h> {
             }),
             turns,
         ))
+    }
+
+    /// A workflow offered as a tool, started by an agent's call (SPEC §4, *A
+    /// workflow offered as a tool*). It is played inside this run, as `run`
+    /// plays one, as the run's role, under a place of its own below the task
+    /// (`workflow.called` says which). What it hands back is the answer;
+    /// its failure is the tool's. A call that ended, with these arguments,
+    /// in this attempt or an earlier one of the task, is read back from the
+    /// journal and not begun again: a crash after the workflow finished
+    /// does not start it twice. One that had begun and not ended (a person
+    /// is asked, or the process died) goes on where it stands.
+    #[allow(clippy::too_many_arguments)]
+    fn workflow_tool(
+        &mut self,
+        wf: &'a Workflow,
+        full: &str,
+        args: &Value,
+        a: &str,
+        p: &str,
+        key: &str,
+        attempt: u32,
+    ) -> R<Value> {
+        let (done, open, made) = self.journal.with(|j| {
+            let mine = || j.events.iter().filter(|e| e["addr"] == a);
+            let done = mine()
+                .filter(|e| e["kind"] == "workflow.returned" && e["data"]["key"] == key && e["data"]["ok"] == true)
+                .map(|e| e["data"]["output"].clone())
+                .last();
+            let ended: Vec<&Value> = mine()
+                .filter(|e| e["kind"] == "workflow.returned")
+                .map(|e| &e["data"]["child"])
+                .collect();
+            let open = mine()
+                .filter(|e| e["kind"] == "workflow.called" && e["data"]["key"] == key)
+                .map(|e| &e["data"]["child"])
+                .find(|c| !ended.contains(c))
+                .and_then(|c| c.as_str().map(String::from));
+            let made = mine().filter(|e| e["kind"] == "workflow.called").count();
+            (done, open, made)
+        });
+        if let Some(output) = done {
+            return Ok(output);
+        }
+        let name = crate::offered::short(&wf.name);
+        // How deep workflows started as tools stand inside one another.
+        let depth = a.matches(".tool").count();
+        if depth >= crate::offered::DEPTH {
+            return Err(Stop::Failed(format!(
+                "`{full}` is not started: {depth} workflows started as tools are open inside one another already, and {} is the most",
+                crate::offered::DEPTH
+            )));
+        }
+        // It runs as whoever started this run: its own `access` holds.
+        if let Some(acc) = wf.body.access.as_ref().filter(|x| !x.run.is_empty()) {
+            if !self.role.is_empty() && !acc.run.contains(&self.role) {
+                return Err(Stop::Failed(format!(
+                    "`{full}` is not started: this run is `{}`'s, and only {} may run `{}`",
+                    self.role,
+                    acc.run.join(", "),
+                    wf.name
+                )));
+            }
+        }
+        let child = open.unwrap_or_else(|| format!("{a}.tool{}", made + 1));
+        let cp = format!("{p}/{name}");
+        self.emit(
+            a,
+            p,
+            "workflow.called",
+            attempt,
+            json!({"workflow": wf.name, "tool": full, "key": key, "child": child, "args": args}),
+        );
+        // What it is given: the call's arguments, held to its inputs, and
+        // the defaults of those the call leaves out, worked out in turn.
+        let saved = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let mut given: R<()> = Ok(());
+        for param in &wf.params {
+            let agent = crate::expr::holds_agent(&param.ty, self.file);
+            let v = match (args.get(&param.name), &param.default) {
+                (Some(v), _) if !agent => Ok(v.clone()),
+                (_, Some(e)) if agent => self.agent_value(e, None).map_err(Stop::Failed),
+                (_, Some(e)) => self.ev(e),
+                _ => Ok(Value::Null),
+            };
+            let v = v.and_then(|v| {
+                conform(&v, &param.ty, self.file)
+                    .map(|_| v)
+                    .map_err(|m| Stop::Failed(format!("`{}`: {m}", param.name)))
+            });
+            match v {
+                Ok(v) => {
+                    self.scopes[0].insert(param.name.clone(), v);
+                }
+                Err(e) => {
+                    given = Err(e);
+                    break;
+                }
+            }
+        }
+        // What the task being played gathered is its own: the workflow's
+        // tasks gather theirs, and the task takes up where it was.
+        let worked = std::mem::take(&mut self.worked);
+        let worked_at = std::mem::take(&mut self.worked_at);
+        let early = std::mem::take(&mut self.early);
+        let checks = std::mem::take(&mut self.checks);
+        let levels = std::mem::take(&mut self.levels);
+        let know = std::mem::take(&mut self.know);
+        let rounds = std::mem::take(&mut self.rounds);
+        let round_reads = std::mem::take(&mut self.round_reads);
+        let round_measures = std::mem::take(&mut self.round_measures);
+        let yields = std::mem::take(&mut self.yields);
+        let judge_at = std::mem::take(&mut self.judge_at);
+        let last_vote = self.last_vote.take();
+        let picking = std::mem::take(&mut self.picking);
+        let res = given.and_then(|_| self.workflow(wf, &child, &cp));
+        self.worked = worked;
+        self.worked_at = worked_at;
+        self.early = early;
+        self.checks = checks;
+        self.levels = levels;
+        self.know = know;
+        self.rounds = rounds;
+        self.round_reads = round_reads;
+        self.round_measures = round_measures;
+        self.yields = yields;
+        self.judge_at = judge_at;
+        self.last_vote = last_vote;
+        self.picking = picking;
+        self.scopes = saved;
+        match &res {
+            Ok(v) => {
+                self.emit(
+                    a,
+                    p,
+                    "workflow.returned",
+                    attempt,
+                    json!({"workflow": wf.name, "key": key, "child": child, "ok": true, "output": v}),
+                );
+            }
+            Err(Stop::Failed(m)) => {
+                self.emit(
+                    a,
+                    p,
+                    "workflow.returned",
+                    attempt,
+                    json!({"workflow": wf.name, "key": key, "child": child, "ok": false, "reason": m}),
+                );
+            }
+            // A person is asked inside it: the task waits with it, and
+            // goes on as the same attempt once the answer is in.
+            Err(Stop::Waiting) => {
+                self.emit(
+                    a,
+                    p,
+                    "workflow.waiting",
+                    attempt,
+                    json!({"workflow": wf.name, "key": key, "child": child}),
+                );
+            }
+            Err(Stop::Cancelled) => {}
+        }
+        res
     }
 
     /// A call to `load_skill` or `read_skill_file`. On record like any call
