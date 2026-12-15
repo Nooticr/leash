@@ -3016,6 +3016,16 @@ judge as ever. Whether the model the agent names can see is the program's
 word: a server that answers an image with an error gives no answer, which is a
 no. A judge's `agent.turn` names what it was shown (`media`, by file name).
 
+**A task that looks.** A value a task names in `reads:` that is an `Image`, or
+a list of them, is shown to its model as the picture itself, with the first
+message, besides its path among the values it reads: `reads: [stills]` where
+`stills: List<Image>` lets a model look at what it made and mend it. The model
+must be one that can be sent pictures, as for a judge that looks; any other
+reads the path alone. A picture that is not there, or not a picture by its
+first bytes, fails the attempt and says so. A text that is not a picture is
+read as a text, as ever. The task's `agent.turn` names what it was shown
+(`media`, by file name).
+
 Comparing a value that does not exist (a misspelt field) is an error, not an
 equality: the `ensure` fails and says why.
 

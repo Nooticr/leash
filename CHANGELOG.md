@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Language
+
+- **A task that looks**: an `Image`, or a list of them, named in a task's
+  `reads:` is shown to its model as the picture itself (`anthropic` and
+  `openai` agents), so a model can look at what it made and mend it.
+
 ## 2.3.0 (2026-12-15)
 
 Each client chooses what its agents do alone: one rule for every action of a

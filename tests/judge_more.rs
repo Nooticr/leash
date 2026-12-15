@@ -57,6 +57,8 @@ struct Mock {
     picked_from: Arc<Mutex<Vec<(String, Vec<Value>)>>>,
     models: Arc<Mutex<usize>>,
     prompts: Arc<Mutex<Vec<String>>>,
+    /// The pictures each model turn was sent, by agent.
+    task_media: Arc<Mutex<Vec<(String, Vec<String>)>>>,
 }
 
 impl Mock {
@@ -92,6 +94,10 @@ impl Mock {
 impl Host for Mock {
     fn turn(&mut self, req: &TurnRequest) -> Result<Turn, String> {
         *self.models.lock().unwrap() += 1;
+        self.task_media
+            .lock()
+            .unwrap()
+            .push((req.agent.name.clone(), req.media.iter().map(|m| m.name().to_string()).collect()));
         let sent: String = req.messages.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>().join("\n");
         self.prompts.lock().unwrap().push(sent);
         let n = self.prompts.lock().unwrap().len();
@@ -710,6 +716,50 @@ fn a_file_that_is_not_a_picture_or_not_there_is_a_no_that_says_so() {
     let ev = events(&j);
     let failed = of_kind(&ev, "task.attempt_failed");
     assert!(failed[0]["data"]["reason"].as_str().unwrap().contains("not a picture"), "{failed:?}");
+}
+
+#[test]
+fn a_task_is_shown_the_pictures_it_reads() {
+    let src = format!(
+        r#"{AGENTS}
+workflow main(shot: Image, more: List<Image>, note: Text = "a line") -> Text {{
+  agent: eyes
+  on fail {{ retry 1  notify owner "x"  abort }}
+  task look -> answer: Text {{
+    reads: [shot, more, note]
+    goal: "Say what the pictures show"
+    ensure answer.words >= 1
+  }}
+  return answer
+}}
+"#
+    );
+    let p = parse(&src);
+    let (a, b, c) = (png("task-a.png"), png("task-b.png"), png("task-c.png"));
+    let host = Mock::default();
+    let j = journal("task-media");
+    let out = Engine::new(&p, host.clone())
+        .journal(&j)
+        .run(None, &json!({"shot": a, "more": [b, c]}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    let sent = host.task_media.lock().unwrap().clone();
+    // The model that can see is sent each picture its task reads, a list's
+    // in order; a text is not a picture.
+    assert_eq!(sent[0], ("eyes".to_string(), vec!["task-a.png".to_string(), "task-b.png".into(), "task-c.png".into()]));
+    // Its journal line names them.
+    let turn = events(&j).into_iter().find(|e| e["kind"] == "agent.turn").unwrap();
+    assert_eq!(turn["data"]["media"], json!(["task-a.png", "task-b.png", "task-c.png"]));
+    // A model that cannot be sent pictures reads the path alone.
+    let blind = parse(&src.replace("agent: eyes", "agent: writer"));
+    let host2 = Mock::default();
+    let out = Engine::new(&blind, host2.clone())
+        .run(None, &json!({"shot": png("task-a.png"), "more": []}), &json!({}), "owner")
+        .unwrap()
+        .outcome;
+    assert!(matches!(out, Outcome::Done(_)), "{out:?}");
+    assert_eq!(host2.task_media.lock().unwrap()[0], ("writer".to_string(), vec![]));
 }
 
 #[test]

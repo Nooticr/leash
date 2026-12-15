@@ -2915,7 +2915,7 @@ main(name: Text = "Ana") {
 | `by: <agent>` | the agent that does this task |
 | `system: "…"` | added to the system prompt |
 | `tools: [a, b]` | the tools the agent is offered; `[]` for none |
-| `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject |
+| `reads: [x, y]` | more values for the agent to read; `customer(c.id)` reads a [memory](#memory) or a [session](#session) for one subject; an `Image` (or a list of them) is shown to a model that can see, as the picture itself |
 | `remembers: customer(c.id) { f, g: expr }` | what the task proposes to write to a [memory](#memory), kept once every `ensure` has passed |
 | `knows: [policies top 4]` | passages of a [knowledge](#knowledge) source, found by the engine before the model is asked |
 | `learns: copy_lessons last 3` | the agent is shown what was refused before (and why), from a [lessons](#lessons) store; what this task refuses is kept for the next run |

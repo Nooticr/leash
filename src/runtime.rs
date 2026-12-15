@@ -5625,6 +5625,37 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 })
                 .collect(),
         );
+        // Pictures it reads are shown to it: a value of `reads:` that is an
+        // `Image` (the path of a picture file), or a list of them, goes with
+        // the first message as the picture itself, besides its path among
+        // the values. Only to a model that can be sent pictures; to another,
+        // the path alone, as before.
+        let task_media: Vec<crate::host::Attachment> = {
+            let mut pics: Vec<Value> = vec![];
+            let picture = |v: &Value| {
+                v.as_str()
+                    .is_some_and(|s| crate::media::named_as(s.split(['?', '#']).next().unwrap_or(s), &crate::media::IMAGE))
+            };
+            for n in &t.reads {
+                match scope.get(n) {
+                    Some(v) if picture(v) => pics.push(v.clone()),
+                    Some(Value::Array(items)) if !items.is_empty() && items.iter().all(picture) => {
+                        pics.extend(items.iter().cloned())
+                    }
+                    _ => {}
+                }
+            }
+            if pics.is_empty() || crate::media::cannot_see(self.file, agent).is_some() {
+                vec![]
+            } else {
+                match crate::media::shown(&pics, self.file.root.as_deref(), self.host.live()) {
+                    Ok((media, _)) => media,
+                    Err(e) => {
+                        return Err(Fault::Attempt(format!("task `{}` reads a picture it cannot be shown: {e}", t.name), 0));
+                    }
+                }
+            }
+        };
         let mut tools: Vec<ToolSpec> = vec![];
         for short in &task_tools {
             let full = self.file.full_tool(short).unwrap_or_else(|| short.clone());
@@ -6470,7 +6501,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
                         given: given_s,
                         key: &key,
                         halt: &self.halt.clone(),
-                        media: &[],
+                        media: &task_media,
                     })
                     .map_err(|m| {
                         // Said once, whoever said it first.
@@ -6551,6 +6582,10 @@ impl<'a, 'h> Runtime<'a, 'h> {
                 }
                 if self.scoped {
                     taken["agent"] = json!(agent.name);
+                }
+                // The pictures it was shown, by file name, as for a judge.
+                if !task_media.is_empty() {
+                    taken["media"] = json!(task_media.iter().map(|m| m.name().to_string()).collect::<Vec<_>>());
                 }
                 self.emit(a, p, "agent.turn", attempt, taken);
                 self.flying.fetch_sub(1, Ordering::SeqCst);
