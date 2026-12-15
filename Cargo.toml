@@ -29,6 +29,10 @@ regex = { version = "1.13.2", default-features = false, features = ["std", "perf
 base64 = "0.22"
 globset = { version = "0.4.22", default-features = false }
 similar = "3.3.0"
+# `fetch_page`: a page read as text, by a browser-grade HTML parser.
+html2text = "0.17"
+# Where a redirect or a link points, read against the page.
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

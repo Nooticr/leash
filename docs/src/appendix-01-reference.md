@@ -214,6 +214,7 @@ What to notice:
 | `use` | declare roles, context values, the engine's tools | [use roles and use context](#use-roles-and-use-context), [use tools](#use-tools) |
 | `wait` | do nothing for a while; wait for a signal | [wait](#wait), [wait for signal](#wait-for-signal) |
 | `watch` | look at a tool on a clock and emit what is new | [watch](#watch) |
+| `web_search` | where the engine's `web_search` tool asks, and the protocol it speaks | [web_search](#web_search) |
 | `workflow` | a container of steps with a typed result | [workflow](#workflow) |
 | `yield` | the value a block hands out | [return and yield](#return-and-yield) |
 | `zone` | at the top: the time zone of the run's day (`today`); in a schedule, the zone of its clock | [zone](#zone), [schedule](#schedule) |
@@ -2496,9 +2497,14 @@ speaks of them as `leash.<tool>`.
 | `move_file` | `from`, `to` | what was moved (nothing is replaced) |
 | `diff_files`, `diff_text` | `a`, `b`; `old`, `new` | a unified diff, `""` when the same |
 | `file_info` | `path` | size, lines, when it was changed |
+| `fetch_page` | `url: Url` | the page as text (headings, lists, `text (url)` links, code), untrusted |
+| `web_search` | `query: Text` | the first results: title, address, a few words; untrusted |
+| `download_file` | `url: Url`, `path` | what was written; it acts |
 
 Every model task is offered `calc` whether or not it is listed (except small
 local models and remote agents). Paths stay inside the program's directory.
+The web's tools reach this machine or its network only at a host an `egress
+allow` names exactly, and answer in a test only as the test says.
 In a task's checks, `worked_out` holds what its tools answered.
 
 **Example.**
@@ -2573,6 +2579,53 @@ test "a clean ticket is answered" {
 ```
 
 [SPEC §3, The engine's screens](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-screens-moderate-and-injection_scan)
+
+### web_search
+
+```leash,fragment
+use tools { fetch_page, web_search, download_file }
+
+web_search { url: <address | VARIABLE>  [key: <VARIABLE>]  protocol: brave | searxng | tavily  [timeout: <duration>] }
+```
+
+**Meaning.** The engine's `web_search` tool takes `query: Text` and answers
+the first results as text: for each, its title, its address and a few words
+of it. It asks the service this block names, in the protocol it names; no
+service is built into the language. `fetch_page` reads a page as text and
+`download_file` keeps what an address holds in a file of the program's
+directory. The addresses they are given obey `egress`, and never reach this
+machine or its network unless an `egress allow` names that host. What
+`fetch_page` and `web_search` answer is untrusted; `download_file` acts. In
+a test they answer as the test says (`tool fetch_page returns "..."`).
+
+**Example.**
+
+```leash
+use roles { owner }
+use tools { fetch_page, web_search }
+
+web_search { url: SEARCH_URL  protocol: searxng }
+
+agent reader { provider: local  model: hub::text::qwen3_1_7b }
+
+main(question: Text = "When was the Eiffel Tower finished?") {
+  agent: reader
+  return task "Answer from the web, naming the page: {question}" {
+    tools: [web_search, fetch_page]
+    ensure answer.contains("https://") else "the answer names the page it comes from"
+  }
+}
+
+test "the answer names its page" {
+  run main()
+  tool web_search returns "1. Eiffel Tower\n   https://en.wikipedia.org/wiki/Eiffel_Tower"
+  tool fetch_page returns "# Eiffel Tower\nThe tower was finished in March 1889."
+  task answer returns "In March 1889 (https://en.wikipedia.org/wiki/Eiffel_Tower)."
+  expect done
+}
+```
+
+[SPEC §3, The web](https://github.com/nooticr/leash/blob/main/SPEC.md#the-web-fetch_page-web_search-and-download_file)
 
 ### Programs of the machine
 

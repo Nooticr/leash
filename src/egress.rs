@@ -162,6 +162,19 @@ impl Rules {
         self.lists.is_empty() && !self.deny_private
     }
 
+    /// Whether there is an `egress allow` list and every one names the host:
+    /// by the name itself (`exact`), or by any pattern but `*`.
+    pub fn names_host(&self, host: &str, exact: bool) -> bool {
+        let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+        !self.lists.is_empty()
+            && self.lists.iter().all(|(list, _, _)| {
+                list.iter().any(|p| {
+                    let p = p.trim_matches(['[', ']']).to_ascii_lowercase();
+                    p != "*" && if exact { p == host } else { host_matches(&p, &host) }
+                })
+            })
+    }
+
     /// Why a host may not be spoken to, by its name alone.
     pub fn refuses_host(&self, host: &str) -> Option<String> {
         let host = host.to_ascii_lowercase();
@@ -333,6 +346,25 @@ pub fn destinations(f: &File) -> Vec<Dest> {
             var: set.url_var.clone(),
             agent: None,
             line: set.line,
+        });
+    }
+    // The search service of `leash.web_search`.
+    for s in f.screens.iter().filter(|s| s.which == "web_search") {
+        let (url, literal) = match (&s.url, &s.url_var) {
+            (Some(u), _) => (u.clone(), true),
+            (None, Some(v)) => match std::env::var(v) {
+                Ok(u) if !u.trim().is_empty() => (u, false),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        out.push(Dest {
+            what: "web_search".into(),
+            url,
+            literal,
+            var: s.url_var.clone(),
+            agent: None,
+            line: s.line,
         });
     }
     for a in &f.agents {

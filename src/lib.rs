@@ -88,6 +88,7 @@ pub mod types;
 pub mod unchecked;
 pub mod unsaid;
 pub mod versions;
+pub mod web;
 pub mod workspace;
 pub mod org;
 pub mod whatif;

@@ -253,7 +253,10 @@ pub(crate) fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 /// A file written whole or not at all: beside it, under a name of its own,
 /// then put in its place. A file that was there keeps what it may do (an
 /// executable script stays one).
-pub(crate) fn put(p: &Path, given: &str, body: &str) -> Result<(), String> {
+pub fn put(p: &Path, given: &str, body: impl AsRef<[u8]>) -> Result<(), String> {
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("`{given}`: {e}"))?;
+    }
     let mut part = p.to_path_buf().into_os_string();
     part.push(format!(
         ".leash-part-{}-{}",
@@ -264,7 +267,7 @@ pub(crate) fn put(p: &Path, given: &str, body: &str) -> Result<(), String> {
             .unwrap_or(0)
     ));
     let part = PathBuf::from(part);
-    std::fs::write(&part, body).map_err(|e| format!("`{given}`: {e}"))?;
+    std::fs::write(&part, body.as_ref()).map_err(|e| format!("`{given}`: {e}"))?;
     if let Ok(was) = std::fs::metadata(p) {
         let _ = std::fs::set_permissions(&part, was.permissions());
     }
@@ -503,6 +506,22 @@ pub fn call(
         }
         _ => crate::edits::call(name, args, root),
     })())
+}
+
+/// The place a file an agent writes goes, inside `root`, or why it may not:
+/// a kept file, a folder, a path outside. For a tool that writes besides
+/// `write_file` (`download_file`).
+pub fn writable(root: &Path, given: &str) -> Result<PathBuf, String> {
+    if kept(Path::new(given)) {
+        return Err(format!(
+            "`{given}` is not written by an agent: the program, its lock, its keys, its journals and `.git` are kept"
+        ));
+    }
+    let p = inside(root, given)?;
+    if p.is_dir() || p == root.canonicalize().unwrap_or_default() {
+        return Err(format!("`{given}` is a folder: give a file's path"));
+    }
+    Ok(p)
 }
 
 /// The lines that hold a text, letter for letter, or that a regular

@@ -76,7 +76,9 @@ machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
 meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
-address the program wrote is not meant for the one a service names. The host
+address the program wrote is not meant for the one a service names. The one
+exception is the web's `fetch_page` and `download_file`, which carry no key:
+they follow five redirects at most, each held to the policy (*The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)). The host
 of an address is read as a server reads it (`http://127.0.0.1@evil.example/`
 is `evil.example`). What a service says is read through the keys of the
 machine: a value that a program names as a key (`key: NAME`, or a model's),
@@ -144,7 +146,9 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
 - *What is covered.* The `url` of every set of tools (an `api` or an MCP
   server) and of handlers, the `url` of an agent (a `local` model that the
   engine starts is on this machine and is not), and every argument a tool's
-  contract types `Url`: `tool fetch(url: Url) -> Text`. A model's default
+  contract types `Url`: `tool fetch(url: Url) -> Text`, and so the `url` of
+  the engine's `fetch_page` and `download_file` (held harder: *The web*, [§3](https://github.com/nooticr/leash/blob/main/SPEC.md#3-tools-and-the-applications-code)),
+  and the service of `web_search`. A model's default
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not

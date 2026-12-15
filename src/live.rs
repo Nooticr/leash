@@ -445,6 +445,24 @@ impl LiveHost {
         crate::house::verdict(&answer).map(Value::String)
     }
 
+    /// `leash.fetch_page`, `leash.download_file` and `leash.web_search`
+    /// (`web.rs`): the search goes to the service the program names, as an
+    /// `api` call does, the key by its header and no redirect followed.
+    fn web(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        if let Some(answer) = crate::web::call(&self.file, name, args, true) {
+            return answer;
+        }
+        let query = args["query"].as_str().unwrap_or("").trim().to_string();
+        if query.is_empty() {
+            return Err("give the words to search for".into());
+        }
+        let (ep, tool, body, protocol) = crate::web::search_request(&self.file, &query)?;
+        let url = ep.url.clone().unwrap_or_default();
+        let _pin = crate::web::search_place(&self.file, &url, true)?;
+        let answer = self.request(&ep, &tool, &body, "")?;
+        crate::web::search_results(&protocol, &query, &answer).map(Value::String)
+    }
+
     fn post(&self, url: &str, headers: &[(&str, String)], body: &Value) -> Result<Reply, String> {
         self.post_within(url, headers, body, None)
     }
@@ -2100,6 +2118,10 @@ impl Host for LiveHost {
         // The engine's screens answer through the backend the program names.
         if set == crate::builtin::SET && matches!(name, "moderate" | "injection_scan") {
             return self.screen(name, args);
+        }
+        // The web: fetched here, by the host that reaches the network.
+        if set == crate::builtin::SET && crate::web::NAMES.contains(&name) {
+            return self.web(name, args);
         }
         // A program of this machine, run directly, in the set's directory.
         if let Some(ep) = self.tools.get(set).filter(|e| e.cli) {

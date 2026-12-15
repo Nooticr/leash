@@ -51,6 +51,28 @@
 - `edit_file` and `write_file` keep a file's permissions (an executable
   script stays one).
 
+### The web, as the engine's own tools
+
+- **`fetch_page(url)`** reads a page as text: headings, lists, links as
+  `text (address)`, code (blocks fenced), no script or style; JSON and plain
+  text as they are; a PDF by its text. Up to 10 MB in 30 seconds, and the
+  first 100,000 characters, saying where a longer page was cut.
+- **`web_search(query)`** asks the search service a `web_search { url: …
+  key: NAME  protocol: brave | searxng | tavily }` block names, and answers
+  the first eight results (title, address, a few words). A program with no
+  block fails at the first search, saying which block to write.
+- **`download_file(url, path)`** keeps what an address holds (up to 50 MB)
+  in a file of the program's directory, under `write_file`'s rules. It acts.
+- **Held to `egress`, and harder:** https (http only to a host an `egress
+  allow` names), never this machine or its network unless an `egress allow`
+  names that host exactly, by name and by the address it resolves to, the
+  connection pinned to the address checked; five redirects at most, each
+  held the same. A refusal before the call is `tool.denied`, reason `egress`.
+- **Untrusted, and scripted in tests:** what `fetch_page` and `web_search`
+  answer is marked untrusted (a task offered them is refused a tool that acts
+  without a person's approval); in `leash test` they answer only as the test
+  says and touch no network.
+
 ## 2.3.0 (2026-12-15)
 
 Each client chooses what its agents do alone: one rule for every action of a

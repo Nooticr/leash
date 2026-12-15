@@ -17,6 +17,12 @@ pub const SET: &str = "leash";
 /// only as the test says (`tool moderate returns "ok"`).
 pub const SCREENS: [&str; 2] = ["moderate", "injection_scan"];
 
+/// Whether a tool of theirs reaches outside the machine, and so answers in a
+/// test only as the test says: the screens and the web (`web.rs`).
+pub fn answers_in_test_as_told(name: &str) -> bool {
+    SCREENS.contains(&name) || crate::web::NAMES.contains(&name)
+}
+
 type Entry = (&'static str, &'static str, Vec<(&'static str, Type)>, Type);
 
 /// Name, what the agent is told, what it takes, what it answers.
@@ -183,6 +189,10 @@ fn table() -> Vec<Entry> {
             Type::Bool,
         ),
     ]
+    .into_iter()
+    // The web: `fetch_page`, `web_search`, `download_file` (`web.rs`).
+    .chain(crate::web::table())
+    .collect()
 }
 
 /// `calc` as every model task is offered it, whether or not the program
@@ -236,7 +246,8 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
             has_input: true,
             output: Some(output),
             optional,
-            acts: crate::files::WRITERS.contains(&name.as_str()),
+            acts: crate::files::WRITERS.contains(&name.as_str()) || crate::web::acts(name),
+            untrusted: crate::web::untrusted(name),
             line,
             ..Default::default()
         });

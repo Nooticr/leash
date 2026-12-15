@@ -2128,6 +2128,10 @@ impl<'a> Checker<'a> {
                 self.err(s.line, format!("`{}` is declared twice: a program has one backend for it", s.which));
             }
             let what = &s.which;
+            if what == "web_search" {
+                self.search_block(s);
+                continue;
+            }
             match (s.url.is_some() || s.url_var.is_some(), &s.tool) {
                 (true, Some(_)) => self.err(s.line, format!("`{what}` has both `url` and `tool`: its answer comes from one")),
                 (false, None) => self.err(s.line, format!("`{what}` needs a backend: `url: \"https://…\"` (with `key: NAME`), or `tool: set.tool`")),
@@ -2165,6 +2169,27 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// `web_search { url: … key: NAME protocol: brave }`: a service by its
+    /// address, and the protocol it speaks, which the program names.
+    fn search_block(&mut self, s: &crate::house::Screen) {
+        if s.url.is_none() && s.url_var.is_none() {
+            self.err(s.line, "`web_search` needs the address of a search service: `url: \"https://…\"` or the NAME of a variable that holds it".to_string());
+        }
+        if s.tool.is_some() || s.model.is_some() {
+            self.err(s.line, "`web_search` holds `url`, `key`, `protocol` and `timeout`".to_string());
+        }
+        if let Some(u) = &s.url {
+            if !(u.starts_with("https://") || crate::net::is_local(u)) {
+                self.err(s.line, "`web_search`: `url` is an https address (or this machine's), since the key goes with it".to_string());
+            }
+        }
+        match s.protocol.as_deref() {
+            Some(p) if crate::web::PROTOCOLS.contains(&p) => {}
+            Some(p) => self.err(s.line, format!("`web_search`: `protocol` is {} (it is `{p}`)", crate::web::PROTOCOLS.map(|p| format!("`{p}`")).join(", "))),
+            None => self.err(s.line, format!("`web_search` says which protocol its service speaks: `protocol: {}`", crate::web::PROTOCOLS.join(" | "))),
         }
     }
 
@@ -2674,7 +2699,7 @@ impl<'a> Checker<'a> {
                     TestStep::Tool(n, _, _)
                         if self.f.full_tool(n).is_some_and(|f| f.starts_with("leash."))
                             && !crate::files::NAMES.contains(&n.as_str())
-                            && !crate::builtin::SCREENS.contains(&n.as_str()) =>
+                            && !crate::builtin::answers_in_test_as_told(n) =>
                     {
                         self.err(
                             t.line,

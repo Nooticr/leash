@@ -1722,6 +1722,102 @@ stands behind does: `tool moderate returns "ok"`, or `tool moderate when
 text.contains("Idiot") returns "flagged: harassment"`; a test that does not say
 fails with that. Nothing is sent anywhere, the same on every machine.
 
+### The web: `fetch_page`, `web_search` and `download_file`
+
+```
+use tools { fetch_page, web_search, download_file }
+
+web_search { url: "https://api.search.brave.com/res/v1/web/search"  key: BRAVE_KEY  protocol: brave }
+```
+
+An agent that answers from the web reads pages and searches. The engine
+brings both, with no vendor in the language, and a third tool that keeps a
+file:
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `fetch_page` | `url: Url` | `Text`: the page as text, untrusted |
+| `web_search` | `query: Text` | `Text`: the first results (eight at most), each its title, its address and a few words of it, untrusted |
+| `download_file` | `url: Url`, `path: Text` | `Text`: what was written. It acts |
+
+**`fetch_page`** reads HTML as its text: headings as `#`, lists as `-` and
+`1.`, a link as `its words (its address)`, the address read against the
+page, code in a sentence between backticks, a `<pre>` block between lines of
+three backticks as it is laid out, a picture by its `alt` text; no script,
+no style. JSON, plain text, XML and CSV come as they are; a PDF by the text
+it shows (as `read_file` reads one). Anything else is refused, and says
+`download_file` keeps it. A page is taken up to 10 MB, within 30 seconds,
+redirects included, and an agent is given its first 100,000 characters: a
+longer page says where it was cut and how long it is. A page reached through
+a redirect starts by saying where it came from (`(from https://…)`).
+
+**`web_search`** asks the search service the program names, in one block,
+as `moderation { … }` names its own:
+
+| Written | Means |
+|---|---|
+| `url: "https://…"`, or the NAME of a variable that holds it | where the service is: https, or this machine |
+| `key: NAME` | the variable that holds its key; never on record |
+| `protocol: brave` | the Brave Search API: a GET with `q` and `count`, the key in `X-Subscription-Token`, the results read from `web.results` |
+| `protocol: searxng` | a SearXNG instance's JSON (`/search`): a GET with `q` and `format=json`, a key if given as `Authorization: Bearer`, the results read from `results` |
+| `protocol: tavily` | the Tavily API: a POST of `{"query", "max_results"}`, the key as `Authorization: Bearer`, the results read from `results` |
+| `timeout: 20s` | how long it may take (60 seconds unsaid) |
+
+The protocol is always written: the compiler refuses a block without one, or
+with another. The request is an `api` call's: no redirect followed, asked
+again while the service is busy, the key only over https or to this machine.
+Marks in a result (`<strong>`) are taken out. A program with no block fails
+at the first search, saying which block to write.
+
+**`download_file`** writes what the address holds, up to 50 MB within two
+minutes, into a file of the program's directory, under the rules of
+`write_file`: a path from there, no `..`, no link, never the program, its
+lock, `.env`, a journal or `.git`, and whole or not at all. Where it goes is
+checked before anything is fetched.
+
+**Where they may go.** The address of `fetch_page` and `download_file` is a
+model's (or a program's value), and is held harder than one the program
+writes:
+
+- `https://`; plain `http://` only to a host an `egress allow` names (by
+  name or pattern, not by `*`), or where `LEASH_PLAIN_HTTP=allow` says so.
+  No other scheme.
+- Every `egress` rule of the call, as for any `Url` argument.
+- **Never this machine or its network**, by name (`localhost`,
+  `127.0.0.1`, `169.254.169.254`, `10.…`, a number) or by the address the
+  name resolves to, whether or not the policy says `egress deny private`:
+  only a host that every `egress allow` names exactly (`egress allow
+  ["127.0.0.1"]`, `intranet.example`) is reached there, and `egress deny
+  private` refuses even that. The addresses checked are those the
+  connection is made to.
+- A redirect is followed five times at most, each address held to all of the
+  above, and never from https to http. These requests carry no key.
+
+A refusal before the call is `tool.denied` with the reason `egress`, as for
+any tool; a redirect refused on the way is the call's failure, saying why.
+The search service is an address the program writes: it is held to the
+`egress` lists and `deny private`, at compile time when it is literal, and
+listed by `leash doctor`.
+
+**Text from outside.** What `fetch_page` and `web_search` answer is someone
+else's text: their contracts say `untrusted`. It is marked as such in what a
+model reads next, and the compiler follows it: a task that is offered
+`fetch_page` is refused a tool that acts (`download_file`, `write_file`, an
+`api` tool that `acts`) unless a person approves each call. `download_file`
+acts: the policy speaks of `leash.download_file` (`owner approves
+leash.download_file`).
+
+**In a test** none of them reaches the network, or writes: a test says what
+they answer (`tool fetch_page returns "# Docs …"`, `tool web_search when
+query.contains("price") returns "1. …"`); a call the test does not script
+fails, saying so.
+
+There is no tool for any other request. A program that sends data to a
+service, or changes something there, declares that service as an `api`
+with typed tools that say `reads` or `acts`, its key by name and its host
+held by the compiler: a request whose method, address, headers and body a
+model writes would be a way round all of that.
+
 ### Code the model writes: `run_python`
 
 ```
@@ -2389,7 +2485,9 @@ machine; to plain `http://` on another machine it does not go (the error
 says so, without the key; `LEASH_PLAIN_HTTP=allow` says a private network is
 meant). A redirect is never followed by the engine's own requests: a 3xx
 answer is the tool's failure, with where it pointed, since a key sent to the
-address the program wrote is not meant for the one a service names. The host
+address the program wrote is not meant for the one a service names. The one
+exception is the web's `fetch_page` and `download_file`, which carry no key:
+they follow five redirects at most, each held to the policy (*The web*, §3). The host
 of an address is read as a server reads it (`http://127.0.0.1@evil.example/`
 is `evil.example`). What a service says is read through the keys of the
 machine: a value that a program names as a key (`key: NAME`, or a model's),
@@ -2453,7 +2551,9 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
 - *What is covered.* The `url` of every set of tools (an `api` or an MCP
   server) and of handlers, the `url` of an agent (a `local` model that the
   engine starts is on this machine and is not), and every argument a tool's
-  contract types `Url`: `tool fetch(url: Url) -> Text`. A model's default
+  contract types `Url`: `tool fetch(url: Url) -> Text`, and so the `url` of
+  the engine's `fetch_page` and `download_file` (held harder: *The web*, §3),
+  and the service of `web_search`. A model's default
   provider address (`api.anthropic.com`) is not an address the program wrote,
   and is not held to the list; an agent that names a `url` is. A host is a
   name (`api.crm.example`, or `"*.shop.example"` for every name below it, not
