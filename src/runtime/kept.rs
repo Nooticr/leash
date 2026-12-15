@@ -240,7 +240,7 @@ impl<'a, 'h> Runtime<'a, 'h> {
         let own = if self.host.answers_for(&full) {
             None
         } else {
-            crate::builtin::call_reading(
+            crate::builtin::call_reading_in(
                 &full,
                 &args,
                 &Value::Null,

@@ -89,8 +89,9 @@ name and password or its query.
 `127.0.0.1`, on a port the system picks for each run, whatever their defaults
 or `LLAMA_ARG_HOST` say. A server it starts does not get the keys of the
 machine in its environment (`LEASH_SERVE_ENV=inherit` hands them over, for a
-`serve` that is a proxy to a hosted model). `run_python` and the tools of the
-machine (`root`) have only the environment they are given.
+`serve` that is a proxy to a hosted model). The code a model writes
+(`run_python`, `run_shell`, `run_js`), the tools of the machine (`root`)
+and the processes they start have only the environment they are given.
 
 **What it keeps.** Journals, their feeds, the journals of evals and the log of a
 model server are created for their owner alone (`0600` in a folder `0700`)
@@ -182,8 +183,9 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   hook's `handler.failed`), and of a call the engine itself makes with `call`
   or `check`. A run played again reads those lines and looks nothing up.
 - *What it does not do.* It holds the engine's own requests: not what a tool
-  does on the other side, nor the code a model writes (`run_python` has no
-  network at all), nor a `cli` program of the machine.
+  does on the other side, nor the code a model writes (`run_python`,
+  `run_shell` and `run_js` have no network at all), nor a `cli` program of
+  the machine or a process it starts.
 
 <!-- spec:end -->
 

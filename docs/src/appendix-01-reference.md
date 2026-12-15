@@ -2466,11 +2466,18 @@ speaks of them as `leash.<tool>`.
 | `word_count`, `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
-| `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
+| `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
+| `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
 | `read_file`, `list_files`, `file_exists` | `path` | the file's text; its names; `Bool` |
 | `write_file` | `path`, `text` | what was written (never `*.leash`, `.env`, a journal) |
 | `find_files` | `pattern` | the paths that match |
 | `grep` | `text`, `path` | `path:line: text` for each line that holds the text |
+| `start_process` | `program`, `args` | the id of a process of a listed program (`p1`) |
+| `process_output` | `id`, `since` (may be left out) | what it printed from `since` bytes on, and how it stands |
+| `wait_process` | `id`, `seconds` | how it ended, or that it still runs |
+| `stop_process` | `id` | that it was stopped, and the end of its output |
+| `which` | `program` | where the program is, or that it is not there |
+| `machine_info` | nothing | the system, processors, memory, the code that can run |
 
 Every model task is offered `calc` whether or not it is listed (except small
 local models and remote agents). Paths stay inside the program's directory.
@@ -2491,6 +2498,44 @@ main(order: Order = Order { quantity: 3, unit_cents: 250 }) {
 ```
 
 [SPEC §3, The engine's own tools](https://github.com/nooticr/leash/blob/main/SPEC.md#the-engines-own-tools)
+
+### sandbox
+
+```leash,fragment
+sandbox { [root: "<folder>"]  [timeout: <duration>] }
+```
+
+**Meaning.** Where the code a model writes (`run_python`, `run_shell`,
+`run_js`) runs, and for how long. Without it, the code runs in a folder of
+its own, removed afterwards, for 15 seconds. With `root`, it starts in that
+folder of the program's directory and may read and write it and nothing
+else of the program's (Landlock, Linux 5.13 and later; refused without);
+the three tools then act. `timeout` is from 1s to 10m. In every case the
+code has no network, none of the engine's environment, and limits on
+memory, processor time, files and processes; on a machine that cannot cut
+it off from the network the call is refused. A test runs no code on the
+program's files: it says what the tool answers.
+
+**Example.**
+
+```leash
+use roles { owner }
+use tools { run_shell }
+sandbox { root: "work"  timeout: 60s }
+
+main() {
+  call run_shell(script: "ls | wc -l") -> files: Text
+  return files
+}
+
+test "the files are counted" {
+  run main()
+  tool run_shell returns "3"
+  expect result == "3"
+}
+```
+
+[SPEC §3, Code the model writes](https://github.com/nooticr/leash/blob/main/SPEC.md#code-the-model-writes-run_python-run_shell-run_js)
 
 ### moderation and injection_scan
 
@@ -2561,6 +2606,9 @@ answers what it printed. It is started directly, never through a shell, in
 links are refused. Only `PATH`, `HOME`, `LANG`, `TERM` and `TMPDIR` of the
 environment are passed. A set with `allow` has no `url`, `use` or `tool`.
 This keeps mistakes inside the directory; it is not a sandbox.
+`start_process` runs a listed program that keeps running (a dev server);
+`process_output`, `wait_process` and `stop_process` follow it, and every
+process still running is stopped when the run ends.
 
 **Example.**
 

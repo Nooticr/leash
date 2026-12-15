@@ -1722,7 +1722,7 @@ stands behind does: `tool moderate returns "ok"`, or `tool moderate when
 text.contains("Idiot") returns "flagged: harassment"`; a test that does not say
 fails with that. Nothing is sent anywhere, the same on every machine.
 
-### Code the model writes: `run_python`
+### Code the model writes: `run_python`, `run_shell`, `run_js`
 
 ```
 use tools { run_python }
@@ -1742,24 +1742,62 @@ it writes the Python that works the number out, the engine runs it, and
 the model reads what it printed. The values the task can read are in a
 dictionary named `inputs`, as the model is given them. A run that fails
 comes back with its traceback, for the model to mend and run again.
+`run_shell` does the same with a bash script, for the programs of the
+machine (`sort`, `awk`, `jq`, `find`), and `run_js` with JavaScript, run by
+Node.js where the machine has it.
 
 | Tool | Takes | Answers |
 |---|---|---|
 | `run_python` | `code: Text` | `Text`: what the code printed |
+| `run_shell` | `script: Text` | `Text`: what the script printed, then its error output if it wrote any |
+| `run_js` | `code: Text` | `Text`: what the code printed (`console.log`) |
 
-The code runs in a folder of its own, removed afterwards, with `python3
--I` (no site packages of the user, nothing read from where it stands): no
-network (a network namespace of its own, so not even this machine's own
-addresses), none of the engine's environment (no key, no address), 15
-seconds on the clock and 10 of processor, 2 GB of memory, files of 16 MB
-at most and 256 open, and what it prints read up to 64 KB. It reads none
-of the program's files: what it needs is in `inputs`. Where the engine
-cannot cut it off from the network (not Linux, or a machine that forbids
-user namespaces) the call is refused and says why, and nothing runs with
-less. It is a tool like the others: `leash.run_python` to the policy (`owner
+The three run the same way, in a sandbox. The code runs in a folder of its
+own, removed afterwards: `python3 -I` (no site packages of the user, nothing
+read from where it stands), `bash --noprofile --norc`, or `node`. The
+values the task can read are in `inputs` (Python, JavaScript) and in the
+file `$HOME/inputs.json` (all three). It has no network (a network namespace
+of its own, so not even this machine's own addresses), none of the engine's
+environment (no key, no address), 15 seconds on the clock and as many of
+processor (at least 10), 2 GB of memory, files of 16 MB at most and 256
+open, and what it prints read up to 64 KB. When it ends, or its time is up,
+everything it started is stopped with it: its group, whatever carries its
+mark, and whatever is left in its user namespace. On a kernel with Landlock
+(Linux 5.13 and later) it also reads nothing of the machine but the
+system's own folders (`/usr`, `/bin`, `/lib`, `/opt`, `/proc` and the few
+files of `/etc` a program reads to start), and writes nothing but its own
+folder; without Landlock, the namespaces and the limits still hold. Where
+the engine cannot cut it off from the network (not Linux, or a machine that
+forbids user namespaces) the call is refused and says why, and nothing runs
+with less. A language whose program is not on the machine (`node`) is
+refused with that.
+
+**On the program's files.** A program can give the code a folder of its own
+to work on, and more time:
+
+```
+use tools { run_shell, run_python }
+sandbox { root: "work"  timeout: 60s }
+```
+
+The code then starts in `root`, a folder inside the program's directory
+(made if it is not there), and may read and write it, and nothing else of
+the program's: Landlock holds it there, and where the kernel has none the
+call is refused. `root` is not the program's directory itself, has no `..`,
+is reached through no link, and holds none of the files an agent never
+writes (`*.leash`, `tools.lock`, `.env`, a journal, `.git`): a folder that
+holds one is refused at the call. `timeout` is from 1 second to 10
+minutes. Working on the program's files, the three tools **act**: text
+from outside does not drive them without a check, and the policy can hold
+them (`owner approves leash.run_shell`). A program has one `sandbox`; its
+`timeout` holds with or without a `root`.
+
+They are tools like the others: `leash.run_shell` to the policy (`owner
 approves leash.run_python`, a limit on its calls), on record call by call,
-scripted in a test like any tool (`tool run_python returns "2027-02-09"`)
-or, if not scripted, run for real.
+scripted in a test like any tool (`tool run_shell returns "42"`) or, if
+not scripted, run for real in a folder of their own. A test runs no code
+on the program's files: with a `root`, a test that does not say what the
+tool answers fails, saying so.
 
 ### The machine the engine runs on
 
@@ -1821,6 +1859,56 @@ error output (`grep` finding nothing); anything else, a signal included, is
 a failure. This keeps mistakes
 inside the directory; it is not a sandbox: a program listed does what its
 options let it do. List `bash` and an agent can do anything the engine can.
+
+**Programs that keep running**, among those listed:
+
+```
+use tools { start_process, process_output, wait_process, stop_process }
+tools dev { allow: [npm] root: "site" }
+```
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `start_process` | `program: Text, args: List<Text>` | `Text`: its id, `p1` |
+| `process_output` | `id: Text`, `since: Int` (may be left out) | `Text`: what it printed from `since` bytes on, then a line: running or how it ended, and the `since` to give next |
+| `wait_process` | `id: Text, seconds: Int` | `Text`: how it ended, or that it still runs after that long (600 at most), and the end of what it printed |
+| `stop_process` | `id: Text` | `Text`: that it was stopped, and the end of what it printed |
+
+A dev server, a watcher, a build that takes minutes: `start_process` starts
+a program a `tools` set lists with `allow`, as that set runs it (directly,
+in its `root`, its arguments checked, only `PATH`, `HOME`, `LANG`, `TERM`,
+`TMPDIR` and the call's mark of the engine's environment), and answers at
+once. Its output and its error output are kept as they come, the last MB of
+them; `process_output` reads them on, 100 KB at a time. `stop_process` asks
+it to end (`TERM`), and after 3 seconds makes it, with everything it
+started. At most 8 run at once. **Every process a run started that is still
+running is stopped when the run's play ends**, however it ends (done,
+failed, cancelled, or waiting on a person: a run picked up later finds
+none of them, and `process_output` says so), with all they started, a program that left their
+group included, on Linux, as for `cli` above. `start_process` acts; the
+others only read what the run started. The policy speaks of them as
+`leash.start_process`; a rule on the program itself (`owner approves
+dev.npm`) does not reach a process, so a program whose `policy` holds a
+listed program (an approval, or a limit on its calls) and offers
+`start_process` is refused unless the policy says as much of
+`leash.start_process`. In `leash test` nothing is started:
+a test says what they answer (`tool start_process returns "p1"`), or the
+call fails, saying so.
+
+**What the machine is**, before anything runs:
+
+```
+use tools { which, machine_info }
+```
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `which` | `program: Text` (a name, not a path) | `Text`: where it is, or that it is not on this machine |
+| `machine_info` | nothing | `Text`: the system, the architecture, the kernel, how many processors, the memory and what is free, and which code tools can run here (and whether kept to their folder) |
+
+Neither says anything of a person or of the engine: no user or host name,
+no environment, no key. Finding a program with `which` does not let an
+agent run it. Both answer for real in a test, or as the test says.
 
 ### Models by name
 
@@ -2298,8 +2386,9 @@ name and password or its query.
 `127.0.0.1`, on a port the system picks for each run, whatever their defaults
 or `LLAMA_ARG_HOST` say. A server it starts does not get the keys of the
 machine in its environment (`LEASH_SERVE_ENV=inherit` hands them over, for a
-`serve` that is a proxy to a hosted model). `run_python` and the tools of the
-machine (`root`) have only the environment they are given.
+`serve` that is a proxy to a hosted model). The code a model writes
+(`run_python`, `run_shell`, `run_js`), the tools of the machine (`root`)
+and the processes they start have only the environment they are given.
 
 **What it keeps.** Journals, their feeds, the journals of evals and the log of a
 model server are created for their owner alone (`0600` in a folder `0700`)
@@ -2387,8 +2476,9 @@ policy for support { egress allow [api.crm.example] }  // narrower, for one agen
   hook's `handler.failed`), and of a call the engine itself makes with `call`
   or `check`. A run played again reads those lines and looks nothing up.
 - *What it does not do.* It holds the engine's own requests: not what a tool
-  does on the other side, nor the code a model writes (`run_python` has no
-  network at all), nor a `cli` program of the machine.
+  does on the other side, nor the code a model writes (`run_python`,
+  `run_shell` and `run_js` have no network at all), nor a `cli` program of
+  the machine or a process it starts.
 
 ## 4. Workflow and task
 
@@ -8812,9 +8902,13 @@ prints the command if it is not; `leash deploy` never stores credentials.
 - **A hook's message** is checked for names that exist nowhere in its
   workflow, not for whether each is there yet when the hook is played: a
   name produced further down shows as `{?}` until then.
-- **Code the model writes** (`run_python`) is Python only, and runs only on
-  Linux, where the engine can give it user and network namespaces of its
-  own; elsewhere it is refused, never run unconfined. What a task's tools
+- **Code the model writes** (`run_python`, `run_shell`, `run_js`) runs
+  only on Linux, where the engine can give it user and network namespaces
+  of its own; elsewhere it is refused, never run unconfined. It is kept to
+  its folder only where the kernel has Landlock; code on the program's
+  files (`sandbox { root }`) needs it. A process it leaves running that
+  clears its environment and makes a user namespace of its own escapes the
+  engine's stop, as a `cli` program that clears its environment does. What a task's tools
   answered (`worked_out`) is counted as given by a check, whatever a tool
   printed: a model that prints a number counts it as worked out. Played
   for real, given `run_python` and told to use it, Claude Haiku 5.5 still

@@ -8,6 +8,36 @@
   `reads:` is shown to its model as the picture itself (`anthropic` and
   `openai` agents), so a model can look at what it made and mend it.
 
+### Running things
+
+- **`run_shell` and `run_js`**: a bash script, or JavaScript run by Node.js,
+  in the sandbox `run_python` runs in (a folder of its own, no network, none
+  of the engine's environment, limits on time, memory, files and
+  processes); a shell script's error output follows what it printed. The
+  sandbox is one for the three, and what code leaves running is stopped
+  when it ends, a program that left its group included.
+- **Kept to its folder**: on a kernel with Landlock (Linux 5.13 and later),
+  code reads nothing of the machine but the system's folders and writes
+  nothing but its own folder.
+- **`sandbox { root: "work"  timeout: 60s }`**: the code works on a folder
+  of the program's files (made if missing; never the program's directory,
+  nor one holding `.env`, a journal or the program), with that much time.
+  It needs Landlock and is refused without; the code tools then act. A test
+  runs no code there: it says what the tool answers.
+- **Processes**: `start_process`, `process_output`, `wait_process` and
+  `stop_process` run a program a `tools ... { allow: [...] }` set lists and
+  keep it running while the agent works (a dev server, a watcher); every one
+  still running is stopped when the run's play ends. Starting one acts; a
+  program whose policy holds a listed program must hold
+  `leash.start_process` too. A test says what they answer.
+- **`which` and `machine_info`**: whether a program is on the machine, and
+  what the machine is (system, processors, memory, which code can run),
+  with nothing of a person or of the engine.
+- `run_python`, and the other engine tools that run things, can now be
+  scripted in a test (`tool run_python returns "42"`), as the specification
+  already said; a tool input the contract marks optional may be left out of
+  a `call` or a `check`.
+
 ## 2.3.0 (2026-12-15)
 
 Each client chooses what its agents do alone: one rule for every action of a

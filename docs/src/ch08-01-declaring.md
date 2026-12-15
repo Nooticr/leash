@@ -612,12 +612,15 @@ use tools { calc, word_count, read_file }
 | `word_count`, `char_count` | `text: Text` | `Int` |
 | `first_words` | `text: Text, words: Int` | `Text` |
 | `contains` | `text: Text, part: Text` | `Bool` |
-| `run_python` | `code: Text` | `Text`: what the code printed, run with no network |
+| `run_python`, `run_js` | `code: Text` | `Text`: what the code printed, run in the sandbox |
+| `run_shell` | `script: Text` | `Text`: what the bash script printed, then its error output |
 | `read_file`, `list_files`, `file_exists` | `path: Text` | the file's text; its names; `Bool` |
 | `write_file` | `path: Text, text: Text` | what was written |
 | `find_files` | `pattern: Text` | the paths that match |
 | `grep` | `text: Text, path: Text` | `path:line: text` for each line that holds the text |
 | `moderate`, `injection_scan` | `text: Text` | `ok`, or what was found ([next section](ch08-02-untrusted.md#the-engines-screens-moderate-and-injection_scan)) |
+| `start_process`, `process_output`, `wait_process`, `stop_process` | `program`, `args`; `id` | a process of a listed program, followed and stopped ([below](#programs-of-the-machine)) |
+| `which`, `machine_info` | `program: Text`; nothing | where a program is; what the machine is |
 
 Every model task is offered `calc` whether or not it is listed (except on
 small local models and remote agents), so a figure a model writes can be
@@ -626,6 +629,20 @@ an absolute path, a `..` or a link is refused, and an agent never writes the
 program itself, `.env` or a journal. The policy names these tools
 `leash.calc`, `leash.write_file`. A name the engine does not bring is
 refused, with the list of those it does.
+
+The code a model writes, in Python, bash or JavaScript, runs in a sandbox:
+a folder of its own, no network, none of the engine's keys, 15 seconds,
+limits on memory and files, and, where the kernel has Landlock, nothing of
+the machine but the system's own folders. A program can give it a folder of
+its files to work on, and more time:
+
+```leash,fragment
+sandbox { root: "work"  timeout: 60s }
+```
+
+The code then starts in `work`, reads and writes it and nothing else of the
+program's, and the code tools act: the policy can hold them (`owner
+approves leash.run_shell`).
 
 ## Programs of the machine
 
@@ -643,6 +660,15 @@ program's directory; a path outside it, a `..` or a link is refused. Only
 This keeps mistakes inside the directory. It is not a sandbox: a program
 listed does what its options let it do, and listing `bash` gives an agent
 everything the engine can do.
+
+A listed program can also keep running while the agent works: a dev
+server, a watcher. `start_process(program: "npm", args: ["run", "dev"])`
+starts it as its set would and answers an id (`p1`); `process_output`
+reads what it printed since the last time, `wait_process` waits for it to
+end, and `stop_process` stops it with all it started. Whatever is still
+running when the run ends is stopped then. Starting a process acts, and
+the policy names it `leash.start_process`: a rule on `cli.npm` alone does
+not reach it, and the compiler says so.
 
 ## The application's own code: `handlers`
 

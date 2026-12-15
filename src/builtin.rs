@@ -172,13 +172,24 @@ pub fn endpoint(asked: &[String], line: usize) -> Result<Endpoint, String> {
 /// The answer of one of these tools, or None for a tool that is not one.
 /// Arguments have been held to the contract before this is reached.
 pub fn call(full: &str, args: &Value) -> Option<Result<Value, String>> {
-    call_reading(full, args, &Value::Null, None, true, None)
+    call_reading(full, args, &Value::Null, None, true)
 }
 
 /// The same, for an agent in a task: `reads` is what the task can read, and
 /// `calc` takes the names of the numbers in it (`order.quantity * 3`). A
 /// model that writes the name where the number goes has said what it means.
 pub fn call_reading(
+    full: &str,
+    args: &Value,
+    reads: &Value,
+    root: Option<&std::path::Path>,
+    writes: bool,
+) -> Option<Result<Value, String>> {
+    call_reading_in(full, args, reads, root, writes, None)
+}
+
+/// The same, in a program with a `sandbox`: the code it runs keeps to it.
+pub fn call_reading_in(
     full: &str,
     args: &Value,
     reads: &Value,

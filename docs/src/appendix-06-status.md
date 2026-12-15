@@ -404,9 +404,13 @@ SPEC [§14](https://github.com/nooticr/leash/blob/main/SPEC.md#14-what-this-vers
 - **A hook's message** is checked for names that exist nowhere in its
   workflow, not for whether each is there yet when the hook is played: a
   name produced further down shows as `{?}` until then.
-- **Code the model writes** (`run_python`) is Python only, and runs only on
-  Linux, where the engine can give it user and network namespaces of its
-  own; elsewhere it is refused, never run unconfined. What a task's tools
+- **Code the model writes** (`run_python`, `run_shell`, `run_js`) runs
+  only on Linux, where the engine can give it user and network namespaces
+  of its own; elsewhere it is refused, never run unconfined. It is kept to
+  its folder only where the kernel has Landlock; code on the program's
+  files (`sandbox { root }`) needs it. A process it leaves running that
+  clears its environment and makes a user namespace of its own escapes the
+  engine's stop, as a `cli` program that clears its environment does. What a task's tools
   answered (`worked_out`) is counted as given by a check, whatever a tool
   printed: a model that prints a number counts it as worked out. Played
   for real, given `run_python` and told to use it, Claude Haiku 5.5 still

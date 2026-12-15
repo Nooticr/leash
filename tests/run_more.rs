@@ -73,11 +73,19 @@ fn landlock_here() -> bool {
     leash::code::landlock_abi() > 0
 }
 
+/// Whether a `sleep` of that many seconds runs on this machine (read from
+/// /proc, so that no search for it is found instead).
 fn alive(what: &str) -> bool {
-    std::process::Command::new("pgrep")
-        .args(["-f", what])
-        .output()
-        .is_ok_and(|o| o.status.success())
+    let secs = what.trim_start_matches("sleep ");
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        std::fs::read(e.path().join("cmdline")).is_ok_and(|c| {
+            let argv: Vec<&[u8]> = c.split(|b| *b == 0).collect();
+            argv.len() >= 2 && argv[0].ends_with(b"sleep") && argv[1] == secs.as_bytes()
+        })
+    })
 }
 
 fn contract(p: &Program, name: &str) -> leash::ast::ApiTool {
@@ -410,7 +418,7 @@ workflow main(program: Text = "sh") -> Text {
 
 #[test]
 fn a_process_is_scripted_in_a_test_and_never_started_there() {
-    let src = PROCS.to_string()
+    let src = PROCS.replace("41.5", "43.5")
         + r#"
 test "said" {
   run main() as owner
@@ -438,7 +446,7 @@ test "unsaid" {
         "{:?}",
         unsaid.failures
     );
-    assert!(!alive("sleep 41.5"));
+    assert!(!alive("sleep 43.5"), "a test started a process");
 }
 
 #[test]
